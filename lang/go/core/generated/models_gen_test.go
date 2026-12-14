@@ -6,6 +6,7 @@ import (
 	"github.com/scasplte2/dilf4s/lang/go/core"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/bloom"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/bloomerrors"
+	"github.com/scasplte2/dilf4s/lang/go/core/generated/bloomvectors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/canonicalvectors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/crypto"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/cryptoerrors"
@@ -20,6 +21,7 @@ import (
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/poseidonvectors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/proofserrors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/refusalvectors"
+	"github.com/scasplte2/dilf4s/lang/go/core/generated/sigmadilf4svectors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/sigmarefusalvectors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/sigmavectors"
 	"github.com/scasplte2/dilf4s/lang/go/core/generated/signingvectors"
@@ -41,7 +43,21 @@ func models() []modelCodec {
 		model("bloom:bloom-filter", bloom.DecodeBloomFilter, bloom.EncodeBloomFilter),
 		model("bloom-errors:bloom-error", bloomerrors.DecodeBloomError, bloomerrors.EncodeBloomError),
 		model("bloom-errors:bloom-error-kind", bloomerrors.DecodeBloomErrorKind, bloomerrors.EncodeBloomErrorKind),
+		model("bloom-vectors:bloom-combination", bloomvectors.DecodeBloomCombination, bloomvectors.EncodeBloomCombination),
+		model("bloom-vectors:bloom-combination-outcome", bloomvectors.DecodeBloomCombinationOutcome, bloomvectors.EncodeBloomCombinationOutcome),
+		model("bloom-vectors:bloom-combined", bloomvectors.DecodeBloomCombined, bloomvectors.EncodeBloomCombined),
+		model("bloom-vectors:bloom-decoding", bloomvectors.DecodeBloomDecoding, bloomvectors.EncodeBloomDecoding),
+		model("bloom-vectors:bloom-filter-case", bloomvectors.DecodeBloomFilterCase, bloomvectors.EncodeBloomFilterCase),
+		model("bloom-vectors:bloom-indices", bloomvectors.DecodeBloomIndices, bloomvectors.EncodeBloomIndices),
+		model("bloom-vectors:bloom-item-query", bloomvectors.DecodeBloomItemQuery, bloomvectors.EncodeBloomItemQuery),
+		model("bloom-vectors:bloom-outcome", bloomvectors.DecodeBloomOutcome, bloomvectors.EncodeBloomOutcome),
+		model("bloom-vectors:bloom-params-case", bloomvectors.DecodeBloomParamsCase, bloomvectors.EncodeBloomParamsCase),
+		model("bloom-vectors:bloom-refused", bloomvectors.DecodeBloomRefused, bloomvectors.EncodeBloomRefused),
+		model("bloom-vectors:bloom-value-query", bloomvectors.DecodeBloomValueQuery, bloomvectors.EncodeBloomValueQuery),
+		model("bloom-vectors:bloom-vectors", bloomvectors.DecodeBloomVectors, bloomvectors.EncodeBloomVectors),
+		model("bloom-vectors:hex", bloomvectors.DecodeHex, bloomvectors.EncodeHex),
 		model("canonical-vectors:canonical-algorithm", canonicalvectors.DecodeCanonicalAlgorithm, canonicalvectors.EncodeCanonicalAlgorithm),
+		model("canonical-vectors:canonical-built-wrap", canonicalvectors.DecodeCanonicalBuiltWrap, canonicalvectors.EncodeCanonicalBuiltWrap),
 		model("canonical-vectors:canonical-cbor-rejection", canonicalvectors.DecodeCanonicalCborRejection, canonicalvectors.EncodeCanonicalCborRejection),
 		model("canonical-vectors:canonical-digest", canonicalvectors.DecodeCanonicalDigest, canonicalvectors.EncodeCanonicalDigest),
 		model("canonical-vectors:canonical-digest-hex", canonicalvectors.DecodeCanonicalDigestHex, canonicalvectors.EncodeCanonicalDigestHex),
@@ -57,7 +73,15 @@ func models() []modelCodec {
 		model("canonical-vectors:canonical-limit-render-refusal", canonicalvectors.DecodeCanonicalLimitRenderRefusal, canonicalvectors.EncodeCanonicalLimitRenderRefusal),
 		model("canonical-vectors:canonical-model-case", canonicalvectors.DecodeCanonicalModelCase, canonicalvectors.EncodeCanonicalModelCase),
 		model("canonical-vectors:canonical-render-rejection", canonicalvectors.DecodeCanonicalRenderRejection, canonicalvectors.EncodeCanonicalRenderRejection),
+		model("canonical-vectors:canonical-repeated-text", canonicalvectors.DecodeCanonicalRepeatedText, canonicalvectors.EncodeCanonicalRepeatedText),
 		model("canonical-vectors:canonical-tagged-hash", canonicalvectors.DecodeCanonicalTaggedHash, canonicalvectors.EncodeCanonicalTaggedHash),
+		model("canonical-vectors:canonical-typed-map-case", canonicalvectors.DecodeCanonicalTypedMapCase, canonicalvectors.EncodeCanonicalTypedMapCase),
+		model("canonical-vectors:canonical-typed-map-entry", canonicalvectors.DecodeCanonicalTypedMapEntry, canonicalvectors.EncodeCanonicalTypedMapEntry),
+		model("canonical-vectors:canonical-typed-map-outcome", canonicalvectors.DecodeCanonicalTypedMapOutcome, canonicalvectors.EncodeCanonicalTypedMapOutcome),
+		model("canonical-vectors:canonical-typed-map-refusal", canonicalvectors.DecodeCanonicalTypedMapRefusal, canonicalvectors.EncodeCanonicalTypedMapRefusal),
+		model("canonical-vectors:canonical-typed-map-row", canonicalvectors.DecodeCanonicalTypedMapRow, canonicalvectors.EncodeCanonicalTypedMapRow),
+		model("canonical-vectors:canonical-typed-null-map", canonicalvectors.DecodeCanonicalTypedNullMap, canonicalvectors.EncodeCanonicalTypedNullMap),
+		model("canonical-vectors:canonical-typed-null-maps-case", canonicalvectors.DecodeCanonicalTypedNullMapsCase, canonicalvectors.EncodeCanonicalTypedNullMapsCase),
 		model("canonical-vectors:canonical-vectors", canonicalvectors.DecodeCanonicalVectors, canonicalvectors.EncodeCanonicalVectors),
 		model("canonical-vectors:hash-outcome", canonicalvectors.DecodeHashOutcome, canonicalvectors.EncodeHashOutcome),
 		model("canonical-vectors:hex", canonicalvectors.DecodeHex, canonicalvectors.EncodeHex),
@@ -283,6 +307,10 @@ func models() []modelCodec {
 		model("merkle:merkle-log-state", merkle.DecodeMerkleLogState, merkle.EncodeMerkleLogState),
 		model("merkle:tree-index", merkle.DecodeTreeIndex, merkle.EncodeTreeIndex),
 		model("merkle-vectors:hex", merklevectors.DecodeHex, merklevectors.EncodeHex),
+		model("merkle-vectors:merkle-built-wrap", merklevectors.DecodeMerkleBuiltWrap, merklevectors.EncodeMerkleBuiltWrap),
+		model("merkle-vectors:merkle-commitment-limit", merklevectors.DecodeMerkleCommitmentLimit, merklevectors.EncodeMerkleCommitmentLimit),
+		model("merkle-vectors:merkle-commitment-outcome", merklevectors.DecodeMerkleCommitmentOutcome, merklevectors.EncodeMerkleCommitmentOutcome),
+		model("merkle-vectors:merkle-commitment-refusal", merklevectors.DecodeMerkleCommitmentRefusal, merklevectors.EncodeMerkleCommitmentRefusal),
 		model("merkle-vectors:merkle-malformed", merklevectors.DecodeMerkleMalformed, merklevectors.EncodeMerkleMalformed),
 		model("merkle-vectors:merkle-proof-kind", merklevectors.DecodeMerkleProofKind, merklevectors.EncodeMerkleProofKind),
 		model("merkle-vectors:merkle-value-commitment", merklevectors.DecodeMerkleValueCommitment, merklevectors.EncodeMerkleValueCommitment),
@@ -373,6 +401,7 @@ func models() []modelCodec {
 		model("refusal-vectors:refusal-vectors", refusalvectors.DecodeRefusalVectors, refusalvectors.EncodeRefusalVectors),
 		model("refusal-vectors:trie-refusal", refusalvectors.DecodeTrieRefusal, refusalvectors.EncodeTrieRefusal),
 		model("refusal-vectors:vt-refusal", refusalvectors.DecodeVtRefusal, refusalvectors.EncodeVtRefusal),
+		model("sigma-dilf4s-vectors:sigma-dilf4s-vectors", sigmadilf4svectors.DecodeSigmaDilf4sVectors, sigmadilf4svectors.EncodeSigmaDilf4sVectors),
 		model("sigma-refusal-vectors:hex", sigmarefusalvectors.DecodeHex, sigmarefusalvectors.EncodeHex),
 		model("sigma-refusal-vectors:sigma-failure", sigmarefusalvectors.DecodeSigmaFailure, sigmarefusalvectors.EncodeSigmaFailure),
 		model("sigma-refusal-vectors:sigma-outcome", sigmarefusalvectors.DecodeSigmaOutcome, sigmarefusalvectors.EncodeSigmaOutcome),
@@ -389,6 +418,16 @@ func models() []modelCodec {
 		model("signing-vectors:bip39-vector", signingvectors.DecodeBip39Vector, signingvectors.EncodeBip39Vector),
 		model("signing-vectors:bls-pop-vector", signingvectors.DecodeBlsPopVector, signingvectors.EncodeBlsPopVector),
 		model("signing-vectors:crypto-refusal", signingvectors.DecodeCryptoRefusal, signingvectors.EncodeCryptoRefusal),
+		model("signing-vectors:ecrecover-address", signingvectors.DecodeEcrecoverAddress, signingvectors.EncodeEcrecoverAddress),
+		model("signing-vectors:ecrecover-key-result", signingvectors.DecodeEcrecoverKeyResult, signingvectors.EncodeEcrecoverKeyResult),
+		model("signing-vectors:ecrecover-public-key", signingvectors.DecodeEcrecoverPublicKey, signingvectors.EncodeEcrecoverPublicKey),
+		model("signing-vectors:ecrecover-recovered", signingvectors.DecodeEcrecoverRecovered, signingvectors.EncodeEcrecoverRecovered),
+		model("signing-vectors:ecrecover-recovery", signingvectors.DecodeEcrecoverRecovery, signingvectors.EncodeEcrecoverRecovery),
+		model("signing-vectors:ecrecover-vectors", signingvectors.DecodeEcrecoverVectors, signingvectors.EncodeEcrecoverVectors),
+		model("signing-vectors:eip2333-case", signingvectors.DecodeEip2333Case, signingvectors.EncodeEip2333Case),
+		model("signing-vectors:eip2333-child-refusal", signingvectors.DecodeEip2333ChildRefusal, signingvectors.EncodeEip2333ChildRefusal),
+		model("signing-vectors:eip2333-master-refusal", signingvectors.DecodeEip2333MasterRefusal, signingvectors.EncodeEip2333MasterRefusal),
+		model("signing-vectors:eip2333-vectors", signingvectors.DecodeEip2333Vectors, signingvectors.EncodeEip2333Vectors),
 		model("signing-vectors:extended-key", signingvectors.DecodeExtendedKey, signingvectors.EncodeExtendedKey),
 		model("signing-vectors:hex", signingvectors.DecodeHex, signingvectors.EncodeHex),
 		model("signing-vectors:icarus-vector", signingvectors.DecodeIcarusVector, signingvectors.EncodeIcarusVector),
@@ -465,6 +504,7 @@ func models() []modelCodec {
 		model("versioned-trie:versioned-trie-version", versionedtrie.DecodeVersionedTrieVersion, versionedtrie.EncodeVersionedTrieVersion),
 		model("versioned-trie-vectors:hex", versionedtrievectors.DecodeHex, versionedtrievectors.EncodeHex),
 		model("versioned-trie-vectors:versioned-trie-vectors", versionedtrievectors.DecodeVersionedTrieVectors, versionedtrievectors.EncodeVersionedTrieVectors),
+		model("versioned-trie-vectors:vt-budget-outcome", versionedtrievectors.DecodeVtBudgetOutcome, versionedtrievectors.EncodeVtBudgetOutcome),
 		model("versioned-trie-vectors:vt-claim", versionedtrievectors.DecodeVtClaim, versionedtrievectors.EncodeVtClaim),
 		model("versioned-trie-vectors:vt-commit", versionedtrievectors.DecodeVtCommit, versionedtrievectors.EncodeVtCommit),
 		model("versioned-trie-vectors:vt-entry", versionedtrievectors.DecodeVtEntry, versionedtrievectors.EncodeVtEntry),
@@ -473,10 +513,12 @@ func models() []modelCodec {
 		model("versioned-trie-vectors:vt-kind", versionedtrievectors.DecodeVtKind, versionedtrievectors.EncodeVtKind),
 		model("versioned-trie-vectors:vt-listing", versionedtrievectors.DecodeVtListing, versionedtrievectors.EncodeVtListing),
 		model("versioned-trie-vectors:vt-namespace", versionedtrievectors.DecodeVtNamespace, versionedtrievectors.EncodeVtNamespace),
+		model("versioned-trie-vectors:vt-over-budget", versionedtrievectors.DecodeVtOverBudget, versionedtrievectors.EncodeVtOverBudget),
 		model("versioned-trie-vectors:vt-proof", versionedtrievectors.DecodeVtProof, versionedtrievectors.EncodeVtProof),
 		model("versioned-trie-vectors:vt-schema-outcome", versionedtrievectors.DecodeVtSchemaOutcome, versionedtrievectors.EncodeVtSchemaOutcome),
 		model("versioned-trie-vectors:vt-schema-refusal", versionedtrievectors.DecodeVtSchemaRefusal, versionedtrievectors.EncodeVtSchemaRefusal),
 		model("versioned-trie-vectors:vt-snapshot", versionedtrievectors.DecodeVtSnapshot, versionedtrievectors.EncodeVtSnapshot),
+		model("versioned-trie-vectors:vt-snapshot-budget", versionedtrievectors.DecodeVtSnapshotBudget, versionedtrievectors.EncodeVtSnapshotBudget),
 		model("versioned-trie-vectors:vt-state-key", versionedtrievectors.DecodeVtStateKey, versionedtrievectors.EncodeVtStateKey),
 		model("versioned-trie-vectors:vt-state-key-bytes", versionedtrievectors.DecodeVtStateKeyBytes, versionedtrievectors.EncodeVtStateKeyBytes),
 		model("versioned-trie-vectors:vt-state-key-outcome", versionedtrievectors.DecodeVtStateKeyOutcome, versionedtrievectors.EncodeVtStateKeyOutcome),

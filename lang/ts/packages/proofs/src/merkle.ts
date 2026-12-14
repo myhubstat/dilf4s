@@ -7,7 +7,7 @@
  * reads them: an argument of the wrong type is core's `TypeMismatch` (check.ts). Caller bytes are read through a plain
  * view of their own memory, and what a proof keeps is copied; the walks run on that plain, owned data.
  */
-import { codec, err, models, ok, type HashAlgorithm, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
+import { codec, err, models, ok, type CanonicalError, type HashAlgorithm, type Result, type TooLarge, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
 import { argumentType, bytesLength, digestOf, hashPartsOf, mint, outputSizeOf, ownCopy, readGuarded, receiverType, toHexOf, UNBOUNDED } from "@kd5ujc/dilf4s-core/internal";
 
 import { bytesEqual, ConstantTag, copyBytes } from "./bytes.js";
@@ -163,7 +163,7 @@ export class TaggedMerkleHashing implements MerkleHashing<Value> {
       const c = h.#leaf.commitment(value);
       if (c.ok) return c;
       // the value is checked first, so the commitment can only be too large, its limit this SDK's ceiling (a number)
-      return err(c.error.kind === "TooLarge" ? { kind: "TooLarge", limit: Number(c.error.limit) } : valueRefusal({ kind: "Canonical", cause: c.error }));
+      return err(c.error.kind === "TooLarge" ? { kind: "TooLarge", limit: c.error.limit } : valueRefusal({ kind: "Canonical", cause: c.error }));
     };
     taggedEmpty = (h) => copyBytes(h.#empty);
   }
@@ -339,7 +339,7 @@ export class InclusionProof {
   /** The canonical value (`merkle-inclusion`). */
   encode(): Result<Value, MerkleError> {
     const v = models.merkle.MerkleInclusion.encode({ index: this.index, size: this.size, path: this.#path });
-    return v.ok ? v : err(valueRefusal({ kind: "Canonical", cause: v.error }));
+    return v.ok ? v : err(unencoded(v.error));
   }
 }
 Object.freeze(InclusionProof);
@@ -415,7 +415,7 @@ export class ConsistencyProof {
 
   encode(): Result<Value, MerkleError> {
     const v = models.merkle.MerkleConsistency.encode({ old: this.oldSize, new: this.newSize, path: this.#path });
-    return v.ok ? v : err(valueRefusal({ kind: "Canonical", cause: v.error }));
+    return v.ok ? v : err(unencoded(v.error));
   }
 }
 Object.freeze(ConsistencyProof);
@@ -693,3 +693,6 @@ export function merkleRoot(hashing: MerkleHashing<unknown>, leafHashes: readonly
   }
   return ok(level[0] ?? emptyOf(h.value));
 }
+
+/** An encoder's refusal: past its weight budget is `TooLarge`, its limit the budget as applied; outside the schema is `Encoding`. */
+const unencoded = (e: CanonicalError | TooLarge): MerkleError => (e.kind === "TooLarge" ? { kind: "TooLarge", limit: e.limit } : valueRefusal({ kind: "Canonical", cause: e }));

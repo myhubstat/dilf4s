@@ -7,18 +7,21 @@ import xyz.kd5ujc.core.canonical.{Canonical, CanonicalDecoder, Codec}
 final case class MerkleConsistency(old: TreeIndex, `new`: TreeIndex, path: Vector[ByteVector])
 
 object MerkleConsistency {
-  lazy val codec: Codec[MerkleConsistency] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("old", Codec.defer(TreeIndex.codec), a.old),
-        Codec.field("new", Codec.defer(TreeIndex.codec), a.`new`),
-        Codec.field("path", Codec.vector(Codec.bytes, 0, None), a.path)
+  private lazy val field_old: Codec[TreeIndex] = Codec.defer(TreeIndex.codec)
+  private lazy val field_new: Codec[TreeIndex] = Codec.defer(TreeIndex.codec)
+  private lazy val field_path: Codec[Vector[ByteVector]] = Codec.vector(Codec.bytes, 0, None)
+  lazy val codec: Codec[MerkleConsistency] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("old", field_old, a.old, inner),
+        Codec.field("new", field_new, a.`new`, inner),
+        Codec.field("path", field_path, a.path, inner)
       )),
     CanonicalDecoder.record(Set("old", "new", "path")) { fields$ =>
       for {
-        old <- fields$.required("old")(using Codec.defer(TreeIndex.codec).decoder)
-        `new` <- fields$.required("new")(using Codec.defer(TreeIndex.codec).decoder)
-        path <- fields$.required("path")(using Codec.vector(Codec.bytes, 0, None).decoder)
+        old <- fields$.required("old")(using field_old.decoder)
+        `new` <- fields$.required("new")(using field_new.decoder)
+        path <- fields$.required("path")(using field_path.decoder)
       } yield MerkleConsistency(old, `new`, path)
     }
   )
@@ -29,18 +32,21 @@ object MerkleConsistency {
 final case class MerkleInclusion(index: TreeIndex, size: TreeIndex, path: Vector[ByteVector])
 
 object MerkleInclusion {
-  lazy val codec: Codec[MerkleInclusion] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("index", Codec.defer(TreeIndex.codec), a.index),
-        Codec.field("size", Codec.defer(TreeIndex.codec), a.size),
-        Codec.field("path", Codec.vector(Codec.bytes, 0, None), a.path)
+  private lazy val field_index: Codec[TreeIndex] = Codec.defer(TreeIndex.codec)
+  private lazy val field_size: Codec[TreeIndex] = Codec.defer(TreeIndex.codec)
+  private lazy val field_path: Codec[Vector[ByteVector]] = Codec.vector(Codec.bytes, 0, None)
+  lazy val codec: Codec[MerkleInclusion] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("index", field_index, a.index, inner),
+        Codec.field("size", field_size, a.size, inner),
+        Codec.field("path", field_path, a.path, inner)
       )),
     CanonicalDecoder.record(Set("index", "size", "path")) { fields$ =>
       for {
-        index <- fields$.required("index")(using Codec.defer(TreeIndex.codec).decoder)
-        size <- fields$.required("size")(using Codec.defer(TreeIndex.codec).decoder)
-        path <- fields$.required("path")(using Codec.vector(Codec.bytes, 0, None).decoder)
+        index <- fields$.required("index")(using field_index.decoder)
+        size <- fields$.required("size")(using field_size.decoder)
+        path <- fields$.required("path")(using field_path.decoder)
       } yield MerkleInclusion(index, size, path)
     }
   )
@@ -55,16 +61,18 @@ object MerkleInclusion {
 final case class MerkleLogState(size: TreeIndex, generation: TreeIndex)
 
 object MerkleLogState {
-  lazy val codec: Codec[MerkleLogState] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("size", Codec.defer(TreeIndex.codec), a.size),
-        Codec.field("generation", Codec.defer(TreeIndex.codec), a.generation)
+  private lazy val field_size: Codec[TreeIndex] = Codec.defer(TreeIndex.codec)
+  private lazy val field_generation: Codec[TreeIndex] = Codec.defer(TreeIndex.codec)
+  lazy val codec: Codec[MerkleLogState] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("size", field_size, a.size, inner),
+        Codec.field("generation", field_generation, a.generation, inner)
       )),
     CanonicalDecoder.record(Set("size", "generation")) { fields$ =>
       for {
-        size <- fields$.required("size")(using Codec.defer(TreeIndex.codec).decoder)
-        generation <- fields$.required("generation")(using Codec.defer(TreeIndex.codec).decoder)
+        size <- fields$.required("size")(using field_size.decoder)
+        generation <- fields$.required("generation")(using field_generation.decoder)
       } yield MerkleLogState(size, generation)
     }
   )

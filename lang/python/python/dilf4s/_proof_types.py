@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal, final
 
 from dilf4s._native import Value
+from dilf4s.errors import versioned_trie as _vt
 
 
 @final
@@ -117,3 +118,21 @@ class HistoryChunk:
 
 type SnapshotChunk = HeadChunk | StateChunk | HistoryChunk
 """One chunk of a snapshot stream."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class SnapshotBudgetExceeded:
+    """A snapshot refused by the reader's budget (versioned-trie.md section 7).
+
+    The refusal in the versioned trie's family, and the total the refused chunk would take its resource to, which that
+    refusal does not carry.
+
+    Attributes:
+        error: `TooLarge` of the snapshot's total of the resource (its `subject`), with the budget's limit.
+        reached: The total the refused chunk would reach, past the limit.
+    """
+
+    error: _vt.TooLarge
+    reached: int
+    kind: Literal["SnapshotBudgetExceeded"] = field(default="SnapshotBudgetExceeded", init=False)

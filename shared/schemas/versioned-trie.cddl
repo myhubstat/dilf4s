@@ -1,8 +1,9 @@
 ; dilf4s versioned trie, v1 (docs/specs/versioned-trie.md). Normative for shape.
 ; Trie proofs are trie.cddl's; they carry no keys, so the verifier supplies every key, prefix and range. A version
 ; key "v" is the version's fixed-width unsigned big-endian encoding; roots are digests. Domain invariants (the width
-; of "v", digest sizes, the key grammar's length limits) are checked by the domain decoder, not by these types.
+; of "v", digest sizes, a key's segment limits) are checked by the domain decoder, not by these types.
 ;# import trie as trie
+;# import limits as limits
 
 versioned-trie-head = {
   "v": bytes,
@@ -23,7 +24,9 @@ versioned-trie-proof = {
   ? "state": trie.trie-proof,
 }
 
-state-key = text .regexp "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*"
+; A state key: its length, 1 to 256 UTF-8 bytes, then the grammar of versioned-trie.md section 2 without its segment
+; limits, which the domain checks. The length is checked first, so no pattern reads an over-long key.
+state-key = (text .size (1..limits.state-key-max-length)) .regexp "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*"
 
 ; A value is at most 253 levels deep, so that this record inside a delta or a snapshot chunk (a map, an array and a
 ; map around it) stays within the canonical depth limit of 256.

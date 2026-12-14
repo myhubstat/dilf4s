@@ -412,8 +412,8 @@ object VersionedTrieProgramsSuite extends IOSuite {
     }
   }
 
-  test("every proof in versioned_trie_v2.json verifies in the JLVM with the answers the vectors record") { jlvm =>
-    (specExample, IO(new String(Files.readAllBytes(Paths.get("shared", "vectors", "versioned_trie_v2.json")), UTF_8))).tupled.map {
+  test("every proof in versioned_trie_v3.json verifies in the JLVM with the answers the vectors record") { jlvm =>
+    (specExample, IO(new String(Files.readAllBytes(Paths.get("shared", "vectors", "versioned_trie_v3.json")), UTF_8))).tupled.map {
       case (pastKey, text) =>
         val json = get(io.circe.parser.parse(text))
         def bytes(s: String) = ProofFixtures.hex(s)
@@ -480,8 +480,8 @@ object VersionedTrieProgramsSuite extends IOSuite {
     }
   }
 
-  test("versionKeys in versioned_trie_v2.json: the JLVM's int_to_bytes [v, 8] is each key, and its top bit the whole outcome") { jlvm =>
-    IO(new String(Files.readAllBytes(Paths.get("shared", "vectors", "versioned_trie_v2.json")), UTF_8)).map { text =>
+  test("versionKeys in versioned_trie_v3.json: the JLVM's int_to_bytes [v, 8] is each key, and its top bit the whole outcome") { jlvm =>
+    IO(new String(Files.readAllBytes(Paths.get("shared", "vectors", "versioned_trie_v3.json")), UTF_8)).map { text =>
       // the rows read through the generated codec: each outcome is "accepted" or the key's typed decode refusal
       val rows = get(VersionedTrieVectors.codec.decoder.decode(get(CanonicalJson.parse(text)))).versionKeys
       def accepted(r: VtVersionKey): Boolean = r.outcome match {

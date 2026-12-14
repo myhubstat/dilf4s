@@ -86,8 +86,9 @@ public final class Bls {
    * @return the aggregate, or the refusal
    */
   public static Result<byte[], CryptoError> aggregate(Backends backends, List<byte[]> signatures) {
-    return Args.of(0, BACKENDS, backends).and(1, ARRAY, signatures).each(1, BYTES, signatures)
-      .then(CryptoError.TypeMismatch::new, () -> Signatures.blsAggregate(backends.bls, List.copyOf(signatures)));
+    // the list read once, by the bridge: each element as it is taken, then each signature
+    return Args.of(0, BACKENDS, backends).and(1, ARRAY, signatures)
+      .then(CryptoError.TypeMismatch::new, () -> Signatures.blsAggregate(backends.bls, signatures));
   }
 
   /**
@@ -105,8 +106,8 @@ public final class Bls {
       .and(1, ARRAY, verifyingKeys)
       .and(2, BYTES, message)
       .and(3, BYTES, signature)
-      .each(1, BYTES, verifyingKeys)
-      .then(CryptoError.TypeMismatch::new, () -> Signatures.blsFastAggregateVerify(backends.bls, List.copyOf(verifyingKeys), message, signature));
+      // the list read once, by the bridge: each element as it is taken, then every width, then the copies
+      .then(CryptoError.TypeMismatch::new, () -> Signatures.blsFastAggregateVerify(backends.bls, verifyingKeys, message, signature));
   }
 
   /**
@@ -118,9 +119,10 @@ public final class Bls {
    * @return the verdict, or the refusal
    */
   public static Result<Boolean, CryptoError> aggregateVerify(Backends backends, List<Map.Entry<byte[], byte[]>> pairs, byte[] signature) {
-    return Args.of(0, BACKENDS, backends).and(1, ARRAY, pairs).and(2, BYTES, signature).entries(1, MAP_ENTRY, pairs)
-      // the entries fixed, their arrays not copied: every width is measured first, and the adapter copies each array it reads
-      .then(CryptoError.TypeMismatch::new, () -> Signatures.blsAggregateVerify(backends.bls, pairs.stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList(), signature));
+    // the list read once, by the bridge: each entry, its key and its message as they are taken, then every width, then
+    // the copies
+    return Args.of(0, BACKENDS, backends).and(1, ARRAY, pairs).and(2, BYTES, signature)
+      .then(CryptoError.TypeMismatch::new, () -> Signatures.blsAggregateVerify(backends.bls, pairs, signature));
   }
 
   /**

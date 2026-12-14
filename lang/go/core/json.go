@@ -22,9 +22,9 @@ const MaxDigits = CanonicalMaxDigits
 // and 10,000 digits), so this bounds what exponents add to the work of reading a text (canonical-encoding.md section 3).
 const MaxJSONExponents = CanonicalMaxJsonExponents
 
-// MaxRenderBytes is the longest JSON rendering, in UTF-8 bytes: 2^29 - 24, the reference's and the TypeScript SDK's
-// ceiling (V8's longest string). A limit past it is it.
-const MaxRenderBytes = 1<<29 - 24
+// MaxRenderBytes is the longest JSON rendering every SDK renders, in UTF-8 bytes: 2^29 - 24 (limits.cddl's
+// canonical-max-render-bytes, V8's longest string). A limit past it is it.
+const MaxRenderBytes = CanonicalMaxRenderBytes
 
 // ParseJSON parses JSON text into a canonical value (docs/specs/canonical-encoding.md section 3), with the default
 // scale bound. Numbers are read exactly from their text, never through a float; duplicate member names and unpaired
@@ -519,7 +519,7 @@ type renderBudget struct {
 	max  int
 }
 
-func (b *renderBudget) refused() RenderError { return RenderErrorTooLarge{Limit: uint64(b.max)} }
+func (b *renderBudget) refused() RenderError { return RenderErrorTooLarge{Limit: uint32(b.max)} }
 
 func (b *renderBudget) left() int { return b.max - b.used }
 

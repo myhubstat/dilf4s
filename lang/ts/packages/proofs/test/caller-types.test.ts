@@ -366,7 +366,7 @@ describe("the Merkle verifiers refuse an argument of the wrong type as TypeMisma
 
 // ------------------------------------------------------------------ versioned
 
-const vectors = loadVectors("versioned_trie_v2.json", models.versionedTrieVectors.VersionedTrieVectors);
+const vectors = loadVectors("versioned_trie_v3.json", models.versionedTrieVectors.VersionedTrieVectors);
 const vt = expectOk(versioned.VersionedTrie.of("SHA-256", versioned.VersionKey.long), "profile");
 const key = (s: string): versioned.StateKey => expectOk(versioned.StateKey.parse(s), "key");
 const finalHead = expectOk(vt.decodeHead(valueOf(vectors.head.cbor)), "head");
@@ -1378,7 +1378,7 @@ describe("a segment's bytes and a claimed entry's key are measured at their boun
     expect(expectErr(trie.triePrefixVerify(T, variable, root, empty, bad([pair]), full), "a 64 MiB claimed key")).toEqual(variableLength(64 << 20));
     expect(expectErr(trie.trieRangeVerify(T, variable, root, empty, null, bad([pair]), full), "a 64 MiB claimed key")).toEqual(variableLength(64 << 20));
     expect(process.memoryUsage().arrayBuffers - before, "nothing was copied").toBeLessThan(1 << 20);
-    // the entry's value is still read, once per call: every entry's types are checked before a key is (refusals_v2.json)
+    // the entry's value is still read, once per call: every entry's types are checked before a key is (refusals_v3.json)
     expect(valueReads, "each value read once").toBe(2);
   });
 

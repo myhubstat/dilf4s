@@ -30,7 +30,7 @@ final class VersionedTrieErrorTest {
 
   @Test
   void verificationRefusalsHoldTheirTypedDetails() throws IOException {
-    final Value.Map vectors = file("versioned_trie_v2.json");
+    final Value.Map vectors = file("versioned_trie_v3.json");
     final Value.Map row = rows(vectors, "proofs").getFirst();
     assertEquals("current-keys", str(row, "name"));
     final Value proof = cbor(str(row, "cbor"));

@@ -422,7 +422,7 @@ object PureOps {
       case (CNull, _)             => bool(false).asRight
       case (CText(n), CText(h))   => bool(indexOf(h, n, 0) >= 0).asRight
       case (CBytes(n), CBytes(h)) => bool(indexOf(FlatBytes(h), FlatBytes(n)) >= 0).asRight
-      case (n, CArray(vs))        => bool(vs.contains(n)).asRight
+      case (n, CArray(vs))        => bool(vs.exists(equal(_, n))).asRight
       case (n, h)                 => tpe(op, TypeReason.Membership(ValueKind.of(n), ValueKind.of(h)))
     }
 

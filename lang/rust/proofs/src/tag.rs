@@ -1,6 +1,7 @@
 //! Tagged hashing with the tag's hash computed once (docs/specs/canonical-encoding.md §4).
 
-use dilf4s_core::commitment::value_commitment_into;
+use dilf4s_core::cbor::TooLarge;
+use dilf4s_core::commitment::committable;
 use dilf4s_core::hash::{Digest, Hasher, Hashing};
 use dilf4s_core::value::Value;
 
@@ -31,11 +32,13 @@ impl<H: Hasher> Tag<H> {
     }
 
     /// The tagged hash of `commit(value)`, streamed into the hash: O([`Value::weight`]) time, and no memory
-    /// proportional to the commitment.
-    pub(crate) fn commitment(&self, value: &Value) -> Digest<H> {
+    /// proportional to the commitment. A commitment past the encoding ceiling is [`TooLarge`], never a digest, refused
+    /// before the hash absorbs its tag.
+    pub(crate) fn commitment(&self, value: &Value) -> Result<Digest<H>, TooLarge> {
+        let c = committable(value)?;
         let mut h = self.start();
-        value_commitment_into(&mut h, value);
-        h.finish()
+        c.stream_into(&mut h);
+        Ok(h.finish())
     }
 
     /// The tagged hash of the concatenation of `parts`.

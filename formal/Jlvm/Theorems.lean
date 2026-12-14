@@ -68,8 +68,40 @@ theorem steps_bounded_by_gas (root : Node) (data : Value) (env : List (String ×
       exact ⟨hinv.2, hlim ▸ Nat.le_trans hinv.2 hinv.1⟩
   · exact ⟨Nat.le_refl _, Nat.zero_le _⟩
 
+/-- The soundness of an evaluation of text, read off the meter it ends with. -/
+theorem textEv_sound (program data : String) (env : List (String × Value)) (limit : Nat) (hl : limit < satMax) :
+    let r := (textEv program data env).run (initial limit)
+    Inv r.meter ∧ r.meter.limit = limit ∧
+      (∀ q a m', r = .fail (.outOfGas q a) m' → m'.used = m'.limit) :=
+  let h := (textEv program data env).sound (initial limit) (initial_inv limit) hl
+  ⟨h.1, h.2.1, h.2.2.2⟩
+
+/-- **Theorem 1 for an evaluation of text.** The inputs' and the result's charges are `charge`'s like every other, so
+the gas an evaluation given its program and data as text uses never exceeds the limit either, and running out of gas
+uses the whole limit (jlvm.md section 7, "The order of an evaluation"). -/
+theorem gas_within_limit_text (program data : String) (env : List (String × Value)) (limit : Nat) :
+    (evaluateText program data env limit).gasUsed ≤ limit ∧
+      (∀ q a, (evaluateText program data env limit).result = .error (.outOfGas q a) →
+        (evaluateText program data env limit).gasUsed = limit) := by
+  unfold evaluateText
+  split
+  · rename_i hmax
+    obtain ⟨hinv, hlim, hoog⟩ :=
+      textEv_sound program data env limit (Nat.lt_of_le_of_lt hmax maxGasLimit_lt_satMax)
+    split
+    · rename_i v m h
+      simp only [h, Res.meter] at hinv hlim
+      exact ⟨hlim ▸ hinv.1, fun q a he => by cases he⟩
+    · rename_i f m h
+      simp only [h, Res.meter] at hinv hlim hoog
+      refine ⟨hlim ▸ hinv.1, fun q a he => ?_⟩
+      cases he
+      exact hlim ▸ hoog q a m rfl
+  · exact ⟨Nat.zero_le _, fun q a he => by cases he⟩
+
 end Jlvm
 
 -- No `sorry` and no axiom beyond Lean's standard ones (propext, Classical.choice, Quot.sound): CI checks this output.
 #print axioms Jlvm.gas_within_limit
 #print axioms Jlvm.steps_bounded_by_gas
+#print axioms Jlvm.gas_within_limit_text

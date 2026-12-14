@@ -17,6 +17,7 @@ mod core_api;
 mod errors;
 mod jlvm;
 mod proofs;
+mod proved;
 mod signing;
 mod value;
 mod versioned;
@@ -29,6 +30,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     value::register(m)?;
     core_api::register(m)?;
     jlvm::register(m)?;
+    proved::register(m)?;
     signing::register(m)?;
     proofs::register(m)?;
     versioned::register(m)?;

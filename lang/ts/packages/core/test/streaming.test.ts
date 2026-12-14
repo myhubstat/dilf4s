@@ -108,7 +108,7 @@ class Gen {
 
 describe("streamed hashing equals the buffered path", { timeout: 60_000 }, () => {
   it("for every canonical vector", () => {
-    const vectors = loadVectors("canonical_encoding_v2.json", models.canonicalVectors.CanonicalVectors);
+    const vectors = loadVectors("canonical_encoding_v3.json", models.canonicalVectors.CanonicalVectors);
     let n = 0;
     for (const c of vectors.json) {
       if (!("cbor" in c)) continue;
@@ -141,6 +141,18 @@ describe("streamed hashing equals the buffered path", { timeout: 60_000 }, () =>
       absorbed = 0;
       expectOk(valueCommitmentInto(counting, v), "commits");
       expect(absorbed, `${name}: the commitment, once`).toBe(expectOk(valueCommitment(v), "commits").length);
+    }
+  });
+
+  it("a refusal is settled before the hash absorbs a byte", () => {
+    let absorbed = 0;
+    const counting: Absorber = { update: (d: Uint8Array) => (absorbed += d.length) };
+    for (const [name, v] of edgeCases()) {
+      const length = expectOk(cbor.encode(v), "encodes").length;
+      const committed = expectOk(valueCommitment(v), "commits").length;
+      expect(encodeIntoWithin(new Feeding(counting), v, length - 1), `${name}: encoding`).toEqual({ ok: false, error: { kind: "TooLarge", limit: length - 1 } });
+      expect(valueCommitmentIntoWithin(counting, v, committed - 1), `${name}: commitment`).toEqual({ ok: false, error: { kind: "TooLarge", limit: committed - 1 } });
+      expect(absorbed, `${name}: nothing absorbed`).toBe(0);
     }
   });
 });
@@ -232,13 +244,13 @@ describe("the hashing path's memory is bounded", { timeout: 60_000 }, () => {
 describe("the streaming internals stay internal", () => {
   it("the public API hands no caller's hash a value's own bytes", () => {
     const names = new Set([...Object.keys(core), ...Object.keys(cbor)]);
-    for (const internal of ["Feeding", "encodeIntoWithin", "valueCommitmentInto", "valueCommitmentIntoWithin", "STAGED_BYTES", "bignums"]) {
+    for (const internal of ["Feeding", "encodeIntoWithin", "feedFitting", "fitsWithin", "valueCommitmentInto", "valueCommitmentIntoWithin", "STAGED_BYTES", "bignums"]) {
       expect(names.has(internal), `${internal} is not exported`).toBe(false);
     }
   });
 
-  it("the public cbor namespace is everything cbor.ts exports but the streaming internals", () => {
-    const internals = new Set(["Feeding", "encodeIntoWithin", "STAGED_BYTES", "bignums"]);
+  it("the public cbor namespace is everything cbor.ts exports but the streaming internals and the JLVM's metered reads", () => {
+    const internals = new Set(["Feeding", "encodeIntoWithin", "feedFitting", "fitsWithin", "STAGED_BYTES", "bignums", "decodeMetered", "encodedLengthUpTo"]);
     const expected = Object.keys(cborModule).filter((k) => !internals.has(k)).sort();
     expect(Object.keys(cbor).sort()).toEqual(expected);
   });

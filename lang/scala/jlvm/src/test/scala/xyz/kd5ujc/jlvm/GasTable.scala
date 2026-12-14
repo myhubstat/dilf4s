@@ -10,13 +10,13 @@ import xyz.kd5ujc.test.FixtureFault
 import weaver.SimpleIOSuite
 
 /**
- * The gas table of docs/specs/jlvm.md §7, rendered from [[GasSchedule.V1]]: the spec holds it between two markers, and
+ * The gas table of docs/specs/jlvm.md §7, rendered from [[GasSchedule.V2]]: the spec holds it between two markers, and
  * [[GasTableSuite]] fails when it is stale. Regenerate with `tools/sbt "jlvm/Test/runMain xyz.kd5ujc.jlvm.GasTableGen"`.
  */
 object GasTable {
 
   val path: Path = Paths.get("docs", "specs", "jlvm.md")
-  val Begin: String = "<!-- gas-table: generated from GasSchedule.V1 by GasTableGen; do not edit -->"
+  val Begin: String = "<!-- gas-table: generated from GasSchedule.V2 by GasTableGen; do not edit -->"
   val End: String = "<!-- gas-table: end -->"
 
   private def unit(u: SizeUnit): String = u match {
@@ -69,15 +69,15 @@ object GasTable {
 object GasTableGen extends IOApp {
   def run(args: List[String]): IO[ExitCode] =
     GasTable.read.flatMap { spec =>
-      IO.fromOption(GasTable.replaced(spec, GasTable.render(GasSchedule.V1)))(FixtureFault.Absent(s"gas-table markers in ${GasTable.path}"))
+      IO.fromOption(GasTable.replaced(spec, GasTable.render(GasSchedule.V2)))(FixtureFault.Absent(s"gas-table markers in ${GasTable.path}"))
         .flatMap(s => IO.blocking(Files.write(GasTable.path, s.getBytes(UTF_8))))
     }.as(ExitCode.Success)
 }
 
 object GasTableSuite extends SimpleIOSuite {
-  test("the spec's gas table is GasSchedule.V1") {
+  test("the spec's gas table is GasSchedule.V2") {
     GasTable.read.map { spec =>
-      val table = GasTable.render(GasSchedule.V1)
+      val table = GasTable.render(GasSchedule.V2)
       expect(
         GasTable.replaced(spec, table).contains(spec),
         s"${GasTable.path}'s gas table is stale; regenerate with: tools/sbt \"jlvm/Test/runMain xyz.kd5ujc.jlvm.GasTableGen\""

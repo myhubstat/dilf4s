@@ -3,6 +3,7 @@
 
 use core::cmp::Ordering;
 
+use dilf4s_core::cbor::TooLarge;
 use dilf4s_core::codec::select_alternative;
 use dilf4s_core::value::canonical_key_order;
 use dilf4s_core::{Int, Preview, Value, cbor, hex};
@@ -68,10 +69,22 @@ pub fn preview(text: &str) -> Result<(), Broken> {
 }
 
 /// `canonical_key_order(a, b)` is the order of the keys' canonical encodings, bytewise (RFC 8949 section 4.2.1), which
-/// is the order a map's keys are encoded in and the decoder checks.
+/// is the order a map's keys are encoded in and the decoder checks. A key is refused exactly when its encoding (its
+/// head and its UTF-8 bytes, known from its length) is past the encoding ceiling; such a key has no encoding to order
+/// by, and no encoded map holds it: no order is claimed of it.
 pub fn key_order(a: &str, b: &str) -> Result<(), Broken> {
-    let encoded: Ordering = cbor::encode(&Value::text(a)).cmp(&cbor::encode(&Value::text(b)));
-    holds(canonical_key_order(a, b) == encoded, Broken::KeyOrder)
+    let (ea, eb) = (cbor::encode(&Value::text(a)), cbor::encode(&Value::text(b)));
+    // the same refusal, its limit included, or none
+    let refused_exactly =
+        |e: &Result<_, TooLarge>, key: &str| e.as_ref().err() == cbor::encodable_text(key).err().as_ref();
+    holds(refused_exactly(&ea, a) && refused_exactly(&eb, b), Broken::KeyOrder)?;
+    match (ea, eb) {
+        (Ok(ea), Ok(eb)) => {
+            let encoded: Ordering = ea.cmp(&eb);
+            holds(canonical_key_order(a, b) == encoded, Broken::KeyOrder)
+        }
+        (Err(TooLarge { .. }), _) | (_, Err(TooLarge { .. })) => Ok(()),
+    }
 }
 
 /// `Op::from_wire(name)` is the operation whose wire name is `name`, if any, and `OpClass::from_name` reads the same

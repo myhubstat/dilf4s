@@ -13,9 +13,9 @@ pub struct BuiltCopies {
 }
 
 impl c::Model for BuiltCopies {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("copies", &c::UINT, &self.copies, inner)?,
         ])
     }
@@ -37,10 +37,10 @@ pub enum BuiltStep {
 }
 
 impl c::Model for BuiltStep {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::BuiltWrap(a) => c::Model::to_value_at(a, depth),
-            Self::BuiltCopies(a) => c::Model::to_value_at(a, depth),
+            Self::BuiltWrap(a) => c::Model::to_value_at(a, at),
+            Self::BuiltCopies(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -67,9 +67,9 @@ pub struct BuiltValue {
 }
 
 impl c::Model for BuiltValue {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("leaf", &HEX, &self.leaf, inner)?,
             c::optional_field("steps", &c::VecOf { element: c::ModelOf::<BuiltStep>::NEW, min: 0, max: None }, self.steps.as_ref(), inner)?,
         ])
@@ -93,9 +93,9 @@ pub struct BuiltWrap {
 }
 
 impl c::Model for BuiltWrap {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("template", &HEX, &self.template, inner)?,
             c::field("times", &c::UINT, &self.times, inner)?,
         ])
@@ -137,9 +137,9 @@ pub struct JlvmAlias {
 }
 
 impl c::Model for JlvmAlias {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("alias", &c::Text, &self.alias, inner)?,
             c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, &self.op, inner)?,
             c::field("program", &c::Text, &self.program, inner)?,
@@ -170,6 +170,10 @@ pub struct JlvmCase {
     pub program: String,
     /// The `data` entry.
     pub data: String,
+    /// the program as given, canonical CBOR (jlvm.cddl's jlvm-program) or bytes no reader accepts
+    pub program_cbor: Option<Hex>,
+    /// the data as given, canonical CBOR or bytes no reader accepts
+    pub data_cbor: Option<Hex>,
     /// The `env` entry.
     pub env: Option<BTreeMap<String, String>>,
     /// The `built` entry.
@@ -188,12 +192,14 @@ pub struct JlvmCase {
 }
 
 impl c::Model for JlvmCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("program", &c::Text, &self.program, inner)?,
             c::field("data", &c::Text, &self.data, inner)?,
+            c::optional_field("programCbor", &HEX, self.program_cbor.as_ref(), inner)?,
+            c::optional_field("dataCbor", &HEX, self.data_cbor.as_ref(), inner)?,
             c::optional_field("env", &c::TextMapOf(c::Text), self.env.as_ref(), inner)?,
             c::optional_field("built", &c::TextMapOf(c::ModelOf::<BuiltValue>::NEW), self.built.as_ref(), inner)?,
             c::optional_field("gasLimit", &c::UINT, self.gas_limit.as_ref(), inner)?,
@@ -205,18 +211,20 @@ impl c::Model for JlvmCase {
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        let fields = c::Fields::of(value, &["name", "program", "data", "env", "built", "gasLimit", "sweep", "outcome", "gasUsed", "warnings"])?;
+        let fields = c::Fields::of(value, &["name", "program", "data", "programCbor", "dataCbor", "env", "built", "gasLimit", "sweep", "outcome", "gasUsed", "warnings"])?;
         let f0 = fields.required("name", &c::Text)?;
         let f1 = fields.required("program", &c::Text)?;
         let f2 = fields.required("data", &c::Text)?;
-        let f3 = fields.optional("env", &c::TextMapOf(c::Text))?;
-        let f4 = fields.optional("built", &c::TextMapOf(c::ModelOf::<BuiltValue>::NEW))?;
-        let f5 = fields.optional("gasLimit", &c::UINT)?;
-        let f6 = fields.optional("sweep", &c::ModelOf::<JlvmSweep>::NEW)?;
-        let f7 = fields.required("outcome", &c::ModelOf::<JlvmOutcome>::NEW)?;
-        let f8 = fields.required("gasUsed", &c::UINT)?;
-        let f9 = fields.required("warnings", &c::VecOf { element: c::ModelOf::<super::jlvm_errors::JlvmWarning>::NEW, min: 0, max: None })?;
-        Ok(Self { name: f0, program: f1, data: f2, env: f3, built: f4, gas_limit: f5, sweep: f6, outcome: f7, gas_used: f8, warnings: f9 })
+        let f3 = fields.optional("programCbor", &HEX)?;
+        let f4 = fields.optional("dataCbor", &HEX)?;
+        let f5 = fields.optional("env", &c::TextMapOf(c::Text))?;
+        let f6 = fields.optional("built", &c::TextMapOf(c::ModelOf::<BuiltValue>::NEW))?;
+        let f7 = fields.optional("gasLimit", &c::UINT)?;
+        let f8 = fields.optional("sweep", &c::ModelOf::<JlvmSweep>::NEW)?;
+        let f9 = fields.required("outcome", &c::ModelOf::<JlvmOutcome>::NEW)?;
+        let f10 = fields.required("gasUsed", &c::UINT)?;
+        let f11 = fields.required("warnings", &c::VecOf { element: c::ModelOf::<super::jlvm_errors::JlvmWarning>::NEW, min: 0, max: None })?;
+        Ok(Self { name: f0, program: f1, data: f2, program_cbor: f3, data_cbor: f4, env: f5, built: f6, gas_limit: f7, sweep: f8, outcome: f9, gas_used: f10, warnings: f11 })
     }
 }
 
@@ -236,9 +244,9 @@ pub struct JlvmDecoding {
 }
 
 impl c::Model for JlvmDecoding {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("form", &c::ModelOf::<BuiltValue>::NEW, &self.form, inner)?,
             c::field("outcome", &c::ModelOf::<JlvmOutcome>::NEW, &self.outcome, inner)?,
@@ -262,9 +270,9 @@ pub struct JlvmError {
 }
 
 impl c::Model for JlvmError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::jlvm_errors::JlvmError>::NEW, &self.error, inner)?,
         ])
     }
@@ -290,10 +298,10 @@ pub enum JlvmOutcome {
 }
 
 impl c::Model for JlvmOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::JlvmValue(a) => c::Model::to_value_at(a, depth),
-            Self::JlvmError(a) => c::Model::to_value_at(a, depth),
+            Self::JlvmValue(a) => c::Model::to_value_at(a, at),
+            Self::JlvmError(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -319,10 +327,10 @@ pub enum JlvmSweep {
 }
 
 impl c::Model for JlvmSweep {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::JlvmSweepEmpty(a) => c::Model::to_value_at(a, depth),
-            Self::JlvmSweepRepeated(a) => c::Model::to_value_at(a, depth),
+            Self::JlvmSweepEmpty(a) => c::Model::to_value_at(a, at),
+            Self::JlvmSweepRepeated(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -339,9 +347,9 @@ impl c::Model for JlvmSweep {
 pub struct JlvmSweepEmpty;
 
 impl c::Model for JlvmSweepEmpty {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("arguments", &c::LiteralInt(0), &(), inner)?,
         ])
     }
@@ -363,9 +371,9 @@ pub struct JlvmSweepRepeated {
 }
 
 impl c::Model for JlvmSweepRepeated {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("arguments", &c::U32In { lo: 1, hi: 3 }, &self.arguments, inner)?,
             c::field("kind", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, &self.kind, inner)?,
         ])
@@ -389,9 +397,9 @@ pub struct JlvmValue {
 }
 
 impl c::Model for JlvmValue {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("cbor", &HEX, &self.cbor, inner)?,
             c::optional_field("json", &c::Text, self.json.as_ref(), inner)?,
         ])
@@ -421,13 +429,13 @@ pub struct JlvmVectors {
 }
 
 impl c::Model for JlvmVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/jlvm.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("language", &c::LiteralInt(1), &(), inner)?,
-            c::field("schedule", &c::LiteralInt(1), &(), inner)?,
+            c::field("schedule", &c::LiteralInt(2), &(), inner)?,
             c::field("gasLimit", &c::UINT, &self.gas_limit, inner)?,
             c::field("source", &c::Text, &self.source, inner)?,
             c::field("cases", &c::VecOf { element: c::ModelOf::<JlvmCase>::NEW, min: 0, max: None }, &self.cases, inner)?,
@@ -439,9 +447,9 @@ impl c::Model for JlvmVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "language", "schedule", "gasLimit", "source", "cases", "aliases", "decodings"])?;
         fields.required("spec", &c::LiteralText("docs/specs/jlvm.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         fields.required("language", &c::LiteralInt(1))?;
-        fields.required("schedule", &c::LiteralInt(1))?;
+        fields.required("schedule", &c::LiteralInt(2))?;
         let f4 = fields.required("gasLimit", &c::UINT)?;
         let f5 = fields.required("source", &c::Text)?;
         let f6 = fields.required("cases", &c::VecOf { element: c::ModelOf::<JlvmCase>::NEW, min: 0, max: None })?;

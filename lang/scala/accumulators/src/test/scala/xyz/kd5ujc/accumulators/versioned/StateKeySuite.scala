@@ -112,10 +112,7 @@ object StateKeySuite extends SimpleIOSuite with Checkers {
         expect
           .same(
             Right("fiber/1"),
-            wire
-              .leftMap(MalformedReason.Canonical(_))
-              .flatMap(b => Cbor.decode(b).leftMap(MalformedReason.Canonical(_)))
-              .flatMap(codec.decoder.decode(_).leftMap(MalformedReason.Decode(_)))
+            wire.flatMap(Cbor.decode(_)).flatMap(codec.decoder.decode(_))
           )
       )
       .and(expect(get(CanonicalValue.text("Fiber/1")).pipe(codec.decoder.decode).isLeft, "the pattern rejects upper case"))

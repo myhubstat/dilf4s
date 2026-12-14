@@ -1,13 +1,13 @@
-; Schema of shared/vectors/sigma_refusals_v2.json (conformance vectors for docs/specs/sigma.md section 6), made by the
+; Schema of shared/vectors/sigma_refusals_v3.json (conformance vectors for docs/specs/sigma.md section 6), made by the
 ; reference (SigmaRefusalVectors). "cases" are calls to sigma_verify: the proposition's canonical value (as canonical
 ; CBOR, so that a malformed one can be written), the proof and the message, with the outcome. "ergoCases" and
-; "dilf4sCases" are the reference's outcome on each case of sigma_v1.json and sigma_dilf4s_v1.json, in their order:
+; "dilf4sCases" are the reference's outcome on each case of sigma_v1.json and sigma_dilf4s_v2.json, in their order:
 ; those files carry Ergo's verdict, which is not ours for a proof of the wrong length or a response out of range.
 ;# import crypto-errors as errors
 
 sigma-refusal-vectors = {
   "spec": "docs/specs/sigma.md",
-  "version": 2,
+  "version": 3,
   "cases": [* sigma-refusal],
   "ergoCases": [* sigma-outcome],
   "dilf4sCases": [* sigma-outcome],

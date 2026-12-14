@@ -1,6 +1,6 @@
 # dilf4s Merkle tree (v1)
 
-Status: normative. Conformance vectors: `shared/vectors/merkle_v2.json`.
+Status: normative. Conformance vectors: `shared/vectors/merkle_v3.json`.
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
 
 ## 1. Construction
@@ -31,6 +31,13 @@ Domain separation uses tagged hashing (`docs/specs/canonical-encoding.md` §4) w
 
 The tag keeps the mapping injective. Untagged, the bytes `0x6161` and the text `"a"` (whose CBOR is `0x6161`) would
 commit identically, and a proof of one would verify a claim of the other.
+
+A commitment is bounded as an encoding is (`canonical-encoding.md` §2, `conformance.md` §4): within a caller's limit
+(`valueCommitmentWithin`), the tag byte and then the raw bytes or the encoding count against it, so `n` bytes commit
+within `n + 1`, and any other value within one more than its encoding's length; past the limit, or past the encoding
+ceiling without one, it is `TooLarge` with the limit as applied, before a byte is written or hashed.
+`merkle_v3.json`'s `commitmentLimits` pin both framings one byte under, at and one over, a limit past the ceiling and a
+value past it.
 
 A value leaf's `d` is `commit(value)` (`MerkleTree.leaf`). Trees whose leaves are opaque bytes use those bytes as `d`
 (`MerkleHashing.leaf`), as the conformance vectors do.

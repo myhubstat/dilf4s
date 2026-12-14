@@ -55,7 +55,7 @@ public final class Icarus {
    * The Icarus root key from its 96-byte secret, clamped. The secret is PBKDF2-HMAC-SHA512 with the passphrase (UTF-8)
    * as the password and the BIP-39 entropy as the salt, 4096 rounds, 96 bytes; compute it with any PBKDF2 (JCA's
    * {@code PBKDF2WithHmacSHA512} takes a {@code char[]} password, BouncyCastle's {@code PKCS5S2ParametersGenerator}
-   * bytes). The reference's own derivation from entropy is not offered: its PBKDF2 recurses as deep as its rounds.
+   * bytes). The reference's own derivation from entropy is not offered (the README's "What is not here, and why").
    *
    * @param secret 96 bytes
    * @return the root key, or {@code InvalidDerivation}
@@ -76,7 +76,7 @@ public final class Icarus {
     return Args.of(0, EXTENDED_KEY, root)
       .and(1, ARRAY, path)
       .parts(0, EXTENDED_KEY, () -> root.key() == null || root.chainCode() == null)
-      .each(1, CHILD_INDEX, path)
-      .then(KeyError.TypeMismatch::new, () -> Signatures.icarusDerive(root, List.copyOf(path)));
+      // the list read once, by the bridge: each index as it is taken, then the root's key and each index
+      .then(KeyError.TypeMismatch::new, () -> Signatures.icarusDerive(root, path));
   }
 }

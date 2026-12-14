@@ -1,4 +1,5 @@
-//! `shared/vectors/merkle_v2.json` under both profiles, and malformed and invalid proofs.
+//! `shared/vectors/merkle_v3.json` under both profiles (the producers byte for byte, and the verifiers), and malformed
+//! and invalid proofs.
 
 #![allow(
     clippy::unwrap_used,
@@ -19,16 +20,16 @@
 mod common;
 
 use common::{bytes, load};
-use dilf4s_core::cbor;
 use dilf4s_core::codec::{BigInt, DecodeReason, ValueKind};
 use dilf4s_core::commitment::value_commitment;
 use dilf4s_core::generated::codec_errors::{DecodeRefusal, PathSegment};
 use dilf4s_core::generated::merkle_vectors::{MerkleProofKind, MerkleVectors};
 use dilf4s_core::hash::{Digest, DomainTag, HashAlgorithm, HashError, Sha256, TaggedHash};
 use dilf4s_core::value::Value;
+use dilf4s_core::{cbor, hex};
 use dilf4s_proofs::merkle::{
     self, ConsistencyProof, InclusionProof, MerkleDigestSubject, MerkleEncodingReason, MerkleError, MerkleHashing,
-    MerkleHead, MerkleProofForm, MerkleProofReason, Rfc6962, Tagged, TreeHead, merkle_consistency_verify,
+    MerkleHead, MerkleProofForm, MerkleProofReason, MerkleTree, Rfc6962, Tagged, TreeHead, merkle_consistency_verify,
     merkle_verify, verify_consistency, verify_inclusion,
 };
 
@@ -70,31 +71,6 @@ fn raw_tagged_leaf(data: &[u8]) -> Digest<H> {
     TaggedHash::<H>::new(DomainTag::new(merkle::LEAF_TAG).unwrap()).hash(data)
 }
 
-/// RFC 9162 §2.1.3.1 audit path, from levels of node hashes.
-fn audit_path<M: MerkleHashing<H>>(profile: &M, leaves: &[Digest<H>], index: usize) -> Vec<Digest<H>> {
-    let mut levels = vec![leaves.to_vec()];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .chunks(2)
-            .map(|p| if p.len() == 2 { profile.node_hash(&p[0], &p[1]) } else { p[0].clone() })
-            .collect();
-        levels.push(next);
-    }
-    let mut path = Vec::new();
-    let mut i = index;
-    for level in &levels[..levels.len() - 1] {
-        if i % 2 == 1 {
-            path.push(level[i - 1].clone());
-        } else if i + 1 < level.len() {
-            path.push(level[i + 1].clone());
-        }
-        i /= 2;
-    }
-    path
-}
-
 #[test]
 fn tags_are_domain_tags_and_match_core() {
     for tag in [merkle::LEAF_TAG, merkle::NODE_TAG, merkle::EMPTY_TAG] {
@@ -111,20 +87,49 @@ fn tags_are_domain_tags_and_match_core() {
 
 #[test]
 fn vectors_under_both_profiles() {
-    let v: MerkleVectors = load("merkle_v2.json");
+    let v: MerkleVectors = load("merkle_v3.json");
     let tagged = Tagged::<H>::new();
     let rfc = Rfc6962::<H>::new();
     let leaves: Vec<Vec<u8>> = v.leaves.iter().map(|l| bytes(l)).collect();
     let leaf_hashes: Vec<Digest<H>> = v.leaf_hashes.iter().map(|h| d(h)).collect();
-    let rfc_hashes: Vec<Digest<H>> = leaves.iter().map(|l| rfc.leaf_hash(l)).collect();
+    let rfc_hashes: Vec<Digest<H>> = leaves.iter().map(|l| rfc.leaf_hash(l).unwrap()).collect();
     for (l, h) in leaves.iter().zip(&leaf_hashes) {
         assert_eq!(&raw_tagged_leaf(l), h, "leaf hash of {}", dilf4s_core::hex::encode(l));
     }
-    let (mut inclusions, mut consistencies) = (0, 0);
+    let (mut inclusions, mut consistencies, mut produced) = (0, 0, 0);
     for t in &v.trees {
         let n = t.size as usize;
         assert_eq!(merkle::root(&tagged, &leaf_hashes[..n]), d(&t.root), "tagged root of size {n}");
         assert_eq!(merkle::root(&rfc, &rfc_hashes[..n]), d(&t.rfc6962_root), "rfc6962 root of size {n}");
+        // the producers, byte for byte: every proof of the row, under both profiles
+        let tagged_tree = MerkleTree::new(&tagged, leaf_hashes[..n].to_vec());
+        let rfc_tree = MerkleTree::new(&rfc, rfc_hashes[..n].to_vec());
+        assert_eq!((tagged_tree.size(), tagged_tree.root()), (t.size, d(&t.root)), "tagged tree of size {n}");
+        assert_eq!((rfc_tree.size(), rfc_tree.root()), (t.size, d(&t.rfc6962_root)), "rfc6962 tree of size {n}");
+        for (i, leaf) in leaf_hashes[..n].iter().enumerate() {
+            for (tree, expected) in [(&tagged_tree, &t.inclusion[i]), (&rfc_tree, &t.rfc6962_inclusion[i])] {
+                let p = tree.inclusion_proof(i as u64).unwrap();
+                assert_eq!(
+                    hex::encode(&cbor::encode(&p.to_value().unwrap()).unwrap()),
+                    *expected,
+                    "inclusion {i} of {n}"
+                );
+                produced += 1;
+            }
+            let p = tagged_tree.inclusion_proof(i as u64).unwrap();
+            assert!(verify_inclusion(&tagged, &tagged_tree.root(), leaf, &p).unwrap(), "{i} of {n}");
+        }
+        for m in 0..=n {
+            for (tree, expected) in [(&tagged_tree, &t.consistency[m]), (&rfc_tree, &t.rfc6962_consistency[m])] {
+                let p = tree.consistency_proof(m as u64).unwrap();
+                assert_eq!(
+                    hex::encode(&cbor::encode(&p.to_value().unwrap()).unwrap()),
+                    *expected,
+                    "consistency {m} of {n}"
+                );
+                produced += 1;
+            }
+        }
         let tagged_head = TreeHead { root: d(&t.root), size: t.size };
         let rfc_head = TreeHead { root: d(&t.rfc6962_root), size: t.size };
         assert_eq!(t.inclusion.len(), n);
@@ -160,17 +165,18 @@ fn vectors_under_both_profiles() {
             consistencies += 2;
         }
     }
+    assert_eq!((v.trees.len(), produced), (9, 162), "trees, and proofs produced under both profiles");
     eprintln!("merkle: {} trees, {inclusions} inclusion and {consistencies} consistency checks", v.trees.len());
 }
 
 #[test]
 fn value_commitments() {
-    let v: MerkleVectors = load("merkle_v2.json");
+    let v: MerkleVectors = load("merkle_v3.json");
     let tagged = Tagged::<H>::new();
     for c in &v.value_commitments {
         let x = value(&c.cbor);
-        assert_eq!(dilf4s_core::hex::encode(&value_commitment(&x)), c.commitment);
-        assert_eq!(tagged.leaf_hash(&x), d(&c.leaf_hash));
+        assert_eq!(dilf4s_core::hex::encode(&value_commitment(&x).unwrap()), c.commitment);
+        assert_eq!(tagged.leaf_hash(&x).unwrap(), d(&c.leaf_hash));
     }
     eprintln!("merkle: {} value commitments", v.value_commitments.len());
 }
@@ -180,10 +186,10 @@ fn value_leaves_through_the_jlvm_helper() {
     let tagged = Tagged::<H>::new();
     let values: Vec<Value> =
         vec![Value::bytes(vec![0x61, 0x61]), Value::text("a"), Value::int(7), Value::Null, Value::bytes(vec![])];
-    let hashes: Vec<Digest<H>> = values.iter().map(|x| tagged.leaf_hash(x)).collect();
-    let head = TreeHead { root: merkle::root(&tagged, &hashes), size: values.len() as u64 };
+    let tree = MerkleTree::new(&tagged, values.iter().map(|x| tagged.leaf_hash(x).unwrap()).collect());
+    let head = TreeHead { root: tree.root(), size: tree.size() };
     for (i, x) in values.iter().enumerate() {
-        let p = InclusionProof::new(i as u64, head.size, audit_path(&tagged, &hashes, i)).unwrap().to_value().unwrap();
+        let p = tree.inclusion_proof(i as u64).unwrap().to_value().unwrap();
         assert!(merkle_verify(&tagged, &head, x, &p).unwrap());
         // the bytes 0x6161 never verify the text "a", whose CBOR is 0x6161
         if i == 0 {
@@ -201,7 +207,7 @@ fn first_tree_with_size(v: &MerkleVectors, n: u64) -> &dilf4s_core::generated::m
 
 #[test]
 fn tampered_and_malformed_proofs() {
-    let v: MerkleVectors = load("merkle_v2.json");
+    let v: MerkleVectors = load("merkle_v3.json");
     let tagged = Tagged::<H>::new();
     let t = first_tree_with_size(&v, 7);
     let leaf = d(&v.leaf_hashes[3]);
@@ -309,7 +315,7 @@ fn tampered_and_malformed_proofs() {
 /// The rules of RFC 9162 section 2.1.4.2, each by its reason.
 #[test]
 fn consistency_rules_each_have_their_reason() {
-    let v: MerkleVectors = load("merkle_v2.json");
+    let v: MerkleVectors = load("merkle_v3.json");
     let tagged = Tagged::<H>::new();
     let t = first_tree_with_size(&v, 7);
     let root = d(&t.root);
@@ -407,7 +413,7 @@ const MALFORMED: [&str; 13] = [
 /// (`MerkleVectors.scala`).
 #[test]
 fn malformed_vectors() {
-    let v: MerkleVectors = load("merkle_v2.json");
+    let v: MerkleVectors = load("merkle_v3.json");
     assert_eq!(
         v.malformed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
         MALFORMED,
@@ -493,4 +499,87 @@ fn consistency_heads_are_checked_before_the_proof() {
             "the old head first"
         );
     }
+}
+
+/// The producers refuse what the verifiers refuse, with the same kinds: an index outside the tree is `IndexOutOfRange`,
+/// an old size past the tree's `InvalidSizes`; the empty tree has no inclusion proof, and its consistency proofs are
+/// empty.
+#[test]
+fn producers_refuse_what_the_verifiers_refuse() {
+    let tagged = Tagged::<H>::new();
+    let leaves: Vec<Digest<H>> = (0u8..5).map(|i| raw_tagged_leaf(&[i])).collect();
+    let tree = MerkleTree::new(&tagged, leaves.clone());
+    assert_eq!(tree.leaf_hashes(), leaves.as_slice());
+    let outside = |index: u64, size: u64| MerkleError::IndexOutOfRange { index: index.into(), size: size.into() };
+    assert_eq!(tree.inclusion_proof(5), Err(outside(5, 5)));
+    assert_eq!(tree.inclusion_proof(u64::MAX), Err(outside(u64::MAX, 5)));
+    let sizes = |old: u64, new: u64| MerkleError::InvalidSizes { old_size: old.into(), new_size: new.into() };
+    assert_eq!(tree.consistency_proof(6), Err(sizes(6, 5)));
+    assert_eq!(tree.consistency_proof(u64::MAX), Err(sizes(u64::MAX, 5)));
+    // the verifier refuses a proof of that index or those sizes as the producer does
+    let at_size = InclusionProof::<H>::new(5, 5, Vec::new()).map(drop);
+    assert_eq!(at_size, Err(outside(5, 5)));
+    assert_eq!(ConsistencyProof::<H>::new(6, 5, Vec::new()).map(drop), Err(sizes(6, 5)));
+
+    let empty = MerkleTree::new(&tagged, Vec::new());
+    assert_eq!((empty.size(), empty.root()), (0, tagged.empty_hash()));
+    assert_eq!(empty.inclusion_proof(0), Err(outside(0, 0)));
+    let none = empty.consistency_proof(0).unwrap();
+    assert_eq!((none.old_size(), none.new_size(), none.path()), (0, 0, &[][..]));
+    assert!(verify_consistency(&tagged, &empty.root(), &empty.root(), &none).unwrap());
+    // and a whole tree's consistency with itself, or with the empty tree, is an empty path
+    for m in [0, 5] {
+        assert_eq!(tree.consistency_proof(m).unwrap().path(), &[][..], "from {m}");
+    }
+}
+
+/// Every proof of every tree up to 70 leaves verifies against its roots, under both profiles: each leaf's inclusion,
+/// and each older size's consistency, whose old root is the root of that prefix of the leaves.
+#[test]
+fn every_produced_proof_verifies() {
+    fn check<M: MerkleHashing<H>>(profile: &M) -> u64 {
+        let leaves: Vec<Digest<H>> = (0u8..70).map(|i| raw_tagged_leaf(&[i, 7])).collect();
+        let mut checked = 0;
+        for n in 0..=leaves.len() {
+            let tree = MerkleTree::new(profile, leaves[..n].to_vec());
+            assert_eq!(tree.root(), merkle::root(profile, &leaves[..n]), "root of {n}");
+            for (i, leaf) in leaves[..n].iter().enumerate() {
+                let p = tree.inclusion_proof(i as u64).unwrap();
+                assert!(verify_inclusion(profile, &tree.root(), leaf, &p).unwrap(), "{i} of {n}");
+                checked += 1;
+            }
+            for m in 0..=n {
+                let old = merkle::root(profile, &leaves[..m]);
+                let p = tree.consistency_proof(m as u64).unwrap();
+                assert_eq!((p.old_size(), p.new_size()), (m as u64, n as u64));
+                assert!(verify_consistency(profile, &old, &tree.root(), &p).unwrap(), "{m} -> {n}");
+                checked += 1;
+            }
+        }
+        checked
+    }
+    // 2485 inclusions and 2556 consistencies, under each profile
+    assert_eq!(check(&Tagged::<H>::new()), 5041);
+    assert_eq!(check(&Rfc6962::<H>::new()), 5041);
+}
+
+/// A proof's encoding is refused past the encoding budget by its whole weight, the record's own nodes, keys and sizes
+/// with its path, before any digest is copied for it: the longest path that fits encodes, one more is `TooLarge`.
+#[test]
+fn a_proof_is_refused_past_the_budget_by_its_whole_weight() {
+    let budget = dilf4s_proofs::MAX_PROOF_WEIGHT;
+    let digest = d("0101010101010101010101010101010101010101010101010101010101010101");
+    let over = Err(MerkleError::TooLarge { limit: budget });
+    let inclusion =
+        |n: usize| InclusionProof::<H>::new(0, 1, vec![digest.clone(); n]).unwrap().to_value().map(|v| v.weight());
+    let consistency =
+        |n: usize| ConsistencyProof::<H>::new(1, 2, vec![digest.clone(); n]).unwrap().to_value().map(|v| v.weight());
+    for (name, weigh) in [("inclusion", &inclusion as &dyn Fn(usize) -> _), ("consistency", &consistency)] {
+        let shell = weigh(0).unwrap();
+        let longest = usize::try_from((budget - shell) / 33).unwrap();
+        assert_eq!(weigh(longest), Ok(shell + 33 * u64::try_from(longest).unwrap()), "{name}: the longest that fits");
+        assert_eq!(weigh(longest + 1), over, "{name}: one more digest");
+    }
+    // the path alone fits: 508,400 digests weigh 16,777,201 with their array, the inclusion proof 16,777,220
+    assert_eq!(inclusion(508_400), over, "the record's weight counted");
 }

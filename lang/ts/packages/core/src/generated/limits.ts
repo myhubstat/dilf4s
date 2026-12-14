@@ -31,6 +31,15 @@ export const CANONICAL_MAX_DIGIT_BITS = 33220;
 export const CANONICAL_MAX_DIGITS = 10000;
 
 /**
+ * `canonical-max-encoded-bytes` (`shared/schemas/limits.cddl`).
+ *
+ * The codec ceilings, one in every SDK (conformance.md section 4): the longest encoding or value commitment, which is
+ * also the most a byte limit is applied as and a schema's size bound may be (the JVM's largest array); and the longest
+ * JSON rendering in UTF-8 bytes (V8's longest string in UTF-16 units).
+ */
+export const CANONICAL_MAX_ENCODED_BYTES = 2147483639;
+
+/**
  * `canonical-max-integer-bits` (`shared/schemas/limits.cddl`).
  *
  * canonical-max-digits digits (a bound checked before converting one)
@@ -47,6 +56,9 @@ export const CANONICAL_MAX_JSON_EXPONENTS = 16777216;
  * integer renders as JSON; 8e9999 is within it, 9e9999 is not
  */
 export const CANONICAL_MAX_RATIONAL_BITS = 33219;
+
+/** `canonical-max-render-bytes` (`shared/schemas/limits.cddl`). */
+export const CANONICAL_MAX_RENDER_BYTES = 536870888;
 
 /** `canonical-max-scale` (`shared/schemas/limits.cddl`). */
 export const CANONICAL_MAX_SCALE = 10000;

@@ -32,19 +32,19 @@ pub enum StoreBackendOperation {
 }
 
 impl c::Model for StoreBackendOperation {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::LoadLibrary => Ok(c::Value::text("loadLibrary")),
-            Self::Open => Ok(c::Value::text("open")),
-            Self::Compact => Ok(c::Value::text("compact")),
-            Self::Get => Ok(c::Value::text("get")),
-            Self::MultiGet => Ok(c::Value::text("multiGet")),
-            Self::BatchPut => Ok(c::Value::text("batchPut")),
-            Self::BatchDelete => Ok(c::Value::text("batchDelete")),
-            Self::Write => Ok(c::Value::text("write")),
-            Self::Seek => Ok(c::Value::text("seek")),
-            Self::Iterate => Ok(c::Value::text("iterate")),
-            Self::Status => Ok(c::Value::text("status")),
+            Self::LoadLibrary => at.leaf(c::Value::text("loadLibrary")),
+            Self::Open => at.leaf(c::Value::text("open")),
+            Self::Compact => at.leaf(c::Value::text("compact")),
+            Self::Get => at.leaf(c::Value::text("get")),
+            Self::MultiGet => at.leaf(c::Value::text("multiGet")),
+            Self::BatchPut => at.leaf(c::Value::text("batchPut")),
+            Self::BatchDelete => at.leaf(c::Value::text("batchDelete")),
+            Self::Write => at.leaf(c::Value::text("write")),
+            Self::Seek => at.leaf(c::Value::text("seek")),
+            Self::Iterate => at.leaf(c::Value::text("iterate")),
+            Self::Status => at.leaf(c::Value::text("status")),
         }
     }
 
@@ -148,15 +148,15 @@ impl core::fmt::Display for StoreConfigReason {
 impl core::error::Error for StoreConfigReason {}
 
 impl c::Model for StoreConfigReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::ScanChunkSize { actual: a0, minimum: a1 } => c::record([
+            Self::ScanChunkSize { actual: a0, minimum: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("ScanChunkSize"), &(), inner)?,
                 c::field("actual", &c::I32In { lo: -2_147_483_648, hi: 2_147_483_647 }, a0, inner)?,
                 c::field("minimum", &c::I32In { lo: -2_147_483_648, hi: 2_147_483_647 }, a1, inner)?,
             ]),
-            Self::BlockCacheBytes { actual: a0, minimum: a1 } => c::record([
+            Self::BlockCacheBytes { actual: a0, minimum: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("BlockCacheBytes"), &(), inner)?,
                 c::field("actual", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("minimum", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
@@ -192,10 +192,10 @@ pub enum StoreConfigReasonKind {
 }
 
 impl c::Model for StoreConfigReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ScanChunkSize => Ok(c::Value::text("ScanChunkSize")),
-            Self::BlockCacheBytes => Ok(c::Value::text("BlockCacheBytes")),
+            Self::ScanChunkSize => at.leaf(c::Value::text("ScanChunkSize")),
+            Self::BlockCacheBytes => at.leaf(c::Value::text("BlockCacheBytes")),
         }
     }
 
@@ -252,15 +252,15 @@ pub enum StoreContext {
 }
 
 impl c::Model for StoreContext {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Key => Ok(c::Value::text("key")),
-            Self::Value => Ok(c::Value::text("value")),
-            Self::Namespace => Ok(c::Value::text("namespace")),
-            Self::StateKey => Ok(c::Value::text("stateKey")),
-            Self::VersionRecord => Ok(c::Value::text("versionRecord")),
-            Self::TrieNode => Ok(c::Value::text("trieNode")),
-            Self::MerkleLogState => Ok(c::Value::text("merkleLogState")),
+            Self::Key => at.leaf(c::Value::text("key")),
+            Self::Value => at.leaf(c::Value::text("value")),
+            Self::Namespace => at.leaf(c::Value::text("namespace")),
+            Self::StateKey => at.leaf(c::Value::text("stateKey")),
+            Self::VersionRecord => at.leaf(c::Value::text("versionRecord")),
+            Self::TrieNode => at.leaf(c::Value::text("trieNode")),
+            Self::MerkleLogState => at.leaf(c::Value::text("merkleLogState")),
         }
     }
 
@@ -437,62 +437,62 @@ impl core::fmt::Display for StoreCorruptionReason {
 impl core::error::Error for StoreCorruptionReason {}
 
 impl c::Model for StoreCorruptionReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Width { record: a0, actual: a1, expected: a2 } => c::record([
+            Self::Width { record: a0, actual: a1, expected: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Width"), &(), inner)?,
                 c::field("record", &c::ModelOf::<StoreRecord>::NEW, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a2, inner)?,
             ]),
-            Self::VersionRecordCount { actual: a0, expected: a1 } => c::record([
+            Self::VersionRecordCount { actual: a0, expected: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("VersionRecordCount"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::Value { context: a0, cause: a1 } => c::record([
+            Self::Value { context: a0, cause: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Value"), &(), inner)?,
                 c::field("context", &c::ModelOf::<StoreContext>::NEW, a0, inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::DecodeRefusal>::NEW, a1, inner)?,
             ]),
-            Self::Hash { error: a0 } => c::record([
+            Self::Hash { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Hash"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::hash_errors::HashError>::NEW, a0, inner)?,
             ]),
-            Self::TrieBranchInvariant => c::record([
+            Self::TrieBranchInvariant => inner.record([
                 c::field("kind", &c::LiteralText("TrieBranchInvariant"), &(), inner)?,
             ]),
-            Self::NodeHashMismatch { expected: a0, computed: a1 } => c::record([
+            Self::NodeHashMismatch { expected: a0, computed: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("NodeHashMismatch"), &(), inner)?,
                 c::field("expected", &super::hash_errors::DIGEST_HEX, a0, inner)?,
                 c::field("computed", &super::hash_errors::DIGEST_HEX, a1, inner)?,
             ]),
-            Self::MissingPerfectNode { level: a0, index: a1 } => c::record([
+            Self::MissingPerfectNode { level: a0, index: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("MissingPerfectNode"), &(), inner)?,
                 c::field("level", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::SequenceRecordTooShort { actual: a0, minimum: a1 } => c::record([
+            Self::SequenceRecordTooShort { actual: a0, minimum: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("SequenceRecordTooShort"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("minimum", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::MissingSequenceEntry { sequence: a0 } => c::record([
+            Self::MissingSequenceEntry { sequence: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("MissingSequenceEntry"), &(), inner)?,
                 c::field("sequence", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::MissingHead { sequence: a0 } => c::record([
+            Self::MissingHead { sequence: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("MissingHead"), &(), inner)?,
                 c::field("sequence", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::StoresOutOfStep { state: a0, history: a1, values: a2 } => c::record([
+            Self::StoresOutOfStep { state: a0, history: a1, values: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("StoresOutOfStep"), &(), inner)?,
                 c::field("state", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("history", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
                 c::field("values", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::IndexOutOfStep { sequence: a0, current_present: a1, next_present: a2 } => c::record([
+            Self::IndexOutOfStep { sequence: a0, current_present: a1, next_present: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("IndexOutOfStep"), &(), inner)?,
                 c::field("sequence", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("currentPresent", &c::Bool, a1, inner)?,
@@ -610,20 +610,20 @@ pub enum StoreCorruptionReasonKind {
 }
 
 impl c::Model for StoreCorruptionReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Width => Ok(c::Value::text("Width")),
-            Self::VersionRecordCount => Ok(c::Value::text("VersionRecordCount")),
-            Self::Value => Ok(c::Value::text("Value")),
-            Self::Hash => Ok(c::Value::text("Hash")),
-            Self::TrieBranchInvariant => Ok(c::Value::text("TrieBranchInvariant")),
-            Self::NodeHashMismatch => Ok(c::Value::text("NodeHashMismatch")),
-            Self::MissingPerfectNode => Ok(c::Value::text("MissingPerfectNode")),
-            Self::SequenceRecordTooShort => Ok(c::Value::text("SequenceRecordTooShort")),
-            Self::MissingSequenceEntry => Ok(c::Value::text("MissingSequenceEntry")),
-            Self::MissingHead => Ok(c::Value::text("MissingHead")),
-            Self::StoresOutOfStep => Ok(c::Value::text("StoresOutOfStep")),
-            Self::IndexOutOfStep => Ok(c::Value::text("IndexOutOfStep")),
+            Self::Width => at.leaf(c::Value::text("Width")),
+            Self::VersionRecordCount => at.leaf(c::Value::text("VersionRecordCount")),
+            Self::Value => at.leaf(c::Value::text("Value")),
+            Self::Hash => at.leaf(c::Value::text("Hash")),
+            Self::TrieBranchInvariant => at.leaf(c::Value::text("TrieBranchInvariant")),
+            Self::NodeHashMismatch => at.leaf(c::Value::text("NodeHashMismatch")),
+            Self::MissingPerfectNode => at.leaf(c::Value::text("MissingPerfectNode")),
+            Self::SequenceRecordTooShort => at.leaf(c::Value::text("SequenceRecordTooShort")),
+            Self::MissingSequenceEntry => at.leaf(c::Value::text("MissingSequenceEntry")),
+            Self::MissingHead => at.leaf(c::Value::text("MissingHead")),
+            Self::StoresOutOfStep => at.leaf(c::Value::text("StoresOutOfStep")),
+            Self::IndexOutOfStep => at.leaf(c::Value::text("IndexOutOfStep")),
         }
     }
 
@@ -781,45 +781,45 @@ impl core::fmt::Display for StoreEncodingReason {
 impl core::error::Error for StoreEncodingReason {}
 
 impl c::Model for StoreEncodingReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::FixedWidth { expected: a0, actual: a1 } => c::record([
+            Self::FixedWidth { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("FixedWidth"), &(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::InvalidUtf8 => c::record([
+            Self::InvalidUtf8 => inner.record([
                 c::field("kind", &c::LiteralText("InvalidUtf8"), &(), inner)?,
             ]),
-            Self::UnterminatedComponent => c::record([
+            Self::UnterminatedComponent => inner.record([
                 c::field("kind", &c::LiteralText("UnterminatedComponent"), &(), inner)?,
             ]),
-            Self::InvalidEscape => c::record([
+            Self::InvalidEscape => inner.record([
                 c::field("kind", &c::LiteralText("InvalidEscape"), &(), inner)?,
             ]),
-            Self::Value { cause: a0 } => c::record([
+            Self::Value { cause: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Value"), &(), inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::DecodeRefusal>::NEW, a0, inner)?,
             ]),
-            Self::Hash { error: a0 } => c::record([
+            Self::Hash { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Hash"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::hash_errors::HashError>::NEW, a0, inner)?,
             ]),
-            Self::EncodedSize { limit: a0 } => c::record([
+            Self::EncodedSize { limit: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("EncodedSize"), &(), inner)?,
                 c::field("limit", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::StateKey { error: a0 } => c::record([
+            Self::StateKey { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("StateKey"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::codec_errors::StateKeyError>::NEW, a0, inner)?,
             ]),
-            Self::NamespaceCharacters { actual: a0, maximum: a1 } => c::record([
+            Self::NamespaceCharacters { actual: a0, maximum: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("NamespaceCharacters"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("maximum", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::NamespaceBytes { name: a0, minimum: a1, maximum: a2 } => c::record([
+            Self::NamespaceBytes { name: a0, minimum: a1, maximum: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("NamespaceBytes"), &(), inner)?,
                 c::field("name", &c::Previewed, a0, inner)?,
                 c::field("minimum", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
@@ -920,18 +920,18 @@ pub enum StoreEncodingReasonKind {
 }
 
 impl c::Model for StoreEncodingReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::FixedWidth => Ok(c::Value::text("FixedWidth")),
-            Self::InvalidUtf8 => Ok(c::Value::text("InvalidUtf8")),
-            Self::UnterminatedComponent => Ok(c::Value::text("UnterminatedComponent")),
-            Self::InvalidEscape => Ok(c::Value::text("InvalidEscape")),
-            Self::Value => Ok(c::Value::text("Value")),
-            Self::Hash => Ok(c::Value::text("Hash")),
-            Self::EncodedSize => Ok(c::Value::text("EncodedSize")),
-            Self::StateKey => Ok(c::Value::text("StateKey")),
-            Self::NamespaceCharacters => Ok(c::Value::text("NamespaceCharacters")),
-            Self::NamespaceBytes => Ok(c::Value::text("NamespaceBytes")),
+            Self::FixedWidth => at.leaf(c::Value::text("FixedWidth")),
+            Self::InvalidUtf8 => at.leaf(c::Value::text("InvalidUtf8")),
+            Self::UnterminatedComponent => at.leaf(c::Value::text("UnterminatedComponent")),
+            Self::InvalidEscape => at.leaf(c::Value::text("InvalidEscape")),
+            Self::Value => at.leaf(c::Value::text("Value")),
+            Self::Hash => at.leaf(c::Value::text("Hash")),
+            Self::EncodedSize => at.leaf(c::Value::text("EncodedSize")),
+            Self::StateKey => at.leaf(c::Value::text("StateKey")),
+            Self::NamespaceCharacters => at.leaf(c::Value::text("NamespaceCharacters")),
+            Self::NamespaceBytes => at.leaf(c::Value::text("NamespaceBytes")),
         }
     }
 
@@ -1080,43 +1080,43 @@ impl core::fmt::Display for StoreError {
 impl core::error::Error for StoreError {}
 
 impl c::Model for StoreError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Encoding { context: a0, reason: a1 } => c::record([
+            Self::Encoding { context: a0, reason: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Encoding"), &(), inner)?,
                 c::field("context", &c::ModelOf::<StoreContext>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<StoreEncodingReason>::NEW, a1, inner)?,
             ]),
-            Self::NotFound { key_bytes: a0, prefix: a1 } => c::record([
+            Self::NotFound { key_bytes: a0, prefix: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("NotFound"), &(), inner)?,
                 c::field("keyBytes", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("prefix", &c::Previewed, a1, inner)?,
             ]),
-            Self::VersionConflict { expected: a0, actual: a1 } => c::record([
+            Self::VersionConflict { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("VersionConflict"), &(), inner)?,
                 c::field("expected", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("actual", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::UnknownVersion { requested: a0, latest: a1 } => c::record([
+            Self::UnknownVersion { requested: a0, latest: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("UnknownVersion"), &(), inner)?,
                 c::field("requested", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("latest", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::Pruned { requested: a0, floor: a1 } => c::record([
+            Self::Pruned { requested: a0, floor: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Pruned"), &(), inner)?,
                 c::field("requested", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("floor", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::Backend { operation: a0 } => c::record([
+            Self::Backend { operation: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Backend"), &(), inner)?,
                 c::field("operation", &c::ModelOf::<StoreBackendOperation>::NEW, a0, inner)?,
             ]),
-            Self::Corrupt { reason: a0 } => c::record([
+            Self::Corrupt { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Corrupt"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<StoreCorruptionReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidConfig { reason: a0 } => c::record([
+            Self::InvalidConfig { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidConfig"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<StoreConfigReason>::NEW, a0, inner)?,
             ]),
@@ -1210,16 +1210,16 @@ pub enum StoreErrorKind {
 }
 
 impl c::Model for StoreErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Encoding => Ok(c::Value::text("Encoding")),
-            Self::NotFound => Ok(c::Value::text("NotFound")),
-            Self::VersionConflict => Ok(c::Value::text("VersionConflict")),
-            Self::UnknownVersion => Ok(c::Value::text("UnknownVersion")),
-            Self::Pruned => Ok(c::Value::text("Pruned")),
-            Self::Backend => Ok(c::Value::text("Backend")),
-            Self::Corrupt => Ok(c::Value::text("Corrupt")),
-            Self::InvalidConfig => Ok(c::Value::text("InvalidConfig")),
+            Self::Encoding => at.leaf(c::Value::text("Encoding")),
+            Self::NotFound => at.leaf(c::Value::text("NotFound")),
+            Self::VersionConflict => at.leaf(c::Value::text("VersionConflict")),
+            Self::UnknownVersion => at.leaf(c::Value::text("UnknownVersion")),
+            Self::Pruned => at.leaf(c::Value::text("Pruned")),
+            Self::Backend => at.leaf(c::Value::text("Backend")),
+            Self::Corrupt => at.leaf(c::Value::text("Corrupt")),
+            Self::InvalidConfig => at.leaf(c::Value::text("InvalidConfig")),
         }
     }
 
@@ -1285,11 +1285,11 @@ pub enum StoreRecord {
 }
 
 impl c::Model for StoreRecord {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Version => Ok(c::Value::text("version")),
-            Self::TrieState => Ok(c::Value::text("trieState")),
-            Self::VersionIndex => Ok(c::Value::text("versionIndex")),
+            Self::Version => at.leaf(c::Value::text("version")),
+            Self::TrieState => at.leaf(c::Value::text("trieState")),
+            Self::VersionIndex => at.leaf(c::Value::text("versionIndex")),
         }
     }
 

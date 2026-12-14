@@ -21,7 +21,8 @@ that learns that level from the rounds themselves, and `--gross-1` those of the 
 round's collection count (collections between batches); their rows are flagged `gross-2` and `gross-1`.
 
 `--confirm <job directory>` applies the same confirmation to one job and exits 1 unless every planned process is
-priced (job.sh's last step).
+priced (job.sh's last step). A job whose group is `"pricing": "indicative"` instead lists its cases with no accepted
+round as excused, and fails only for a process with no file or a refused one.
 
 usage: campaign.py [--gross-1] [--gross-2] <directory of job directories> [campaign.json]
        | campaign.py --confirm <job directory>
@@ -70,6 +71,7 @@ class Unconfirmed(enum.Enum):
     BACKEND = 'backend'
     ROUNDS = 'rounds'
     CASES = 'cases'
+    OUTCOME = 'outcome'  # a case whose check printed another outcome than its shape expects of it
     CHARGE = 'charge'
     NAME = 'name'  # a process number not written canonically (`jvm-01.tsv`): an alias, never a process of its own
 
@@ -154,6 +156,7 @@ class Job:
     heap: int
     rounds: int
     processes: int
+    pricing: plan.Pricing
     cpu: str
     libc: str
     statuses: dict  # Label -> (exit status, seconds)
@@ -217,6 +220,12 @@ def steal(job_dir, cpu_label):
 PLANNED = ('mode', 'backend', 'rounds', 'processes', 'heap')
 
 
+def recorded_pricing(spec):
+    """A job.json's or a planned job's pricing: an earlier job.sh recorded none, and its jobs were all held to every
+    price."""
+    return plan.Pricing(spec.get('pricing', plan.Pricing.REQUIRED.value))
+
+
 def recorded_shape(spec):
     """A job.json's shape: its token, or the deduplication fields an earlier job.sh recorded instead."""
     if 'shape' in spec:
@@ -235,9 +244,10 @@ def job(job_dir, planned=None):
         spec = json.loads(read(job_dir, 'job.json'))
         if not isinstance(spec, dict):
             raise MalformedRecord(name, 'job.json', 1)
-        shape = recorded_shape(spec)
+        shape, pricing = recorded_shape(spec), recorded_pricing(spec)
         if planned is not None and (spec.get('id') not in planned or
-                                    any(spec.get(k) != planned[spec['id']][k] for k in PLANNED) or
+                                    any(spec.get(k) != planned[spec['id']].get(k) for k in PLANNED) or
+                                    pricing != recorded_pricing(planned[spec['id']]) or
                                     shape != shapes.parse(planned[spec['id']]['shape'])):
             raise MalformedRecord(name, 'job.json', 1)
         mode, backend = plan.Mode(spec['mode']), plan.Backend(spec['backend'])
@@ -247,7 +257,7 @@ def job(job_dir, planned=None):
     pinned = re.search(r' cpu=(\d+)', read(job_dir, 'environment.txt'))
     if not pinned:
         raise MalformedRecord(name, 'environment.txt', 2)
-    return Job(job_dir, job_id, mode, backend, shape, heap, rounds, processes, read(job_dir, 'cpu-model').strip(),
+    return Job(job_dir, job_id, mode, backend, shape, heap, rounds, processes, pricing, read(job_dir, 'cpu-model').strip(),
                read(job_dir, 'libc').strip(), statuses(job_dir, backend), *steal(job_dir, f'cpu{pinned.group(1)}'))
 
 
@@ -292,10 +302,12 @@ ENGINES = {plan.Backend.JVM: ratios.Engine.JVM, plan.Backend.RUST: ratios.Engine
 
 @dataclass(frozen=True)
 class Checked:
-    """A case as its job's check vouched for it: its identity and adjustment from `cases.tsv`, its charge from the check."""
+    """A case as its job's check vouched for it: its identity and adjustment from `cases.tsv`, its charge and outcome from
+    the check."""
     case: shapes.Case
     adjust: int
     charge: int
+    outcome: shapes.Outcome
 
 
 def case_line(line):
@@ -309,18 +321,20 @@ def case_line(line):
 
 
 def check_rows(j):
-    """The check's exact rows, one `Checked` per case of `cases.tsv` in order, or None unless the check exited 0 with
-    exactly one `ok` row per case, in its order, and every case line is well formed."""
+    """The check's exact rows, one `Checked` per case of `cases.tsv` in order, each case with the outcome its row printed,
+    or None unless the check exited 0 with exactly one row per case, in its order, each an outcome (`ok` or `false`; an
+    evaluation's error is none a job vouches for), and every case line is well formed."""
     log, cases = os.path.join(j.path, f'{j.backend.value}-check.log'), os.path.join(j.path, 'cases.tsv')
     if j.statuses.get(CHECK, (1, 0))[0] != 0 or not os.path.exists(log) or not os.path.exists(cases):
         return None
-    named = [case_line(line) for line in open(cases).read().splitlines()]
-    rows = [line.split('\t') for line in open(log).read().splitlines()]
+    named = [case_line(line) for line in shapes.read_lines(cases)]
+    rows = [line.split('\t') for line in shapes.read_lines(log)]
+    outcomes = {o.value: o for o in shapes.Outcome}
     if None in named or len(rows) != len(named) or any(
-            len(f) != 3 or f[0] != c.name or f[2] != 'ok' or not re.fullmatch(r'-?[0-9]{1,19}', f[1])
+            len(f) != 3 or f[0] != c.name or f[2] not in outcomes or not re.fullmatch(r'-?[0-9]{1,19}', f[1])
             for f, (c, _) in zip(rows, named)):
         return None
-    return [Checked(c, adjust, int(f[1])) for f, (c, adjust) in zip(rows, named)]
+    return [Checked(c, adjust, int(f[1]), outcomes[f[2]]) for f, (c, adjust) in zip(rows, named)]
 
 
 def reference_label(heap):
@@ -349,9 +363,12 @@ def refusal(j, path, protocols=(ratios.PROTOCOL,)):
     if number not in j.snapshots:
         return NotConfirmed(path, Unconfirmed.STEAL)
     # the units, then exactly the shape's cases in its order, each with its name, group and work, as the job's check ran
-    # them: from the shape (its plan), never from the job's own files
-    if [c.case for c in checked] != [shapes.ANCHOR, shapes.REFERENCE] + j.shape.expected():
+    # them, and each with the outcome the shape expects of it: from the shape (its plan), never from the job's own files
+    expected = list(shapes.UNITS) + j.shape.expected()
+    if [c.case for c in checked] != [e.case for e in expected]:
         return NotConfirmed(path, Unconfirmed.CASES)
+    if [c.outcome for c in checked] != [e.outcome for e in expected]:
+        return NotConfirmed(path, Unconfirmed.OUTCOME)
     # work other than an evaluation is charged its adjustment exactly, and that is a charge: schedule v2's rate on at
     # least one unit, never zero or less
     if any(c.adjust <= 0 or c.charge != c.adjust for c in checked if c.case.work != shapes.Work.EVALUATE):
@@ -554,9 +571,10 @@ class Unpriced(enum.Enum):
 
 def confirm(job_dir):
     """One job's confirmation: 0 when every planned process has a complete, vouched-for file with a price for each of
-    its cases, else 1, with each process that does not and why."""
+    its cases, else 1, with each process that does not and why. An indicative job's cases with no accepted round are
+    listed as excused, and confirm it all the same; its missing and refused files do not."""
     j = job(job_dir)
-    problems = []
+    problems, excused = [], []
     for i in range(1, j.processes + 1):
         path = os.path.join(j.path, f'{j.backend.value}-{i}.tsv')
         if not os.path.exists(path):
@@ -565,10 +583,17 @@ def confirm(job_dir):
             problems.append((path, e))
         else:
             results = ratios.process(path)[1]
-            problems += [(f'{path}\t{name}', Unpriced.NO_ACCEPTED_ROUND) for i, name, _ in labelled(j.shape)
-                         if results[i]['ratio'] is None]
+            unpriced = [(f'{path}\t{name}', Unpriced.NO_ACCEPTED_ROUND) for i, name, _ in labelled(j.shape)
+                        if results[i]['ratio'] is None]
+            match j.pricing:
+                case plan.Pricing.REQUIRED:
+                    problems += unpriced
+                case plan.Pricing.INDICATIVE:
+                    excused += unpriced
     for where, what in problems:
         print(f'{where}\t{what!r}')
+    for where, what in excused:
+        print(f'{where}\t{what!r}\t{plan.Pricing.INDICATIVE.value}')
     return 1 if problems or j.processes < 1 else 0
 
 
@@ -588,7 +613,7 @@ def selftest():
                  + f'C\t2\t{case}\tunique\t6000\t1\t512\n' + ratios.clean_rows(2) + ''.join(rnd_rows))
 
     def write(d, spec=spec, statuses=(('jvm-check', 0), ('check-exact', 0), ('jvm-1', 0)), check=(6000, 1000, 6000),
-              anchor=6000, extra=(), cases=((case, 'unique'),), work='evaluate', adjust=0):
+              anchor=6000, extra=(), cases=((case, 'unique'),), work='evaluate', adjust=0, outcomes=None):
         os.makedirs(d)
         named = ((shapes.ANCHOR.name, 'anchor', 'evaluate', 0), (shapes.REFERENCE.name, 'reference', 'evaluate', 0)) + \
             tuple((n, g, work, adjust) for n, g in cases)
@@ -598,7 +623,7 @@ def selftest():
             'stat.tsv': 'label\tcpu\tuser\tnice\tsystem\tidle\tiowait\tirq\tsoftirq\tsteal\n'
                         'before-1\tcpu0\t1\t0\t1\t10\t0\t0\t0\t0\nafter-1\tcpu0\t2\t0\t2\t20\t0\t0\t0\t1\n',
             'cases.tsv': ''.join(f'{n}\t{g}\t{a}\tp\tb\tnull\t{w}\n' for n, g, w, a in named),
-            'jvm-check.log': ''.join(f'{n}\t{c}\tok\n' for (n, _, _, _), c in zip(named, check)),
+            'jvm-check.log': ''.join(f'{n}\t{c}\t{o}\n' for (n, _, _, _), c, o in zip(named, check, outcomes or ['ok'] * len(named))),
             'jvm-1.tsv': good_text.replace('# anchor 6000', f'# anchor {anchor}'),
         }
         files.update(extra)
@@ -625,6 +650,12 @@ def selftest():
              Unconfirmed.CHECK_FAILED),
             (dict(anchor=600000), Unconfirmed.CHARGE),
             (dict(check=(6000, 1000, 6001)), Unconfirmed.CHARGE),
+            # unique gives its first occurrences, never false; an error is no outcome
+            (dict(outcomes=('ok', 'ok', 'false')), Unconfirmed.OUTCOME),
+            (dict(outcomes=('ok', 'ok', 'error Limit')), Unconfirmed.CHECK_FAILED),
+            # the units print ok, whatever their cases expect
+            (dict(outcomes=('false', 'ok', 'ok')), Unconfirmed.OUTCOME),
+            (dict(outcomes=('ok', 'false', 'ok')), Unconfirmed.OUTCOME),
             (dict(spec=dict(spec, processes=0)), Unconfirmed.UNPLANNED),
             # a case grouped otherwise than its job's operation, in the check's cases and the raw file alike
             (dict(cases=((case, 'intersect'),), extra={'jvm-1.tsv': good_text.replace('\tunique\t6000', '\tintersect\t6000')}),
@@ -708,7 +739,7 @@ def selftest():
         assert job(write(os.path.join(root, 'old'), spec=legacy_spec), {spec['id']: spec}).shape == good.shape
         # a suite job: each case its own row, in its suite's order, and every case of every process vouched for
         suite = dict(spec, shape='suite:map-bound', id='002-measure-jvm-suite-map-bound-h4-j1')
-        names = [c.name for c in shapes.SUITES[shapes.Suite.MAP_BOUND]]
+        names = [e.case.name for e in shapes.SUITES[shapes.Suite.MAP_BOUND]]
 
         def suite_text(names=names, group='map', order=None, charges=None, broken=()):
             """A process file of `names`' cases, each case's rounds at the anchor's cost (its baselines disagreeing in
@@ -740,14 +771,14 @@ def selftest():
             got = refusal(j, os.path.join(j.path, 'jvm-1.tsv'))
             assert got == NotConfirmed(os.path.join(j.path, 'jvm-1.tsv'), reason), (k, got)
         # input work: each case's group and work are the suite's, and its charge is its adjustment exactly
-        exponents = [c.name for c in shapes.SUITES[shapes.Suite.IO_EXPONENT]]
-        works = [c.work.value for c in shapes.SUITES[shapes.Suite.IO_EXPONENT]]
+        exponents = [e.case.name for e in shapes.SUITES[shapes.Suite.IO_EXPONENT]]
+        works = [e.case.work.value for e in shapes.SUITES[shapes.Suite.IO_EXPONENT]]
         io_spec = dict(spec, shape='suite:io-exponent', id='003-measure-jvm-suite-io-exponent-h4-j1')
         io_text = suite_text(exponents, 'literalExponent')
 
         def io_job(name, adjust=6000, group='literalExponent', last_work=works[-1], text=io_text, check=None):
             j = suite_job(name, text, check, spec=io_spec, names=exponents, group=group, work='parse-program', adjust=adjust)
-            lines = open(os.path.join(j.path, 'cases.tsv')).read().splitlines()
+            lines = shapes.read_lines(os.path.join(j.path, 'cases.tsv'))
             with open(os.path.join(j.path, 'cases.tsv'), 'w') as f:
                 f.write('\n'.join(lines[:-1] + [lines[-1].rsplit('\t', 1)[0] + '\t' + last_work]) + '\n')
             return j
@@ -762,12 +793,69 @@ def selftest():
             j = io_job(name, **kwargs)
             got = refusal(j, os.path.join(j.path, 'jvm-1.tsv'))
             assert got == (None if reason is None else NotConfirmed(os.path.join(j.path, 'jvm-1.tsv'), reason)), (name, got)
+        # a suite whose cases answer false by design: each case's outcome is its suite's, exactly
+        member = dict(spec, shape='suite:membership', id='004-measure-jvm-suite-membership-h4-j1')
+        members = [e.case.name for e in shapes.SUITES[shapes.Suite.MEMBERSHIP]]
+        wanted = tuple(e.outcome.value for e in shapes.SUITES[shapes.Suite.MEMBERSHIP])
+        assert wanted == ('false', 'false', 'ok', 'ok', 'ok') + ('false',) * 11, wanted
+        for name, outcomes, reason in [('member', wanted, None),
+                                       ('member-ok', ('ok',) * len(members), Unconfirmed.OUTCOME),
+                                       ('member-false', wanted[:2] + ('false',) + wanted[3:], Unconfirmed.OUTCOME),
+                                       ('member-error', wanted[:-1] + ('error Limit',), Unconfirmed.CHECK_FAILED)]:
+            j = job(write(os.path.join(root, name), spec=member, check=(6000, 1000) + (6000,) * len(members),
+                          cases=tuple((n, 'in') for n in members), outcomes=('ok', 'ok') + outcomes,
+                          extra={'jvm-1.tsv': suite_text(members, 'in')}), {member['id']: member})
+            got = refusal(j, os.path.join(j.path, 'jvm-1.tsv'))
+            assert got == (None if reason is None else NotConfirmed(os.path.join(j.path, 'jvm-1.tsv'), reason)), (name, got)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             assert confirm(s.path) == 0
             # one case without an accepted round leaves the job unconfirmed, naming that case
             assert confirm(suite_job('suite-unpriced', suite_text(broken=(1,))).path) == 1
         assert printed.getvalue().endswith(f'jvm-1.tsv\t{names[1]}\t<Unpriced.NO_ACCEPTED_ROUND: \'no-accepted-round\'>\n'), \
             printed.getvalue()
+        # an indicative job excuses that case, and lists it; it does not excuse a planned process with no file
+        loose = dict(suite, pricing='indicative')
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            assert confirm(suite_job('suite-indicative', suite_text(broken=(1,)), spec=loose).path) == 0
+        assert printed.getvalue() == (f'{os.path.join(root, "suite-indicative", "jvm-1.tsv")}\t{names[1]}'
+                                      f'\t<Unpriced.NO_ACCEPTED_ROUND: \'no-accepted-round\'>\tindicative\n'), printed.getvalue()
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            assert confirm(suite_job('suite-indicative-half', spec=dict(loose, processes=2)).path) == 1
+        assert printed.getvalue() == (f'{os.path.join(root, "suite-indicative-half", "jvm-2.tsv")}'
+                                      f'\t<Unpriced.NO_FILE: \'no-file\'>\n'), printed.getvalue()
+        # nor a present file that is refused: its cases out of the planned order
+        refused = suite_job('suite-indicative-refused', suite_text(order=(1, 0, 2)), spec=loose).path
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            assert confirm(refused) == 1
+        refused_file = os.path.join(refused, 'jvm-1.tsv')
+        assert printed.getvalue() == f'{refused_file}\t{NotConfirmed(refused_file, Unconfirmed.CASES)!r}\n', \
+            printed.getvalue()
+        # a recorded pricing must be the planned one, and one it names; an earlier job.json without one was held to
+        # every price, so it matches a plan of required jobs and no other
+        def written(name, spec):
+            return write(os.path.join(root, name), spec=spec, check=(6000, 1000) + (6000,) * len(names),
+                         cases=tuple((n, 'map') for n in names), extra={'jvm-1.tsv': suite_text(names, 'map')})
+        unrecorded = written('suite-unrecorded', suite)
+        for name, spec, planned_job in (('suite-unplanned-pricing', loose, suite),
+                                        ('suite-unrecorded-indicative', suite, loose),
+                                        ('suite-unknown-pricing', dict(suite, pricing='optional'), suite)):
+            try:
+                job(written(name, spec), {suite['id']: planned_job})
+            except MalformedRecord as error:
+                assert error == MalformedRecord(name, 'job.json', 1), error
+            else:
+                raise AssertionError(f'{name}: a pricing other than the planned one must be refused')
+        assert job(unrecorded, {suite['id']: dict(suite, pricing='required')}).pricing == plan.Pricing.REQUIRED
+        assert job(unrecorded, {suite['id']: suite}).pricing == plan.Pricing.REQUIRED
+        # with no plan to compare (--confirm), a pricing it does not name is refused, its cause kept
+        alone = written('suite-unknown-alone', dict(suite, pricing='optional'))
+        try:
+            confirm(alone)
+        except MalformedRecord as error:
+            assert error == MalformedRecord('suite-unknown-alone', 'job.json', 1), error
+            assert isinstance(error.__cause__, ValueError), repr(error.__cause__)
+        else:
+            raise AssertionError('an unknown pricing must be refused without a plan')
         # a measuring job whose check exhausts the heap is a capacity result, and its process is never priced
         for d in os.listdir(root):
             shutil.rmtree(os.path.join(root, d))

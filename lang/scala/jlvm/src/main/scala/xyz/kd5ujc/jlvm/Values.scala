@@ -150,8 +150,12 @@ object Values {
     case CMap(_)                => "object"
   }
 
-  /** Strict equality is structural equality of canonical values (`2.0` and `2` are the same number). */
-  def equal(a: CanonicalValue, b: CanonicalValue): Boolean = a == b
+  /**
+   * Strict equality is structural equality of canonical values (`2.0` and `2` are the same number), walked by
+   * [[CanonicalValue.same]]. Unlike the derived equality, it goes through no equality call site shared with every other
+   * kind of value the process compares, whose profile those other comparisons decide.
+   */
+  def equal(a: CanonicalValue, b: CanonicalValue): Boolean = CanonicalValue.same(a, b)
 
   /** Text compares by Unicode code point; numbers numerically; anything else cannot be ordered. */
   def compare(op: Op, a: CanonicalValue, b: CanonicalValue): Either[JlvmError, Int] =
@@ -206,18 +210,15 @@ object Values {
 
   /**
    * A typed key for deduplicating, with a comparison order retained for callers. The radix index reads text in place
-   * and other payloads from one flat byte vector. Numbers and compound values are canonically encoded once.
+   * and other payloads from one array, `encoding`'s own (a view of the whole array, so reading it never copies).
+   * Numbers and compound values are canonically encoded once.
    */
   final case class SortKey(rank: Int, value: CanonicalValue, encoding: ByteVector) {
     private[jlvm] val radix: RadixIndex.Key = value match {
-      case CNull    => RadixIndex.Key(rank, 0L)(_ => 0)
-      case CBool(b) => RadixIndex.Key(rank, 1L)(_ => if (b) 1 else 0)
-      case CText(s) =>
-        RadixIndex.Key(rank, s.length.toLong * 2L) { i =>
-          val c = s.charAt((i / 2L).toInt).toInt
-          if ((i & 1L) == 0L) c >>> 8 else c & 255
-        }
-      case _ => RadixIndex.Key(rank, encoding.size)(i => encoding(i).toInt & 255)
+      case CNull    => RadixIndex.Key.empty(rank)
+      case CBool(b) => RadixIndex.Key.flag(rank, b)
+      case CText(s) => RadixIndex.Key.units(rank, s)
+      case _        => RadixIndex.Key.octets(rank, encoding.toArrayUnsafe)
     }
   }
 
@@ -244,7 +245,11 @@ object Values {
   def sortKey(v: CanonicalValue): Either[Cbor.TooLarge, SortKey] = {
     def encoded(rank: Int): Either[Cbor.TooLarge, SortKey] =
       // no overflow: a weight past the ceiling is the ceiling, which budgets past the ceiling all the same
-      Cbor.encodeWithin(v, v.weight.min(Cbor.MaxEncodedBytes) * Cbor.EncodingPerWeight).map(e => SortKey(rank, v, e))
+      Cbor
+        .encodeWithin(v, v.weight.min(Cbor.MaxEncodedBytes) * Cbor.EncodingPerWeight)
+        // the key reads one whole array in place, so the encoding is copied out of the encoder's array, which is sized
+        // by the weight and is usually the longer
+        .map(e => SortKey(rank, v, ByteVector.view(e.toArrayUnsafe)))
     v match {
       case CNull        => SortKey(0, v, ByteVector.empty).asRight
       case CBool(_)     => SortKey(1, v, ByteVector.empty).asRight

@@ -1,6 +1,6 @@
 # dilf4s signatures and key derivation (v1)
 
-Status: normative. Conformance vectors: `shared/vectors/signing_v2.json`.
+Status: normative. Conformance vectors: `shared/vectors/signing_v3.json`.
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
 
 All byte strings are written in hex. `‖` is concatenation. `LE`/`BE` are little/big-endian. `L` is the order of the
@@ -229,7 +229,36 @@ the ethereum/bls12-381-tests v0.1.2 suite and with tessellation-bls.
   - `FastAggregateVerify` (one message, keys with proofs of possession);
   - `AggregateVerify`;
   - `PopProve` and `PopVerify`, which use DST `BLS_POP_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_`.
-- **Seed derivation.** EIP-2333 `derive_master_SK`.
+- **Seed derivation and the key tree.** Keys derive as EIP-2333 (<https://eips.ethereum.org/EIPS/eip-2333>, BLS12-381
+  Key Generation, as updated on 17 September 2020) defines them: the master key `derive_master_SK(seed)` (§1.7), and
+  a child `derive_child_SK(parent_SK, index)`. In EIP-2333's own definitions, with SHA-256 for the hash `H`,
+  HKDF-Extract and HKDF-Expand of RFC 5869 over SHA-256, `I2OSP` and `OS2IP` big-endian (RFC 3447), `‖` for `|`, and
+  `r` the order of G1:
+  - `HKDF_mod_r(IKM)`, with EIP-2333's `key_info` empty: `salt = "BLS-SIG-KEYGEN-SALT-"` (20 ASCII bytes) and
+    `SK = 0`; while `SK = 0`: `salt = H(salt)`, `PRK = HKDF-Extract(salt, IKM ‖ I2OSP(0, 1))`,
+    `OKM = HKDF-Expand(PRK, I2OSP(48, 2), 48)` and `SK = OS2IP(OKM) mod r`. Then `SK`. The first salt is therefore
+    `H("BLS-SIG-KEYGEN-SALT-")`, and a second round runs only if the first gives 0.
+  - `derive_master_SK(seed) = HKDF_mod_r(seed)`, for a seed of at least 32 bytes. A shorter seed is refused as
+    `InvalidKey` `Eip2333SeedLength` with its length.
+  - `IKM_to_lamport_SK(IKM, salt)`: `PRK = HKDF-Extract(salt, IKM)` and `OKM = HKDF-Expand(PRK, "", 32 · 255)`, split
+    into 255 chunks of 32 bytes, `lamport_SK[1]` to `lamport_SK[255]`.
+  - `parent_SK_to_lamport_PK(parent_SK, index)`: `salt = I2OSP(index, 4)`, `IKM = I2OSP(parent_SK, 32)`,
+    `lamport_0 = IKM_to_lamport_SK(IKM, salt)` and `lamport_1 = IKM_to_lamport_SK(flip_bits(IKM), salt)`, where
+    `flip_bits` negates every bit. The result, `compressed_lamport_PK`, is
+    `H(H(lamport_0[1]) ‖ … ‖ H(lamport_0[255]) ‖ H(lamport_1[1]) ‖ … ‖ H(lamport_1[255]))`.
+  - `derive_child_SK(parent_SK, index) = HKDF_mod_r(parent_SK_to_lamport_PK(parent_SK, index))`, for
+    `0 ≤ index < 2^32`. Another index is refused as `InvalidKey` `Eip2333Index`; an implementation whose index type
+    holds only 32-bit unsigned integers cannot be given one. Given the parent as bytes (the Java binding), the
+    caller's arguments come first, by their shape (`conformance.md` §5): the parent's width, then the index, then the
+    parent as a key.
+
+  A key is `I2OSP(SK, 32)`, this scheme's secret key encoding. EIP-2333 has hardened children only: no public
+  derivation exists. The `eip2333` section of `signing_v3.json` holds EIP-2333's four test cases (its "Test Case 0" to
+  "Test Case 3", each a seed, its master key, a child index and the child key), whose keys the EIP writes as decimal
+  integers and the vectors as `I2OSP(SK, 32)`, and the refusals above. The EIP's fifth vector, "Test Vector with
+  Intermediate values", is test case 0 with its Lamport keys and `compressed_lamport_PK`, which no implementation
+  exposes. Test case 0's seed is the BIP-39 seed (§2.1) of `abandon` eleven times then `about`, with passphrase
+  `TREZOR`, as the EIP says, and the reference's generator checks it.
 
 The backend is blst (`tech.pegasys:jblst`), which runs secret-key operations in constant time.
 

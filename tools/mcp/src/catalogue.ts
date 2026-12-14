@@ -1,11 +1,11 @@
 /**
  * The operations of language version 1 as an agent writes them: for each, what it does, how many arguments it takes,
  * what each may hold, an example, and its gas cost. The list is the generated one (`ALL_OPS`), and the costs are the
- * schedule's own (`SCHEDULE_V1`); the arities and kinds are written here, from jlvm.md sections 4 to 6 and the
+ * schedule's own (`SCHEDULE_V2`); the arities and kinds are written here, from jlvm.md sections 4 to 6 and the
  * handlers. The tests check the arities and examples against the engine (every example runs, and every arity outside
  * the range is refused as the engine refuses it); the kinds are documented, not checked against the engine.
  */
-import { ALL_OPS, CRYPTO_OPS, FORM_OPS, isVariadic, SCHEDULE_V1, type JlvmOp, type OpCost } from "@kd5ujc/dilf4s-jlvm";
+import { ALL_OPS, CRYPTO_OPS, FORM_OPS, isVariadic, SCHEDULE_V2, type JlvmOp, type OpCost } from "@kd5ujc/dilf4s-jlvm";
 
 /**
  * What an argument may hold, by `typeof`'s names (jlvm.md section 2), with `integer` for a number that must be whole
@@ -372,5 +372,5 @@ export const CATALOGUE: readonly Entry[] = ALL_OPS.map((op) => ({
   class: FORMS.has(op) ? "form" : CRYPTO.has(op) ? "crypto" : "strict",
   variadic: isVariadic(op),
   ...SIGNATURES[op],
-  cost: costOf(SCHEDULE_V1.costs[op]),
+  cost: costOf(SCHEDULE_V2.costs[op]),
 }));

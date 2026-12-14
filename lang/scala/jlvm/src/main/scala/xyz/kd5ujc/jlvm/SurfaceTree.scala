@@ -2,7 +2,7 @@ package xyz.kd5ujc.jlvm
 
 import scala.annotation.tailrec
 
-import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalJson, CanonicalValue}
+import xyz.kd5ujc.core.canonical.{Allowance, CanonicalError, CanonicalJson, CanonicalValue, Metered}
 
 /**
  * The structure of JSON text the strict canonical parser has accepted: each node with its source span, nulls and member
@@ -57,7 +57,15 @@ private[jlvm] object SurfaceTree {
    * `None`, a split the accepted text does not allow, cannot happen.
    */
   def read(text: String, spanned: Int => Unit): Either[CanonicalError, Option[Source]] =
-    CanonicalJson.parse(text).map(_ => scan(text, 0, Nil, spanned).map(new Source(text, _, spanned)))
+    Metered.unlimited(read(text, spanned, Allowance.Unlimited, ()))
+
+  /**
+   * [[read]], the whole text's parse metered: each literal's exponent charge is taken from `left` as the strict parser
+   * reaches it ([[CanonicalJson.parseMetered]]). Only that parse is metered: the spans read back are the text it
+   * accepted and paid for.
+   */
+  def read[A, S](text: String, spanned: Int => Unit, allowance: Allowance[A, S], left: A): Metered[S, A, Option[Source]] =
+    CanonicalJson.parseMetered(text, allowance, left).map(_ => scan(text, 0, Nil, spanned).map(new Source(text, _, spanned)))
 
   private def read(text: String, start: Int, end: Int, spanned: Int => Unit): Either[CanonicalError, CanonicalValue] = {
     spanned(end - start)

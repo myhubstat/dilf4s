@@ -8,7 +8,7 @@ import { ArrayValue, MapValue, models, Value, type Value as V } from "@kd5ujc/di
 import { treeStats, unsharedNodes } from "@kd5ujc/dilf4s-core/internal";
 import { describe, expect, it } from "vitest";
 
-import { Bindings, Compiled, compile, evaluate, fromCanonical, parse, Program } from "../src/index.js";
+import { Bindings, Compiled, compile, evaluate, fromCanonical, IO_CHARGES_V2, MAX_GAS_LIMIT, parse, Program } from "../src/index.js";
 import { expectErr, expectOk } from "./vectors.js";
 
 const int = (n: number): V => expectOk(Value.int(BigInt(n)), "an integer");
@@ -42,7 +42,8 @@ describe("updating a host map", { timeout: 120_000 }, () => {
       ['{"set": [{"var": "n"}, "new", 1]}', nested, 1],
     ] as const) {
       const program = expectOk(parse(p), p);
-      const o = expectOk(evaluate(program, data), "evaluates");
+      // data of 100,000 entries is charged its encoding's bytes (jlvm.md section 7), past the default limit
+      const o = expectOk(evaluate(program, data, { gasLimit: MAX_GAS_LIMIT }), "evaluates");
       if (!o.result.ok || o.result.value.kind !== "map") throw new Error(`${p}: a map`, { cause: o.result });
       expect(unsharedNodes(host, o.result.value), `${p}: the nodes it built`).toBeLessThanOrEqual(updates * perUpdate);
       // a removal can take whole subtrees away, so only a set's own node is certain: at least one node either way
@@ -56,7 +57,7 @@ describe("updating a host map", { timeout: 120_000 }, () => {
     // every value of `n` is an array: removing them lowers the map's depth, which each node's deepest value gives,
     // with no listing of the host map at all (the overlay this replaces read its depths once per evaluation)
     const p = expectOk(parse('{"reduce": [{"var": "xs"}, {"unset": [{"var": "$accumulator"}, {"cat": ["k", {"var": "$index"}]}]}, {"var": "n"}]}'), "unsets");
-    const o = expectOk(evaluate(p, data), "evaluates");
+    const o = expectOk(evaluate(p, data, { gasLimit: MAX_GAS_LIMIT }), "evaluates");
     if (!o.result.ok || o.result.value.kind !== "map") throw new Error("a map", { cause: o.result });
     expect([o.result.value.size, o.result.value.depth]).toEqual([500, 2]);
     expect(treeStats(nested).listed).toBe(false);
@@ -152,11 +153,16 @@ describe("updating a host map", { timeout: 120_000 }, () => {
     const huge = Array.from({ length: 63 }).reduce<V>((x) => arr([x, x]), int(1));
     const host = map([["huge", huge], ["small", int(1)]]);
     expect(host.weight).toBe(2n ** 63n - 1n);
-    const set = expectOk(evaluate(expectOk(parse('{"set": [{"unset": [{"var": ""}, "huge"]}, "k", 1]}'), "p"), host), "evaluates");
+    // bound, not given as data: bindings are never charged, where data's encoding of 2^63 bytes would be
+    const env = expectOk(Bindings.of([["h", host]]), "the host map bound");
+    const set = expectOk(evaluate(expectOk(parse('{"set": [{"unset": [{"var": "$h"}, "huge"]}, "k", 1]}'), "p"), Value.null, { env }), "evaluates");
     expect(set.result).toEqual({ ok: true, value: map([["k", int(1)], ["small", int(1)]]) });
-    const length = expectOk(evaluate(expectOk(parse('{"length": {"unset": [{"var": ""}, "huge"]}}'), "p"), host), "evaluates");
+    const lengthOf = expectOk(parse('{"length": {"unset": [{"var": "$h"}, "huge"]}}'), "p");
+    const length = expectOk(evaluate(lengthOf, Value.null, { env }), "evaluates");
     expect(length.result).toEqual({ ok: true, value: int(1) });
-    expect(length.gasUsed).toBeLessThan(1000);
+    // the run's gas, past the program's encoding and the one-byte data and result
+    const io = IO_CHARGES_V2.programByte * expectOk(lengthOf.encode(), "encodes").length + IO_CHARGES_V2.dataByte + IO_CHARGES_V2.resultByte;
+    expect(length.gasUsed - io).toBeLessThan(1000);
   });
 });
 
@@ -178,8 +184,8 @@ describe("what a program cannot be is refused before it is read", () => {
     const real = expectOk(parse("1"), "a program");
     const fakes: unknown[] = [new P(), new P(Symbol("program"), {}, Value.null), new C(), new C(Symbol("compiled"), real, { t: "const", value: Value.null })];
     for (const f of fakes) {
-      expect(expectErr(evaluate(f as Program, Value.null), "evaluate")).toStrictEqual({ kind: "TypeMismatch", reason: { kind: "ArgumentType", expected: "programOrCompiled", position: 0 } });
-      expect(expectErr(compile(f as Program), "compile")).toStrictEqual({ kind: "TypeMismatch", reason: { kind: "ArgumentType", expected: "program", position: 0 } });
+      expect(expectErr(evaluate(f as Program, Value.null), "evaluate")).toStrictEqual({ kind: "TypeMismatch", reason: { kind: "ArgumentType", expected: "givenProgram", position: 0 } });
+      expect(expectErr(compile(f as Program), "compile")).toStrictEqual({ kind: "TypeMismatch", reason: { kind: "ArgumentType", expected: "programSource", position: 0 } });
     }
     // a method called on a fake refuses its receiver
     const p = fakes[0] as Program;

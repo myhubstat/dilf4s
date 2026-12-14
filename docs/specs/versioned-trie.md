@@ -1,6 +1,6 @@
 # dilf4s versioned trie (v1)
 
-Status: normative. Conformance vectors: `shared/vectors/versioned_trie_v2.json`. Code:
+Status: normative. Conformance vectors: `shared/vectors/versioned_trie_v3.json`. Code:
 `xyz.kd5ujc.accumulators.versioned`.
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
 
@@ -47,8 +47,16 @@ and 15 segments. Namespaces carry no meaning to the trie: none is reserved.
 5. for a namespace, after the key's own refusals, `NamespaceFull`: more than 254 characters, or 16 segments.
 
 A key read from its trie-key bytes is refused first as `TooLong` (more than 256 bytes, before they are read), then
-`NotUtf8` (not well-formed UTF-8), then as text. `InvalidSegment` and `SegmentTooLong` name the segment's position,
-which is normative (`conformance.md` §3); each refusal names the key only by its preview. `versioned_trie_v2.json`'s
+`NotUtf8` (not well-formed UTF-8), then as text.
+
+A key in a record's wire form (a delta's upserted or removed key, a state chunk's key, §5) is first the schema's
+`state-key`: its size, 1 to 256 UTF-8 bytes, then its pattern, the grammar above without its segment limits. Both are
+the record's shape: a key outside that size is `Malformed` by the codec's `TextLength`, before its pattern reads it,
+and one the pattern refuses is `Malformed` by its `PatternMismatch`, each at the key's path and before any meaning of
+the record (§5, decoding order). A key the schema accepts is then refused, as a meaning, by the refusals above (a
+versioned trie's `Key`): `TooManySegments` or `SegmentTooLong`. Every check reads the key at most once, in constant
+stack, so a key of any length is refused in time linear in its length. `InvalidSegment` and `SegmentTooLong` name the segment's position,
+which is normative (`conformance.md` §3); each refusal names the key only by its preview. `versioned_trie_v3.json`'s
 `stateKeys`, `stateKeyBytes` and `namespaces` pin every kind and each order above.
 
 Keys are not hashed (`trie.md` §1), which is what makes namespace and range proofs possible. An application chooses
@@ -124,7 +132,7 @@ batch:
    store serves is one every replica decodes. The delta is weighed as it would be served: the parent head (none for
    the first commit), the head, every upsert with its value and every removed key. That is at most about sixteen
    values of 1 MiB, or many more smaller ones; a larger change is several commits. The `vt-commit` vectors
-   (`shared/vectors/refusals_v2.json`) pin the bound at exactly 2^24 and one over.
+   (`shared/vectors/refusals_v3.json`) pin the bound at exactly 2^24 and one over.
 2. **Recommit.** If the next version is the head's and the expected version is the head's parent, the commit is a
    retry: it succeeds without writing if the batch, applied to the parent's state, gives the head's state root, and is
    refused as a rewrite otherwise. Only the head can be recommitted.
@@ -182,8 +190,9 @@ generated wire types live in `xyz.kd5ujc.models.versioned_trie`:
 ; dilf4s versioned trie, v1 (docs/specs/versioned-trie.md). Normative for shape.
 ; Trie proofs are trie.cddl's; they carry no keys, so the verifier supplies every key, prefix and range. A version
 ; key "v" is the version's fixed-width unsigned big-endian encoding; roots are digests. Domain invariants (the width
-; of "v", digest sizes, the key grammar's length limits) are checked by the domain decoder, not by these types.
+; of "v", digest sizes, a key's segment limits) are checked by the domain decoder, not by these types.
 ;# import trie as trie
+;# import limits as limits
 
 versioned-trie-head = {
   "v": bytes,
@@ -204,7 +213,9 @@ versioned-trie-proof = {
   ? "state": trie.trie-proof,
 }
 
-state-key = text .regexp "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*"
+; A state key: its length, 1 to 256 UTF-8 bytes, then the grammar of versioned-trie.md section 2 without its segment
+; limits, which the domain checks. The length is checked first, so no pattern reads an over-long key.
+state-key = (text .size (1..limits.state-key-max-length)) .regexp "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*"
 
 ; A value is at most 253 levels deep, so that this record inside a delta or a snapshot chunk (a map, an array and a
 ; map around it) stays within the canonical depth limit of 256.
@@ -246,10 +257,11 @@ refused before it is decoded (`conformance.md` §5); its values are part of its 
 
 **Decoding order.** A record with more than one fault is refused for the first in this order, every implementation
 alike (`conformance.md` §5), and the refusal vectors pin each pair. First the whole record's shape, as the schema
-above states it: any shape fault is `Malformed`, whatever meaning faults the record also has. Then the fields'
+above states it (a state key's size, then its pattern, §2): any shape fault is `Malformed`, whatever meaning faults
+the record also has. Then the fields'
 meanings: a proof's `head`, `top`, `at`, `history`, then `state`; a delta's `parent`, `head`, each upsert's key in
-order, then each removed key; a head's `v`, `s`, then `h`; a history chunk's versions in order, each its `v` then its
-`s`.
+order, then each removed key; a head's `v`, `s`, then `h`; a state chunk's keys in order; a history chunk's versions
+in order, each its `v` then its `s`.
 
 ## 6. Verification
 
@@ -298,7 +310,8 @@ Transport is out of scope; these are the data and the checks.
   length of its key plus the length of its value's canonical CBOR; a history entry counts one item and the length of
   its version key plus the length of its state root. Both limits are integers from 0 to 2^53 − 1, and the totals are
   exact. A chunk that would take a total over its limit is refused before anything in it is kept, with the resource
-  (items or bytes), the limit and the total the chunk would reach; on the wire this is `TooLarge` with that limit. A
+  (items or bytes), the limit and the total the chunk would reach; on the wire this is `TooLarge` with that limit
+  (`versioned_trie_v3.json`'s `snapshot` `budgets` rows pin each, with the index of the chunk refused). A
   chunk's bytes are first decoded (its wire form, which holds 1 to 1024 items, rule 4, and keys, versions and roots of
   their sizes) and the chunk placed (which kind may come next, rules 1 and 3); then come the item total, its entries'
   other rules (2 or 3), and last the byte total. A caller's chunk given already decoded may be refused by its item

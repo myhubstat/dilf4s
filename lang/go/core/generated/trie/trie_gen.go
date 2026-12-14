@@ -27,7 +27,7 @@ func EncodeTrieBranch(x TrieBranch, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.V, inner, core.EncodeBytes)
+	f1, err := core.EncodeOptional(x.V, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -44,20 +44,36 @@ func DecodeTrieBranch(v core.Value) (TrieBranch, error) {
 	if err != nil {
 		return TrieBranch{}, err
 	}
-	f0, err := core.Required(f, "s", DecodeTrieSegment)
+	f0, err := core.Required(f, "s", TrieSegmentCodec{})
 	if err != nil {
 		return TrieBranch{}, err
 	}
-	f1, err := core.OptionalField(f, "v", core.DecodeBytes)
+	f1, err := core.OptionalField(f, "v", core.BytesCodec{})
 	if err != nil {
 		return TrieBranch{}, err
 	}
-	f2, err := core.Required(f, "c", DecodeTrieChildren)
+	f2, err := core.Required(f, "c", TrieChildrenCodec{})
 	if err != nil {
 		return TrieBranch{}, err
 	}
 	return TrieBranch{S: f0, V: f1, C: f2}, nil
 }
+
+// TrieBranchCodec is TrieBranch's codec (EncodeTrieBranch, DecodeTrieBranch), as composites and entry points take it.
+type TrieBranchCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieBranch.
+func (TrieBranchCodec) Encode(x TrieBranch, at core.Encoding) (core.Value, error) {
+	return EncodeTrieBranch(x, at)
+}
+
+// Decode is DecodeTrieBranch.
+func (TrieBranchCodec) Decode(v core.Value) (TrieBranch, error) {
+	return DecodeTrieBranch(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieBranchCodec) IsNil() bool { return c == nil }
 
 // TrieChildren is `trie-children` (shared/schemas/trie.cddl).
 type TrieChildren uint32
@@ -108,6 +124,22 @@ func DecodeTrieChildren(v core.Value) (TrieChildren, error) {
 	return core.DecodeEnum(v, AllTrieChildren(), TrieChildren.Wire, "TrieChildren")
 }
 
+// TrieChildrenCodec is TrieChildren's codec (EncodeTrieChildren, DecodeTrieChildren), as composites and entry points take it.
+type TrieChildrenCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieChildren.
+func (TrieChildrenCodec) Encode(x TrieChildren, at core.Encoding) (core.Value, error) {
+	return EncodeTrieChildren(x, at)
+}
+
+// Decode is DecodeTrieChildren.
+func (TrieChildrenCodec) Decode(v core.Value) (TrieChildren, error) {
+	return DecodeTrieChildren(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieChildrenCodec) IsNil() bool { return c == nil }
+
 // TrieLeaf is `trie-leaf` (shared/schemas/trie.cddl).
 type TrieLeaf struct {
 	// S is the `s` entry.
@@ -140,16 +172,32 @@ func DecodeTrieLeaf(v core.Value) (TrieLeaf, error) {
 	if err != nil {
 		return TrieLeaf{}, err
 	}
-	f0, err := core.Required(f, "s", DecodeTrieSegment)
+	f0, err := core.Required(f, "s", TrieSegmentCodec{})
 	if err != nil {
 		return TrieLeaf{}, err
 	}
-	f1, err := core.Required(f, "v", core.DecodeBytes)
+	f1, err := core.Required(f, "v", core.BytesCodec{})
 	if err != nil {
 		return TrieLeaf{}, err
 	}
 	return TrieLeaf{S: f0, V: f1}, nil
 }
+
+// TrieLeafCodec is TrieLeaf's codec (EncodeTrieLeaf, DecodeTrieLeaf), as composites and entry points take it.
+type TrieLeafCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieLeaf.
+func (TrieLeafCodec) Encode(x TrieLeaf, at core.Encoding) (core.Value, error) {
+	return EncodeTrieLeaf(x, at)
+}
+
+// Decode is DecodeTrieLeaf.
+func (TrieLeafCodec) Decode(v core.Value) (TrieLeaf, error) {
+	return DecodeTrieLeaf(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieLeafCodec) IsNil() bool { return c == nil }
 
 // TrieNode is `trie-node` (shared/schemas/trie.cddl).
 //
@@ -180,15 +228,15 @@ func EncodeTrieNode(x TrieNode, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.V, inner, core.EncodeBytes)
+	f1, err := core.EncodeOptional(x.V, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.EncodeOptional(x.L, inner, core.EncodeBytes)
+	f2, err := core.EncodeOptional(x.L, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.EncodeOptional(x.R, inner, core.EncodeBytes)
+	f3, err := core.EncodeOptional(x.R, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -201,37 +249,69 @@ func DecodeTrieNode(v core.Value) (TrieNode, error) {
 	if err != nil {
 		return TrieNode{}, err
 	}
-	f0, err := core.Required(f, "s", DecodeTrieSegment)
+	f0, err := core.Required(f, "s", TrieSegmentCodec{})
 	if err != nil {
 		return TrieNode{}, err
 	}
-	f1, err := core.OptionalField(f, "v", core.DecodeBytes)
+	f1, err := core.OptionalField(f, "v", core.BytesCodec{})
 	if err != nil {
 		return TrieNode{}, err
 	}
-	f2, err := core.OptionalField(f, "l", core.DecodeBytes)
+	f2, err := core.OptionalField(f, "l", core.BytesCodec{})
 	if err != nil {
 		return TrieNode{}, err
 	}
-	f3, err := core.OptionalField(f, "r", core.DecodeBytes)
+	f3, err := core.OptionalField(f, "r", core.BytesCodec{})
 	if err != nil {
 		return TrieNode{}, err
 	}
 	return TrieNode{S: f0, V: f1, L: f2, R: f3}, nil
 }
 
+// TrieNodeCodec is TrieNode's codec (EncodeTrieNode, DecodeTrieNode), as composites and entry points take it.
+type TrieNodeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieNode.
+func (TrieNodeCodec) Encode(x TrieNode, at core.Encoding) (core.Value, error) {
+	return EncodeTrieNode(x, at)
+}
+
+// Decode is DecodeTrieNode.
+func (TrieNodeCodec) Decode(v core.Value) (TrieNode, error) {
+	return DecodeTrieNode(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieNodeCodec) IsNil() bool { return c == nil }
+
 // TrieProof is `trie-proof` (shared/schemas/trie.cddl).
 type TrieProof = []TrieRecord
 
 // EncodeTrieProof is the canonical value of x, encoded at at.
 func EncodeTrieProof(x TrieProof, at core.Encoding) (core.Value, error) {
-	return core.VecOf[TrieRecord]{Lo: 0, Hi: -1, Enc: EncodeTrieRecord, Dec: DecodeTrieRecord}.Encode(x, at)
+	return core.VecOf[TrieRecord]{Lo: 0, Hi: core.None[int](), Elem: TrieRecordCodec{}}.Encode(x, at)
 }
 
 // DecodeTrieProof is the TrieProof of v.
 func DecodeTrieProof(v core.Value) (TrieProof, error) {
-	return core.VecOf[TrieRecord]{Lo: 0, Hi: -1, Enc: EncodeTrieRecord, Dec: DecodeTrieRecord}.Decode(v)
+	return core.VecOf[TrieRecord]{Lo: 0, Hi: core.None[int](), Elem: TrieRecordCodec{}}.Decode(v)
 }
+
+// TrieProofCodec is TrieProof's codec (EncodeTrieProof, DecodeTrieProof), as composites and entry points take it.
+type TrieProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieProof.
+func (TrieProofCodec) Encode(x TrieProof, at core.Encoding) (core.Value, error) {
+	return EncodeTrieProof(x, at)
+}
+
+// Decode is DecodeTrieProof.
+func (TrieProofCodec) Decode(v core.Value) (TrieProof, error) {
+	return DecodeTrieProof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieProofCodec) IsNil() bool { return c == nil }
 
 // TrieRecord is `trie-record` (shared/schemas/trie.cddl): a choice of TrieStub, TrieLeaf and TrieBranch, each held by value (a pointer to one is no alternative).
 type TrieRecord interface {
@@ -286,6 +366,22 @@ func DecodeTrieRecord(v core.Value) (TrieRecord, error) {
 	}
 }
 
+// TrieRecordCodec is TrieRecord's codec (EncodeTrieRecord, DecodeTrieRecord), as composites and entry points take it.
+type TrieRecordCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieRecord.
+func (TrieRecordCodec) Encode(x TrieRecord, at core.Encoding) (core.Value, error) {
+	return EncodeTrieRecord(x, at)
+}
+
+// Decode is DecodeTrieRecord.
+func (TrieRecordCodec) Decode(v core.Value) (TrieRecord, error) {
+	return DecodeTrieRecord(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieRecordCodec) IsNil() bool { return c == nil }
+
 // TrieSegment is `trie-segment` (shared/schemas/trie.cddl).
 type TrieSegment struct {
 	// N is the `n` entry.
@@ -318,16 +414,32 @@ func DecodeTrieSegment(v core.Value) (TrieSegment, error) {
 	if err != nil {
 		return TrieSegment{}, err
 	}
-	f0, err := core.Required(f, "n", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+	f0, err := core.Required(f, "n", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 	if err != nil {
 		return TrieSegment{}, err
 	}
-	f1, err := core.Required(f, "b", core.DecodeBytes)
+	f1, err := core.Required(f, "b", core.BytesCodec{})
 	if err != nil {
 		return TrieSegment{}, err
 	}
 	return TrieSegment{N: f0, B: f1}, nil
 }
+
+// TrieSegmentCodec is TrieSegment's codec (EncodeTrieSegment, DecodeTrieSegment), as composites and entry points take it.
+type TrieSegmentCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieSegment.
+func (TrieSegmentCodec) Encode(x TrieSegment, at core.Encoding) (core.Value, error) {
+	return EncodeTrieSegment(x, at)
+}
+
+// Decode is DecodeTrieSegment.
+func (TrieSegmentCodec) Decode(v core.Value) (TrieSegment, error) {
+	return DecodeTrieSegment(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieSegmentCodec) IsNil() bool { return c == nil }
 
 // TrieStub is `trie-stub` (shared/schemas/trie.cddl).
 type TrieStub struct {
@@ -354,9 +466,25 @@ func DecodeTrieStub(v core.Value) (TrieStub, error) {
 	if err != nil {
 		return TrieStub{}, err
 	}
-	f0, err := core.Required(f, "h", core.DecodeBytes)
+	f0, err := core.Required(f, "h", core.BytesCodec{})
 	if err != nil {
 		return TrieStub{}, err
 	}
 	return TrieStub{H: f0}, nil
 }
+
+// TrieStubCodec is TrieStub's codec (EncodeTrieStub, DecodeTrieStub), as composites and entry points take it.
+type TrieStubCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieStub.
+func (TrieStubCodec) Encode(x TrieStub, at core.Encoding) (core.Value, error) {
+	return EncodeTrieStub(x, at)
+}
+
+// Decode is DecodeTrieStub.
+func (TrieStubCodec) Decode(v core.Value) (TrieStub, error) {
+	return DecodeTrieStub(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieStubCodec) IsNil() bool { return c == nil }

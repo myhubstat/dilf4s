@@ -1,5 +1,5 @@
 /**
- * The conformance vectors `shared/vectors/jlvm_v2.json`, run as the reference's `JlvmVectors.run` runs them: parse the
+ * The conformance vectors `shared/vectors/jlvm_v3.json`, run as the reference's `JlvmVectors.run` runs them: parse the
  * program, the data and the host bindings in code-point order of their names (the first failure is the outcome, with no
  * gas, and nothing after it is read), add the bindings built with shared parts, then evaluate with the case's gas
  * limit (the file's when absent) and the latest schedule. Every case must give the same value (canonical CBOR) or the
@@ -11,15 +11,15 @@
 import { models } from "@kd5ujc/dilf4s-core";
 import { describe, expect, it } from "vitest";
 
-import { fromCanonical, opNamed, parse } from "../src/index.js";
+import { fromCanonical, opNamed, parse, render } from "../src/index.js";
 import { built, compared, expected, expectOk, hex, jlvmError, loadVectors, readRepoFile, refused, run, same, shown } from "./vectors.js";
 
-const vectors = loadVectors("jlvm_v2.json", models.jlvmVectors.JlvmVectors);
+const vectors = loadVectors("jlvm_v3.json", models.jlvmVectors.JlvmVectors);
 
-describe("jlvm_v2.json", { timeout: 600_000 }, () => {
+describe("jlvm_v3.json", { timeout: 600_000 }, () => {
   it("every case gives the vector's outcome, whole, its gas and its warnings", () => {
-    expect(vectors.cases).toHaveLength(3490);
-    expect(vectors.cases.filter((c) => "error" in c.outcome)).toHaveLength(2331);
+    expect(vectors.cases).toHaveLength(3563);
+    expect(vectors.cases.filter((c) => "error" in c.outcome)).toHaveLength(2369);
     const filter = process.env["JLVM_CASE"];
     let passed = 0;
     const failures: string[] = [];
@@ -36,7 +36,7 @@ describe("jlvm_v2.json", { timeout: 600_000 }, () => {
         passed++;
       }
     }
-    console.log(`jlvm_v2.json: ${passed.toString()} of ${vectors.cases.length.toString()} cases pass`);
+    console.log(`jlvm_v3.json: ${passed.toString()} of ${vectors.cases.length.toString()} cases pass`);
     for (const f of failures.slice(0, 60)) console.log(`  ${f}`);
     expect(failures, `${failures.length.toString()} cases differ`).toEqual([]);
     const selected = vectors.cases.filter(c => filter === undefined || c.name.includes(filter)).length;
@@ -45,8 +45,8 @@ describe("jlvm_v2.json", { timeout: 600_000 }, () => {
   });
 
   it("every program the parser refuses is refused with its case row's whole error", () => {
-    const refusals = readRepoFile("shared/vectors/jlvm_parse_refusals_v2.tsv").trimEnd().split("\n").map((l) => l.split("\t")[0] ?? "");
-    expect(refusals).toHaveLength(74);
+    const refusals = readRepoFile("shared/vectors/jlvm_parse_refusals_v3.tsv").trimEnd().split("\n").map((l) => l.split("\t")[0] ?? "");
+    expect(refusals).toHaveLength(77);
     const byName = new Map(vectors.cases.map((c) => [c.name, c] as const));
     for (const name of refusals) {
       const c = byName.get(name) ?? expect.unreachable(`${name} is a case`);
@@ -57,13 +57,27 @@ describe("jlvm_v2.json", { timeout: 600_000 }, () => {
   });
 
   it("every canonical form is read as its row says, its refusals whole and in the normative order (jlvm.md section 1)", () => {
-    expect(vectors.decodings.length).toBe(18);
-    expect(vectors.decodings.filter((d) => "error" in d.outcome)).toHaveLength(16);
+    expect(vectors.decodings.length).toBe(37);
+    expect(vectors.decodings.filter((d) => "error" in d.outcome)).toHaveLength(32);
+    const rendered: string[] = [];
     for (const row of vectors.decodings) {
       const r = fromCanonical(built(row.form));
       const got = r.ok ? { kind: "value", cbor: hex(expectOk(r.value.encode(), "encodes")) } : refused(jlvmError(r.error));
       expect(got, row.name).toEqual(expected(row.outcome));
+      if (r.ok) {
+        // a form that reads as a program renders exactly, at the depth bound too
+        const back = expectOk(parse(expectOk(render(r.value), `${row.name}: renders`)), `${row.name}: its rendering parses`);
+        expect(hex(expectOk(back.encode(), "encodes")), row.name).toBe(hex(expectOk(r.value.encode(), "encodes")));
+        rendered.push(row.name);
+      }
     }
+    expect(rendered).toEqual([
+      "a program of shared parts reads as itself",
+      "a null var default reads as none: the canonical form drops null",
+      "a var default 253 arrays deep, an empty one innermost, renders 256 deep, at the bound, and reads as itself",
+      "a var default 253 maps deep, an empty one innermost, renders 256 deep, at the bound, and reads as itself",
+      "a 0x-hex map key, and text with an uppercase digit or an odd count of digits, are text: the program reads as itself",
+    ]);
   });
 
   it("every alias parses to the program its own name writes, with the row's canonical form and identity", () => {

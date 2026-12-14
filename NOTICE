@@ -31,6 +31,6 @@ Other licences:
   them.
 - metakit (https://github.com/Constellation-Labs/metakit), Apache-2.0:
   JLVM conformance programs adapted from its json_logic tests and shared vectors
-  (lang/scala/jlvm/src/test/resources/vectors/jlvm_cases.json, shared/vectors/jlvm_v2.json,
+  (lang/scala/jlvm/src/test/resources/vectors/jlvm_cases.json, shared/vectors/jlvm_v3.json,
   lang/scala/jlvm/src/test/resources/vectors/jlvm_zk_from_metakit.json), and its SP1 Groth16 proofs
   (docs/test-vectors/zk/sp1-groth16-premium.json and sp1-groth16-shielded.json).

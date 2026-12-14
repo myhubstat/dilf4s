@@ -7,7 +7,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use dilf4s_core::codec::{Codec, Model, ModelError, over_weight};
+use dilf4s_core::codec::{Codec, Model, ModelError, ToCborError, over_weight};
 use dilf4s_core::generated::trie::{TRIE_PROOF, TrieBranch, TrieChildren, TrieLeaf, TrieRecord, TrieSegment, TrieStub};
 use dilf4s_core::hash::{Digest, Hasher};
 use dilf4s_core::value::Value;
@@ -53,13 +53,22 @@ fn digest<H: Hasher>(index: usize, field: TrieRecordField, bytes: &[u8]) -> Resu
     })
 }
 
+/// An encoder's refusal: past its weight budget is `TooLarge`, its limit the budget as applied; outside the schema is
+/// `Encoding`, as [`undecodable`].
+fn unencodable(e: ToCborError) -> TrieError {
+    match e {
+        ToCborError::Canonical(e) => undecodable(ModelError::Canonical(e)),
+        ToCborError::TooLarge(t) => TrieError::TooLarge { limit: u64::try_from(t.limit).unwrap_or(u64::MAX) },
+    }
+}
+
 /// The records' schema, whole, before any record's meaning is read, as decoding a value checks it: a segment count
 /// outside the schema's `0..2^63 - 1` gives its record no canonical value, so it is refused as encoding that record
 /// refuses it, the generated codec's own refusal, whatever an earlier record holds.
 fn counts_in_schema(records: &[TrieRecord]) -> Result<(), TrieError> {
     records.iter().try_for_each(|record| match record {
         TrieRecord::TrieLeaf(TrieLeaf { s, .. }) | TrieRecord::TrieBranch(TrieBranch { s, .. }) if s.n > MAX_BIT => {
-            record.to_value().map(drop).map_err(|e| undecodable(ModelError::Canonical(e)))
+            record.to_value().map(drop).map_err(unencodable)
         }
         _ => Ok(()),
     })
@@ -75,6 +84,16 @@ fn segment(w: &TrieSegment) -> Result<Bits, TrieError> {
     Bits::from_padded(w.n, w.b.clone()).ok_or_else(|| TrieEncodingReason::SegmentPadding.into())
 }
 
+/// A proof value's weight within [`crate::MAX_PROOF_WEIGHT`], read in O(1) from its cached weight: the first step of
+/// [`TrieProof::from_value`], whose refusal (`Encoding`, the decoder's `OverWeight`) it gives. A binding runs it once the
+/// caller's own arguments have passed, before it copies a key.
+pub fn check_proof_weight(value: &Value) -> Result<(), TrieError> {
+    if value.weight() > crate::MAX_PROOF_WEIGHT {
+        return Err(undecodable(ModelError::Decode(over_weight(crate::MAX_PROOF_WEIGHT))));
+    }
+    Ok(())
+}
+
 /// The weight of the value `records` encode (`trie-proof`, as [`Value::weight`] counts it), if at most `limit`; the
 /// count stops past it, so it reads at most the records within the limit, and builds nothing. A map weighs 1 and each
 /// entry its one-letter key's 2 and its value's; bytes weigh 1 and their length; a children code and a segment count
@@ -82,19 +101,23 @@ fn segment(w: &TrieSegment) -> Result<Bits, TrieError> {
 /// value, and its segment is refused when it is checked). So a segment weighs `7 + |b|`, a stub `4 + |h|`, a leaf
 /// `6 + segment + |v|` and a branch `6 + segment`, `3 + |v|` more with a value; the array weighs 1 more.
 pub(crate) fn records_weight(records: &[TrieRecord], limit: u64) -> Option<u64> {
-    let bytes = |b: &[u8]| u64::try_from(b.len()).unwrap_or(u64::MAX);
-    let segment = |s: &TrieSegment| 7u64.saturating_add(bytes(&s.b));
     records.iter().try_fold(1u64, |spent, record| {
-        let weight = match record {
-            TrieRecord::TrieStub(TrieStub { h }) => 4u64.saturating_add(bytes(h)),
-            TrieRecord::TrieLeaf(TrieLeaf { s, v }) => 6u64.saturating_add(segment(s)).saturating_add(bytes(v)),
-            TrieRecord::TrieBranch(TrieBranch { s, v, .. }) => 6u64
-                .saturating_add(segment(s))
-                .saturating_add(v.as_deref().map_or(0, |v| 3u64.saturating_add(bytes(v)))),
-        };
-        let spent = spent.saturating_add(weight);
+        let spent = spent.saturating_add(record_weight(record));
         (spent <= limit).then_some(spent)
     })
+}
+
+/// One record's weight in the proof's value, as [`records_weight`] counts it.
+pub(crate) fn record_weight(record: &TrieRecord) -> u64 {
+    let bytes = |b: &[u8]| u64::try_from(b.len()).unwrap_or(u64::MAX);
+    let segment = |s: &TrieSegment| 7u64.saturating_add(bytes(&s.b));
+    match record {
+        TrieRecord::TrieStub(TrieStub { h }) => 4u64.saturating_add(bytes(h)),
+        TrieRecord::TrieLeaf(TrieLeaf { s, v }) => 6u64.saturating_add(segment(s)).saturating_add(bytes(v)),
+        TrieRecord::TrieBranch(TrieBranch { s, v, .. }) => {
+            6u64.saturating_add(segment(s)).saturating_add(v.as_deref().map_or(0, |v| 3u64.saturating_add(bytes(v))))
+        }
+    }
 }
 
 fn wire_segment(bits: &Bits) -> TrieSegment {
@@ -126,10 +149,10 @@ impl<H: Hasher> TrieProof<H> {
     }
 
     /// Decodes a canonical `trie-proof` value (`shared/schemas/trie.cddl`). A value heavier than
-    /// [`crate::MAX_PROOF_WEIGHT`] is `Encoding`, refused before it is decoded.
+    /// [`crate::MAX_PROOF_WEIGHT`] is `Encoding` ([`check_proof_weight`]), refused before it is decoded.
     pub fn from_value(value: &Value) -> Result<Self, TrieError> {
-        let records =
-            TRIE_PROOF.decode_within(value, crate::MAX_PROOF_WEIGHT).map_err(|f| undecodable(ModelError::Decode(f)))?;
+        check_proof_weight(value)?;
+        let records = TRIE_PROOF.decode(value).map_err(|f| undecodable(ModelError::Decode(f)))?;
         Self::rebuilt(&records)
     }
 
@@ -234,13 +257,9 @@ impl<H: Hasher> TrieProof<H> {
 
     /// The canonical `trie-proof` value.
     /// A proof heavier than [`crate::MAX_PROOF_WEIGHT`], which every verifier would refuse, is never emitted:
-    /// `TooLarge`.
+    /// `TooLarge`, refused by the encoder's budget before more than that is built.
     pub fn to_value(&self) -> Result<Value, TrieError> {
-        let v = TRIE_PROOF.encode(&self.to_records()).map_err(|e| undecodable(ModelError::Canonical(e)))?;
-        if v.weight() > crate::MAX_PROOF_WEIGHT {
-            return Err(TrieError::TooLarge { limit: crate::MAX_PROOF_WEIGHT });
-        }
-        Ok(v)
+        TRIE_PROOF.encode_within(&self.to_records(), crate::MAX_PROOF_WEIGHT).map_err(unencodable)
     }
 
     /// Checks the structure against `mode` (docs/specs/trie.md §4 step 2), then recomputes the root. Every failure is
@@ -366,6 +385,12 @@ fn into_listing<H: Hasher>(entries: Vec<(Bits, Digest<H>)>) -> Listing<H> {
 }
 
 impl<'a, H: Hasher> VerifiedProof<'a, H> {
+    /// A proof [`TrieProof::check`] has already verified against a trusted root: a listing that passed keeps the proof
+    /// itself, and views it again to list a query.
+    pub(super) const fn checked(proof: &'a TrieProof<H>) -> Self {
+        Self { proof }
+    }
+
     fn node(&self, i: usize) -> Option<&'a Node<H>> {
         self.proof.nodes.get(i)
     }
@@ -600,7 +625,7 @@ impl<'a, H: Hasher> VerifiedProof<'a, H> {
 
 /// The common prefix of `path` and `bound`, given `known`, its length over `path`'s first `upto` bits: extended over
 /// the bits after `upto` only while the two have agreed so far.
-fn advance(path: &Bits, known: u64, upto: u64, bound: &Bits) -> u64 {
+pub(super) fn advance(path: &Bits, known: u64, upto: u64, bound: &Bits) -> u64 {
     if known < upto { known } else { upto.saturating_add(path.common_prefix_from(upto, bound, upto)) }
 }
 
@@ -615,7 +640,7 @@ fn order(path: &Bits, common: u64, bound: &Bits) -> Ordering {
 }
 
 /// Whether the keys starting with `prefix` meet `[from, until)` (`bits::intersects`), from the common prefixes.
-fn meets(prefix: &Bits, cf: u64, from: &Bits, until: Option<(&Bits, u64)>) -> bool {
+pub(super) fn meets(prefix: &Bits, cf: u64, from: &Bits, until: Option<(&Bits, u64)>) -> bool {
     // wholly below: `from` does not extend the prefix, and the prefix sorts before it
     let from_extends = cf == prefix.len();
     let wholly_below = !from_extends && order(prefix, cf, from) == Ordering::Less;

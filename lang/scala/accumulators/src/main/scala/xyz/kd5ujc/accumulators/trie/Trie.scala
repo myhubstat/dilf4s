@@ -114,7 +114,8 @@ object Trie {
 
   /**
    * As [[fromEntries]], building the top `parallelDepth` levels of independent subtrees in parallel. The result is
-   * identical; only the schedule differs.
+   * identical; only the schedule differs. Each level's effect is built when it runs, never ahead: any `parallelDepth`,
+   * over a trie as deep as its keys (a chain of prefixes), keeps the caller's stack flat.
    */
   def fromEntriesPar[F[_]: Concurrent: Parallel, H](mode: KeyMode, entries: List[(ByteVector, Digest[H])], parallelDepth: Int = 4)(
     implicit T: TrieHashing[H]
@@ -196,9 +197,12 @@ object Trie {
       if (depth <= 0 || entries.size == 1) Concurrent[F].unit.map(_ => build(entries, offset).value)
       else {
         val (segment, value, left, right, next) = split(entries, offset)
+        // each subtree's effect is built as it starts, so the levels nest in the effect's continuations, never on the
+        // stack building them
+        def later(part: Vector[(scodec.bits.BitVector, Digest[H])]) = Concurrent[F].unit.flatMap(_ => buildPar[F, H](part, next, depth - 1))
         (
-          Option.when(left.nonEmpty)(left).traverse(l => buildPar[F, H](l, next, depth - 1)),
-          Option.when(right.nonEmpty)(right).traverse(r => buildPar[F, H](r, next, depth - 1))
+          Option.when(left.nonEmpty)(left).traverse(later),
+          Option.when(right.nonEmpty)(right).traverse(later)
         ).parMapN(branch(segment, value, _, _))
       }
 

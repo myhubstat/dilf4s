@@ -234,7 +234,11 @@ object ProofOps {
       case _ => JlvmError.Arity(op, ArgumentCount.Exactly(5), args.size).asLeft
     }
 
-  private def entries(op: Op, m: KeyMode)(v: CanonicalValue): Either[JlvmError, List[(BitVector, Digest[H])]] =
+  /**
+   * Claimed entries checked: each a pair of a key valid for the mode and a value that is not null, then their weight
+   * together. None is hashed here: [[hashed]] commits them once the proof has verified (cheap checks first).
+   */
+  private def entries(op: Op, m: KeyMode)(v: CanonicalValue): Either[JlvmError, List[(BitVector, CanonicalValue)]] =
     v match {
       case CArray(es) =>
         es.toList.traverse {
@@ -242,9 +246,12 @@ object ProofOps {
           case _                                  => JlvmError.Type(op, TypeReason.Entry).asLeft
         }
           .flatTap(pxs => claims(trieTooLarge(op))(pxs.map(_._2)))
-          .flatMap(_.traverse { case (p, x) => valueHash(op)(x).map(p -> _) })
       case other => JlvmError.Type(op, TypeReason.Expected(Vector(ValueKind.Array), ValueKind.of(other), Role.Entries)).asLeft
     }
+
+  /** Checked entries, each value committed, once the proof has verified. */
+  private def hashed(op: Op)(checked: List[(BitVector, CanonicalValue)]): Either[JlvmError, List[(BitVector, Digest[H])]] =
+    checked.traverse { case (p, x) => valueHash(op)(x).map(p -> _) }
 
   /** Whether the claimed entries, in key order, are exactly the proven listing; one that reaches a stub is no answer. */
   private def listing(op: Op)(lists: Either[TrieError, Boolean]): Result = lists.bimap(trieFailure(op), Values.bool)
@@ -260,7 +267,7 @@ object ProofOps {
             v       <- verified(op, m, r, proof)
           } yield (pre, claimed, v)).flatMap {
             case (_, _, scala.None)            => False.asRight
-            case (pre, claimed, scala.Some(v)) => listing(op)(v.listsPrefix(pre.bits, claimed))
+            case (pre, checked, scala.Some(v)) => hashed(op)(checked).flatMap(claimed => listing(op)(v.listsPrefix(pre.bits, claimed)))
           }
         }
       case _ => JlvmError.Arity(op, ArgumentCount.Exactly(5), args.size).asLeft
@@ -285,7 +292,7 @@ object ProofOps {
             v       <- verified(op, m, r, proof)
           } yield (lo, hi, claimed, v)).flatMap {
             case (_, _, _, scala.None)            => False.asRight
-            case (lo, hi, claimed, scala.Some(v)) => listing(op)(v.listsRange(lo.bits, hi, claimed))
+            case (lo, hi, checked, scala.Some(v)) => hashed(op)(checked).flatMap(claimed => listing(op)(v.listsRange(lo.bits, hi, claimed)))
           }
         }
       case _ => JlvmError.Arity(op, ArgumentCount.Exactly(6), args.size).asLeft

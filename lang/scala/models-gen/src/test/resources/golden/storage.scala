@@ -11,11 +11,11 @@ import xyz.kd5ujc.core.canonical.{Canonical, CanonicalDecoder, Codec}
 final case class VersionedRecord(b: Option[ByteVector], a: Option[ByteVector])
 
 object VersionedRecord {
-  lazy val codec: Codec[VersionedRecord] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.optionalField("b", Codec.bytes, a.b),
-        Codec.optionalField("a", Codec.bytes, a.a)
+  lazy val codec: Codec[VersionedRecord] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.optionalField("b", Codec.bytes, a.b, inner),
+        Codec.optionalField("a", Codec.bytes, a.a, inner)
       )),
     CanonicalDecoder.record(Set("b", "a")) { fields$ =>
       for {

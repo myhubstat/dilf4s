@@ -40,21 +40,22 @@ func readVectors(t testing.TB, file string) string {
 // schemas is every vector file and the rule of its schema (shared/schemas/<name>-vectors.cddl).
 func schemas() map[string]string {
 	return map[string]string{
-		"canonical_encoding_v2.json": "canonical-vectors:canonical-vectors",
+		"bloom_v1.json":              "bloom-vectors:bloom-vectors",
+		"canonical_encoding_v3.json": "canonical-vectors:canonical-vectors",
 		"diagnostics_v1.json":        "diagnostic-vectors:diagnostic-vectors",
-		"jlvm_v2.json":               "jlvm-vectors:jlvm-vectors",
+		"jlvm_v3.json":               "jlvm-vectors:jlvm-vectors",
 		"kes_v2.json":                "kes-vectors:kes-vectors",
-		"merkle_v2.json":             "merkle-vectors:merkle-vectors",
+		"merkle_v3.json":             "merkle-vectors:merkle-vectors",
 		"poseidon_v1.json":           "poseidon-vectors:poseidon-vectors",
-		"refusals_v2.json":           "refusal-vectors:refusal-vectors",
-		"sigma_dilf4s_v1.json":       "sigma-vectors:sigma-vectors",
-		"sigma_refusals_v2.json":     "sigma-refusal-vectors:sigma-refusal-vectors",
+		"refusals_v3.json":           "refusal-vectors:refusal-vectors",
+		"sigma_dilf4s_v2.json":       "sigma-dilf4s-vectors:sigma-dilf4s-vectors",
+		"sigma_refusals_v3.json":     "sigma-refusal-vectors:sigma-refusal-vectors",
 		"sigma_v1.json":              "sigma-vectors:sigma-vectors",
-		"signing_v2.json":            "signing-vectors:signing-vectors",
-		"trie_v2.json":               "trie-vectors:trie-vectors",
-		"versioned_trie_v2.json":     "versioned-trie-vectors:versioned-trie-vectors",
+		"signing_v3.json":            "signing-vectors:signing-vectors",
+		"trie_v3.json":               "trie-vectors:trie-vectors",
+		"versioned_trie_v3.json":     "versioned-trie-vectors:versioned-trie-vectors",
 		"vrf_v2.json":                "vrf-vectors:vrf-vectors",
-		"zk_jlvm_v2.json":            "zk-jlvm-vectors:zk-jlvm-vectors",
+		"zk_jlvm_v3.json":            "zk-jlvm-vectors:zk-jlvm-vectors",
 		"zk_v2.json":                 "zk-vectors:zk-vectors",
 	}
 }
@@ -123,8 +124,8 @@ func TestEveryVectorFileRoundTripsThroughItsType(t *testing.T) {
 }
 
 func TestASchemaViolationNamesTheFailingPath(t *testing.T) {
-	bad := regexp.MustCompile(`"leaves"\s*:\s*\[\s*"`).ReplaceAllLiteralString(readVectors(t, "merkle_v2.json"), `"leaves": ["zz`)
-	if bad == readVectors(t, "merkle_v2.json") {
+	bad := regexp.MustCompile(`"leaves"\s*:\s*\[\s*"`).ReplaceAllLiteralString(readVectors(t, "merkle_v3.json"), `"leaves": ["zz`)
+	if bad == readVectors(t, "merkle_v3.json") {
 		t.Fatal("the vector file changed shape: no leaves to break")
 	}
 	value, err := core.ParseJSON(bad)
@@ -242,19 +243,19 @@ func TestCDDLIntegersFollowRFC8610(t *testing.T) {
 
 func TestARecursiveModelRoundTripsThroughCBOR(t *testing.T) {
 	program := `{"jlvm":1,"expr":{"op":"+","args":[{"lit":1},{"var":"x","default":{"path":{"lit":"y"}}},{"map":{"k":{}}}]}}`
-	parsed, err := core.FromJSON(program, jlvm.DecodeJlvmProgram)
+	parsed, err := core.FromJSON(program, jlvm.JlvmProgramCodec{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := core.ToCBOR(parsed, jlvm.EncodeJlvmProgram)
+	b, err := core.ToCBOR(parsed, jlvm.JlvmProgramCodec{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := core.FromCBOR(b, jlvm.DecodeJlvmProgram)
+	again, err := core.FromCBOR(b, jlvm.JlvmProgramCodec{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b2, err := core.ToCBOR(again, jlvm.EncodeJlvmProgram)
+	b2, err := core.ToCBOR(again, jlvm.JlvmProgramCodec{})
 	if err != nil || string(b) != string(b2) {
 		t.Fatalf("a second round trip differs: %v", err)
 	}
@@ -293,7 +294,7 @@ func TestEncodingASharedModelIsBoundedByTheBudget(t *testing.T) {
 		if _, err := jlvm.EncodeJlvmExpr(x, core.EncodingWithin(10_000)); !errors.As(err, &tooLarge) || tooLarge.Limit != 10_000 {
 			t.Errorf("%s within 10,000: %v", name, err)
 		}
-		if _, err := core.ToCBORWithin(x, jlvm.EncodeJlvmExpr, 1000); !errors.As(err, &tooLarge) || tooLarge.Limit != 1000 {
+		if _, err := core.ToCBORWithin(x, jlvm.JlvmExprCodec{}, 1000); !errors.As(err, &tooLarge) || tooLarge.Limit != 1000 {
 			t.Errorf("%s as CBOR within 1,000: %v", name, err)
 		}
 	}
@@ -302,7 +303,7 @@ func TestEncodingASharedModelIsBoundedByTheBudget(t *testing.T) {
 		t.Error("a literal over the default budget encoded")
 	}
 	var tooLarge core.TooLarge
-	if _, err := core.ToCBOR(make([]byte, core.DefaultEncodingWeight), core.EncodeBytes); !errors.As(err, &tooLarge) || tooLarge.Limit != core.DefaultEncodingWeight {
+	if _, err := core.ToCBOR(make([]byte, core.DefaultEncodingWeight), core.BytesCodec{}); !errors.As(err, &tooLarge) || tooLarge.Limit != core.DefaultEncodingWeight {
 		t.Errorf("bytes over the default budget: %v", err)
 	}
 	// an encoding within its budget is the whole value, and an Encoding root is reusable: each encode counts its own
@@ -396,11 +397,11 @@ func jlvmRecipe(t *testing.T, b jlvmvectors.BuiltValue) recipe {
 	return r
 }
 
-// The core rows of refusals_v2.json and jlvm_v2.json: every built value (conformance.md section 6) builds with core's
+// The core rows of refusals_v3.json and jlvm_v3.json: every built value (conformance.md section 6) builds with core's
 // one builder, with sharing, within the depth limit, its weight read from its cache, never by expanding it. The
 // verifier checks that refuse them are the proofs' and the JLVM's.
 func TestEveryBuiltValueBuilds(t *testing.T) {
-	value, err := core.ParseJSON(readVectors(t, "refusals_v2.json"))
+	value, err := core.ParseJSON(readVectors(t, "refusals_v3.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +431,7 @@ func TestEveryBuiltValueBuilds(t *testing.T) {
 			refused++
 		}
 	}
-	value, err = core.ParseJSON(readVectors(t, "jlvm_v2.json"))
+	value, err = core.ParseJSON(readVectors(t, "jlvm_v3.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,9 +453,9 @@ func TestEveryBuiltValueBuilds(t *testing.T) {
 		what      string
 		got, want int
 	}{
-		{"refusals_v2.json values", refused, 126},
-		{"jlvm_v2.json bindings", bindings, 27},
-		{"jlvm_v2.json decodings", decodings, 18},
+		{"refusals_v3.json values", refused, 194},
+		{"jlvm_v3.json bindings", bindings, 32},
+		{"jlvm_v3.json decodings", decodings, 37},
 	} {
 		if n.got != n.want {
 			t.Errorf("%d %s built, not %d", n.got, n.what, n.want)
@@ -470,11 +471,11 @@ func TestEveryBuiltValueBuilds(t *testing.T) {
 // charged to it, so the record encodes within the seven bytes its value takes either way.
 func TestANullMemberIsRefusedForItsValueAlone(t *testing.T) {
 	for _, v := range []jlvm.JlvmVar{{Var: "x"}, {Var: "x", Default: core.Some(core.Null())}} {
-		got, err := core.ToCBORWithin(v, jlvm.EncodeJlvmVar, 7)
+		got, err := core.ToCBORWithin(v, jlvm.JlvmVarCodec{}, 7)
 		if err != nil || fmt.Sprintf("%x", got) != "a1637661726178" {
 			t.Errorf("%+v within 7 bytes: %x, %v", v, got, err)
 		}
-		if _, err := core.ToCBORWithin(v, jlvm.EncodeJlvmVar, 6); !errors.As(err, new(core.TooLarge)) {
+		if _, err := core.ToCBORWithin(v, jlvm.JlvmVarCodec{}, 6); !errors.As(err, new(core.TooLarge)) {
 			t.Errorf("%+v within 6 bytes: %v", v, err)
 		}
 	}

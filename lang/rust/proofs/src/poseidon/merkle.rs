@@ -1,9 +1,11 @@
 //! The sparse Poseidon Merkle tree (docs/specs/zk.md §4): fixed depth `d`, positions in `[0, 2^d)`, empty leaves 0,
 //! `node = poseidon([left, right])`, siblings root-first. Compatible with metakit and the SP1 shielded-transfer circuit.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use ark_ff::AdditiveGroup;
+use dilf4s_core::CanonicalError;
 use dilf4s_core::codec::{Model, ModelError};
 use dilf4s_core::generated::codec_errors::DecodeRefusal;
 use dilf4s_core::generated::poseidon::PoseidonMerkleProof as Wire;
@@ -72,14 +74,19 @@ impl PoseidonMerkleProof {
         Self::new(w.position.magnitude().clone(), siblings)
     }
 
-    /// The canonical `poseidon-merkle-proof` value.
+    /// The canonical `poseidon-merkle-proof` value. The type bounds it ([`PoseidonMerkleProof::new`]: a position below
+    /// 2^256 and at most [`MAX_DEPTH`] siblings, each a field element, about a thousand of weight in all), so it is built
+    /// from its parts with no weight budget, which it could not exceed: its only refusal is the data model's, as
+    /// `Encoding` keeping it.
     pub fn to_value(&self) -> Result<Value, PoseidonMerkleError> {
-        Wire {
-            position: BigInt::from(self.position.clone()),
-            siblings: self.siblings.iter().map(|s| fr_to_int(*s)).collect(),
-        }
-        .to_value()
-        .map_err(|e| undecodable(ModelError::Canonical(e)))
+        let canonical = |e: CanonicalError| undecodable(ModelError::Canonical(e));
+        let int = |n: BigInt| Value::integer(n).map_err(|e| canonical(e.into()));
+        let siblings = self.siblings.iter().map(|s| int(fr_to_int(*s))).collect::<Result<Vec<_>, _>>()?;
+        Value::map([
+            (String::from("position"), int(BigInt::from(self.position.clone()))?),
+            (String::from("siblings"), Value::array(siblings).map_err(canonical)?),
+        ])
+        .map_err(canonical)
     }
 
     /// The leaf position.
@@ -158,4 +165,55 @@ pub fn zero_hashes(depth: usize) -> Vec<Fr> {
         out.push(z);
     }
     out
+}
+
+/// The root of the sparse tree of `depth` holding `entries` (zk.md section 4, "Building"): `(position, leaf)` pairs
+/// applied in order as insertions, a later entry for a position replacing an earlier one, and a later 0 emptying it.
+/// The depth is checked first, as the verifiers check theirs (`Depth` outside `1..=MAX_DEPTH`), then each position in
+/// order (`Position` unless it is below `2^depth`), before anything is hashed.
+///
+/// Positions are only ever compared, never hashed: one stable sort keeps a position's entries in input order, the last
+/// of each run stands, and each level then pairs neighbours in one pass. So `n` entries cost O(n log n) comparisons and
+/// O(n · depth) compressions.
+pub fn tree_root(depth: usize, entries: impl IntoIterator<Item = (BigUint, Fr)>) -> Result<Fr, PoseidonMerkleError> {
+    // the depth's range: `check_depth`'s first check, its second holding trivially
+    check_depth(depth, depth)?;
+    let bound = u64::try_from(depth).unwrap_or(u64::MAX);
+    let mut placed: Vec<(BigUint, Fr)> = Vec::new();
+    for (position, leaf) in entries {
+        if position.bits() > bound {
+            return Err(PoseidonMerkleError::Position {
+                negative: false,
+                position_bits: position.bits(),
+                depth: bound,
+            });
+        }
+        placed.push((position, leaf));
+    }
+    placed.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut level: Vec<(BigUint, Fr)> = Vec::with_capacity(placed.len());
+    let mut it = placed.into_iter().peekable();
+    while let Some((position, leaf)) = it.next() {
+        let latest = it.peek().is_none_or(|(next, _)| *next != position);
+        if latest && leaf != Fr::ZERO {
+            level.push((position, leaf));
+        }
+    }
+    let zeros = zero_hashes(depth);
+    for zero in zeros.iter().take(depth) {
+        let mut up: Vec<(BigUint, Fr)> = Vec::with_capacity(level.len());
+        let mut it = level.into_iter().peekable();
+        while let Some((position, node)) = it.next() {
+            let parent = &position >> 1u32;
+            if position.bit(0) {
+                up.push((parent, compress(*zero, node)));
+            } else {
+                let sibling = &position + 1u32;
+                let right = it.next_if(|(next, _)| *next == sibling).map_or(*zero, |(_, r)| r);
+                up.push((parent, compress(node, right)));
+            }
+        }
+        level = up;
+    }
+    Ok(level.first().map_or_else(|| zeros.last().copied().unwrap_or(Fr::ZERO), |(_, root)| *root))
 }

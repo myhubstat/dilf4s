@@ -246,8 +246,8 @@ public final class VersionedTrie {
       .and(5, OPTIONAL, until)
       .and(6, ARRAY, claimed)
       .then(VersionedTrieError.TypeMismatch::new, () -> Proofs.versionsFit(width, algorithm, root))
-      .flatMap(fits -> Args.present().entries(6, VERSION_ROOT, claimed)
-        .then(VersionedTrieError.TypeMismatch::new, () -> Proofs.verifyVersions(width, algorithm, root, Wrap.scala(proof), from, until, List.copyOf(claimed))));
+      // the list read once, by the bridge: each claim, its version and its root as they are taken, then the claims
+      .flatMap(fits -> Proofs.verifyVersions(width, algorithm, root, Wrap.scala(proof), from, until, claimed));
   }
 
   /**

@@ -9,12 +9,12 @@
  * the verifiers work on owned data only. A version key the caller supplies is the caller's code: what it returns is
  * checked before it is used.
  */
-import { cbor, codec, decodeUtf8, err, isValue, models, ok, Preview, utf8Length, type HashAlgorithm, type HostType, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
+import { BytesValue, cbor, codec, decodeUtf8, err, isValue, MapValue, models, ok, Preview, utf8Length, type HashAlgorithm, type HostType, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
 import { argumentType, isArrayLength, isReadableArray, isRevokedProxy, keepGiven, mint, misused, ownCopy, readGuarded, receiverType, REVOKED, toHexOf, valueType } from "@kd5ujc/dilf4s-core/internal";
 
 import { ascii, bytesEqual, compareBytes, concatBytes, copyBytes, fromAscii, isAscii } from "./bytes.js";
 import { invalidLength } from "./causes.js";
-import { algorithmArg, bytesArg, foldIterable, isMeasuredBytes, isObject, isSized, measured, Oversized, readArray, readArrayItems, readPair, valueArg, type Measured } from "./check.js";
+import { algorithmArg, foldIterable, isMeasuredBytes, isObject, isSized, measured, Oversized, readArray, readArrayItems, readPair, valueArg, type Measured } from "./check.js";
 import { bitsOf, decodeInput } from "./input.js";
 import * as trie from "./trie.js";
 import { TRIE } from "./trie-internal.js";
@@ -128,7 +128,8 @@ export const MAX_SEGMENT_LENGTH = models.limits.STATE_KEY_MAX_SEGMENT_LENGTH;
 export const MAX_SEGMENTS = models.limits.STATE_KEY_MAX_SEGMENTS;
 export const MAX_KEY_LENGTH = models.limits.STATE_KEY_MAX_LENGTH;
 
-const SEGMENT = /^[a-z0-9][a-z0-9._-]*$/;
+/** Whether `x`, which holds no `/`, is a segment: the state-key pattern reads it, once, as `[a-z0-9][a-z0-9._-]*`. */
+const isSegment = (x: string): boolean => codec.matches("[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*", x);
 
 const KEY = mint();
 const NAMESPACE = mint();
@@ -211,9 +212,9 @@ function parseKey(s: string): Result<StateKey, StateKeyError> {
   const segments = s.split("/");
   if (segments.length > MAX_SEGMENTS) return err({ kind: "TooManySegments", key: Preview.of(s), limit: MAX_SEGMENTS });
   // the grammar is ASCII, so a segment that passes it has as many characters as bytes
-  const at = segments.findIndex((x) => !SEGMENT.test(x) || x.length > MAX_SEGMENT_LENGTH);
+  const at = segments.findIndex((x) => !isSegment(x) || x.length > MAX_SEGMENT_LENGTH);
   if (at < 0) return ok(createKey(s));
-  return SEGMENT.test(segments[at] ?? "")
+  return isSegment(segments[at] ?? "")
     ? err({ kind: "SegmentTooLong", key: Preview.of(s), segment: at, limit: MAX_SEGMENT_LENGTH })
     : err({ kind: "InvalidSegment", key: Preview.of(s), segment: at });
 }
@@ -898,12 +899,17 @@ export class VersionedTrie<V> {
     return v.ok ? viaTrieHash(TRIE.valueHash(this.hashing, v.value)) : v;
   }
 
-  /** The hash a trie commits for a byte string: the top trie's slots and the history trie's state roots. */
-  bytesHash(b: Uint8Array): Result<Uint8Array, TypeMismatch> {
+  /**
+   * The hash a trie commits for a byte string: the top trie's slots and the history trie's state roots. One whose
+   * commitment (the tag byte, then its bytes) is over `cbor.MAX_ENCODED_BYTES` is `Trie.TooLarge`, as {@link valueHash}
+   * refuses it, from its length, never read.
+   */
+  bytesHash(b: Uint8Array): C<Uint8Array> {
     if (!PROFILE.has(this)) return err(notAProfile());
-    // a byte string of any length is committed
-    const bytes = bytesArg(b, 0);
-    return bytes.ok ? ok(TRIE.bytesHash(this.hashing, bytes.value)) : bytes;
+    // measured within the ceiling, then one snapshot (core's boundary): a longer one refused from its length, uncopied
+    const own = ownCopy(b, cbor.MAX_ENCODED_BYTES - 1);
+    if (own === undefined) return err(argumentType("bytes", 0));
+    return typeof own === "number" ? viaTrieHash(err({ kind: "TooLarge", limit: cbor.MAX_ENCODED_BYTES })) : ok(TRIE.bytesHash(this.hashing, own));
   }
 
   #bytesHash(b: Uint8Array): Uint8Array {
@@ -1020,8 +1026,20 @@ export class VersionedTrie<V> {
     if (!v.ok) return v;
     const sized = this.#sizedHead(h.value);
     if (!sized.ok) return sized;
-    const e = models.versionedTrie.VersionedTrieHead.encode({ v: v.value, s: sized.value.stateRoot, h: sized.value.historyRoot });
-    return e.ok ? e : valueRefusal({ kind: "Canonical", cause: e.error });
+    // its parts bounded by the profile (a version key at most MAX_FIXED_BYTES long, and two digests of the algorithm), it
+    // is built from them with no weight budget, which it could not exceed: its only refusal is the data model's
+    const fields: [string, Value][] = [];
+    for (const [k, b] of [
+      ["v", v.value],
+      ["s", sized.value.stateRoot],
+      ["h", sized.value.historyRoot],
+    ] as const) {
+      const x = BytesValue.of(b);
+      if (!x.ok) return valueRefusal({ kind: "Canonical", cause: x.error });
+      fields.push([k, x.value]);
+    }
+    const m = MapValue.of(fields);
+    return m.ok ? m : valueRefusal({ kind: "Canonical", cause: m.error });
   }
 
   /** A proof from its canonical value (`versioned-trie-proof`); one heavier than `MAX_PROOF_WEIGHT` is `Malformed`. */

@@ -32,17 +32,12 @@ object Sigma {
   def challenge(fiatShamirBytes: ByteVector, message: ByteVector): ByteVector =
     hasher.digest(fiatShamirBytes ++ message).bytes.take(ChallengeSize.toLong)
 
-  /** The exact length of every proof of `prop`. */
-  def proofLength(prop: SigmaProp): Long = ChallengeSize.toLong + body(prop)
-
-  /** Bytes after a node's own challenge (which its parent may compute instead). */
-  private def body(prop: SigmaProp): Long =
-    prop match {
-      case Dlog(_) | DhTuple(_, _, _, _) => Secp256k1Group.ScalarSize.toLong
-      case And(cs)                       => cs.foldLeft(0L)(_ + body(_))
-      case Or(cs)                        => cs.foldLeft(0L)(_ + body(_)) + ChallengeSize.toLong * (cs.size - 1)
-      case Threshold(k, cs)              => cs.foldLeft(0L)(_ + body(_)) + ChallengeSize.toLong * (cs.size - k)
-    }
+  /**
+   * The exact length of every proof of `prop`, in O(1): each node holds the length of its part, computed as it was built
+   * (a leaf's response, an `or`'s children's challenges but the last, a threshold's coefficients, and its children's).
+   * Saturated at `Long.MaxValue`, which no proof is long enough to have: a tree that shares a child may count more.
+   */
+  def proofLength(prop: SigmaProp): Long = SigmaProp.saturated(ChallengeSize.toLong, prop.proofBody)
 
   // ---- the checked tree: every node with its challenge, every leaf with its response
 

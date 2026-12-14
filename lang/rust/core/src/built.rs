@@ -124,11 +124,12 @@ mod tests {
 
     #[test]
     fn doubling_shares_and_templates_place_the_value() {
-        let pair = cbor::encode(&Value::array(vec![Value::text("$"), Value::text("$")]).unwrap());
-        let v = build(&cbor::encode(&Value::Null), &[Step::Wrap { template: &pair, times: 40 }]).unwrap();
+        let encode = |v: &Value| cbor::encode(v).unwrap();
+        let pair = encode(&Value::array(vec![Value::text("$"), Value::text("$")]).unwrap());
+        let v = build(&encode(&Value::Null), &[Step::Wrap { template: &pair, times: 40 }]).unwrap();
         assert_eq!(v.weight(), (1u64 << 41) - 1, "2^40 nulls and 2^40 - 1 arrays, built in 40 steps");
-        let map = cbor::encode(&Value::map([(String::from("k"), Value::text("$"))]).unwrap());
-        let wrapped = build(&cbor::encode(&Value::int(7)), &[Step::Wrap { template: &map, times: 1 }, Step::Copies(3)]);
+        let map = encode(&Value::map([(String::from("k"), Value::text("$"))]).unwrap());
+        let wrapped = build(&encode(&Value::int(7)), &[Step::Wrap { template: &map, times: 1 }, Step::Copies(3)]);
         let expected = Value::array(vec![Value::map([(String::from("k"), Value::int(7))]).unwrap(); 3]).unwrap();
         assert_eq!(wrapped.unwrap(), expected);
     }

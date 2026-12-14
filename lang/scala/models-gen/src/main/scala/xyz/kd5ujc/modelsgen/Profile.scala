@@ -208,9 +208,13 @@ final class Profile(val schema: Schema) {
         )
       )
     case Profile.TextMapOf(value) => fieldType(rule, value, inError).map(FieldType.TextMap(_))
-    // a homogeneous array of any occurrence: `[x]` is exactly one, `[? x]` and `[0*1 x]` at most one
+    // a homogeneous array of any occurrence: `[x]` is exactly one, `[? x]` and `[0*1 x]` at most one. Its occurrence is
+    // a size: `0 <= min <= max <= ` the codec ceiling, as a `.size` bound is, checked before anything is narrowed
     case RT.Arr(Vector(REntry(occ, _, None, element, _))) =>
-      fieldType(rule, element, inError).map(FieldType.Vec(_, occ.min, occ.max))
+      Profile
+        .arrayBounds(occ)
+        .toRight(outside(rule, ProfileRefusal.ArrayOccurrence(occ)))
+        .flatMap((min, max) => fieldType(rule, element, inError).map(FieldType.Vec(_, min, max)))
     case other => outside(rule, ProfileRefusal.FieldTypeInPosition(other)).asLeft
   }
 
@@ -545,6 +549,15 @@ final class Profile(val schema: Schema) {
 object Profile {
 
   /**
+   * An array occurrence's bounds as sizes, if they are: `0 <= min <= max <= `[[Schema.MaxSizeBound]] (`max` unbounded
+   * when absent, `min` then at most the bound), conformance.md section 6, the rule every SDK's codecs apply.
+   */
+  def arrayBounds(occ: Occ): Option[(Int, Option[Int])] =
+    Option.when(occ.min >= 0 && occ.min <= occ.max.getOrElse(Schema.MaxSizeBound) && occ.max.forall(_ <= Schema.MaxSizeBound))(
+      occ.min.toInt -> occ.max.map(_.toInt)
+    )
+
+  /**
    * The `.regexp` patterns of the profile. Each SDK implements these as named validators instead of carrying a
    * regular-expression engine; adding one means adding it to every SDK core.
    */
@@ -621,7 +634,7 @@ object Profile {
   /** `{ * text => T }`: a map with arbitrary text keys. */
   object TextMapOf {
     def unapply(t: RT): Option[RT] = t match {
-      case RT.MapT(Vector(REntry(occ, _, Some(RKey.OfType(RT.Prim(PrimKind.Text), _)), value, _))) if occ.min == 0 && occ.max.isEmpty =>
+      case RT.MapT(Vector(REntry(occ, _, Some(RKey.OfType(RT.Prim(PrimKind.Text), _)), value, _))) if occ == Occ.Star =>
         Some(value)
       case _ => None
     }

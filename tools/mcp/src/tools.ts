@@ -2,9 +2,10 @@
  * The tools, as pure functions of their arguments: each returns a structured result, a refusal included, and nothing
  * throws, reads a clock, the environment, a file or the network. The same arguments give the same result.
  *
- * Every argument is read and bounded before any is parsed (`limits.ts`, `measure.ts`), in a fixed order; then the
- * program, the data and the bindings (in code-point order of their names) are parsed in that order, the first
- * refusal winning, as the conformance vectors run them.
+ * Every argument is read and bounded before any is parsed (`limits.ts`, `measure.ts`), in a fixed order. An evaluation
+ * then reads the bindings (in code-point order of their names), the first refusal winning, with no gas; then the
+ * program's and the data's texts, read and charged as an evaluation reads text (`docs/specs/jlvm.md` section 7), as
+ * the conformance vectors run them.
  */
 import { cbor, describeSchemaReason, DomainTag, digest, hashCommitment, json, models, Preview, taggedHash, toHex, Value, type MapValue, type Result } from "@kd5ujc/dilf4s-core";
 import { codePointKeys, codePointValues, isArrayGuarded } from "@kd5ujc/dilf4s-core/internal";
@@ -14,6 +15,7 @@ import {
   compile,
   DEFAULT_GAS_LIMIT,
   evaluate,
+  Input,
   LATEST_SCHEDULE,
   messageOf,
   NOT_A_JLVM_ERROR,
@@ -279,7 +281,7 @@ function parseRefusal(e: JlvmError, where: Where): Refused {
 
 /** Where the strict JSON parser refused a text, in UTF-16 code units: a `JsonSyntax`'s, or an `InvalidNumber`'s that holds one. */
 function jsonOffset(e: JlvmError): number | undefined {
-  if (e.kind !== "Malformed" || e.reason.kind !== "Canonical") return undefined;
+  if (e.kind !== "Malformed" || (e.reason.kind !== "Canonical" && e.reason.kind !== "Data")) return undefined;
   const cause = e.reason.cause;
   switch (cause.kind) {
     case "JsonSyntax":
@@ -387,6 +389,24 @@ function bindingsDigest(entries: readonly (readonly [string, Value])[]): Uint8Ar
   return h?.ok === true ? h.value : undefined;
 }
 
+/**
+ * The statement a proof of the call commits to (`docs/specs/zk-jlvm.md` section 1): the program and the data as their
+ * canonical CBOR, as the guest reads them, so its gas is charged for the encodings, not for the texts the call gave
+ * (`docs/specs/jlvm.md` section 7). A program or data whose text does not parse has no canonical form, and a binding's
+ * name that is not text (a lone surrogate) no CBOR for the bindings commitment (`zk-jlvm.md` section 2): either way the
+ * result says its statement is omitted, and why. `undefined` if a digest could not be taken (or its error is no JLVM
+ * error's).
+ */
+function provedStatement(programText: string, dataText: string, env: readonly (readonly [string, Value])[], bindings: Bindings, gasLimit: number): Readonly<Record<string, unknown>> | undefined {
+  // in the evaluation's order: the names, then the program and the data
+  if (env.some(([name]) => !Value.text(name).ok)) return { omitted: { statement: "BindingName" } };
+  const program = parse(programText);
+  const data = parseValue(dataText);
+  if (!program.ok || !data.ok) return { omitted: { statement: "Unparsed" } };
+  const ran = evaluate(program.value, data.value, { env: bindings, gasLimit });
+  return ran.ok ? statementOf(program.value, data.value, env, gasLimit, ran.value) : undefined;
+}
+
 /** The statement of an evaluation, in its canonical form and as hex digests, or `undefined` if a digest could not be taken (or its error is no JLVM error's). */
 function statementOf(program: Program, data: Value, env: readonly (readonly [string, Value])[], gasLimit: number, o: Outcome): Readonly<Record<string, unknown>> | undefined {
   const id = program.id();
@@ -467,10 +487,7 @@ export function evaluateCall(given: unknown, cap: number = DEFAULT_GAS_CAP): Too
   if (!limit.ok) return result(limit.error);
   const big = sized("program", pt.value) ?? sized("data", dt.value) ?? bindingsSized(bt.value);
   if (big !== undefined) return result(big);
-  const program = programOf(pt.value);
-  if (!program.ok) return result(program.error);
-  const data = valueOf(dt.value, { argument: "data" });
-  if (!data.ok) return result(data.error);
+  // the bindings first, with no gas; then the texts as given, each read and charged by the evaluation
   const env: (readonly [string, Value])[] = [];
   for (const [k, t] of bt.value) {
     const v = valueOf(t, { argument: "bindings", binding: named(k) });
@@ -479,10 +496,12 @@ export function evaluateCall(given: unknown, cap: number = DEFAULT_GAS_CAP): Too
   }
   const bindings = Bindings.of(env);
   if (!bindings.ok) return result(refused("InvalidArguments", "each binding is named once", { argument: "bindings" }));
-  const ran = evaluate(program.value, data.value, { env: bindings.value, gasLimit: limit.value });
+  const [programInput, dataInput] = [Input.text(pt.value), Input.text(dt.value)];
+  if (!programInput.ok || !dataInput.ok) return result(refused("InvalidArguments", "program and data must be strings of JSON surface text", { argument: programInput.ok ? "data" : "program" }));
+  const ran = evaluate(programInput.value, dataInput.value, { env: bindings.value, gasLimit: limit.value });
   if (!ran.ok) return result(refused("InvalidArguments", bounded(describeSchemaReason(ran.error.reason)), { argument: "arguments" }));
   const o = ran.value;
-  const statement = statementOf(program.value, data.value, env, limit.value, o);
+  const statement = provedStatement(pt.value, dt.value, env, bindings.value, limit.value);
   if (statement === undefined) return result(refused("OutputTooLarge", "a digest of the call could not be taken", { argument: "arguments" }));
   return result({
     ok: true,
@@ -508,7 +527,19 @@ export function ops(given: unknown, cap: number = DEFAULT_GAS_CAP): ToolResult {
     ok: true,
     language: VERSION,
     schedule: s.version,
-    gas: { literal: s.literal, element: s.element, varAccess: s.varAccess, perPathSegment: s.perPathSegment, callbackRun: s.callbackRun, rendering: s.rendering, defaultLimit: Math.min(DEFAULT_GAS_LIMIT, cap), cap },
+    gas: {
+      literal: s.literal,
+      element: s.element,
+      varAccess: s.varAccess,
+      perPathSegment: s.perPathSegment,
+      callbackRun: s.callbackRun,
+      rendering: s.rendering,
+      ...(s.io === undefined
+        ? {}
+        : { programByte: s.io.programByte, dataByte: s.io.dataByte, resultByte: s.io.resultByte, literalExponent: s.io.literalExponent, inputRationalLimbs2: s.io.inputRationalLimbs2 }),
+      defaultLimit: Math.min(DEFAULT_GAS_LIMIT, cap),
+      cap,
+    },
     ops: list,
   });
 }

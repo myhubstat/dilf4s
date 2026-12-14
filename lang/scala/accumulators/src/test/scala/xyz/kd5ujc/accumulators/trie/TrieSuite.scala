@@ -91,16 +91,28 @@ object TrieSuite extends SimpleIOSuite with Checkers {
     }.sequence.map(_.reduce(_ and _))
   }
 
+  /** Every node reachable from `roots`, by a work list: the first that `lookup` cannot find is its refusal. */
+  private def reached(
+    lookup: Digest[Sha256] => Either[TrieError, Node[Sha256]],
+    roots:  List[Digest[Sha256]]
+  ): Either[TrieError, Set[Digest[Sha256]]] =
+    (roots, Set.empty[Digest[Sha256]]).tailRecM[Either[TrieError, *], Set[Digest[Sha256]]] {
+      case (Nil, seen)                           => Right(Right(seen))
+      case (h :: rest, seen) if seen.contains(h) => Right(Left((rest, seen)))
+      case (h :: rest, seen) =>
+        lookup(h).map {
+          case _: Leaf[Sha256]   => Left((rest, seen + h))
+          case b: Branch[Sha256] => Left((b.left.toList ++ b.right.toList ++ rest, seen + h))
+        }
+    }
+
   test("garbage collection keeps exactly the reachable nodes with exact reference counts") {
     bothModes { mode =>
       forall(Gen.zip(opsGen(mode), Gen.long)) {
         case (ops, seed) =>
           val t = buildIncrementally(mode, ops, LazyList.continually(new Random(seed).nextInt(3) + 1))
           val nodes = t.storedNodes
-          val reachable = TrieEngine
-            .collect[Either[TrieError, *], Sha256](h => nodes.get(h).map(_._1).toRight(TrieError.MissingNode(h.bytes)), t.rootOption.toList)
-            .toOption
-            .get
+          val reachable = reached(h => nodes.get(h).map(_._1).toRight(TrieError.MissingNode(h.bytes)), t.rootOption.toList).toOption.get
           val parents = nodes.values.toList.flatMap {
             case (node, _) =>
               node match {
@@ -109,7 +121,7 @@ object TrieSuite extends SimpleIOSuite with Checkers {
               }
           } ++ t.rootOption.toList
           val expected = parents.groupBy(identity).view.mapValues(_.size).toMap
-          expect.same(reachable.keySet, nodes.keySet).and(expect.same(expected, nodes.view.mapValues(_._2).toMap))
+          expect.same(reachable, nodes.keySet.toSet).and(expect.same(expected, nodes.view.mapValues(_._2).toMap))
       }
     }.sequence.map(_.reduce(_ and _))
   }

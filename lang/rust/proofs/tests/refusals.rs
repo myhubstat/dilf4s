@@ -1,4 +1,4 @@
-//! `shared/vectors/refusals_v2.json` (docs/specs/conformance.md): every case run as section 6 of the spec defines its
+//! `shared/vectors/refusals_v3.json` (docs/specs/conformance.md): every case run as section 6 of the spec defines its
 //! check, and its outcome compared with the vector's whole: "accepted", or the refusal, its family holding the
 //! family's whole error (the reference's exact refusal, typed reasons and wrapped refusals included).
 
@@ -21,6 +21,8 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use num_bigint::BigInt;
+
 use common::{Step, build, bytes, load};
 use dilf4s_core::codec::Model;
 use dilf4s_core::generated::refusal_vectors::{
@@ -34,7 +36,8 @@ use dilf4s_core::hash::{Digest, Sha256};
 use dilf4s_core::value::Value;
 use dilf4s_proofs::MAX_PROOF_WEIGHT;
 use dilf4s_proofs::merkle::{
-    self, ConsistencyProof, InclusionProof, MerkleDigestSubject, MerkleError, MerkleErrorKind, Tagged, TreeHead,
+    self, ConsistencyProof, InclusionProof, MerkleDigestSubject, MerkleError, MerkleErrorKind, MerkleHead, Tagged,
+    TreeHead,
 };
 use dilf4s_proofs::poseidon::merkle::{PoseidonMerkleError, PoseidonMerkleErrorKind, PoseidonMerkleProof};
 use dilf4s_proofs::trie::{self, KeyMode, Lookup, TrieError, TrieErrorKind, TrieHashing, TrieProof, TrieQuery};
@@ -67,8 +70,14 @@ const fn family_of(check: RefusalCheck) -> Family {
         | RefusalCheck::VtHistorical
         | RefusalCheck::VtReplica
         | RefusalCheck::VtCommit => Family::Versioned,
-        RefusalCheck::MerkleInclusion | RefusalCheck::MerkleConsistency | RefusalCheck::MerkleVerify => Family::Merkle,
-        RefusalCheck::TrieLookup | RefusalCheck::TrieVerify | RefusalCheck::TriePrefixVerify => Family::Trie,
+        RefusalCheck::MerkleInclusion
+        | RefusalCheck::MerkleConsistency
+        | RefusalCheck::MerkleVerify
+        | RefusalCheck::MerkleConsistencyVerify => Family::Merkle,
+        RefusalCheck::TrieLookup
+        | RefusalCheck::TrieVerify
+        | RefusalCheck::TriePrefixVerify
+        | RefusalCheck::TrieRangeVerify => Family::Trie,
         RefusalCheck::PoseidonProof => Family::Poseidon,
     }
 }
@@ -136,6 +145,15 @@ fn vt_root(hex: Option<&String>) -> Result<Digest<H>, VersionedTrieError> {
 
 /// A caller's Merkle digest, parsed before the proof is decoded: one of the wrong width is the family's `Encoding`,
 /// naming it, as `merkle-verify`'s head is.
+/// A trusted head from the caller's root and size, as its JLVM form `{"root": bytes, "size": n}`: its root's width, then
+/// its size in the tree-index range, each refused as `Encoding` naming the head (`TreeHead::from_value`).
+fn tree_head(root: Option<&String>, size: Option<i128>, head: MerkleHead) -> Result<TreeHead<H>, MerkleError> {
+    let size = Value::integer(BigInt::from(size.expect("a size"))).expect("a size within the data model");
+    let form = Value::map([("root".into(), Value::bytes(bytes(root.expect("a root")))), ("size".into(), size)])
+        .expect("a head's form");
+    TreeHead::<H>::from_value(&form, head)
+}
+
 fn merkle_digest(hex: Option<&String>, subject: MerkleDigestSubject) -> Result<Digest<H>, MerkleError> {
     merkle::digest_of(&bytes(hex.expect("a digest")), subject)
 }
@@ -159,7 +177,7 @@ fn commit(c: &RefusalCase) -> Option<Refused> {
         .or_else(|| {
             let head = w::VersionedTrieHead { v: 1u64.to_be_bytes().to_vec(), s: vec![0; 32], h: vec![0; 32] };
             let delta = w::VersionedTrieDelta { parent: None, head, upserts: upserts.clone(), removes: vec![] }
-                .to_value()
+                .to_value_within(u64::MAX)
                 .unwrap();
             (delta.weight() > MAX_PROOF_WEIGHT)
                 .then_some(VersionedTrieError::TooLarge { subject: VtLimitSubject::Delta, limit: MAX_PROOF_WEIGHT })
@@ -168,11 +186,14 @@ fn commit(c: &RefusalCase) -> Option<Refused> {
     refused.map(Refused::Versioned)
 }
 
-/// The case's native refusal, by its check (conformance.md section 6): the first refusal, or `None`.
-fn run(vt: &Vt, c: &RefusalCase) -> Option<Refused> {
+/// A case's native result: accepted, with a Boolean check's verdict (`None` for any other check), or its refusal.
+type Ran = Result<Option<bool>, Refused>;
+
+/// The case's native result, by its check (conformance.md section 6): the first refusal, or the call's answer.
+fn run(vt: &Vt, c: &RefusalCase) -> Ran {
     let input = || built(c.input.as_ref().expect("an input"));
     let state_key = || StateKey::parse(c.state_key.as_deref().expect("a state key")).unwrap();
-    let versioned = |r: Result<(), VersionedTrieError>| r.err().map(Refused::Versioned);
+    let versioned = |r: Result<(), VersionedTrieError>| r.map(|()| None).map_err(Refused::Versioned);
     match c.check {
         RefusalCheck::VtValue => versioned(check_value(&state_key(), &input())),
         RefusalCheck::VtChunk => {
@@ -211,8 +232,8 @@ fn run(vt: &Vt, c: &RefusalCase) -> Option<Refused> {
                     let p = InclusionProof::<H>::from_value(&input())?;
                     merkle::check_inclusion(&tagged, &root, &leaf_hash, &p)
                 })
-                .err()
-                .map(Refused::Merkle)
+                .map(|()| None)
+                .map_err(Refused::Merkle)
         }
         RefusalCheck::MerkleConsistency => {
             let tagged = Tagged::<H>::new();
@@ -222,8 +243,8 @@ fn run(vt: &Vt, c: &RefusalCase) -> Option<Refused> {
                     let p = ConsistencyProof::<H>::from_value(&input())?;
                     merkle::check_consistency(&tagged, &old_root, &root, &p)
                 })
-                .err()
-                .map(Refused::Merkle)
+                .map(|()| None)
+                .map_err(Refused::Merkle)
         }
         RefusalCheck::TrieLookup => {
             let mode = mode_of(c.mode.as_ref());
@@ -238,29 +259,56 @@ fn run(vt: &Vt, c: &RefusalCase) -> Option<Refused> {
                     Lookup::Present(_) | Lookup::Absent => Ok(()),
                 }
             });
-            answer.err().map(Refused::Trie)
+            answer.map(|()| None).map_err(Refused::Trie)
         }
-        RefusalCheck::PoseidonProof => PoseidonMerkleProof::from_value(&input()).err().map(Refused::Poseidon),
-        RefusalCheck::VtCommit => commit(c),
+        RefusalCheck::PoseidonProof => {
+            PoseidonMerkleProof::from_value(&input()).map(|_| None).map_err(Refused::Poseidon)
+        }
+        RefusalCheck::VtCommit => commit(c).map_or(Ok(None), Err),
         RefusalCheck::MerkleVerify => {
-            // the trusted head is parsed by the caller, before the claim: a root of the wrong length is Encoding,
-            // naming the root
+            // the trusted head is read from the caller's root and size (`TreeHead::from_value`), before the claim: a
+            // root of the wrong length, or a size outside the tree-index range, is Encoding, naming the head
             let leaf = built(c.claim.as_ref().expect("a leaf"));
-            merkle_digest(c.root.as_ref(), MerkleDigestSubject::Root)
-                .and_then(|root| {
-                    let head = TreeHead::<H> { root, size: c.size.expect("a size") };
-                    merkle::merkle_verify(&Tagged::<H>::new(), &head, &leaf, &input())
-                })
-                .err()
-                .map(Refused::Merkle)
+            tree_head(c.root.as_ref(), c.size, MerkleHead::Head)
+                .and_then(|head| merkle::merkle_verify(&Tagged::<H>::new(), &head, &leaf, &input()))
+                .map(Some)
+                .map_err(Refused::Merkle)
+        }
+        RefusalCheck::MerkleConsistencyVerify => {
+            // each head whole, in argument order, before the proof is decoded
+            tree_head(c.old_root.as_ref(), c.old_size, MerkleHead::OldHead)
+                .and_then(|old| Ok((old, tree_head(c.root.as_ref(), c.size, MerkleHead::NewHead)?)))
+                .and_then(|(old, new)| merkle::merkle_consistency_verify(&Tagged::<H>::new(), &old, &new, &input()))
+                .map(Some)
+                .map_err(Refused::Merkle)
+        }
+        RefusalCheck::TrieRangeVerify => {
+            let entries: Vec<(Vec<u8>, Value)> =
+                c.entries.as_ref().expect("the entries").iter().map(|e| (bytes(&e.key), built(&e.value))).collect();
+            let claimed: Vec<(&[u8], &Value)> = entries.iter().map(|(k, v)| (k.as_slice(), v)).collect();
+            let from = bytes(c.from.as_ref().expect("a lower bound"));
+            // no `until` is unbounded above
+            let until = c.until.as_deref().map(bytes);
+            let root = bytes(c.root.as_ref().expect("a root"));
+            trie::trie_range_verify(
+                &TrieHashing::<H>::new(),
+                mode_of(c.mode.as_ref()),
+                &root,
+                &from,
+                until.as_deref(),
+                &claimed,
+                &input(),
+            )
+            .map(Some)
+            .map_err(Refused::Trie)
         }
         RefusalCheck::TrieVerify => {
             let claim = c.claim.as_ref().map_or(Value::Null, built);
             let key = bytes(c.key.as_ref().expect("a key"));
             let root = bytes(c.root.as_ref().expect("a root"));
             trie::trie_verify(&TrieHashing::<H>::new(), mode_of(c.mode.as_ref()), &root, &key, &claim, &input())
-                .err()
-                .map(Refused::Trie)
+                .map(Some)
+                .map_err(Refused::Trie)
         }
         RefusalCheck::TriePrefixVerify => {
             let entries: Vec<(Vec<u8>, Value)> =
@@ -276,30 +324,39 @@ fn run(vt: &Vt, c: &RefusalCase) -> Option<Refused> {
                 &claimed,
                 &input(),
             )
-            .err()
-            .map(Refused::Trie)
+            .map(Some)
+            .map_err(Refused::Trie)
         }
     }
 }
 
 /// The refused rows, by name: the refusals of `RefusalVectors.scala` (the `expected` and `versioned` results it holds,
 /// and the store's, the value checks' and the snapshot reader's refusals it gives).
-const REFUSED: [&str; 67] = [
+const REFUSED: [&str; 98] = [
     "value: 2^20 + 1 bytes, measured to the limit (weight 327,681)",
     "value: weight 2^21 - 1, refused by weight alone",
     "value: a saturated weight (70 doublings)",
     "value: 254 levels deep",
     "chunk: 2^22 zero bytes pass the size check and do not decode",
     "chunk: 2^22 + 1 zero bytes, refused by size",
+    "chunk: a state chunk with a 257-byte key, refused by the key's size",
+    "chunk: a state chunk with a key of an empty segment, refused by the key's pattern",
     "delta: weight 2^24 + 1, refused before decoding",
     "delta: a saturated weight, refused before decoding",
     "delta: a key the schema pattern accepts but the grammar refuses (a 65-byte segment)",
+    "delta: a 256-byte key of 128 segments passes the size, and the grammar refuses it",
+    "delta: a 257-byte key the pattern accepts, refused by its size",
+    "delta: a removed 257-byte key that breaks the pattern at its end: its size first",
+    "delta: an empty key, refused by its size",
+    "delta: a key of an empty segment, refused by its pattern",
     "proof precedence: head version 2^63, and a trailing top record: the head first",
     "proof precedence: a trailing top record, and an at version 2^63: the top first",
     "proof precedence: an at version 2^63, and a trailing history record: at first",
     "proof precedence: head version 2^63, and a 31-byte state root in the head: v first",
     "delta precedence: a 31-byte parent root, and head version 2^63: the parent first",
     "delta precedence: head version 2^63, and an upserted key the grammar refuses: the head first",
+    "delta precedence: head version 2^63, and a 257-byte upserted key: the key's size first, as shape",
+    "delta precedence: head version 2^63, and an upserted key of an empty segment: the key's pattern first, as shape",
     "proof precedence: head version 2^63, and a top that is not an array: the shape first",
     "delta precedence: head version 2^63, and upserts that are not an array: the shape first",
     "chunk precedence: a history version 2^63 with a state root that is not bytes: the shape first",
@@ -351,19 +408,41 @@ const REFUSED: [&str; 67] = [
     "trie prefix verify: values of 2^23 and 2^23 + 1, each under the cap, together over it",
     "trie prefix verify: precedence: values together over the cap, against a 31-byte root: the root first",
     "trie prefix verify: precedence: an entry with a null value, against a 33-byte root: the root first",
+    "merkle verify: precedence: a head size of -1, and a leaf over the cap: the head first",
+    "merkle verify: a head size of 2^63",
+    "merkle verify: a head size of -2^63",
+    "merkle consistency verify: a saturated weight",
+    "merkle consistency verify: a new size of -2^64",
+    "merkle consistency verify: an old size of -2^63",
+    "merkle consistency verify: precedence: an old size of 2^63, and a saturated weight: the head first",
+    "merkle consistency verify: precedence: an old size of 2^63, and a 33-byte new root: the old head first",
+    "merkle consistency verify: precedence: a 31-byte old root, and an old size of -1: the root first",
+    "merkle consistency verify: precedence: a new size of -1, and a saturated weight: the head first",
+    "merkle consistency verify: precedence: a 31-byte new root, and a saturated weight: the root first",
+    "merkle consistency verify: precedence: a proof from 3 to 1, against heads of 3 and 1: the proof first",
+    "trie range verify: [0x00, unbounded), against a proof of key 0x01 whose sibling is a stub",
+    "trie range verify: values of 2^23 and 2^23 + 1, each under the cap, together over it",
+    "trie range verify: precedence: values together over the cap, and a saturated weight: the claims first",
+    "trie range verify: precedence: an entry with a null value, and a saturated weight: the entry first",
+    "trie range verify: precedence: a two-byte key in a fixed(1) trie, and values together over the cap: the key first",
+    "trie range verify: precedence: an entry with a null value and a two-byte key: the null first",
+    "trie range verify: precedence: a first entry's two-byte key, and a second entry's null value: in order",
+    "trie range verify: precedence: values together over the cap, against a 31-byte root: the root first",
+    "trie range verify: precedence: an entry with a null value, against a 33-byte root: the root first",
+    "trie range verify: a saturated weight",
     "commit: a batch whose delta would weigh 2^24 + 1, refused before anything is written",
 ];
 
 #[test]
 fn every_refusal_case_gives_its_whole_outcome() {
-    let v: RefusalVectors = load("refusals_v2.json");
+    let v: RefusalVectors = load("refusals_v3.json");
     let vt = Vt::new(U64Key::new(8).unwrap()).unwrap();
-    assert_eq!(v.cases.len(), 81, "refusal cases");
+    assert_eq!(v.cases.len(), 123, "refusal cases");
     let of = |family| v.cases.iter().filter(|c| outcome_family(&c.outcome) == family).count();
-    assert_eq!(of(None), 14, "accepted rows");
-    assert_eq!(of(Some(Family::Versioned)), 28, "versioned-trie refusals");
-    assert_eq!(of(Some(Family::Merkle)), 16, "Merkle refusals");
-    assert_eq!(of(Some(Family::Trie)), 19, "trie refusals");
+    assert_eq!(of(None), 25, "accepted rows");
+    assert_eq!(of(Some(Family::Versioned)), 37, "versioned-trie refusals");
+    assert_eq!(of(Some(Family::Merkle)), 28, "Merkle refusals");
+    assert_eq!(of(Some(Family::Trie)), 29, "trie refusals");
     assert_eq!(of(Some(Family::Poseidon)), 4, "Poseidon refusals");
     let refused: Vec<&str> =
         v.cases.iter().filter(|c| c.outcome != RefusalOutcome::Accepted).map(|c| c.name.as_str()).collect();
@@ -373,11 +452,19 @@ fn every_refusal_case_gives_its_whole_outcome() {
         "the refused rows, and no other"
     );
     assert_eq!(refused.len(), REFUSED.len(), "no refused row repeats a name");
+    assert_eq!(v.cases.iter().filter(|c| c.holds.is_some()).count(), 15, "the accepted rows of the Boolean checks");
     for c in &v.cases {
         let start = std::time::Instant::now();
-        let outcome = run(&vt, c).map_or(RefusalOutcome::Accepted, Refused::into_outcome);
+        let ran = run(&vt, c);
         assert!(start.elapsed().as_secs() < 20, "{}: took {:?}", c.name, start.elapsed());
-        assert_eq!(outcome, c.outcome, "{}: the row's whole outcome", c.name);
+        let holds = ran.as_ref().ok().copied().flatten();
+        assert_eq!(
+            ran.map_or_else(Refused::into_outcome, |_| RefusalOutcome::Accepted),
+            c.outcome,
+            "{}: the row's whole outcome",
+            c.name
+        );
+        assert_eq!(holds, c.holds, "{}: the verdict", c.name);
     }
 }
 
@@ -390,20 +477,20 @@ const EXEMPT_VT: [VersionedTrieErrorKind; 5] = [
     VersionedTrieErrorKind::Store,
 ];
 const EXEMPT_TRIE: [TrieErrorKind; 2] = [TrieErrorKind::MissingNode, TrieErrorKind::InvalidNode];
-/// `DepthMismatch` is a verifier's, which `poseidon-proof` (a decoding) never reaches: `jlvm_v2.json`'s `pmt_verify`
+/// `DepthMismatch` is a verifier's, which `poseidon-proof` (a decoding) never reaches: `jlvm_v3.json`'s `pmt_verify`
 /// rows pin it.
 const EXEMPT_POSEIDON: [PoseidonMerkleErrorKind; 3] =
     [PoseidonMerkleErrorKind::Depth, PoseidonMerkleErrorKind::OccupiedPosition, PoseidonMerkleErrorKind::DepthMismatch];
 
 /// The gate of conformance.md section 6, total over each family's generated kinds (`ALL`): every kind has a row in
-/// `refusals_v2.json`, the malformed sections of `merkle_v2.json` and `trie_v2.json`, or `versioned_trie_v2.json`'s
+/// `refusals_v3.json`, the malformed sections of `merkle_v3.json` and `trie_v3.json`, or `versioned_trie_v3.json`'s
 /// version errors, or is exempt; no exempt kind has one; and every row is of its check's family.
 #[test]
 fn every_kind_of_the_proof_families_has_a_row_or_is_exempt() {
-    let v: RefusalVectors = load("refusals_v2.json");
-    let m: MerkleVectors = load("merkle_v2.json");
-    let t: TrieVectors = load("trie_v2.json");
-    let vtv: VersionedTrieVectors = load("versioned_trie_v2.json");
+    let v: RefusalVectors = load("refusals_v3.json");
+    let m: MerkleVectors = load("merkle_v3.json");
+    let t: TrieVectors = load("trie_v3.json");
+    let vtv: VersionedTrieVectors = load("versioned_trie_v3.json");
     let (mut vts, mut merkles, mut tries, mut poseidons) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for c in &v.cases {
         let family = outcome_family(&c.outcome);

@@ -1,6 +1,6 @@
 //! The sigma prover (`docs/specs/sigma.md` section 7) against the reference's proofs: every valid proof of
-//! `shared/vectors/sigma_dilf4s_v1.json` reproduced byte for byte from its seed, the refusal of every
-//! `sigma_refusals_v2.json` row whose proposition the prover refuses, and the reference's recorded proofs of wide
+//! `shared/vectors/sigma_dilf4s_v2.json` reproduced byte for byte from its seed, the refusal of every
+//! `sigma_refusals_v3.json` row whose proposition the prover refuses, and the reference's recorded proofs of wide
 //! thresholds. Every proof the prover makes is checked by the verifier.
 
 #![cfg(feature = "sign")]
@@ -24,8 +24,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use common::{bytes, load};
 use dilf4s_core::Value;
+use dilf4s_core::generated::sigma_dilf4s_vectors::SigmaDilf4sVectors;
 use dilf4s_core::generated::sigma_refusal_vectors::{SigmaFailure, SigmaOutcome, SigmaRefusalVectors};
-use dilf4s_core::generated::sigma_vectors::{SigmaKind, SigmaVectors};
+use dilf4s_core::generated::sigma_vectors::SigmaKind;
 use dilf4s_core::hash::{Hasher as _, Sha256};
 use dilf4s_signing::error::{SigmaPropositionReason, SigmaPropositionType};
 use dilf4s_signing::sigma::{self, Proposition, ProveError};
@@ -35,7 +36,7 @@ use k256::elliptic_curve::sec1::ToEncodedPoint as _;
 use k256::{ProjectivePoint, Scalar, U256};
 use sigma_form::{hex0x, to_value};
 
-/// The seed of a case of `sigma_dilf4s_v1.json` (the reference's `SigmaVectors.seed`): its name, after a prefix.
+/// The seed of a case of `sigma_dilf4s_v2.json` (the reference's `SigmaVectors.seed`): its name, after a prefix.
 fn seed(name: &str) -> Vec<u8> {
     format!("dilf4s sigma vector: {name}").into_bytes()
 }
@@ -90,12 +91,12 @@ const VALID: [&str; 20] = [
     "ZeroJoin full-mix, Bob spends",
 ];
 
-/// Every valid case of `sigma_dilf4s_v1.json` proved again, byte for byte, through both entry points. The other 100
+/// Every valid case of `sigma_dilf4s_v2.json` proved again, byte for byte, through both entry points. The other 100
 /// cases are its five tamperings of each (verifier cases the prover has no part in): each holds its valid case's
 /// proposition and secrets, and its message but for `other-message`, whose message the prover's proof verifies for.
 #[test]
-fn every_valid_proof_of_sigma_dilf4s_v1_is_reproduced_from_its_seed() {
-    let v: SigmaVectors = load("sigma_dilf4s_v1.json");
+fn every_valid_proof_of_sigma_dilf4s_v2_is_reproduced_from_its_seed() {
+    let v: SigmaDilf4sVectors = load("sigma_dilf4s_v2.json");
     assert_eq!(v.cases.len(), 120, "cases");
     let valid: BTreeMap<&str, _> =
         v.cases.iter().filter(|c| c.kind == SigmaKind::Valid).map(|c| (c.name.as_str(), c)).collect();
@@ -135,7 +136,7 @@ fn every_valid_proof_of_sigma_dilf4s_v1_is_reproduced_from_its_seed() {
     assert_eq!(tampered, every, "each valid case tampered once in each way");
 }
 
-/// The rows of `sigma_refusals_v2.json` whose proposition does not decode: the prover refuses each, holding the
+/// The rows of `sigma_refusals_v3.json` whose proposition does not decode: the prover refuses each, holding the
 /// row's refusal whole, as `InvalidProposition`.
 const REFUSED_PROPOSITIONS: [&str; 15] = [
     "not-an-object",
@@ -163,7 +164,7 @@ const PROVABLE: [&str; 6] =
 
 #[test]
 fn the_prover_refuses_every_refusal_row_whose_proposition_it_reaches() {
-    let v: SigmaRefusalVectors = load("sigma_refusals_v2.json");
+    let v: SigmaRefusalVectors = load("sigma_refusals_v3.json");
     assert_eq!(v.cases.len(), 21, "rows");
     let (mut refused, mut provable) = (BTreeSet::new(), BTreeSet::new());
     for row in &v.cases {

@@ -12,16 +12,18 @@ object FieldElement {
 final case class PoseidonMerkleProof(position: TreePosition, siblings: Vector[FieldElement])
 
 object PoseidonMerkleProof {
-  lazy val codec: Codec[PoseidonMerkleProof] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("position", Codec.defer(TreePosition.codec), a.position),
-        Codec.field("siblings", Codec.vector(Codec.defer(FieldElement.codec), 0, Some(256)), a.siblings)
+  private lazy val field_position: Codec[TreePosition] = Codec.defer(TreePosition.codec)
+  private lazy val field_siblings: Codec[Vector[FieldElement]] = Codec.vector(Codec.defer(FieldElement.codec), 0, Some(256))
+  lazy val codec: Codec[PoseidonMerkleProof] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("position", field_position, a.position, inner),
+        Codec.field("siblings", field_siblings, a.siblings, inner)
       )),
     CanonicalDecoder.record(Set("position", "siblings")) { fields$ =>
       for {
-        position <- fields$.required("position")(using Codec.defer(TreePosition.codec).decoder)
-        siblings <- fields$.required("siblings")(using Codec.vector(Codec.defer(FieldElement.codec), 0, Some(256)).decoder)
+        position <- fields$.required("position")(using field_position.decoder)
+        siblings <- fields$.required("siblings")(using field_siblings.decoder)
       } yield PoseidonMerkleProof(position, siblings)
     }
   )

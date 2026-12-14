@@ -5,10 +5,13 @@ use alloc::vec::Vec;
 use crate::codec as c;
 
 /// `state-key` (`shared/schemas/versioned-trie.cddl`).
+///
+/// A state key: its length, 1 to 256 UTF-8 bytes, then the grammar of versioned-trie.md section 2 without its segment
+/// limits, which the domain checks. The length is checked first, so no pattern reads an over-long key.
 pub type StateKey = String;
 
 /// The codec of [`StateKey`].
-pub const STATE_KEY: c::Matching = c::Matching(c::TextPattern::StateKey);
+pub const STATE_KEY: c::SizedMatching = c::SizedMatching { pattern: c::TextPattern::StateKey, lo: 1, hi: Some(256) };
 
 /// `versioned-trie-at` (`shared/schemas/versioned-trie.cddl`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,9 +23,9 @@ pub struct VersionedTrieAt {
 }
 
 impl c::Model for VersionedTrieAt {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("v", &c::Bytes, &self.v, inner)?,
             c::optional_field("s", &c::Bytes, self.s.as_ref(), inner)?,
         ])
@@ -50,9 +53,9 @@ pub struct VersionedTrieDelta {
 }
 
 impl c::Model for VersionedTrieDelta {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::optional_field("parent", &c::ModelOf::<VersionedTrieHead>::NEW, self.parent.as_ref(), inner)?,
             c::field("head", &c::ModelOf::<VersionedTrieHead>::NEW, &self.head, inner)?,
             c::field("upserts", &c::VecOf { element: c::ModelOf::<VersionedTrieUpsert>::NEW, min: 0, max: None }, &self.upserts, inner)?,
@@ -82,9 +85,9 @@ pub struct VersionedTrieHead {
 }
 
 impl c::Model for VersionedTrieHead {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("v", &c::Bytes, &self.v, inner)?,
             c::field("s", &c::Bytes, &self.s, inner)?,
             c::field("h", &c::Bytes, &self.h, inner)?,
@@ -116,9 +119,9 @@ pub struct VersionedTrieProof {
 }
 
 impl c::Model for VersionedTrieProof {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("head", &c::ModelOf::<VersionedTrieHead>::NEW, &self.head, inner)?,
             c::field("top", &super::trie::TRIE_PROOF, &self.top, inner)?,
             c::optional_field("at", &c::ModelOf::<VersionedTrieAt>::NEW, self.at.as_ref(), inner)?,
@@ -156,11 +159,11 @@ pub enum VersionedTrieSnapshotChunk {
 }
 
 impl c::Model for VersionedTrieSnapshotChunk {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::VersionedTrieSnapshotHead(a) => c::Model::to_value_at(a, depth),
-            Self::VersionedTrieSnapshotState(a) => c::Model::to_value_at(a, depth),
-            Self::VersionedTrieSnapshotHistory(a) => c::Model::to_value_at(a, depth),
+            Self::VersionedTrieSnapshotHead(a) => c::Model::to_value_at(a, at),
+            Self::VersionedTrieSnapshotState(a) => c::Model::to_value_at(a, at),
+            Self::VersionedTrieSnapshotHistory(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -181,9 +184,9 @@ pub struct VersionedTrieSnapshotHead {
 }
 
 impl c::Model for VersionedTrieSnapshotHead {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("head", &c::ModelOf::<VersionedTrieHead>::NEW, &self.head, inner)?,
         ])
     }
@@ -203,9 +206,9 @@ pub struct VersionedTrieSnapshotHistory {
 }
 
 impl c::Model for VersionedTrieSnapshotHistory {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("history", &c::VecOf { element: c::ModelOf::<VersionedTrieVersion>::NEW, min: 1, max: Some(1024) }, &self.history, inner)?,
         ])
     }
@@ -225,9 +228,9 @@ pub struct VersionedTrieSnapshotState {
 }
 
 impl c::Model for VersionedTrieSnapshotState {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("state", &c::VecOf { element: c::ModelOf::<VersionedTrieUpsert>::NEW, min: 1, max: Some(1024) }, &self.state, inner)?,
         ])
     }
@@ -252,9 +255,9 @@ pub struct VersionedTrieUpsert {
 }
 
 impl c::Model for VersionedTrieUpsert {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("k", &STATE_KEY, &self.k, inner)?,
             c::field("v", &c::Any, &self.v, inner)?,
         ])
@@ -280,9 +283,9 @@ pub struct VersionedTrieVersion {
 }
 
 impl c::Model for VersionedTrieVersion {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("v", &c::Bytes, &self.v, inner)?,
             c::field("s", &c::Bytes, &self.s, inner)?,
         ])

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { keccak_256 } from "@noble/hashes/sha3.js";
 
 import { describeSchemaReason, models, type Result } from "@kd5ujc/dilf4s-core";
 
@@ -7,6 +8,8 @@ import {
   bip340,
   blsPop,
   type ChildIndex,
+  ecrecover,
+  type NoRecoveredKey,
   ed25519,
   ed25519Bip32,
   icarus,
@@ -29,7 +32,7 @@ import {
 } from "../src/index.js";
 import { expectOk, h, loadVectors, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("signing_v2.json", models.signingVectors.SigningVectors);
+const vectors = loadVectors("signing_v3.json", models.signingVectors.SigningVectors);
 const randomness = h(vectors.randomness);
 
 /** A scheme seen through bytes: derive from a seed, sign a message, verify encodings. */
@@ -147,7 +150,7 @@ const adapter = (scheme: string): Adapter => {
   return a;
 };
 
-describe("signing_v2.json", { timeout: 60_000 }, () => {
+describe("signing_v3.json", { timeout: 60_000 }, () => {
   test("covers every scheme of signing.md section 1", () => {
     expect(vectors.signing.map((s) => s.scheme)).toEqual([
       "Ed25519",
@@ -356,5 +359,115 @@ describe("signing_v2.json", { timeout: 60_000 }, () => {
       expect(expectOk(blsPop.popVerify(vk, expectOk(blsPop.signature(h(v.proof)), "proof")), "popVerify")).toBe(true);
       expect(expectOk(blsPop.verify(vk, h(v.verifyingKey), proof), "verify"), "a PoP is not a message signature").toBe(false);
     }
+  });
+
+  test("ecrecover: each recovery gives the row's address, noKey or its whole refusal", () => {
+    const noKey = (none: NoRecoveredKey): "noKey" => {
+      expect(none.kind).toBe("NoRecoveredKey");
+      return "noKey";
+    };
+    const { recoveries } = vectors.ecrecover;
+    expect(recoveries.length).toBe(38);
+    const outcomes = recoveries.map((c) => {
+      const r = ecrecover(h(c.digest), h(c.signature));
+      const result: models.signingVectors.EcrecoverRecovered | CryptoRefusal = r.ok
+        ? r.value instanceof Uint8Array
+          ? { address: hexOf(r.value) }
+          : noKey(r.value)
+        : r.error.kind === "TypeMismatch"
+          ? r.error
+          : { error: r.error };
+      return { name: c.name, result };
+    });
+    expect(outcomes).toEqual(recoveries.map((c) => ({ name: c.name, result: c.result })));
+  });
+
+  test("ecrecover's public keys: this SDK has no address of a key, so each row is checked against the rules here", () => {
+    const { publicKeys } = vectors.ecrecover;
+    // secp256k1's field prime; y^2 = x^3 + 7
+    const p = 2n ** 256n - 2n ** 32n - 977n;
+    const pow = (b: bigint, e: bigint): bigint => {
+      let [r, x, k] = [1n, b % p, e];
+      for (; k > 0n; k >>= 1n, x = (x * x) % p) if (k & 1n) r = (r * x) % p;
+      return r;
+    };
+    const num = (b: Uint8Array): bigint => BigInt(`0x${hexOf(b)}`);
+    const be32 = (n: bigint): Uint8Array => h(n.toString(16).padStart(64, "0"));
+    const refused = (fault: models.cryptoErrors.EcrecoverKeyFault): models.signingVectors.EcrecoverKeyResult => ({
+      error: { kind: "InvalidKey", reason: { kind: "Recovery", error: { kind: "InvalidPublicKey", fault } } },
+    });
+    // SEC 1's compressed (02, 03) or uncompressed (04) form of a point of the curve, else its fault in that order; an
+    // address is the last 20 bytes of Keccak-256 over x and y
+    const expected = (key: Uint8Array): models.signingVectors.EcrecoverKeyResult => {
+      const tag = key[0] ?? 0;
+      if (key.length !== 33 && key.length !== 65) return refused({ kind: "Length", actual: BigInt(key.length) });
+      if (key.length === 33 ? tag !== 2 && tag !== 3 : tag !== 4) return refused({ kind: "Prefix", actual: tag, length: key.length });
+      // coordinates within the field first, then the curve: a compressed key's y is the root of its parity
+      const x = num(key.subarray(1, 33));
+      const given = key.length === 65 ? num(key.subarray(33)) : undefined;
+      if (x >= p || (given !== undefined && given >= p)) return refused({ kind: "NotOnCurve" });
+      const rhs = (pow(x, 3n) + 7n) % p;
+      const root = (): bigint => {
+        const r = pow(rhs, (p + 1n) / 4n);
+        return (r & 1n) === BigInt(tag - 2) ? r : (p - r) % p;
+      };
+      const y = given ?? root();
+      if ((y * y) % p !== rhs) return refused({ kind: "NotOnCurve" });
+      return { address: hexOf(keccak_256(Uint8Array.from([...be32(x), ...be32(y)])).subarray(12)) };
+    };
+    expect(publicKeys.length).toBe(34);
+    expect(publicKeys.map((c) => ({ name: c.name, result: expected(h(c.publicKey)) }))).toEqual(
+      publicKeys.map((c) => ({ name: c.name, result: c.result })),
+    );
+  });
+
+  test("coverage (conformance.md section 6): every EcrecoverError and EcrecoverKeyFault kind has an ecrecover row", () => {
+    // both types are generated from the schema with their kinds (models.cryptoErrors), and these Records over them do
+    // not compile until a kind added there is listed here
+    const recovery: Record<models.cryptoErrors.EcrecoverError["kind"], "rows"> = {
+      DigestLength: "rows",
+      SignatureLength: "rows",
+      InvalidRecoveryId: "rows",
+      InvalidPublicKey: "rows",
+    };
+    const faults: Record<models.cryptoErrors.EcrecoverKeyFault["kind"], "rows"> = {
+      Length: "rows",
+      Prefix: "rows",
+      NotOnCurve: "rows",
+    };
+    const { recoveries, publicKeys } = vectors.ecrecover;
+    const pinned = [...recoveries.map((c) => c.result), ...publicKeys.map((c) => c.result)].flatMap((r) => {
+      if (r === "noKey" || !("error" in r) || r.error.kind === "BackendFailure") return [];
+      return r.error.reason.kind === "Recovery" ? [r.error.reason.error] : [];
+    });
+    expect(Object.keys(recovery).filter((k) => !pinned.some((e) => e.kind === k))).toEqual([]);
+    expect(Object.keys(faults).filter((k) => !pinned.some((e) => e.kind === "InvalidPublicKey" && e.fault.kind === k))).toEqual([]);
+  });
+
+  test("EIP-2333: the EIP's test cases, and a seed shorter than 32 bytes or an index outside [0, 2^32) refused whole", () => {
+    const { cases, masterRefusals, childRefusals } = vectors.eip2333;
+    // a row's index as the number TypeScript takes: exactly, never rounded
+    const index = (i: bigint): number => {
+      const n = Number(i);
+      expect(Number.isSafeInteger(n) && BigInt(n) === i, `index ${String(i)} is a number exactly`).toBe(true);
+      return n;
+    };
+    expect(cases.length).toBe(4);
+    for (const [i, c] of cases.entries()) {
+      const master = expectOk(blsPop.deriveMasterSk(h(c.seed)), `test case ${String(i)}: master`);
+      expect(hexOf(master.bytes), `test case ${String(i)}: master key`).toBe(c.masterKey);
+      const child = expectOk(blsPop.deriveChildSk(master, index(c.childIndex)), `test case ${String(i)}: child`);
+      expect(hexOf(child.bytes), `test case ${String(i)}: child key`).toBe(c.childKey);
+    }
+    expect(masterRefusals.length).toBe(2);
+    expect(masterRefusals.map((c) => ({ name: c.name, result: blsPop.deriveMasterSk(h(c.seed)) }))).toEqual(
+      masterRefusals.map((c) => ({ name: c.name, result: { ok: false, error: c.error } })),
+    );
+    expect(childRefusals.length).toBe(3);
+    const outcomes = childRefusals.map((c) => {
+      const parent = expectOk(blsPop.signingKey(h(c.parentKey)), "parent");
+      return { name: c.name, result: blsPop.deriveChildSk(parent, index(c.childIndex)) };
+    });
+    expect(outcomes).toEqual(childRefusals.map((c) => ({ name: c.name, result: { ok: false, error: c.error } })));
   });
 });

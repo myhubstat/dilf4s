@@ -7,7 +7,7 @@ import cats.syntax.all._
 import scala.annotation.tailrec
 
 import xyz.kd5ujc.core.canonical.CanonicalValue.CText
-import xyz.kd5ujc.core.canonical.{CanonicalValue, Cbor, Codec, Utf8}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, Codec, Utf8}
 import xyz.kd5ujc.core.hash.{Digest, Hasher}
 
 import scodec.bits.ByteVector
@@ -133,12 +133,29 @@ object ValueCodec {
     Cbor.encode(value).leftMap(e => StoreError.Encoding(StoreContext.Value, EncodingReason.EncodedSize(e)))
 
   /**
+   * A typed encoder's refusal as a store's: outside the data model or its schema, or past its weight budget, which
+   * the store gives as its CBOR's ceiling ([[encodedWithin]]), as `EncodedSize`.
+   */
+  private[storage] def encodingReason(e: Codec.Refusal): EncodingReason =
+    e match {
+      case c: CanonicalError => EncodingReason.Canonical(c)
+      case t: Cbor.TooLarge  => EncodingReason.EncodedSize(t)
+    }
+
+  /**
+   * `value` through `codec` within a weight budget of the encoding ceiling, which its CBOR keeps too: a store holds any
+   * value whose encoding fits, and the work of encoding one is bounded by it, however much the model shares.
+   */
+  private[storage] def encodedWithin[V](codec: Codec[V], value: V): Either[Codec.Refusal, CanonicalValue] =
+    codec.encodeWithin(value, Cbor.MaxEncodedBytes.toLong)
+
+  /**
    * Canonical CBOR through a [[Codec]]: a generated model's, or `CanonicalCirce.codec` (module `circeInterop`) for a
-   * type with circe codecs.
+   * type with circe codecs. Encoded within the ceiling's weight ([[encodedWithin]]).
    */
   def fromCodec[V](codec: Codec[V]): ValueCodec[V] = new ValueCodec[V] {
     def encode(value: V): Either[StoreError, ByteVector] =
-      codec.encode(value).leftMap(e => StoreError.Encoding(StoreContext.Value, EncodingReason.Canonical(e))).flatMap(encoded)
+      encodedWithin(codec, value).leftMap(e => StoreError.Encoding(StoreContext.Value, encodingReason(e))).flatMap(encoded)
     def decode(bytes: ByteVector): Either[StoreError, V] =
       Cbor
         .decode(bytes)

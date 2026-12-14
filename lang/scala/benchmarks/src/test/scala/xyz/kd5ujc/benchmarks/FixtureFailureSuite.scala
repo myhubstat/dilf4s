@@ -15,17 +15,17 @@ import GasCases.VectorOutcome
 object FixtureFailureSuite extends FunSuite {
   test("a refused fixture fails with its exact typed cause, and an accepted one is returned") {
     val refused: Either[Throwable, Ratio] = Try(FixtureFailure.get(Ratio.of(BigInt(1), BigInt(0)))).toEither
-    val tooLarge: Either[Throwable, Ratio] = Try(FixtureFailure.get(Left(Cbor.TooLarge(64L)): Either[Cbor.TooLarge, Ratio])).toEither
+    val tooLarge: Either[Throwable, Ratio] = Try(FixtureFailure.get(Left(Cbor.TooLarge(64)): Either[Cbor.TooLarge, Ratio])).toEither
     expect
       .same(Left(FixtureFailure(ArithmeticError.DivisionByZero)), refused)
-      .and(expect.same(Left(FixtureFailure(Cbor.TooLarge(64L))), tooLarge))
+      .and(expect.same(Left(FixtureFailure(Cbor.TooLarge(64))), tooLarge))
       .and(expect.same(Ratio.of(BigInt(3), BigInt(6)), Right(FixtureFailure.get(Ratio.of(BigInt(1), BigInt(2))))))
   }
 
   private def outcome(fields: (String, Json)*): Json = Json.obj("outcome" -> Json.obj(fields*))
 
   /**
-   * Errors as jlvm_v2.json writes them, copied from its cases "metakit AllOperatorsComparisonSuite: let: object form
+   * Errors as jlvm_v3.json writes them, copied from its cases "metakit AllOperatorsComparisonSuite: let: object form
    * references outer scope" and "contract erc721: mint with too little gas"; `kind` names the error's kind.
    */
   private val typeError: Json = Json.obj(

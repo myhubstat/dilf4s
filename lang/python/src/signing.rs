@@ -187,8 +187,11 @@ fn bls_signature<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<bls::Signatu
 fn bls_aggregate(signatures: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = signatures.py();
     call(py, || {
+        // every element's type before any is decoded (`conformance.md` section 5), then each signature in order
+        let listed = items(signatures, at(0))?;
+        listed.iter().enumerate().try_for_each(|(i, s)| bytes_len(s, at(0).element(i)).map(|_| ()))?;
         let mut decoded = Decoded::new();
-        let positions = items(signatures, at(0))?
+        let positions = listed
             .iter()
             .enumerate()
             .map(|(i, s)| decoded.index(s, |s| bls_signature(s, at(0).element(i))))
@@ -333,7 +336,10 @@ fn bls_pop_verify(key: &Bound<'_, PyAny>, proof: &Bound<'_, PyAny>) -> PyResult<
 fn ecrecover_address(digest: &Bound<'_, PyAny>, signature: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = digest.py();
     call(py, || {
-        let (d, s) = (bytes(digest, at(0))?, bytes(signature, at(1))?);
+        // both types, then both widths, measured uncopied, before either is copied (`conformance.md` section 5)
+        let (d, s) = (measured(digest, at(0))?, measured(signature, at(1))?);
+        ecrecover::widths(d.length, s.length).map_err(crypto(py))?;
+        let (d, s) = (bytes(&d.obj, at(0))?, bytes(&s.obj, at(1))?);
         Ok(ecrecover::recover(&d, &s).map_err(crypto(py))?.map_or_else(|| py_none(py), |a| py_bytes(py, &a)))
     })
 }
@@ -343,7 +349,12 @@ fn ecrecover_address(digest: &Bound<'_, PyAny>, signature: &Bound<'_, PyAny>) ->
 #[pyfunction]
 fn eth_address_of_key(key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = key.py();
-    call(py, || Ok(py_bytes(py, &ecrecover::address_of_key(&bytes(key, at(0))?).map_err(crypto(py))?)))
+    call(py, || {
+        // its length, measured uncopied, before it is copied
+        let k = measured(key, at(0))?;
+        ecrecover::key_length(k.length).map_err(crypto(py))?;
+        Ok(py_bytes(py, &ecrecover::address_of_key(&bytes(&k.obj, at(0))?).map_err(crypto(py))?))
+    })
 }
 
 // ------------------------------------------------------------------------------------------------ signing keys

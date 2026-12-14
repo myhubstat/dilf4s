@@ -43,7 +43,7 @@ final case class Generated(c: FuzzCase, source: CaseSource, boundary: Boolean, r
  *
  *   - grammar programs over the closed operation list, rooted at each operation alike, with edge values;
  *   - cryptographic calls on the vector rows' arguments, as they are and mutated;
- *   - mutations of the `jlvm_v2.json` programs (operations swapped within their arity group, literals perturbed and
+ *   - mutations of the `jlvm_v3.json` programs (operations swapped within their arity group, literals perturbed and
  *     respelled, arguments dropped or duplicated, the data and gas changed), and the rows unchanged;
  *   - programs nested around the depth bound, and surface text edited as text (whitespace, cuts, a BOM);
  *   - canonical forms, edited at the value and the byte level, read by `decode`.
@@ -134,16 +134,20 @@ final class Generator(corpus: Corpus, reference: FuzzCase => Either[Fault, Recor
             weighted(3 -> pure(d), 2 -> Mutate.tree(d, 1, grammar), 1 -> Mutate.someHex(d)).map(Some(_))
           )
           extra <- State.get[GenState]
-        } yield
+        } yield {
+          // the values a mutation placed in the data join a map's members; other data is kept as it is
+          val text = newData.fold(base.data) {
+            case Obj(kvs) => Sj.print(Obj(kvs ++ extra.data.filterNot(e => kvs.exists(_._1 == e._1))))
+            case other    => Sj.print(other)
+          }
           base.copy(
             source = program,
-            // the values a mutation placed in the data join a map's members; other data is kept as it is
-            data = newData.fold(base.data) {
-              case Obj(kvs) => Sj.print(Obj(kvs ++ extra.data.filterNot(e => kvs.exists(_._1 == e._1))))
-              case other    => Sj.print(other)
-            },
+            data = text,
+            // data given as its encoding stays so while its text is the one the encoding's value prints as
+            dataCbor = base.dataCbor.filter(_ => text == base.data),
             env = base.env ++ extra.env.filterNot(e => base.env.exists(_._1 == e._1)).map { case (k, v) => k -> Sj.print(v) }
           )
+        }
     }
 
   private val vectorCase: G[FuzzCase] = pick(NonEmptyVector.fromVectorUnsafe(corpus.light))

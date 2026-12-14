@@ -319,7 +319,12 @@ func NewTaggedHash(a HashAlgorithm, tag DomainTag) (TaggedHash, error) {
 	if err := tag.check(); err != nil {
 		return TaggedHash{}, err
 	}
-	return TaggedHash{algorithm: a, tag: tag, tagHash: a.hashParts([]byte(tag.tag))}, nil
+	return taggedHash(a, tag), nil
+}
+
+// taggedHash is NewTaggedHash of an algorithm and a tag already checked: building it hashes the tag.
+func taggedHash(a HashAlgorithm, tag DomainTag) TaggedHash {
+	return TaggedHash{algorithm: a, tag: tag, tagHash: a.hashParts([]byte(tag.tag))}
 }
 
 // Tag is the domain tag.
@@ -375,11 +380,16 @@ func (t TaggedHash) ContentWithin(v Value, maxBytes int) ([]byte, error) {
 	if _, err := EncodedLengthWithin(v, maxBytes); err != nil {
 		return nil, err
 	}
+	return t.content(v), nil
+}
+
+// content streams v's encoding, its length already checked, into a hash started with the tag's prefix.
+func (t TaggedHash) content(v Value) []byte {
 	h := t.start()
 	out := &staged{into: h}
 	writeValue(out, v)
 	out.flush()
-	return h.Sum(nil), nil
+	return h.Sum(nil)
 }
 
 // TaggedHashOf is taggedHash_a(tag, message).
@@ -391,13 +401,19 @@ func TaggedHashOf(a HashAlgorithm, tag DomainTag, message []byte) ([]byte, error
 	return t.Hash(message)
 }
 
-// ContentHash is contentHash_a(tag, v) = taggedHash_a(tag, encode(v)), streamed (TaggedHash.Content).
+// ContentHash is contentHash_a(tag, v) = taggedHash_a(tag, encode(v)), streamed (TaggedHash.Content): the algorithm
+// and the tag checked first, then the encoding's length, before anything is hashed, the tag included.
 func ContentHash(a HashAlgorithm, tag DomainTag, v Value) ([]byte, error) {
-	t, err := NewTaggedHash(a, tag)
-	if err != nil {
+	if err := a.check(); err != nil {
 		return nil, err
 	}
-	return t.Content(v)
+	if err := tag.check(); err != nil {
+		return nil, err
+	}
+	if _, err := EncodedLengthWithin(v, MaxEncodedBytes); err != nil {
+		return nil, err
+	}
+	return taggedHash(a, tag).content(v), nil
 }
 
 // WriteValue streams v's canonical encoding into h, as Encode would write it, without building it: memory is h's

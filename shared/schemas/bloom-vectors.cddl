@@ -1,0 +1,62 @@
+;# import bloom-errors as errors
+; Schema of shared/vectors/bloom_v1.json (conformance vectors for docs/specs/bloom.md), written by the reference's
+; BloomVectorGen. Items and filter bytes are hex; "cbor" fields are hex of canonical CBOR. Every filter hashes with
+; "hash", under the domain tag "tag". A refusal is recorded whole: bloom-errors.cddl's `bloom-error`.
+
+bloom-vectors = {
+  "spec": "docs/specs/bloom.md",
+  "version": 1,
+  "hash": "SHA-256",
+  "tag": "dilf4s/bloom/v1",
+  "indices": [+ bloom-indices],
+  "filters": [+ bloom-filter-case],
+  "combinations": [+ bloom-combination],
+  "params": [+ bloom-params-case],
+  "decodings": [+ bloom-decoding],
+}
+
+; An item's indices in a filter of "m" bits and "k" hashes (bloom.md, "Indices"): "digest" is the tagged hash of
+; "item", and "indices" the k indices, for i = 0 to k - 1 in order.
+bloom-indices = { "m": uint, "k": uint, "item": hex, "digest": hex, "indices": [+ uint] }
+
+; An empty filter of "m" bits and "k" hashes, then "items" added in order as bytes, then "values" (canonical values,
+; each given as its canonical CBOR) added in order as typed values. "cbor" is the filter's canonical value, encoded;
+; "setBits" its number of set bits. Each query asks whether the filter may hold an item ("items", bytes) or a typed
+; value ("values", its canonical CBOR): false is definitely absent.
+bloom-filter-case = {
+  "name": text,
+  "m": uint,
+  "k": uint,
+  "items": [* hex],
+  "values": [* hex],
+  "cbor": hex,
+  "setBits": uint,
+  "itemQueries": [* bloom-item-query],
+  "valueQueries": [* bloom-value-query],
+}
+
+bloom-item-query = { "item": hex, "contains": bool }
+
+bloom-value-query = { "value": hex, "contains": bool }
+
+; Two filters, each its canonical CBOR, combined: the union's and the intersection's CBOR, or, for filters of different
+; parameters, the refusal both give (Mismatch, the left filter's parameters first).
+bloom-combination = { "name": text, "left": hex, "right": hex, "outcome": bloom-combination-outcome }
+
+bloom-combination-outcome = bloom-combined / bloom-refused
+
+bloom-combined = { "union": hex, "intersect": hex }
+
+; Filter parameters: "accepted", or the whole refusal, the bits checked before the hashes.
+bloom-params-case = { "m": -2147483648..2147483647, "k": -2147483648..2147483647, "outcome": bloom-outcome }
+
+; A canonical value (its CBOR) decoded as a filter: "accepted" (it encodes to the same bytes again), or the whole
+; refusal, checked in this order: the shape (a map of exactly "m", "k" and "b"), the fields' types (two integers within
+; 32 bits, and bytes), the bits, the hashes, then the length of the bytes.
+bloom-decoding = { "name": text, "cbor": hex, "outcome": bloom-outcome }
+
+bloom-outcome = bloom-refused / "accepted"
+
+bloom-refused = { "error": errors.bloom-error }
+
+hex = text .regexp "([0-9a-f]{2})*"

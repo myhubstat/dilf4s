@@ -158,6 +158,15 @@ pub fn parse(text: &str) -> Result<Program, JlvmError> {
 /// [`parse`], telling `r` of each span read back.
 pub(crate) fn parse_counted(text: &str, r: &Spans) -> Result<Program, JlvmError> {
     strict(text, true)?;
+    surface_program(text, r)
+}
+
+/// The program of a text the strict parser has read (a metered read, `crate::reading::source`, charges it).
+pub(crate) fn program(text: &str) -> Result<Program, JlvmError> {
+    surface_program(text, &Spans::default())
+}
+
+fn surface_program(text: &str, r: &Spans) -> Result<Program, JlvmError> {
     let j = tree(text, r).ok_or(JlvmError::malformed(M::NotJson))?;
     let expr = from_json(&j, r)?;
     drop(j);

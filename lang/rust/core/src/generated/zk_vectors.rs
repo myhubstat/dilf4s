@@ -24,9 +24,9 @@ pub struct ZkAdd {
 }
 
 impl c::Model for ZkAdd {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("a", &HEX, &self.a, inner)?,
             c::field("b", &HEX, &self.b, inner)?,
@@ -52,9 +52,9 @@ pub struct ZkBool {
 }
 
 impl c::Model for ZkBool {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("value", &c::Bool, &self.value, inner)?,
         ])
     }
@@ -76,10 +76,10 @@ pub enum ZkBoolResult {
 }
 
 impl c::Model for ZkBoolResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ZkBool(a) => c::Model::to_value_at(a, depth),
-            Self::ZkFailure(a) => c::Model::to_value_at(a, depth),
+            Self::ZkBool(a) => c::Model::to_value_at(a, at),
+            Self::ZkFailure(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -102,9 +102,9 @@ pub struct ZkFailure {
 }
 
 impl c::Model for ZkFailure {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::crypto_errors::ZkError>::NEW, &self.error, inner)?,
         ])
     }
@@ -126,9 +126,9 @@ pub struct ZkGroth16Failure {
 }
 
 impl c::Model for ZkGroth16Failure {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::crypto_errors::Groth16Error>::NEW, &self.error, inner)?,
         ])
     }
@@ -153,10 +153,10 @@ pub enum ZkGroth16Result {
 }
 
 impl c::Model for ZkGroth16Result {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ZkGroth16Failure(a) => c::Model::to_value_at(a, depth),
-            Self::Verified => Ok(c::Value::text("verified")),
+            Self::ZkGroth16Failure(a) => c::Model::to_value_at(a, at),
+            Self::Verified => at.leaf(c::Value::text("verified")),
         }
     }
 
@@ -187,9 +187,9 @@ pub struct ZkMul {
 }
 
 impl c::Model for ZkMul {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("point", &HEX, &self.point, inner)?,
             c::field("scalar", &HEX, &self.scalar, inner)?,
@@ -217,9 +217,9 @@ pub struct ZkPair {
 }
 
 impl c::Model for ZkPair {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("g1", &HEX, &self.g1, inner)?,
             c::field("g2", &HEX, &self.g2, inner)?,
         ])
@@ -247,9 +247,9 @@ pub struct ZkPairing {
 }
 
 impl c::Model for ZkPairing {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("pairs", &c::VecOf { element: c::ModelOf::<ZkPair>::NEW, min: 0, max: None }, &self.pairs, inner)?,
             c::field("result", &c::ModelOf::<ZkBoolResult>::NEW, &self.result, inner)?,
@@ -273,9 +273,9 @@ pub struct ZkPoint {
 }
 
 impl c::Model for ZkPoint {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("point", &HEX, &self.point, inner)?,
         ])
     }
@@ -297,10 +297,10 @@ pub enum ZkPointResult {
 }
 
 impl c::Model for ZkPointResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ZkPoint(a) => c::Model::to_value_at(a, depth),
-            Self::ZkFailure(a) => c::Model::to_value_at(a, depth),
+            Self::ZkPoint(a) => c::Model::to_value_at(a, at),
+            Self::ZkFailure(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -328,9 +328,9 @@ pub struct ZkSp1Groth16 {
 }
 
 impl c::Model for ZkSp1Groth16 {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("programVKey", &HEX, &self.program_vkey, inner)?,
             c::field("publicValues", &HEX, &self.public_values, inner)?,
@@ -366,9 +366,9 @@ pub struct ZkVectors {
 }
 
 impl c::Model for ZkVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/zk.md"), &(), inner)?,
             c::field("version", &c::LiteralInt(2), &(), inner)?,
             c::field("source", &c::Text, &self.source, inner)?,

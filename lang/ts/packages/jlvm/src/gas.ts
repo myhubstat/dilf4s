@@ -10,7 +10,6 @@
  */
 import { models, type Value } from "@kd5ujc/dilf4s-core";
 
-import type { IoCharges } from "./io-charges.js";
 import type { JlvmOp } from "./op.js";
 import { elements, renderedBits, SEARCH_BLOCK } from "./values.js";
 
@@ -133,10 +132,10 @@ const searching = (cost: OpCost, perLevel: number, perBlock: number): OpCost => 
 const mergingMaps = (cost: OpCost, perLevel: number, perBlock: number): OpCost => ({ ...cost, merging: { perLevel, perBlock } });
 
 /**
- * Schedule version 1, operation by operation (`Gas.scala` `GasSchedule.V1`, jlvm.md section 7's table). Keyed by
+ * Schedule version 2, operation by operation (`Gas.scala` `GasSchedule.V2`, jlvm.md section 7's table). Keyed by
  * every generated operation, so an operation without a cost does not compile.
  */
-const V1: Readonly<Record<JlvmOp, OpCost>> = {
+const V2: Readonly<Record<JlvmOp, OpCost>> = {
   if: c(20, 0, "None"),
   and: c(15, 0, "None"),
   or: c(15, 0, "None"),
@@ -144,10 +143,11 @@ const V1: Readonly<Record<JlvmOp, OpCost>> = {
   "!!": c(25, 0, "None"),
   default: c(15, 0, "None"),
   let: c(30, 0, "None"),
-  "==": c(50, 1, "Weight"),
-  "!=": c(50, 1, "Weight"),
-  "===": c(50, 1, "Weight"),
-  "!==": c(50, 1, "Weight"),
+  // a structural walk, priced at its slowest memory layout: a tree whose nodes lie scattered (jlvm.md §7, "Walks")
+  "==": c(50, 12, "Weight"),
+  "!=": c(50, 12, "Weight"),
+  "===": c(50, 12, "Weight"),
+  "!==": c(50, 12, "Weight"),
   "<": and(c(65, 1, "Weight"), 14, "RationalWeight"),
   "<=": and(c(65, 1, "Weight"), 14, "RationalWeight"),
   ">": and(c(65, 1, "Weight"), 14, "RationalWeight"),
@@ -176,11 +176,13 @@ const V1: Readonly<Record<JlvmOp, OpCost>> = {
   find: c(40, 8, "Elements"),
   count: c(45, 2, "Elements"),
   merge: mergingMaps(c(210, 8, "Weight"), 12, 2),
-  in: and(c(70, 1, "Weight"), 1, "Elements"),
+  // the needle walked against each element, at the slowest layout (jlvm.md §7, "Walks")
+  in: and(c(70, 18, "Weight"), 1, "Elements"),
   // a typed equality key per element, built and indexed: per element, and per unit of weight (which bounds the keys'
-  // bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an array may hold
-  intersect: and(c(50, 462, "Elements"), 2, "Weight"),
-  unique: and(c(60, 711, "Elements"), 2, "Weight"),
+  // bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an array may hold, and the weight
+  // rate covers trees at their slowest layout (jlvm.md §7, "Walks")
+  intersect: and(c(50, 462, "Elements"), 24, "Weight"),
+  unique: and(c(60, 711, "Elements"), 24, "Weight"),
   slice: c(120, 7, "Elements"),
   reverse: c(55, 12, "Elements"),
   flatten: c(70, 7, "Weight"),
@@ -233,14 +235,15 @@ const V1: Readonly<Record<JlvmOp, OpCost>> = {
   // the message is only hashed: it pays the hashing rate, not the curve rate
   schnorr_verify: at(c(5000, 450, "Weight"), 1, 1, "Weight"),
   sigma_verify: at(c(5000, 450, "Weight"), 2, 1, "Weight"),
-  merkle_verify: c(1000, 8, "Weight"),
+  // a tagged leaf's commitment walks the claim's encoding, priced at its slowest layout (jlvm.md §7, "Walks")
+  merkle_verify: c(1000, 13, "Weight"),
   merkle_consistency_verify: c(500, 8, "Weight"),
   trie_verify: c(500, 15, "Weight"),
   trie_prefix_verify: c(20000, 17, "Weight"),
   trie_range_verify: c(20000, 17, "Weight"),
 };
 
-/** A gas schedule: versioned data. A result is a function of the program, the input, the language version and the schedule version. */
+/** A gas schedule: versioned data. A result is a function of the program, the input, the gas limit, the language version and the schedule version. */
 export interface GasSchedule {
   /** The schedule version. */
   readonly version: number;
@@ -275,23 +278,42 @@ function frozen<T extends object>(o: T): T {
   return o;
 }
 
+/** The rates of what an evaluation reads and returns (`IoCharges`, jlvm.md section 7, "Inputs and results"). Counts below 0 are 0, and amounts saturate at {@link GAS_CAP} (2^53), as every amount in this package does. */
+export interface IoCharges {
+  /** Per byte of the program as given (its text or canonical form): read, then compiled. */
+  readonly programByte: number;
+  /** Per byte of the data's encoding as given: read only. */
+  readonly dataByte: number;
+  /** Per unit of `(GCD_LIMBS + L(n) + L(d))^2` of each non-integer rational decoded, for its parts' encoded widths `n` and `d` in bytes, where `L(w)` is 0 for a part of at most 8 bytes and `ceil(w/8)` for a bignum's payload. */
+  readonly inputRationalLimbs2: number;
+  /** Per unit of each number literal's exponent magnitude, before it is converted. */
+  readonly literalExponent: number;
+  /** Per byte of the result's canonical encoding. */
+  readonly resultByte: number;
+}
+
+/** Schedule v2's (`IoCharges.V2`): the highest JVM process's gas per unit in the hosted-runner campaign of 2026-12-02, `resultByte` in those of 2026-12-05 and `inputRationalLimbs2` in those of 2026-12-10, rounded up (the JVM is the higher backend for each). */
+export const IO_CHARGES_V2: IoCharges = Object.freeze({ programByte: 208, dataByte: 49, inputRationalLimbs2: 5, literalExponent: 6, resultByte: 27 });
+
 /**
- * Version 1 (`GasSchedule.V1`): frozen throughout, its costs, rates, searches and merges included. `evaluate` takes
- * only a published schedule, by identity, so a schedule a caller builds, or copies, is refused.
+ * Version 2 (`GasSchedule.V2`): the operations' costs, and the charges for what an evaluation reads and returns.
+ * Frozen throughout, its costs, rates, searches and merges included. `evaluate` takes only a published schedule, by
+ * identity, so a schedule a caller builds, or copies, is refused.
  */
-export const SCHEDULE_V1: GasSchedule = frozen({
-  version: 1,
-  costs: V1,
+export const SCHEDULE_V2: GasSchedule = frozen({
+  version: 2,
+  costs: V2,
   literal: 10,
   element: 11,
   varAccess: 70,
   perPathSegment: 4,
   callbackRun: 18,
   rendering: 2,
+  io: IO_CHARGES_V2,
 });
 
 /** The latest schedule. */
-export const LATEST_SCHEDULE: GasSchedule = SCHEDULE_V1;
+export const LATEST_SCHEDULE: GasSchedule = SCHEDULE_V2;
 
 /** The rate of argument `position`. */
 function rate(cost: OpCost, position: number): Rate {

@@ -1,8 +1,8 @@
 //! The JLVM call guest (docs/specs/zk-jlvm.md), executed (no proving):
-//! - for each call of `zk_jlvm_v2.json`, the guest commits exactly the statement native code computes, which agrees
-//!   with the call's `jlvm_v2.json` row; a success, refusals, out of gas and cryptographic operations among them;
+//! - for each call of `zk_jlvm_v3.json`, the guest commits exactly the statement native code computes, which agrees
+//!   with the call's `jlvm_v3.json` row; a success, refusals, out of gas and cryptographic operations among them;
 //! - a call with no statement halts non-zero and commits nothing;
-//! - the committed `zk_jlvm_v2.json` is what the guest's key and the native statements make it: a changed guest, call
+//! - the committed `zk_jlvm_v3.json` is what the guest's key and the native statements make it: a changed guest, call
 //!   or statement fails here until the file is regenerated, and a pinned proof that no longer verifies, until the call
 //!   is proved again.
 
@@ -21,8 +21,9 @@ use dilf4s_core::generated::codec_errors::{CanonicalError, DecodeReason, NonCano
 use dilf4s_core::generated::jlvm::{JlvmExpr, JlvmOp, JlvmProgram, JlvmSpread, JlvmVar};
 use dilf4s_core::hash::HashError;
 use dilf4s_core::{DecodeFailure, Preview};
+use dilf4s_jlvm::proved::{decode_statement, public_values};
 use dilf4s_jlvm::{JlvmError, MalformedReason};
-use dilf4s_zk_cases::call::{Call, Rejected, decode_statement, jlvm, public_values, statement};
+use dilf4s_zk_cases::call::{Call, Rejected, jlvm, statement};
 use dilf4s_zk_host::vector::ProofBytesError;
 use dilf4s_zk_host::{GuestKey, JLVM_CALL, execute_call, guest_key, vector};
 use sp1_core_executor::SyscallCode;
@@ -191,7 +192,7 @@ async fn the_committed_vector_file_is_current() {
     let pinned = format!("0x{}", file.program_vkey);
     assert!(
         key.vkey == pinned,
-        "the JLVM call guest's verifying key changed: zk_jlvm_v2.json pins {pinned} (ELF sha256 {}), the guest built \
+        "the JLVM call guest's verifying key changed: zk_jlvm_v3.json pins {pinned} (ELF sha256 {}), the guest built \
          here is {} (ELF sha256 {}). Any change to the code the guest links (lang/rust/{{core,proofs,signing,jlvm}}, \
          lang/rust/zk/{{cases,guest}}, lang/rust/Cargo.lock) does this, and the pinned proof no longer proves this guest; {}",
         file.elf_sha256,

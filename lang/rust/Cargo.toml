@@ -1,6 +1,6 @@
 # The SP1 guest's workspace (lang/rust/zk/guest), and nothing else: lang/rust/native and lang/rust/zk/{cases,host} are their
 # own roots. The root is here, above every path dependency of the guest, so cargo hashes those by their paths relative
-# to it: the guest's ELF, and so the JLVM call's verifying key pinned in shared/vectors/zk_jlvm_v2.json, are then the
+# to it: the guest's ELF, and so the JLVM call's verifying key pinned in shared/vectors/zk_jlvm_v3.json, are then the
 # same wherever the repository is checked out (lang/rust/zk/README.md). Its patches reach only the guest: the host's
 # native side builds the crates.io releases.
 [workspace]

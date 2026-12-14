@@ -1,4 +1,4 @@
-//! `shared/vectors/sigma_v1.json` (Ergo's proofs) and `sigma_dilf4s_v1.json` (the Scala prover's), both with Ergo's
+//! `shared/vectors/sigma_v1.json` (Ergo's proofs) and `sigma_dilf4s_v2.json` (the Scala prover's), both with Ergo's
 //! verdict on every case (`docs/specs/sigma.md`), then the malformed inputs of sections 1, 3 and 6.
 //!
 //! Each case goes through the JLVM path: the proposition in its canonical form, decoded by `Proposition::from_value`.
@@ -25,6 +25,7 @@ mod sigma_form;
 use common::{bytes, load};
 use dilf4s_core::Value;
 use dilf4s_core::generated::codec_errors::ValueKind;
+use dilf4s_core::generated::sigma_dilf4s_vectors::SigmaDilf4sVectors;
 use dilf4s_core::generated::sigma_refusal_vectors::{SigmaFailure, SigmaOutcome, SigmaRefusalVectors};
 use dilf4s_core::generated::sigma_vectors::{SigmaCase, SigmaKind, SigmaProposition, SigmaType, SigmaVectors};
 use dilf4s_signing::error::{GroupDecodeReason, SigmaPointRole, SigmaPropositionReason, SigmaPropositionType};
@@ -55,29 +56,72 @@ struct Tally {
     ergo_accepts_trailing: usize,
 }
 
-fn check(c: &SigmaCase, tally: &mut Tally) -> Result<(), String> {
-    let what = format!("{} ({:?})", c.name, c.kind);
+/// Why a sigma vector case does not give what its kind and Ergo's verdict call for, with what was compared.
+///
+/// `Proposition`, `WrongLength` and `Verdict` are reached from a case (the self-tests below `dilf4s_proofs`).
+/// `Constructors`, `Verify`, `DlogBytes` and `ValidLength` are not reached from any vector-shaped input while the SDK
+/// agrees with itself: the constructors and `from_value` read the same proposition, the three verification entry points
+/// share one verifier, and a proof of another length is refused as `ProofLength` before any verdict. They stay to name
+/// such a disagreement if one appears.
+#[derive(Debug, PartialEq)]
+enum CaseFailure {
+    /// The canonical form does not decode: the decoder's whole refusal.
+    Proposition(SigmaError),
+    /// The constructors build another proposition than the canonical form's, or refuse it.
+    Constructors { built: Result<Proposition, SigmaError>, decoded: Proposition },
+    /// `verify` over the decoded proposition disagrees with `verify_value` over its canonical form.
+    Verify { value: Result<bool, SigmaError>, decoded: Result<bool, SigmaError> },
+    /// `verify_dlog_bytes` disagrees with `verify_value`.
+    DlogBytes { value: Result<bool, SigmaError>, bytes: Result<bool, SigmaError> },
+    /// A valid proof is not as long as its proposition's proofs.
+    ValidLength { proof: usize, proposition: usize },
+    /// A trailing-byte or truncated proof is refused with other lengths than its own and its proposition's.
+    WrongLength { expected: u64, actual: u64, proposition: usize },
+    /// Our verdict is not one the case's kind allows beside Ergo's.
+    Verdict { ours: Result<bool, SigmaError>, ergo: bool },
+}
+
+/// A case that failed: its name and kind, and why.
+#[derive(Debug, PartialEq)]
+struct Failed {
+    name: String,
+    kind: SigmaKind,
+    failure: CaseFailure,
+}
+
+fn check(c: &SigmaCase, tally: &mut Tally) -> Result<(), Failed> {
+    verdict(c, tally).map_err(|failure| Failed { name: c.name.clone(), kind: c.kind, failure })
+}
+
+fn verdict(c: &SigmaCase, tally: &mut Tally) -> Result<(), CaseFailure> {
     let (proof, message) = (hex0x(&c.proof), hex0x(&c.message));
     let value = to_value(&c.proposition);
-    let prop = Proposition::from_value(&value).map_err(|e| format!("{what}: proposition: {e}"))?;
-    if build(&c.proposition).as_ref() != Ok(&prop) {
-        return Err(format!("{what}: the constructors build another proposition"));
+    let prop = Proposition::from_value(&value).map_err(CaseFailure::Proposition)?;
+    let built = build(&c.proposition);
+    if built.as_ref() != Ok(&prop) {
+        return Err(CaseFailure::Constructors { built, decoded: prop });
     }
     let ours = sigma::verify_value(&value, &proof, &message);
-    if ours != sigma::verify(&prop, &proof, &message) {
-        return Err(format!("{what}: verify_value and verify disagree"));
+    let decoded = sigma::verify(&prop, &proof, &message);
+    if ours != decoded {
+        return Err(CaseFailure::Verify { value: ours, decoded });
     }
     if c.proposition.r#type == SigmaType::Dlog {
         let pk = hex0x(c.proposition.pk.as_ref().unwrap());
-        if sigma::verify_dlog_bytes(&pk, &message, &proof) != ours {
-            return Err(format!("{what}: verify_dlog_bytes disagrees"));
+        let bytes = sigma::verify_dlog_bytes(&pk, &message, &proof);
+        if bytes != ours {
+            return Err(CaseFailure::DlogBytes { value: ours, bytes });
         }
     }
     tally.cases += 1;
     match (&c.kind, &ours) {
         (SigmaKind::Valid, Ok(true)) if c.ergo => {
             tally.valid += 1;
-            if proof.len() == prop.proof_length() { Ok(()) } else { Err(format!("{what}: proof length")) }
+            if proof.len() == prop.proof_length() {
+                Ok(())
+            } else {
+                Err(CaseFailure::ValidLength { proof: proof.len(), proposition: prop.proof_length() })
+            }
         }
         (SigmaKind::OtherMessage | SigmaKind::FlippedChallenge | SigmaKind::FlippedResponse, Ok(false)) if !c.ergo => {
             tally.rejected += 1;
@@ -94,24 +138,44 @@ fn check(c: &SigmaCase, tally: &mut Tally) -> Result<(), String> {
             if *actual == off_by && *expected == u64::try_from(prop.proof_length()).unwrap() {
                 Ok(())
             } else {
-                Err(format!("{what}: expected {expected}, actual {actual}"))
+                Err(CaseFailure::WrongLength { expected: *expected, actual: *actual, proposition: prop.proof_length() })
             }
         }
-        _ => Err(format!("{what}: ours {ours:?}, Ergo's {}", c.ergo)),
+        _ => Err(CaseFailure::Verdict { ours: ours.clone(), ergo: c.ergo }),
     }
 }
 
-fn run(file: &str) -> Tally {
-    let vectors: SigmaVectors = load(file);
+/// A sigma vector file with Ergo's verdict on every case, each read through its own schema: `sigma-vectors.cddl` and
+/// `sigma-dilf4s-vectors.cddl`, which share the case and differ in their version alone.
+#[derive(Clone, Copy, Debug)]
+enum SigmaFile {
+    /// `sigma_v1.json`: Ergo's proofs.
+    Ergo,
+    /// `sigma_dilf4s_v2.json`: the Scala prover's.
+    Dilf4s,
+}
+
+impl SigmaFile {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Ergo => "sigma_v1.json",
+            Self::Dilf4s => "sigma_dilf4s_v2.json",
+        }
+    }
+
+    fn cases(self) -> Vec<SigmaCase> {
+        match self {
+            Self::Ergo => load::<SigmaVectors>(self.name()).cases,
+            Self::Dilf4s => load::<SigmaDilf4sVectors>(self.name()).cases,
+        }
+    }
+}
+
+fn run(source: SigmaFile) -> Tally {
+    let (file, cases) = (source.name(), source.cases());
     let mut tally = Tally::default();
-    let failures: Vec<String> = vectors.cases.iter().filter_map(|c| check(c, &mut tally).err()).collect();
-    assert!(
-        failures.is_empty(),
-        "{file}: {} of {} cases failed:\n{}",
-        failures.len(),
-        vectors.cases.len(),
-        failures.join("\n")
-    );
+    let failures: Vec<Failed> = cases.iter().filter_map(|c| check(c, &mut tally).err()).collect();
+    assert!(failures.is_empty(), "{file}: {} of {} cases failed:\n{failures:#?}", failures.len(), cases.len());
     println!("{file}: {tally:?}");
     assert_eq!(tally.cases, 120, "{file}: case count");
     assert_eq!(tally.valid, 20, "{file}: valid proofs");
@@ -123,12 +187,51 @@ fn run(file: &str) -> Tally {
 
 #[test]
 fn ergo_proofs() {
-    run("sigma_v1.json");
+    run(SigmaFile::Ergo);
 }
 
 #[test]
 fn dilf4s_proofs() {
-    run("sigma_dilf4s_v1.json");
+    run(SigmaFile::Dilf4s);
+}
+
+/// The harness names a failure by its typed cause: a valid proof whose row says Ergo rejects it fails on its verdict.
+#[test]
+fn a_case_against_its_verdict_fails_with_both_verdicts() {
+    let mut c = SigmaFile::Dilf4s.cases().into_iter().find(|c| c.kind == SigmaKind::Valid).unwrap();
+    c.ergo = false;
+    let failure = CaseFailure::Verdict { ours: Ok(true), ergo: false };
+    assert_eq!(check(&c, &mut Tally::default()), Err(Failed { name: c.name.clone(), kind: SigmaKind::Valid, failure }));
+}
+
+/// A case whose proposition does not decode fails with the decoder's whole refusal: a `dlog` key with the uncompressed
+/// prefix 04.
+#[test]
+fn a_case_whose_proposition_does_not_decode_keeps_the_refusal() {
+    let dlog = |c: &SigmaCase| c.kind == SigmaKind::Valid && c.proposition.r#type == SigmaType::Dlog;
+    let mut c = SigmaFile::Dilf4s.cases().into_iter().find(dlog).unwrap();
+    let pk = c.proposition.pk.as_mut().unwrap();
+    pk.replace_range(2..4, "04");
+    let refusal =
+        SigmaError::InvalidPoint { role: SigmaPointRole::Pk, reason: GroupDecodeReason::InvalidPrefix { actual: 4 } };
+    let failure = CaseFailure::Proposition(refusal);
+    assert_eq!(check(&c, &mut Tally::default()), Err(Failed { name: c.name.clone(), kind: SigmaKind::Valid, failure }));
+}
+
+/// A wrong-length case whose refusal is off the other way fails with both lengths and the proposition's: a truncated
+/// proof read as one with a trailing byte.
+#[test]
+fn a_length_refusal_off_the_other_way_fails_with_its_lengths() {
+    let mut c = SigmaFile::Dilf4s.cases().into_iter().find(|c| c.kind == SigmaKind::Truncated).unwrap();
+    let short = hex0x(&c.proof).len();
+    c.kind = SigmaKind::TrailingByte;
+    let failure = CaseFailure::WrongLength {
+        expected: u64::try_from(short + 1).unwrap(),
+        actual: u64::try_from(short).unwrap(),
+        proposition: short + 1,
+    };
+    let failed = Failed { name: c.name.clone(), kind: SigmaKind::TrailingByte, failure };
+    assert_eq!(check(&c, &mut Tally::default()), Err(failed));
 }
 
 #[test]
@@ -490,20 +593,21 @@ fn sigma_outcome(r: &Result<bool, SigmaError>) -> SigmaOutcome {
     }
 }
 
-/// Every `sigma_refusals_v2.json` case gives its whole outcome, the proposition decoded from its canonical CBOR.
+/// Every `sigma_refusals_v3.json` case gives its whole outcome, the proposition decoded from its canonical CBOR.
 #[test]
 fn refusals_whole() {
-    let v: SigmaRefusalVectors = load("sigma_refusals_v2.json");
-    let failures: Vec<String> = v
+    let v: SigmaRefusalVectors = load("sigma_refusals_v3.json");
+    // each failing case by name, with the outcome its row records and the one it gave
+    let failures: Vec<(&str, &SigmaOutcome, SigmaOutcome)> = v
         .cases
         .iter()
         .filter_map(|c| {
             let proposition = dilf4s_core::cbor::decode(&bytes(&c.proposition)).unwrap();
             let actual = sigma_outcome(&sigma::verify_value(&proposition, &bytes(&c.proof), &bytes(&c.message)));
-            (actual != c.outcome).then(|| format!("{}: expected {:?}, got {actual:?}", c.name, c.outcome))
+            (actual != c.outcome).then_some((c.name.as_str(), &c.outcome, actual))
         })
         .collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(failures.is_empty(), "{failures:#?}");
     assert_eq!(v.cases.len(), 21, "refusal cases");
 }
 
@@ -511,11 +615,11 @@ fn refusals_whole() {
 /// `false` or an error.
 #[test]
 fn ergo_checked_cases_whole() {
-    let v: SigmaRefusalVectors = load("sigma_refusals_v2.json");
-    for (file, outcomes) in [("sigma_v1.json", &v.ergo_cases), ("sigma_dilf4s_v1.json", &v.dilf4s_cases)] {
-        let cases: SigmaVectors = load(file);
-        assert_eq!(cases.cases.len(), outcomes.len(), "{file}: one outcome per case");
-        for (i, (c, expected)) in cases.cases.iter().zip(outcomes).enumerate() {
+    let v: SigmaRefusalVectors = load("sigma_refusals_v3.json");
+    for (source, outcomes) in [(SigmaFile::Ergo, &v.ergo_cases), (SigmaFile::Dilf4s, &v.dilf4s_cases)] {
+        let (file, cases) = (source.name(), source.cases());
+        assert_eq!(cases.len(), outcomes.len(), "{file}: one outcome per case");
+        for (i, (c, expected)) in cases.iter().zip(outcomes).enumerate() {
             let actual =
                 sigma_outcome(&sigma::verify_value(&to_value(&c.proposition), &hex0x(&c.proof), &hex0x(&c.message)));
             assert_eq!(&actual, expected, "{file} case {i} {} ({:?})", c.name, c.kind);
@@ -528,7 +632,7 @@ fn ergo_checked_cases_whole() {
 /// added to the schema is a variant here, and needs a row.
 #[test]
 fn every_sigma_error_kind_has_a_row() {
-    let v: SigmaRefusalVectors = load("sigma_refusals_v2.json");
+    let v: SigmaRefusalVectors = load("sigma_refusals_v3.json");
     let kind = |o: &SigmaOutcome| match o {
         SigmaOutcome::SigmaFailure(SigmaFailure { error }) => Some(error.kind()),
         SigmaOutcome::Accepted | SigmaOutcome::Rejected => None,
@@ -536,10 +640,10 @@ fn every_sigma_error_kind_has_a_row() {
     for k in SigmaErrorKind::ALL {
         assert!(
             v.cases.iter().any(|c| kind(&c.outcome) == Some(k)),
-            "no sigma_refusals_v2.json row has a {k:?} outcome"
+            "no sigma_refusals_v3.json row has a {k:?} outcome"
         );
     }
     for result in [SigmaOutcome::Accepted, SigmaOutcome::Rejected] {
-        assert!(v.cases.iter().any(|c| c.outcome == result), "no sigma_refusals_v2.json row has outcome {result:?}");
+        assert!(v.cases.iter().any(|c| c.outcome == result), "no sigma_refusals_v3.json row has outcome {result:?}");
     }
 }

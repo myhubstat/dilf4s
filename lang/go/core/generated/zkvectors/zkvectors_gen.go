@@ -21,6 +21,22 @@ func DecodeHex(v core.Value) (Hex, error) {
 	return core.Matching{Pattern: core.PatternHex}.Decode(v)
 }
 
+// HexCodec is Hex's codec (EncodeHex, DecodeHex), as composites and entry points take it.
+type HexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeHex.
+func (HexCodec) Encode(x Hex, at core.Encoding) (core.Value, error) {
+	return EncodeHex(x, at)
+}
+
+// Decode is DecodeHex.
+func (HexCodec) Decode(v core.Value) (Hex, error) {
+	return DecodeHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *HexCodec) IsNil() bool { return c == nil }
+
 // ZkAdd is `zk-add` (shared/schemas/zk-vectors.cddl).
 type ZkAdd struct {
 	// Name is the `name` entry.
@@ -67,24 +83,40 @@ func DecodeZkAdd(v core.Value) (ZkAdd, error) {
 	if err != nil {
 		return ZkAdd{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return ZkAdd{}, err
 	}
-	f1, err := core.Required(f, "a", DecodeHex)
+	f1, err := core.Required(f, "a", HexCodec{})
 	if err != nil {
 		return ZkAdd{}, err
 	}
-	f2, err := core.Required(f, "b", DecodeHex)
+	f2, err := core.Required(f, "b", HexCodec{})
 	if err != nil {
 		return ZkAdd{}, err
 	}
-	f3, err := core.Required(f, "result", DecodeZkPointResult)
+	f3, err := core.Required(f, "result", ZkPointResultCodec{})
 	if err != nil {
 		return ZkAdd{}, err
 	}
 	return ZkAdd{Name: f0, A: f1, B: f2, Result: f3}, nil
 }
+
+// ZkAddCodec is ZkAdd's codec (EncodeZkAdd, DecodeZkAdd), as composites and entry points take it.
+type ZkAddCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkAdd.
+func (ZkAddCodec) Encode(x ZkAdd, at core.Encoding) (core.Value, error) {
+	return EncodeZkAdd(x, at)
+}
+
+// Decode is DecodeZkAdd.
+func (ZkAddCodec) Decode(v core.Value) (ZkAdd, error) {
+	return DecodeZkAdd(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkAddCodec) IsNil() bool { return c == nil }
 
 // ZkBool is `zk-bool` (shared/schemas/zk-vectors.cddl).
 type ZkBool struct {
@@ -111,12 +143,28 @@ func DecodeZkBool(v core.Value) (ZkBool, error) {
 	if err != nil {
 		return ZkBool{}, err
 	}
-	f0, err := core.Required(f, "value", core.DecodeBool)
+	f0, err := core.Required(f, "value", core.BoolCodec{})
 	if err != nil {
 		return ZkBool{}, err
 	}
 	return ZkBool{Value: f0}, nil
 }
+
+// ZkBoolCodec is ZkBool's codec (EncodeZkBool, DecodeZkBool), as composites and entry points take it.
+type ZkBoolCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkBool.
+func (ZkBoolCodec) Encode(x ZkBool, at core.Encoding) (core.Value, error) {
+	return EncodeZkBool(x, at)
+}
+
+// Decode is DecodeZkBool.
+func (ZkBoolCodec) Decode(v core.Value) (ZkBool, error) {
+	return DecodeZkBool(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkBoolCodec) IsNil() bool { return c == nil }
 
 // ZkBoolResult is `zk-bool-result` (shared/schemas/zk-vectors.cddl): a choice of ZkBool and ZkFailure, each held by value (a pointer to one is no alternative).
 type ZkBoolResult interface {
@@ -161,6 +209,22 @@ func DecodeZkBoolResult(v core.Value) (ZkBoolResult, error) {
 	}
 }
 
+// ZkBoolResultCodec is ZkBoolResult's codec (EncodeZkBoolResult, DecodeZkBoolResult), as composites and entry points take it.
+type ZkBoolResultCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkBoolResult.
+func (ZkBoolResultCodec) Encode(x ZkBoolResult, at core.Encoding) (core.Value, error) {
+	return EncodeZkBoolResult(x, at)
+}
+
+// Decode is DecodeZkBoolResult.
+func (ZkBoolResultCodec) Decode(v core.Value) (ZkBoolResult, error) {
+	return DecodeZkBoolResult(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkBoolResultCodec) IsNil() bool { return c == nil }
+
 // ZkFailure is `zk-failure` (shared/schemas/zk-vectors.cddl).
 //
 // Malformed: a wrong length or a coordinate not below p. InvalidPoint: off the curve or twist, or a G2 point outside
@@ -189,12 +253,28 @@ func DecodeZkFailure(v core.Value) (ZkFailure, error) {
 	if err != nil {
 		return ZkFailure{}, err
 	}
-	f0, err := core.Required(f, "error", cryptoerrors.DecodeZkError)
+	f0, err := core.Required(f, "error", cryptoerrors.ZkErrorCodec{})
 	if err != nil {
 		return ZkFailure{}, err
 	}
 	return ZkFailure{Error: f0}, nil
 }
+
+// ZkFailureCodec is ZkFailure's codec (EncodeZkFailure, DecodeZkFailure), as composites and entry points take it.
+type ZkFailureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkFailure.
+func (ZkFailureCodec) Encode(x ZkFailure, at core.Encoding) (core.Value, error) {
+	return EncodeZkFailure(x, at)
+}
+
+// Decode is DecodeZkFailure.
+func (ZkFailureCodec) Decode(v core.Value) (ZkFailure, error) {
+	return DecodeZkFailure(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkFailureCodec) IsNil() bool { return c == nil }
 
 // ZkGroth16Failure is `zk-groth16-failure` (shared/schemas/zk-vectors.cddl).
 //
@@ -223,12 +303,28 @@ func DecodeZkGroth16Failure(v core.Value) (ZkGroth16Failure, error) {
 	if err != nil {
 		return ZkGroth16Failure{}, err
 	}
-	f0, err := core.Required(f, "error", cryptoerrors.DecodeGroth16Error)
+	f0, err := core.Required(f, "error", cryptoerrors.Groth16ErrorCodec{})
 	if err != nil {
 		return ZkGroth16Failure{}, err
 	}
 	return ZkGroth16Failure{Error: f0}, nil
 }
+
+// ZkGroth16FailureCodec is ZkGroth16Failure's codec (EncodeZkGroth16Failure, DecodeZkGroth16Failure), as composites and entry points take it.
+type ZkGroth16FailureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkGroth16Failure.
+func (ZkGroth16FailureCodec) Encode(x ZkGroth16Failure, at core.Encoding) (core.Value, error) {
+	return EncodeZkGroth16Failure(x, at)
+}
+
+// Decode is DecodeZkGroth16Failure.
+func (ZkGroth16FailureCodec) Decode(v core.Value) (ZkGroth16Failure, error) {
+	return DecodeZkGroth16Failure(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkGroth16FailureCodec) IsNil() bool { return c == nil }
 
 // ZkGroth16Result is `zk-groth16-result` (shared/schemas/zk-vectors.cddl): a choice of ZkGroth16Failure and ZkGroth16ResultVerified, each held by value (a pointer to one is no alternative).
 //
@@ -274,6 +370,22 @@ func DecodeZkGroth16Result(v core.Value) (ZkGroth16Result, error) {
 		return ZkGroth16ResultVerified{}, nil
 	}
 }
+
+// ZkGroth16ResultCodec is ZkGroth16Result's codec (EncodeZkGroth16Result, DecodeZkGroth16Result), as composites and entry points take it.
+type ZkGroth16ResultCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkGroth16Result.
+func (ZkGroth16ResultCodec) Encode(x ZkGroth16Result, at core.Encoding) (core.Value, error) {
+	return EncodeZkGroth16Result(x, at)
+}
+
+// Decode is DecodeZkGroth16Result.
+func (ZkGroth16ResultCodec) Decode(v core.Value) (ZkGroth16Result, error) {
+	return DecodeZkGroth16Result(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkGroth16ResultCodec) IsNil() bool { return c == nil }
 
 // ZkMul is `zk-mul` (shared/schemas/zk-vectors.cddl).
 type ZkMul struct {
@@ -321,24 +433,40 @@ func DecodeZkMul(v core.Value) (ZkMul, error) {
 	if err != nil {
 		return ZkMul{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return ZkMul{}, err
 	}
-	f1, err := core.Required(f, "point", DecodeHex)
+	f1, err := core.Required(f, "point", HexCodec{})
 	if err != nil {
 		return ZkMul{}, err
 	}
-	f2, err := core.Required(f, "scalar", DecodeHex)
+	f2, err := core.Required(f, "scalar", HexCodec{})
 	if err != nil {
 		return ZkMul{}, err
 	}
-	f3, err := core.Required(f, "result", DecodeZkPointResult)
+	f3, err := core.Required(f, "result", ZkPointResultCodec{})
 	if err != nil {
 		return ZkMul{}, err
 	}
 	return ZkMul{Name: f0, Point: f1, Scalar: f2, Result: f3}, nil
 }
+
+// ZkMulCodec is ZkMul's codec (EncodeZkMul, DecodeZkMul), as composites and entry points take it.
+type ZkMulCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkMul.
+func (ZkMulCodec) Encode(x ZkMul, at core.Encoding) (core.Value, error) {
+	return EncodeZkMul(x, at)
+}
+
+// Decode is DecodeZkMul.
+func (ZkMulCodec) Decode(v core.Value) (ZkMul, error) {
+	return DecodeZkMul(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkMulCodec) IsNil() bool { return c == nil }
 
 // ZkPair is `zk-pair` (shared/schemas/zk-vectors.cddl).
 type ZkPair struct {
@@ -372,16 +500,32 @@ func DecodeZkPair(v core.Value) (ZkPair, error) {
 	if err != nil {
 		return ZkPair{}, err
 	}
-	f0, err := core.Required(f, "g1", DecodeHex)
+	f0, err := core.Required(f, "g1", HexCodec{})
 	if err != nil {
 		return ZkPair{}, err
 	}
-	f1, err := core.Required(f, "g2", DecodeHex)
+	f1, err := core.Required(f, "g2", HexCodec{})
 	if err != nil {
 		return ZkPair{}, err
 	}
 	return ZkPair{G1: f0, G2: f1}, nil
 }
+
+// ZkPairCodec is ZkPair's codec (EncodeZkPair, DecodeZkPair), as composites and entry points take it.
+type ZkPairCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkPair.
+func (ZkPairCodec) Encode(x ZkPair, at core.Encoding) (core.Value, error) {
+	return EncodeZkPair(x, at)
+}
+
+// Decode is DecodeZkPair.
+func (ZkPairCodec) Decode(v core.Value) (ZkPair, error) {
+	return DecodeZkPair(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkPairCodec) IsNil() bool { return c == nil }
 
 // ZkPairing is `zk-pairing` (shared/schemas/zk-vectors.cddl).
 //
@@ -407,7 +551,7 @@ func EncodeZkPairing(x ZkPairing, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.VecOf[ZkPair]{Lo: 0, Hi: -1, Enc: EncodeZkPair, Dec: DecodeZkPair}.Encode(x.Pairs, inner)
+	f1, err := core.VecOf[ZkPair]{Lo: 0, Hi: core.None[int](), Elem: ZkPairCodec{}}.Encode(x.Pairs, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -424,20 +568,36 @@ func DecodeZkPairing(v core.Value) (ZkPairing, error) {
 	if err != nil {
 		return ZkPairing{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return ZkPairing{}, err
 	}
-	f1, err := core.Required(f, "pairs", core.VecOf[ZkPair]{Lo: 0, Hi: -1, Enc: EncodeZkPair, Dec: DecodeZkPair}.Decode)
+	f1, err := core.Required(f, "pairs", core.VecOf[ZkPair]{Lo: 0, Hi: core.None[int](), Elem: ZkPairCodec{}})
 	if err != nil {
 		return ZkPairing{}, err
 	}
-	f2, err := core.Required(f, "result", DecodeZkBoolResult)
+	f2, err := core.Required(f, "result", ZkBoolResultCodec{})
 	if err != nil {
 		return ZkPairing{}, err
 	}
 	return ZkPairing{Name: f0, Pairs: f1, Result: f2}, nil
 }
+
+// ZkPairingCodec is ZkPairing's codec (EncodeZkPairing, DecodeZkPairing), as composites and entry points take it.
+type ZkPairingCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkPairing.
+func (ZkPairingCodec) Encode(x ZkPairing, at core.Encoding) (core.Value, error) {
+	return EncodeZkPairing(x, at)
+}
+
+// Decode is DecodeZkPairing.
+func (ZkPairingCodec) Decode(v core.Value) (ZkPairing, error) {
+	return DecodeZkPairing(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkPairingCodec) IsNil() bool { return c == nil }
 
 // ZkPoint is `zk-point` (shared/schemas/zk-vectors.cddl).
 type ZkPoint struct {
@@ -464,12 +624,28 @@ func DecodeZkPoint(v core.Value) (ZkPoint, error) {
 	if err != nil {
 		return ZkPoint{}, err
 	}
-	f0, err := core.Required(f, "point", DecodeHex)
+	f0, err := core.Required(f, "point", HexCodec{})
 	if err != nil {
 		return ZkPoint{}, err
 	}
 	return ZkPoint{Point: f0}, nil
 }
+
+// ZkPointCodec is ZkPoint's codec (EncodeZkPoint, DecodeZkPoint), as composites and entry points take it.
+type ZkPointCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkPoint.
+func (ZkPointCodec) Encode(x ZkPoint, at core.Encoding) (core.Value, error) {
+	return EncodeZkPoint(x, at)
+}
+
+// Decode is DecodeZkPoint.
+func (ZkPointCodec) Decode(v core.Value) (ZkPoint, error) {
+	return DecodeZkPoint(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkPointCodec) IsNil() bool { return c == nil }
 
 // ZkPointResult is `zk-point-result` (shared/schemas/zk-vectors.cddl): a choice of ZkPoint and ZkFailure, each held by value (a pointer to one is no alternative).
 type ZkPointResult interface {
@@ -513,6 +689,22 @@ func DecodeZkPointResult(v core.Value) (ZkPointResult, error) {
 		return rec, nil
 	}
 }
+
+// ZkPointResultCodec is ZkPointResult's codec (EncodeZkPointResult, DecodeZkPointResult), as composites and entry points take it.
+type ZkPointResultCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkPointResult.
+func (ZkPointResultCodec) Encode(x ZkPointResult, at core.Encoding) (core.Value, error) {
+	return EncodeZkPointResult(x, at)
+}
+
+// Decode is DecodeZkPointResult.
+func (ZkPointResultCodec) Decode(v core.Value) (ZkPointResult, error) {
+	return DecodeZkPointResult(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkPointResultCodec) IsNil() bool { return c == nil }
 
 // ZkSp1Groth16 is `zk-sp1-groth16` (shared/schemas/zk-vectors.cddl).
 type ZkSp1Groth16 struct {
@@ -567,28 +759,44 @@ func DecodeZkSp1Groth16(v core.Value) (ZkSp1Groth16, error) {
 	if err != nil {
 		return ZkSp1Groth16{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return ZkSp1Groth16{}, err
 	}
-	f1, err := core.Required(f, "programVKey", DecodeHex)
+	f1, err := core.Required(f, "programVKey", HexCodec{})
 	if err != nil {
 		return ZkSp1Groth16{}, err
 	}
-	f2, err := core.Required(f, "publicValues", DecodeHex)
+	f2, err := core.Required(f, "publicValues", HexCodec{})
 	if err != nil {
 		return ZkSp1Groth16{}, err
 	}
-	f3, err := core.Required(f, "proofBytes", DecodeHex)
+	f3, err := core.Required(f, "proofBytes", HexCodec{})
 	if err != nil {
 		return ZkSp1Groth16{}, err
 	}
-	f4, err := core.Required(f, "result", DecodeZkGroth16Result)
+	f4, err := core.Required(f, "result", ZkGroth16ResultCodec{})
 	if err != nil {
 		return ZkSp1Groth16{}, err
 	}
 	return ZkSp1Groth16{Name: f0, ProgramVKey: f1, PublicValues: f2, ProofBytes: f3, Result: f4}, nil
 }
+
+// ZkSp1Groth16Codec is ZkSp1Groth16's codec (EncodeZkSp1Groth16, DecodeZkSp1Groth16), as composites and entry points take it.
+type ZkSp1Groth16Codec struct{ core.NoMisuse }
+
+// Encode is EncodeZkSp1Groth16.
+func (ZkSp1Groth16Codec) Encode(x ZkSp1Groth16, at core.Encoding) (core.Value, error) {
+	return EncodeZkSp1Groth16(x, at)
+}
+
+// Decode is DecodeZkSp1Groth16.
+func (ZkSp1Groth16Codec) Decode(v core.Value) (ZkSp1Groth16, error) {
+	return DecodeZkSp1Groth16(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkSp1Groth16Codec) IsNil() bool { return c == nil }
 
 // ZkVectors is `zk-vectors` (shared/schemas/zk-vectors.cddl).
 type ZkVectors struct {
@@ -626,19 +834,19 @@ func EncodeZkVectors(x ZkVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[ZkAdd]{Lo: 0, Hi: -1, Enc: EncodeZkAdd, Dec: DecodeZkAdd}.Encode(x.Add, inner)
+	f3, err := core.VecOf[ZkAdd]{Lo: 0, Hi: core.None[int](), Elem: ZkAddCodec{}}.Encode(x.Add, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := core.VecOf[ZkMul]{Lo: 0, Hi: -1, Enc: EncodeZkMul, Dec: DecodeZkMul}.Encode(x.Mul, inner)
+	f4, err := core.VecOf[ZkMul]{Lo: 0, Hi: core.None[int](), Elem: ZkMulCodec{}}.Encode(x.Mul, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f5, err := core.VecOf[ZkPairing]{Lo: 0, Hi: -1, Enc: EncodeZkPairing, Dec: DecodeZkPairing}.Encode(x.Pairing, inner)
+	f5, err := core.VecOf[ZkPairing]{Lo: 0, Hi: core.None[int](), Elem: ZkPairingCodec{}}.Encode(x.Pairing, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f6, err := core.VecOf[ZkSp1Groth16]{Lo: 0, Hi: -1, Enc: EncodeZkSp1Groth16, Dec: DecodeZkSp1Groth16}.Encode(x.Sp1Groth16, inner)
+	f6, err := core.VecOf[ZkSp1Groth16]{Lo: 0, Hi: core.None[int](), Elem: ZkSp1Groth16Codec{}}.Encode(x.Sp1Groth16, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -651,31 +859,47 @@ func DecodeZkVectors(v core.Value) (ZkVectors, error) {
 	if err != nil {
 		return ZkVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/zk.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/zk.md"}); err != nil {
 		return ZkVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(2)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 2}); err != nil {
 		return ZkVectors{}, err
 	}
-	f2, err := core.Required(f, "source", core.DecodeText)
+	f2, err := core.Required(f, "source", core.TextCodec{})
 	if err != nil {
 		return ZkVectors{}, err
 	}
-	f3, err := core.Required(f, "add", core.VecOf[ZkAdd]{Lo: 0, Hi: -1, Enc: EncodeZkAdd, Dec: DecodeZkAdd}.Decode)
+	f3, err := core.Required(f, "add", core.VecOf[ZkAdd]{Lo: 0, Hi: core.None[int](), Elem: ZkAddCodec{}})
 	if err != nil {
 		return ZkVectors{}, err
 	}
-	f4, err := core.Required(f, "mul", core.VecOf[ZkMul]{Lo: 0, Hi: -1, Enc: EncodeZkMul, Dec: DecodeZkMul}.Decode)
+	f4, err := core.Required(f, "mul", core.VecOf[ZkMul]{Lo: 0, Hi: core.None[int](), Elem: ZkMulCodec{}})
 	if err != nil {
 		return ZkVectors{}, err
 	}
-	f5, err := core.Required(f, "pairing", core.VecOf[ZkPairing]{Lo: 0, Hi: -1, Enc: EncodeZkPairing, Dec: DecodeZkPairing}.Decode)
+	f5, err := core.Required(f, "pairing", core.VecOf[ZkPairing]{Lo: 0, Hi: core.None[int](), Elem: ZkPairingCodec{}})
 	if err != nil {
 		return ZkVectors{}, err
 	}
-	f6, err := core.Required(f, "sp1Groth16", core.VecOf[ZkSp1Groth16]{Lo: 0, Hi: -1, Enc: EncodeZkSp1Groth16, Dec: DecodeZkSp1Groth16}.Decode)
+	f6, err := core.Required(f, "sp1Groth16", core.VecOf[ZkSp1Groth16]{Lo: 0, Hi: core.None[int](), Elem: ZkSp1Groth16Codec{}})
 	if err != nil {
 		return ZkVectors{}, err
 	}
 	return ZkVectors{Source: f2, Add: f3, Mul: f4, Pairing: f5, Sp1Groth16: f6}, nil
 }
+
+// ZkVectorsCodec is ZkVectors's codec (EncodeZkVectors, DecodeZkVectors), as composites and entry points take it.
+type ZkVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkVectors.
+func (ZkVectorsCodec) Encode(x ZkVectors, at core.Encoding) (core.Value, error) {
+	return EncodeZkVectors(x, at)
+}
+
+// Decode is DecodeZkVectors.
+func (ZkVectorsCodec) Decode(v core.Value) (ZkVectors, error) {
+	return DecodeZkVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkVectorsCodec) IsNil() bool { return c == nil }

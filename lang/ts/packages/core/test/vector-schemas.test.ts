@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { describeFailure, err, json, models, Preview, type CanonicalError, type DecodeFailure, type Result, type Value } from "../src/index.js";
+import { describeFailure, err, json, models, Preview, type CanonicalError, type DecodeFailure, type Result, type TooLarge, type Value } from "../src/index.js";
 import type { Codec } from "../src/codec.js";
 import { expectOk, readVectors, vectorFiles } from "./vectors.js";
 
 /** Why a vector file did not round-trip: its decoding's failure, or its re-encoding's refusal, each typed. */
-type RoundTripError = { readonly kind: "Decode"; readonly failure: DecodeFailure } | { readonly kind: "Encode"; readonly cause: CanonicalError };
+type RoundTripError = { readonly kind: "Decode"; readonly failure: DecodeFailure } | { readonly kind: "Encode"; readonly cause: CanonicalError | TooLarge };
 
 /** Decodes `value` with `codec` and encodes it back. */
 function roundTrip<T>(codec: Codec<T>): (value: Value) => Result<Value, RoundTripError> {
@@ -19,21 +19,22 @@ function roundTrip<T>(codec: Codec<T>): (value: Value) => Result<Value, RoundTri
 
 /** Every vector file and the generated type of its schema (shared/schemas/<name>-vectors.cddl). */
 const schemas: Readonly<Record<string, (value: Value) => Result<Value, RoundTripError>>> = {
-  "canonical_encoding_v2.json": roundTrip(models.canonicalVectors.CanonicalVectors),
+  "bloom_v1.json": roundTrip(models.bloomVectors.BloomVectors),
+  "canonical_encoding_v3.json": roundTrip(models.canonicalVectors.CanonicalVectors),
   "diagnostics_v1.json": roundTrip(models.diagnosticVectors.DiagnosticVectors),
-  "jlvm_v2.json": roundTrip(models.jlvmVectors.JlvmVectors),
+  "jlvm_v3.json": roundTrip(models.jlvmVectors.JlvmVectors),
   "kes_v2.json": roundTrip(models.kesVectors.KesVectors),
-  "merkle_v2.json": roundTrip(models.merkleVectors.MerkleVectors),
+  "merkle_v3.json": roundTrip(models.merkleVectors.MerkleVectors),
   "poseidon_v1.json": roundTrip(models.poseidonVectors.PoseidonVectors),
-  "sigma_dilf4s_v1.json": roundTrip(models.sigmaVectors.SigmaVectors),
-  "sigma_refusals_v2.json": roundTrip(models.sigmaRefusalVectors.SigmaRefusalVectors),
+  "sigma_dilf4s_v2.json": roundTrip(models.sigmaDilf4sVectors.SigmaDilf4sVectors),
+  "sigma_refusals_v3.json": roundTrip(models.sigmaRefusalVectors.SigmaRefusalVectors),
   "sigma_v1.json": roundTrip(models.sigmaVectors.SigmaVectors),
-  "signing_v2.json": roundTrip(models.signingVectors.SigningVectors),
-  "refusals_v2.json": roundTrip(models.refusalVectors.RefusalVectors),
-  "trie_v2.json": roundTrip(models.trieVectors.TrieVectors),
-  "versioned_trie_v2.json": roundTrip(models.versionedTrieVectors.VersionedTrieVectors),
+  "signing_v3.json": roundTrip(models.signingVectors.SigningVectors),
+  "refusals_v3.json": roundTrip(models.refusalVectors.RefusalVectors),
+  "trie_v3.json": roundTrip(models.trieVectors.TrieVectors),
+  "versioned_trie_v3.json": roundTrip(models.versionedTrieVectors.VersionedTrieVectors),
   "vrf_v2.json": roundTrip(models.vrfVectors.VrfVectors),
-  "zk_jlvm_v2.json": roundTrip(models.zkJlvmVectors.ZkJlvmVectors),
+  "zk_jlvm_v3.json": roundTrip(models.zkJlvmVectors.ZkJlvmVectors),
   "zk_v2.json": roundTrip(models.zkVectors.ZkVectors),
 };
 
@@ -49,7 +50,7 @@ describe("the generated models hold every vector file", { timeout: 60_000 }, () 
   });
 
   it("a schema violation names the failing path", () => {
-    const bad = readVectors("merkle_v2.json").replace(/"leaves"\s*:\s*\[\s*"/, '"leaves": ["zz');
+    const bad = readVectors("merkle_v3.json").replace(/"leaves"\s*:\s*\[\s*"/, '"leaves": ["zz');
     const decoded = models.merkleVectors.MerkleVectors.decode(expectOk(json.parse(bad), "canonical JSON"));
     // the path typed, a key then an index, and its presentation
     expect(decoded.ok ? "decoded" : decoded.error.path).toStrictEqual([{ kind: "Key", key: Preview.of("leaves") }, { kind: "Index", index: 0 }]);

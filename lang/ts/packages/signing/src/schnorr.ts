@@ -2,7 +2,7 @@
  * BIP-340 and dilf4s tagged Schnorr over secp256k1 (`signing.md` 1.4). BIP-340 here is dilf4s's profile, a message of
  * exactly 32 bytes (BIP-340 itself allows any length). The two schemes share key encodings, and the types keep them
  * apart. Tagged verification of `m` is exactly BIP-340 verification of `taggedHash(m)`, so BIP-340 accepts a tagged
- * signature of `m` as a signature of that digest (`signing_v2.json`: `tagged-signature-of-tagged-digest`; the other
+ * signature of `m` as a signature of that digest (`signing_v3.json`: `tagged-signature-of-tagged-digest`; the other
  * cross-scheme rows, `tagged-signature`, `bip340-signature` and `bip340-signature-of-digest`, are refused).
  */
 import { err, ok, type Err, type Result, type Thrown, type TypeMismatch } from "@kd5ujc/dilf4s-core";

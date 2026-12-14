@@ -3,7 +3,10 @@
 // Package sigmavectors holds the models of shared/schemas/sigma-vectors.cddl.
 package sigmavectors
 
-import "github.com/scasplte2/dilf4s/lang/go/core"
+import (
+	"fmt"
+	"github.com/scasplte2/dilf4s/lang/go/core"
+)
 
 // Hex0x is `hex0x` (shared/schemas/sigma-vectors.cddl).
 type Hex0x = string
@@ -17,6 +20,22 @@ func EncodeHex0x(x Hex0x, at core.Encoding) (core.Value, error) {
 func DecodeHex0x(v core.Value) (Hex0x, error) {
 	return core.Matching{Pattern: core.PatternHex0x}.Decode(v)
 }
+
+// Hex0xCodec is Hex0x's codec (EncodeHex0x, DecodeHex0x), as composites and entry points take it.
+type Hex0xCodec struct{ core.NoMisuse }
+
+// Encode is EncodeHex0x.
+func (Hex0xCodec) Encode(x Hex0x, at core.Encoding) (core.Value, error) {
+	return EncodeHex0x(x, at)
+}
+
+// Decode is DecodeHex0x.
+func (Hex0xCodec) Decode(v core.Value) (Hex0x, error) {
+	return DecodeHex0x(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Hex0xCodec) IsNil() bool { return c == nil }
 
 // SigmaCase is `sigma-case` (shared/schemas/sigma-vectors.cddl).
 //
@@ -63,7 +82,7 @@ func EncodeSigmaCase(x SigmaCase, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[Hex0x]{Lo: 0, Hi: -1, Enc: EncodeHex0x, Dec: DecodeHex0x}.Encode(x.Secrets, inner)
+	f3, err := core.VecOf[Hex0x]{Lo: 0, Hi: core.None[int](), Elem: Hex0xCodec{}}.Encode(x.Secrets, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -88,36 +107,52 @@ func DecodeSigmaCase(v core.Value) (SigmaCase, error) {
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f1, err := core.Required(f, "kind", DecodeSigmaKind)
+	f1, err := core.Required(f, "kind", SigmaKindCodec{})
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f2, err := core.Required(f, "proposition", DecodeSigmaProposition)
+	f2, err := core.Required(f, "proposition", SigmaPropositionCodec{})
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f3, err := core.Required(f, "secrets", core.VecOf[Hex0x]{Lo: 0, Hi: -1, Enc: EncodeHex0x, Dec: DecodeHex0x}.Decode)
+	f3, err := core.Required(f, "secrets", core.VecOf[Hex0x]{Lo: 0, Hi: core.None[int](), Elem: Hex0xCodec{}})
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f4, err := core.Required(f, "message", DecodeHex0x)
+	f4, err := core.Required(f, "message", Hex0xCodec{})
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f5, err := core.Required(f, "proof", DecodeHex0x)
+	f5, err := core.Required(f, "proof", Hex0xCodec{})
 	if err != nil {
 		return SigmaCase{}, err
 	}
-	f6, err := core.Required(f, "ergo", core.DecodeBool)
+	f6, err := core.Required(f, "ergo", core.BoolCodec{})
 	if err != nil {
 		return SigmaCase{}, err
 	}
 	return SigmaCase{Name: f0, Kind: f1, Proposition: f2, Secrets: f3, Message: f4, Proof: f5, Ergo: f6}, nil
 }
+
+// SigmaCaseCodec is SigmaCase's codec (EncodeSigmaCase, DecodeSigmaCase), as composites and entry points take it.
+type SigmaCaseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSigmaCase.
+func (SigmaCaseCodec) Encode(x SigmaCase, at core.Encoding) (core.Value, error) {
+	return EncodeSigmaCase(x, at)
+}
+
+// Decode is DecodeSigmaCase.
+func (SigmaCaseCodec) Decode(v core.Value) (SigmaCase, error) {
+	return DecodeSigmaCase(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SigmaCaseCodec) IsNil() bool { return c == nil }
 
 // SigmaKind is `sigma-kind` (shared/schemas/sigma-vectors.cddl).
 type SigmaKind string
@@ -154,6 +189,15 @@ func AllSigmaKind() []SigmaKind {
 	return []SigmaKind{SigmaKindValid, SigmaKindOtherMessage, SigmaKindFlippedResponse, SigmaKindFlippedChallenge, SigmaKindTrailingByte, SigmaKindTruncated}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x SigmaKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *SigmaKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[SigmaKind])(s, depth, x)
+}
+
 // EncodeSigmaKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeSigmaKind(x SigmaKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "SigmaKind", at)
@@ -163,6 +207,22 @@ func EncodeSigmaKind(x SigmaKind, at core.Encoding) (core.Value, error) {
 func DecodeSigmaKind(v core.Value) (SigmaKind, error) {
 	return core.DecodeTextChoice(v, SigmaKind.Valid)
 }
+
+// SigmaKindCodec is SigmaKind's codec (EncodeSigmaKind, DecodeSigmaKind), as composites and entry points take it.
+type SigmaKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSigmaKind.
+func (SigmaKindCodec) Encode(x SigmaKind, at core.Encoding) (core.Value, error) {
+	return EncodeSigmaKind(x, at)
+}
+
+// Decode is DecodeSigmaKind.
+func (SigmaKindCodec) Decode(v core.Value) (SigmaKind, error) {
+	return DecodeSigmaKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SigmaKindCodec) IsNil() bool { return c == nil }
 
 // SigmaProposition is `sigma-proposition` (shared/schemas/sigma-vectors.cddl).
 //
@@ -204,31 +264,31 @@ func EncodeSigmaProposition(x SigmaProposition, at core.Encoding) (core.Value, e
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Pk, inner, EncodeHex0x)
+	f1, err := core.EncodeOptional(x.Pk, inner, Hex0xCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.EncodeOptional(x.G, inner, EncodeHex0x)
+	f2, err := core.EncodeOptional(x.G, inner, Hex0xCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.EncodeOptional(x.H, inner, EncodeHex0x)
+	f3, err := core.EncodeOptional(x.H, inner, Hex0xCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := core.EncodeOptional(x.U, inner, EncodeHex0x)
+	f4, err := core.EncodeOptional(x.U, inner, Hex0xCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f5, err := core.EncodeOptional(x.V, inner, EncodeHex0x)
+	f5, err := core.EncodeOptional(x.V, inner, Hex0xCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f6, err := core.EncodeOptional(x.K, inner, core.Uint32In{Lo: 1, Hi: 255}.Encode)
+	f6, err := core.EncodeOptional(x.K, inner, core.Uint32In{Lo: 1, Hi: 255})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f7, err := core.EncodeOptional(x.Children, inner, core.VecOf[SigmaProposition]{Lo: 0, Hi: -1, Enc: EncodeSigmaProposition, Dec: DecodeSigmaProposition}.Encode)
+	f7, err := core.EncodeOptional(x.Children, inner, core.VecOf[SigmaProposition]{Lo: 0, Hi: core.None[int](), Elem: SigmaPropositionCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -241,39 +301,91 @@ func DecodeSigmaProposition(v core.Value) (SigmaProposition, error) {
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f0, err := core.Required(f, "type", DecodeSigmaType)
+	f0, err := core.Required(f, "type", SigmaTypeCodec{})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f1, err := core.OptionalField(f, "pk", DecodeHex0x)
+	f1, err := core.OptionalField(f, "pk", Hex0xCodec{})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f2, err := core.OptionalField(f, "g", DecodeHex0x)
+	f2, err := core.OptionalField(f, "g", Hex0xCodec{})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f3, err := core.OptionalField(f, "h", DecodeHex0x)
+	f3, err := core.OptionalField(f, "h", Hex0xCodec{})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f4, err := core.OptionalField(f, "u", DecodeHex0x)
+	f4, err := core.OptionalField(f, "u", Hex0xCodec{})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f5, err := core.OptionalField(f, "v", DecodeHex0x)
+	f5, err := core.OptionalField(f, "v", Hex0xCodec{})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f6, err := core.OptionalField(f, "k", core.Uint32In{Lo: 1, Hi: 255}.Decode)
+	f6, err := core.OptionalField(f, "k", core.Uint32In{Lo: 1, Hi: 255})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
-	f7, err := core.OptionalField(f, "children", core.VecOf[SigmaProposition]{Lo: 0, Hi: -1, Enc: EncodeSigmaProposition, Dec: DecodeSigmaProposition}.Decode)
+	f7, err := core.OptionalField(f, "children", core.VecOf[SigmaProposition]{Lo: 0, Hi: core.None[int](), Elem: SigmaPropositionCodec{}})
 	if err != nil {
 		return SigmaProposition{}, err
 	}
 	return SigmaProposition{Type: f0, Pk: f1, G: f2, H: f3, U: f4, V: f5, K: f6, Children: f7}, nil
+}
+
+// SigmaPropositionCodec is SigmaProposition's codec (EncodeSigmaProposition, DecodeSigmaProposition), as composites and entry points take it.
+type SigmaPropositionCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSigmaProposition.
+func (SigmaPropositionCodec) Encode(x SigmaProposition, at core.Encoding) (core.Value, error) {
+	return EncodeSigmaProposition(x, at)
+}
+
+// Decode is DecodeSigmaProposition.
+func (SigmaPropositionCodec) Decode(v core.Value) (SigmaProposition, error) {
+	return DecodeSigmaProposition(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SigmaPropositionCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x SigmaProposition) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "SigmaProposition{") {
+		return
+	}
+	s.Text("Type: ")
+	core.ShowValue[SigmaType](s, depth+1, x.Type)
+	s.Text(", Pk: ")
+	core.ShowOptionalOf(core.ShowValue[string])(s, depth+1, x.Pk)
+	s.Text(", G: ")
+	core.ShowOptionalOf(core.ShowValue[string])(s, depth+1, x.G)
+	s.Text(", H: ")
+	core.ShowOptionalOf(core.ShowValue[string])(s, depth+1, x.H)
+	s.Text(", U: ")
+	core.ShowOptionalOf(core.ShowValue[string])(s, depth+1, x.U)
+	s.Text(", V: ")
+	core.ShowOptionalOf(core.ShowValue[string])(s, depth+1, x.V)
+	s.Text(", K: ")
+	core.ShowOptionalOf(core.ShowValue[uint32])(s, depth+1, x.K)
+	s.Text(", Children: ")
+	core.ShowOptionalOf(core.ShowSliceOf(core.ShowValue[SigmaProposition]))(s, depth+1, x.Children)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x SigmaProposition) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x SigmaProposition) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *SigmaProposition) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[SigmaProposition])(s, depth, x)
 }
 
 // SigmaType is `sigma-type` (shared/schemas/sigma-vectors.cddl).
@@ -308,6 +420,15 @@ func AllSigmaType() []SigmaType {
 	return []SigmaType{SigmaTypeDlog, SigmaTypeDhtuple, SigmaTypeAnd, SigmaTypeOr, SigmaTypeThreshold}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x SigmaType) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *SigmaType) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[SigmaType])(s, depth, x)
+}
+
 // EncodeSigmaType is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeSigmaType(x SigmaType, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "SigmaType", at)
@@ -317,6 +438,22 @@ func EncodeSigmaType(x SigmaType, at core.Encoding) (core.Value, error) {
 func DecodeSigmaType(v core.Value) (SigmaType, error) {
 	return core.DecodeTextChoice(v, SigmaType.Valid)
 }
+
+// SigmaTypeCodec is SigmaType's codec (EncodeSigmaType, DecodeSigmaType), as composites and entry points take it.
+type SigmaTypeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSigmaType.
+func (SigmaTypeCodec) Encode(x SigmaType, at core.Encoding) (core.Value, error) {
+	return EncodeSigmaType(x, at)
+}
+
+// Decode is DecodeSigmaType.
+func (SigmaTypeCodec) Decode(v core.Value) (SigmaType, error) {
+	return DecodeSigmaType(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SigmaTypeCodec) IsNil() bool { return c == nil }
 
 // SigmaVectors is `sigma-vectors` (shared/schemas/sigma-vectors.cddl).
 type SigmaVectors struct {
@@ -345,7 +482,7 @@ func EncodeSigmaVectors(x SigmaVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[SigmaCase]{Lo: 0, Hi: -1, Enc: EncodeSigmaCase, Dec: DecodeSigmaCase}.Encode(x.Cases, inner)
+	f3, err := core.VecOf[SigmaCase]{Lo: 0, Hi: core.None[int](), Elem: SigmaCaseCodec{}}.Encode(x.Cases, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -358,19 +495,35 @@ func DecodeSigmaVectors(v core.Value) (SigmaVectors, error) {
 	if err != nil {
 		return SigmaVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/sigma.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/sigma.md"}); err != nil {
 		return SigmaVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 1}); err != nil {
 		return SigmaVectors{}, err
 	}
-	f2, err := core.Required(f, "source", core.DecodeText)
+	f2, err := core.Required(f, "source", core.TextCodec{})
 	if err != nil {
 		return SigmaVectors{}, err
 	}
-	f3, err := core.Required(f, "cases", core.VecOf[SigmaCase]{Lo: 0, Hi: -1, Enc: EncodeSigmaCase, Dec: DecodeSigmaCase}.Decode)
+	f3, err := core.Required(f, "cases", core.VecOf[SigmaCase]{Lo: 0, Hi: core.None[int](), Elem: SigmaCaseCodec{}})
 	if err != nil {
 		return SigmaVectors{}, err
 	}
 	return SigmaVectors{Source: f2, Cases: f3}, nil
 }
+
+// SigmaVectorsCodec is SigmaVectors's codec (EncodeSigmaVectors, DecodeSigmaVectors), as composites and entry points take it.
+type SigmaVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSigmaVectors.
+func (SigmaVectorsCodec) Encode(x SigmaVectors, at core.Encoding) (core.Value, error) {
+	return EncodeSigmaVectors(x, at)
+}
+
+// Decode is DecodeSigmaVectors.
+func (SigmaVectorsCodec) Decode(v core.Value) (SigmaVectors, error) {
+	return DecodeSigmaVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SigmaVectorsCodec) IsNil() bool { return c == nil }

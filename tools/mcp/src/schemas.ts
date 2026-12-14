@@ -181,7 +181,7 @@ export const TOOLS: readonly ToolDescriptor[] = [
   {
     name: "jlvm_evaluate",
     title: "Evaluate a JLVM program",
-    description: `Evaluates a JLVM program on input data, with host bindings (read as {"var": "$name"}) and a gas limit (default 2^24, at most the server's cap). Deterministic: the result is a function of the arguments alone. Returns the outcome (a value as canonical CBOR hex and surface JSON, or an error's kind, op and cause as a statement commits them, its typed reason (the error's whole wire form, shared/schemas/jlvm-errors.cddl, as the conformance vectors record it) and its message), the gas used, the warnings, and the zk-jlvm statement (docs/specs/zk-jlvm.md): the program's identity, the input and bindings commitments, the outcome's digest, and its canonical CBOR, which a proved call's public values must equal. A text that does not parse is refused before anything runs. Example: {"program": "{\\"*\\": [{\\"var\\": \\"$rate\\"}, {\\"var\\": \\"amount\\"}]}", "data": "{\\"amount\\": 40}", "bindings": {"rate": "0.5"}, "gasLimit": 100000}.`,
+    description: `Evaluates a JLVM program on input data, with host bindings (read as {"var": "$name"}) and a gas limit (default 2^24, at most the server's cap). Deterministic: the result is a function of the arguments alone. Returns the outcome (a value as canonical CBOR hex and surface JSON, or an error's kind, op and cause as a statement commits them, its typed reason (the error's whole wire form, shared/schemas/jlvm-errors.cddl, as the conformance vectors record it) and its message), the gas used, the warnings, and the zk-jlvm statement (docs/specs/zk-jlvm.md): the program's identity, the input and bindings commitments, the outcome's digest, and its canonical CBOR, which a proved call's public values must equal. The program's and the data's texts are read and charged as given (schedule 2: each byte, and each literal's exponent), a text that does not parse being the evaluation's Malformed or Limit error after those charges; a binding that does not parse is refused before anything runs. The statement is a proof's: of the program and data as canonical CBOR, whose bytes are charged in place of the texts', so its gasUsed can differ from the call's; a program or data that does not parse has none, which the result says (omitted.statement). Example: {"program": "{\\"*\\": [{\\"var\\": \\"$rate\\"}, {\\"var\\": \\"amount\\"}]}", "data": "{\\"amount\\": 40}", "bindings": {"rate": "0.5"}, "gasLimit": 100000}.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -199,7 +199,7 @@ export const TOOLS: readonly ToolDescriptor[] = [
     },
     outputSchema: oneOf({
       type: "object",
-      required: ["ok", "outcome", "gasUsed", "gasLimit", "warnings", "statement", "statementCbor"],
+      required: ["ok", "outcome", "gasUsed", "gasLimit", "warnings"],
       properties: {
         ok: { const: true },
         outcome: { anyOf: [{ type: "object", required: ["value"], properties: { value }, additionalProperties: false }, { type: "object", required: ["error"], properties: { error: errorRecord }, additionalProperties: false }] },
@@ -208,7 +208,10 @@ export const TOOLS: readonly ToolDescriptor[] = [
         warnings: { type: "array", items: wireWarning },
         statement,
         statementCbor: HEX,
+        omitted: { type: "object", required: ["statement"], properties: { statement: { enum: ["Unparsed", "BindingName"] } }, additionalProperties: false },
       },
+      // the statement and its CBOR, or why there is none
+      oneOf: [{ required: ["statement", "statementCbor"] }, { required: ["omitted"] }],
       additionalProperties: false,
     }),
     annotations: annotations("Evaluate a JLVM program"),
@@ -216,7 +219,7 @@ export const TOOLS: readonly ToolDescriptor[] = [
   {
     name: "jlvm_ops",
     title: "List the JLVM operations",
-    description: `The closed list of JLVM operations (language 1, gas schedule 1), or the one named (an alias too): each with its summary, aliases, class (form, strict or crypto), arity, argument kinds, an example program and data, and its gas cost; with the schedule's scalar charges, the default gas limit and this server's cap. Values and renderings in results are bounded at ${MAX_OUTPUT_BYTES.toString()} bytes each. Example: {"op": "merkle_verify"}.`,
+    description: `The closed list of JLVM operations (language 1, gas schedule 2), or the one named (an alias too): each with its summary, aliases, class (form, strict or crypto), arity, argument kinds, an example program and data, and its gas cost; with the schedule's scalar charges and its charges for what an evaluation reads and returns (each program byte, data byte and result byte, each literal exponent's unit, each non-integer rational's), the default gas limit and this server's cap. Values and renderings in results are bounded at ${MAX_OUTPUT_BYTES.toString()} bytes each. Example: {"op": "merkle_verify"}.`,
     inputSchema: { type: "object", properties: { op: { type: "string", description: "One operation's name or alias; every operation unless given." } }, additionalProperties: false },
     outputSchema: oneOf({
       type: "object",

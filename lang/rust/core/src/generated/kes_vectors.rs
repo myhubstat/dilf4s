@@ -18,9 +18,9 @@ pub struct KesCardanoParameters {
 }
 
 impl c::Model for KesCardanoParameters {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("depth", &c::UINT, &self.depth, inner)?,
         ])
     }
@@ -48,13 +48,13 @@ pub enum KesCheck {
 }
 
 impl c::Model for KesCheck {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Parameters => Ok(c::Value::text("parameters")),
-            Self::Generate => Ok(c::Value::text("generate")),
-            Self::Load => Ok(c::Value::text("load")),
-            Self::Evolve => Ok(c::Value::text("evolve")),
-            Self::Verify => Ok(c::Value::text("verify")),
+            Self::Parameters => at.leaf(c::Value::text("parameters")),
+            Self::Generate => at.leaf(c::Value::text("generate")),
+            Self::Load => at.leaf(c::Value::text("load")),
+            Self::Evolve => at.leaf(c::Value::text("evolve")),
+            Self::Verify => at.leaf(c::Value::text("verify")),
         }
     }
 
@@ -109,11 +109,11 @@ pub enum KesConstruction {
 }
 
 impl c::Model for KesConstruction {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Dilf4sSum => Ok(c::Value::text("dilf4s-sum")),
-            Self::Dilf4sProduct => Ok(c::Value::text("dilf4s-product")),
-            Self::CardanoSum => Ok(c::Value::text("cardano-sum")),
+            Self::Dilf4sSum => at.leaf(c::Value::text("dilf4s-sum")),
+            Self::Dilf4sProduct => at.leaf(c::Value::text("dilf4s-product")),
+            Self::CardanoSum => at.leaf(c::Value::text("cardano-sum")),
         }
     }
 
@@ -160,9 +160,9 @@ pub struct KesFailure {
 }
 
 impl c::Model for KesFailure {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::crypto_errors::KesError>::NEW, &self.error, inner)?,
         ])
     }
@@ -186,11 +186,11 @@ pub enum KesOutcome {
 }
 
 impl c::Model for KesOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::KesFailure(a) => c::Model::to_value_at(a, depth),
-            Self::Accepted => Ok(c::Value::text("accepted")),
-            Self::Rejected => Ok(c::Value::text("rejected")),
+            Self::KesFailure(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
+            Self::Rejected => at.leaf(c::Value::text("rejected")),
         }
     }
 
@@ -220,11 +220,11 @@ pub enum KesParameters {
 }
 
 impl c::Model for KesParameters {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::KesSumParameters(a) => c::Model::to_value_at(a, depth),
-            Self::KesProductParameters(a) => c::Model::to_value_at(a, depth),
-            Self::KesCardanoParameters(a) => c::Model::to_value_at(a, depth),
+            Self::KesSumParameters(a) => c::Model::to_value_at(a, at),
+            Self::KesProductParameters(a) => c::Model::to_value_at(a, at),
+            Self::KesCardanoParameters(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -249,9 +249,9 @@ pub struct KesPeriod {
 }
 
 impl c::Model for KesPeriod {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("period", &KES_PERIOD_NUMBER, &self.period, inner)?,
             c::field("key", &HEX, &self.key, inner)?,
             c::field("signature", &HEX, &self.signature, inner)?,
@@ -288,9 +288,9 @@ pub struct KesProductParameters {
 }
 
 impl c::Model for KesProductParameters {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("hash", &c::Text, &self.hash, inner)?,
             c::field("superHeight", &c::UINT, &self.super_height, inner)?,
             c::field("subHeight", &c::UINT, &self.sub_height, inner)?,
@@ -340,9 +340,9 @@ pub struct KesRefusal {
 }
 
 impl c::Model for KesRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("check", &c::ModelOf::<KesCheck>::NEW, &self.check, inner)?,
             c::field("construction", &c::ModelOf::<KesConstruction>::NEW, &self.construction, inner)?,
@@ -384,9 +384,9 @@ pub struct KesSumParameters {
 }
 
 impl c::Model for KesSumParameters {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("hash", &c::Text, &self.hash, inner)?,
             c::field("height", &c::UINT, &self.height, inner)?,
         ])
@@ -418,9 +418,9 @@ pub struct KesVector {
 }
 
 impl c::Model for KesVector {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("construction", &c::ModelOf::<KesConstruction>::NEW, &self.construction, inner)?,
             c::field("parameters", &c::ModelOf::<KesParameters>::NEW, &self.parameters, inner)?,
             c::field("seed", &HEX, &self.seed, inner)?,
@@ -452,9 +452,9 @@ pub struct KesVectors {
 }
 
 impl c::Model for KesVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/kes.md"), &(), inner)?,
             c::field("version", &c::LiteralInt(2), &(), inner)?,
             c::field("vectors", &c::VecOf { element: c::ModelOf::<KesVector>::NEW, min: 0, max: None }, &self.vectors, inner)?,

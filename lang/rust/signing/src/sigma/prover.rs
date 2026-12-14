@@ -6,7 +6,7 @@
 //!   generator that fails is [`RngError::Randomness`], holding its error.
 //! - [`prove_with_seed`] takes the seed. Every random value is a hash of the seed together with the secrets, the
 //!   statement and the message, each after its length or count, and the same inputs give the same proof:
-//!   `shared/vectors/sigma_dilf4s_v1.json` holds such proofs. Under a seed used again, another message, proposition
+//!   `shared/vectors/sigma_dilf4s_v2.json` holds such proofs. Under a seed used again, another message, proposition
 //!   or list of ordered usable secrets draws independent nonces but for a negligible chance (section 7); only a proof
 //!   that repeats whole repeats one. Pass a fresh seed every time.
 //! - [`prove_value`] and [`prove_value_with_seed`] decode the proposition from its canonical form first

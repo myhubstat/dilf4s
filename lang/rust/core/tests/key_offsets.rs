@@ -5,7 +5,7 @@
 use dilf4s_core::error::UnsupportedItem;
 use dilf4s_core::{CanonicalError, cbor, hex};
 
-/// The key's start, or, for a key that closes a container, where that container ends: `canonical_encoding_v2.json`'s
+/// The key's start, or, for a key that closes a container, where that container ends: `canonical_encoding_v3.json`'s
 /// `cborRejections` pin the kind of the two container-key rows, and this the offset.
 #[test]
 fn a_non_text_key_is_refused_at_the_same_offset_in_every_language() {

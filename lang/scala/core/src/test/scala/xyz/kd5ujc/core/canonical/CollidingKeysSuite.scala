@@ -47,23 +47,24 @@ object CollidingKeysSuite extends SimpleIOSuite {
   private def nLogN(n: Int): Long = n.toLong * (2L * log2(n) + 1L)
 
   /**
-   * [[KeyOrder.Default]], counting its comparisons, the key units they read, and the keys it measures. `compareTo` reads
-   * both keys up to their first difference: the common prefix, and one unit more of each unless a key ends there.
+   * [[KeyOrder.Default]]'s order, counting its comparisons, the key units they read, and the keys it measures.
+   * `compareTo` reads both keys up to their first difference: the common prefix, and one unit more of each unless a key
+   * ends there.
    */
   final private class Counting extends KeyOrder {
     val comparisons: AtomicLong = new AtomicLong
     val units: AtomicLong = new AtomicLong
     val measures: AtomicLong = new AtomicLong
-    def compare(a: String, b: String): Int = {
+    protected def compared(a: String, b: String): Unit = {
       val n = math.min(a.length, b.length)
       val common = (0 until n).find(i => a.charAt(i) != b.charAt(i)).getOrElse(n)
       comparisons.incrementAndGet()
       units.addAndGet(math.min(common + 1, n).toLong)
-      KeyOrder.Default.compare(a, b)
+      ()
     }
-    def measure(key: String): Long = {
+    protected def measured(key: String): Unit = {
       measures.incrementAndGet()
-      KeyOrder.Default.measure(key)
+      ()
     }
     def counts: (Long, Long, Long) = (comparisons.get, units.get, measures.get)
   }
@@ -280,7 +281,12 @@ object CollidingKeysSuite extends SimpleIOSuite {
         val (_, plainDecoding) = cost(Codec.textMap(Codec.uint).decoder.decode(plain))
         val (record, recording) = cost(CanonicalDecoder.record(Set("a", "b"))(f => f.optional[BigInt]("a")).decode(m))
         val (alternative, choosing) =
-          cost(Codec.selectAlternative(m, List((Set("a"), Set("a", "b"), CanonicalDecoder.record(Set("a", "b"))(_ => 1.asRight)))))
+          cost(
+            Codec.selectAlternative(
+              m,
+              List((Set("a"), Set("a", "b"), CanonicalDecoder.record(Set("a", "b"))(_ => CanonicalDecoder.decoded(1))))
+            )
+          )
         expect(equal, "equal maps are equal, and a different key is not")
           // two trees in one order are walked side by side, their keys compared by `equals`: the order is barely asked
           .and(expect(equality <= 2L * log2(N), s"equality made $equality comparisons"))

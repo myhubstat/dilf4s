@@ -26,7 +26,10 @@ refusal's `reason` is the JLVM's typed error, its wire form (`shared/schemas/jlv
 
 ### `jlvm_evaluate`
 
-Runs a program on data, with host bindings (read as `{"var": "$name"}`) and a gas limit (2^24 unless given).
+Runs a program on data, with host bindings (read as `{"var": "$name"}`) and a gas limit (2^24 unless given). The
+bindings are read first, with no gas; the program's and the data's texts are then read as given and charged as
+`jlvm.md` section 7 charges text: each byte at its rate, from the text's length, before any is read, and each literal's
+exponent as it is reached.
 
 ```json
 {"program": "{\"*\": [{\"var\": \"$rate\"}, {\"var\": \"amount\"}]}", "data": "{\"amount\": 40}", "bindings": {"rate": "0.5"}, "gasLimit": 100000}
@@ -50,17 +53,25 @@ gives:
 - the call's `statement` (`docs/specs/zk-jlvm.md` section 2) and its canonical CBOR, `statementCbor`. The statement
   holds the program's identity (`program`), the input commitment (`input`), the bindings commitment (`bindings`),
   and the outcome or its digest, so an agent can cite exactly what it ran. A proved call's public values are this
-  CBOR.
+  CBOR. The statement is a proof's: of the call with its program and data as canonical CBOR, which the guest reads
+  (`zk-jlvm.md` section 1), so it charges the encodings' bytes in place of the texts' and its `gasUsed`, and an
+  outcome near the limit, can differ from the call's. A program or data whose text does not parse has no canonical
+  form, and so no statement: the result says `"omitted": {"statement": "Unparsed"}`. A call that binds a name that is
+  not text (a lone surrogate, as JSON's `\ud800` escape writes one) has none either, as the bindings commitment
+  encodes each name: the evaluation refuses it as `Malformed` `BindingName`, with no gas used, and the result says
+  `"omitted": {"statement": "BindingName"}`.
 
-A program, data or binding that does not parse is refused before anything runs, naming the argument, the binding and
-the offset of a JSON error.
+A program or data that does not parse is the evaluation's `Malformed` or `Limit` error, after the charges the texts'
+lengths take, its typed reason holding the offset of a JSON error. A binding that does not parse is refused before
+anything runs, naming the binding and the offset of a JSON error.
 
 ### `jlvm_ops`
 
 The closed list of operations, or the one named (`{"op": "merkle_verify"}`; an alias names its operation). Each entry
 gives its summary, aliases, class (`form`, `strict` or `crypto`), arity, argument kinds (`typeof`'s names, `integer`
-and `any`), an example program and data that run, and its gas cost from schedule v1. The result also gives the
-schedule's scalar charges, the default limit and the server's gas cap.
+and `any`), an example program and data that run, and its gas cost from schedule v2. The result also gives the
+schedule's scalar charges, its charges for what an evaluation reads and returns (`programByte`, `dataByte`,
+`resultByte`, `literalExponent`, `inputRationalLimbs2`), the default limit and the server's gas cap.
 
 ## Adding it to a client
 
@@ -86,11 +97,11 @@ A host embedding the server calls `createServer({ gasCap })` and connects it to 
 
 ## What it guarantees
 
-- **The nodes' outcomes.** The TS JLVM gives the value, error, gas and warnings of `shared/vectors/jlvm_v2.json` on
-  every case, as the Scala and Rust nodes do. This package's tests run a deterministic sample of the vectors (every
-  seventh case a text can carry) through `jlvm_evaluate` from an MCP client, and every call of
-  `shared/vectors/zk_jlvm_v2.json`, whose statements and public values it reproduces. The 27 cases whose bindings are
-  built with shared parts are heavier than any text the server accepts.
+- **The nodes' outcomes.** The TS JLVM gives the value, error, gas and warnings of `shared/vectors/jlvm_v3.json` on
+  every case, as the Scala and Rust nodes do. This package's tests run every case a text can carry through
+  `jlvm_evaluate` from an MCP client, and every call of `shared/vectors/zk_jlvm_v3.json`, whose statements and public
+  values it reproduces. The 31 cases whose bindings are built with shared parts are heavier than any text the server
+  accepts, and the 22 that give their program or data as canonical CBOR are not texts.
 - **Bounded.** Each text (a program, data, a binding) measures at most 1 MiB, the bindings 1 MiB together (names
   included) and at most 256 of them, all refused by their measure before anything is parsed. A text's measure is its
   UTF-8 length plus each number's exponent: reading a number converts it exactly, so `8e9999` costs what its 10,000

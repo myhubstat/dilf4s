@@ -1,16 +1,17 @@
-; Schema of shared/vectors/canonical_encoding_v2.json (conformance vectors for docs/specs/canonical-encoding.md).
+; Schema of shared/vectors/canonical_encoding_v3.json (conformance vectors for docs/specs/canonical-encoding.md).
 ;# import hash-errors as errors
 ;# import codec-errors as codec
 
 canonical-vectors = {
   "spec": "docs/specs/canonical-encoding.md",
-  "version": 2,
+  "version": 3,
   "contentHashTag": text,
   "contentHashAlgorithm": text,
   "json": [* canonical-json-case],
   "model": [* canonical-model-case],
   "renderRejections": [* canonical-render-rejection],
   "limits": [* canonical-limit-case],
+  "typedMaps": [* canonical-typed-map-row],
   "cborRejections": [* canonical-cbor-rejection],
   "taggedHash": [* canonical-tagged-hash],
   "digests": [* canonical-digest],
@@ -34,26 +35,84 @@ canonical-model-case = { "value": text, "cbor": hex, "contentHash": hex }
 ; A value with a CBOR form whose JSON form would exceed the bounds of section 3, so rendering it fails: the whole error.
 canonical-render-rejection = { "cbor": hex, "error": codec.render-error }
 
-; A budgeted call (sections 2 and 3): cbor.encodeWithin ("cbor") or json.renderWithin ("json") of "value" (its
-; canonical CBOR) within "maxBytes". "output" is its result, exactly when it is accepted: the encoding's hex, or the
-; JSON text.
+; A budgeted call (sections 2, 3 and 4) of "value" within "maxBytes": cbor.encodeWithin ("cbor"), json.renderWithin
+; ("json"), or the content hash within a limit under "contentHashTag" and "contentHashAlgorithm" ("contentHash", the
+; encoding counted against the limit). merkle-vectors.cddl's commitment-limit is the value commitment's. "value" is
+; canonical CBOR; with "steps", it is the leaf a value is built from with shared parts, as refusal-vectors.cddl's
+; built-value is, so a value past a ceiling fits in the file: a loader builds it with sharing and never encodes it whole.
+; A limit past a ceiling (conformance.md section 4) is applied as it, and a form without a limit (cbor.encode, the
+; content hash, and a render without a limit where an SDK has one) gives the outcome at the ceiling. "output" is the
+; result, exactly when it is accepted: the encoding's hex, the JSON text, or the digest's hex.
 canonical-limit-case = {
   "name": text,
   "encoding": canonical-limit-encoding,
   "value": hex,
+  ? "steps": [* canonical-built-wrap],
   "maxBytes": uint,
   "outcome": canonical-limit-outcome,
   ? "output": text,
 }
 
-canonical-limit-encoding = "cbor" / "json"
+canonical-limit-encoding = "cbor" / "json" / "contentHash"
 
-; "accepted", or the whole refusal: cbor.encodeWithin's error for "cbor", json.renderWithin's for "json".
+; A step of a built value (refusal-vectors.cddl's built-wrap): replaces, "times" times over, every text "$" in the
+; canonical value "template" by the value so far.
+canonical-built-wrap = { "template": hex, "times": uint }
+
+; "accepted", or the whole refusal: the encoder's error for "cbor" and "contentHash", json.renderWithin's for "json".
 canonical-limit-outcome = canonical-limit-encode-refusal / canonical-limit-render-refusal / "accepted"
 
 canonical-limit-encode-refusal = { "encodeError": codec.encode-error }
 
 canonical-limit-render-refusal = { "renderError": codec.render-error }
+
+; A typed encoder's text-keyed map (section 2): a text map of integers in 0..0, or a text map of text maps whose values
+; are all null.
+canonical-typed-map-row = canonical-typed-map-case / canonical-typed-null-maps-case
+
+; A typed encoder's text-keyed map (section 2) of integers in 0..0, CDDL `{ * text => 0..0 }` (each SDK's text map of
+; its integer range codec, bounds 0 and 0), encoded within the weight budget "budget". "entries" is the caller's map
+; in the order a caller gives it, to an SDK whose map takes its caller's order; one whose map keeps an order of its
+; own holds them in that. Whatever either order, the values are taken in the canonical order of the encoded keys, so
+; the outcome is the first refusal in it: a value outside 0..0 (the typed encoder's whole CanonicalError, a
+; TypeMismatch whose IntegerRange bit length names the value), or the budget passed at a value or at a key (TooLarge,
+; the budget, as an encode error). "output" is the encoding's hex, exactly when it is accepted.
+canonical-typed-map-case = {
+  "name": text,
+  "entries": [* canonical-typed-map-entry],
+  "budget": uint,
+  "outcome": canonical-typed-map-outcome,
+  ? "output": hex,
+}
+
+canonical-typed-map-entry = { "key": text, "value": uint }
+
+; "accepted", or the typed encoder's whole refusal: a CanonicalError, or TooLarge.
+canonical-typed-map-outcome = canonical-typed-map-refusal / canonical-limit-encode-refusal / "accepted"
+
+canonical-typed-map-refusal = { "error": codec.canonical-error }
+
+; A typed encoder's text map of text maps of any, CDDL `{ * text => { * text => any } }` (each SDK's text map of its
+; text map of its any codec), encoded within the weight budget "budget", whose inner maps' values are all null: each
+; inner entry is dropped, charged with its key against the allowance (section 2). "maps" is the outer map, each entry
+; its key and its inner map's keys, given in the order a caller gives them, as "entries" are. An inner key is "text"
+; written "times" times over, so a key as long as the allowance fits in the file. Each map is refused by its count as
+; it opens, past what the budget and allowance it has left hold at 2 an entry, so an inner map after a long dropped key
+; is refused by a small count. The outcome is that refusal (TooLarge, the budget), the first refusal in the encoded
+; keys' order (TooLarge, the budget or the allowance), or "accepted", and "output" is the encoding's hex, exactly when
+; it is accepted.
+canonical-typed-null-maps-case = {
+  "name": text,
+  "maps": [* canonical-typed-null-map],
+  "budget": uint,
+  "outcome": canonical-typed-map-outcome,
+  ? "output": hex,
+}
+
+canonical-typed-null-map = { "key": text, "nulls": [* canonical-repeated-text] }
+
+; "text" written "times" times over.
+canonical-repeated-text = { "text": text, "times": uint }
 
 ; A refusal: the whole error (conformance.md section 2).
 canonical-cbor-rejection = { "cbor": hex, "error": codec.canonical-error }

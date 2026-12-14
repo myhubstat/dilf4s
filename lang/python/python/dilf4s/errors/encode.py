@@ -20,7 +20,7 @@ class TooLarge:
     """The encoding is longer than the limit (conformance.md section 4: the limit as applied, nothing measured).
 
     Attributes:
-        limit: The limit, in bytes.
+        limit: The limit, in bytes: never past the encoding ceiling, which a caller's larger limit is applied as.
     """
 
     limit: int

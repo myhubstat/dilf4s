@@ -7,7 +7,7 @@
  * `ecrecover.rs` is on k256's, so the rules here are this package's own and do not depend on a recovery routine's checks.
  */
 import { err, ok, type Result, type Thrown } from "@kd5ujc/dilf4s-core";
-import { attempt, digestOf, keepThrown } from "@kd5ujc/dilf4s-core/internal";
+import { argumentType, attempt, digestOf, isBytes, keepThrown } from "@kd5ujc/dilf4s-core/internal";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 
 import { invalidEncoding, type CryptoSubject, type EcrecoverError } from "./errors.js";
@@ -45,6 +45,10 @@ export interface NoRecoveredKey {
  * `TypeMismatch`.
  */
 export function ecrecover(digest: Uint8Array, signature: Uint8Array): Result<Uint8Array | NoRecoveredKey, CryptoRefusal> {
+  // every argument's type before any width (conformance.md section 5): a short digest with a signature that is no bytes
+  // is the signature's TypeMismatch, as in every SDK
+  if (!isBytes(digest)) return err(argumentType("bytes", 0));
+  if (!isBytes(signature)) return err(argumentType("bytes", 1));
   const d = sized({ kind: "EcrecoverDigest" }, ECRECOVER_DIGEST_BYTES, digest);
   if (!d.ok) return err(widthRefusal(d.error, { kind: "EcrecoverDigest" }, (actual) => ({ kind: "DigestLength", actual })));
   const s = sized({ kind: "EcrecoverSignature" }, ECRECOVER_SIGNATURE_BYTES, signature, 1);

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { models, Value } from "@kd5ujc/dilf4s-core";
+import { cbor, models, Value } from "@kd5ujc/dilf4s-core";
 
 import { poseidon } from "../src/index.js";
 import { FULL_ROUNDS, WIDTH2, WIDTH3, WIDTH4, WIDTH5, type PoseidonParams } from "../src/poseidon-constants.js";
@@ -10,6 +10,12 @@ import { argMismatch, expectErr, expectOk, loadVectors, readRepoFile } from "./v
 
 const vectors = loadVectors("poseidon_v1.json", models.poseidonVectors.PoseidonVectors);
 const fr = (d: string | bigint): poseidon.Fr => expectOk(poseidon.Fr.of(BigInt(d)), "field element");
+
+/** A proof's encoding, and the generated `poseidon-merkle-proof` encoder's of the same proof. */
+const encodings = (proof: poseidon.PoseidonMerkleProof): [Uint8Array, Uint8Array] => [
+  expectOk(cbor.encode(expectOk(proof.encode(), "encodes")), "its encoding"),
+  expectOk(cbor.encode(expectOk(models.poseidon.PoseidonMerkleProof.encode({ position: proof.position, siblings: proof.siblings.map((s) => s.value) }), "the generated encoder")), "the generated encoding"),
+];
 const widths: readonly PoseidonParams[] = [WIDTH2, WIDTH3, WIDTH4, WIDTH5];
 
 describe("poseidon_v1.json", () => {
@@ -45,9 +51,24 @@ describe("poseidon_v1.json", () => {
     expect(expectErr(poseidon.verifyInclusion(leaf, proof, root, depth - 1), "shorter")).toEqual({ kind: "DepthMismatch", expected: depth - 1, actual: BigInt(depth) });
     expect(expectErr(poseidon.verifyInclusion(leaf, proof, root, depth + 1), "longer")).toEqual({ kind: "DepthMismatch", expected: depth + 1, actual: BigInt(depth) });
     expect(expectErr(poseidon.verifyAbsence(proof, root, depth + 1), "absence, longer")).toEqual({ kind: "DepthMismatch", expected: depth + 1, actual: BigInt(depth) });
+    const [built, generated] = encodings(proof);
+    expect(built, "the generated encoder's").toStrictEqual(generated);
     const decoded = expectOk(poseidon.PoseidonMerkleProof.decode(expectOk(proof.encode(), "encodes")), "decodes");
     expect(decoded.position).toBe(proof.position);
     expect(decoded.siblings.map((s) => s.value)).toEqual(proof.siblings.map((s) => s.value));
+  });
+});
+
+describe("a Poseidon Merkle proof's value", () => {
+  it("is built from the parts its type bounds, the generated encoder's value at every size the type allows", () => {
+    const largest = fr(poseidon.FR_MODULUS - 1n);
+    const widest = expectOk(poseidon.PoseidonMerkleProof.of((1n << BigInt(poseidon.MAX_DEPTH)) - 1n, Array<poseidon.Fr>(poseidon.MAX_DEPTH).fill(largest)), "the widest");
+    const narrowest = expectOk(poseidon.PoseidonMerkleProof.of(0n, []), "the narrowest");
+    for (const proof of [widest, narrowest]) {
+      const [built, generated] = encodings(proof);
+      expect(built, `depth ${String(proof.depth)}`).toStrictEqual(generated);
+      expect(expectOk(poseidon.PoseidonMerkleProof.decode(expectOk(proof.encode(), "encodes")), "decodes").position).toBe(proof.position);
+    }
   });
 });
 

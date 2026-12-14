@@ -30,6 +30,7 @@ import {
   type PathSegment,
   type SchemaReason,
 } from "../src/index.js";
+import type { Codec } from "../src/codec.js";
 import { bytesView, gcdSteps, NOT_A_VALUE } from "../src/value.js";
 import { expectOk, int } from "./vectors.js";
 
@@ -374,7 +375,7 @@ describe("bytes are read through the array's own slots, never its overridable pr
       const v = expectOk(Value.bytes(liar), "a lying length");
       expect([...v.bytes], `liar ${i.toString()}`).toEqual([1, 2]);
       expect(v.length).toBe(2);
-      expect(codec.sizedBytes(32, 32).encode(liar), `liar ${i.toString()}`).toStrictEqual(mismatch({ kind: "ByteLength", actual: 2n, lower: 32n, upper: 32n }));
+      expect(codec.sizedBytes(32, 32).encode(liar), `liar ${i.toString()}`).toStrictEqual(mismatch({ kind: "ByteLength", actual: 2n, lower: 32, upper: 32 }));
     }
     const record = codec.record<{ readonly a: Uint8Array }>({ a: codec.required("a", codec.sizedBytes(1, 1)) });
     for (const [i, liar] of liars([0x41, 0x07]).entries()) {
@@ -457,7 +458,7 @@ describe("the encoding and commitment entry points refuse what is not a value, o
       expect(valueCommitmentWithin(v, bad(limit)), label(limit)).toStrictEqual(notALimit);
       expect(valueCommitmentWithin(b, bad(limit)), label(limit)).toStrictEqual(notALimit);
     }
-    expect(cbor.encodeWithin(v, Number.NaN)).toEqual({ ok: false, error: { kind: "TooLarge", limit: 0n } });
+    expect(cbor.encodeWithin(v, Number.NaN)).toEqual({ ok: false, error: { kind: "TooLarge", limit: 0 } });
     expect(expectOk(cbor.encodedLengthWithin(v, Number.POSITIVE_INFINITY), "the largest limit")).toBe(1);
   });
 
@@ -569,6 +570,38 @@ describe("the remaining exports check what they are given", () => {
     expect(converted).toEqual([]);
     expect(bitLength(255n)).toEqual({ ok: true, value: 8 });
     expect(utf8Length("é")).toEqual({ ok: true, value: 2 });
+  });
+
+  it("codec.matches is false for a text that is not a string, or a pattern the profile has not, and reads neither", () => {
+    const read: string[] = [];
+    // a string's shape, as each validator could read it: two units of `a`, `0x` ahead of them, and its own rendering
+    const stringLike = {
+      length: 2,
+      charCodeAt: () => {
+        read.push("charCodeAt");
+        return 0x61;
+      },
+      startsWith: () => {
+        read.push("startsWith");
+        return true;
+      },
+      toString: () => {
+        read.push("toString");
+        return "aa";
+      },
+    };
+    const patterns = [
+      ["([0-9a-f]{2})*", "ab"],
+      ["0x([0-9a-f]{2})*", "0xab"],
+      ["0|[1-9][0-9]*", "10"],
+      ["[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*", "a/b"],
+    ] as const satisfies readonly (readonly [codec.TextPattern, string])[];
+    for (const [pattern, matched] of patterns) {
+      for (const x of [{}, 42, true, null, undefined, stringLike]) expect(codec.matches(pattern, bad(x)), `${pattern} ${label(x)}`).toBe(false);
+      expect(codec.matches(pattern, matched), `${pattern} ${matched}`).toBe(true);
+    }
+    for (const pattern of ["[a-z]+", "", null, stringLike]) expect(codec.matches(bad(pattern), "a"), label(pattern)).toBe(false);
+    expect(read).toEqual([]);
   });
 
   it("describeFailure gives a fixed text for what is not a decode failure, reading its path by index", () => {
@@ -745,8 +778,13 @@ describe("forged previews and schema arguments of the wrong type", () => {
 
   it("a codec built from bounds of the wrong type refuses every value, both ways", () => {
     const sizes = encodeMisused("schemaSizeBounds");
-    // not numbers, not whole, negative, past 2^53 - 1, or an upper bound below the lower one
-    const wrong = [["1", null], [Number.NaN, null], [0, "5"], [0, Number.NaN], [0n, null], [0.5, null], [0, 2.5], [-1, null], [0, -1], [2, 1], [0, Number.POSITIVE_INFINITY], [2 ** 53, null]] as const;
+    // not numbers, not whole, negative, past the encoding ceiling (2^31 - 9; conformance.md section 6), or an upper
+    // bound below the lower one
+    const ceiling = cbor.MAX_ENCODED_BYTES;
+    const wrong = [
+      ["1", null], [Number.NaN, null], [0, "5"], [0, Number.NaN], [0n, null], [0.5, null], [0, 2.5], [-1, null], [0, -1], [-2, -1], [2, 1],
+      [0, Number.POSITIVE_INFINITY], [2 ** 53, null], [ceiling + 1, null], [0, ceiling + 1], [ceiling + 1, ceiling],
+    ] as const;
     for (const [lo, hi] of wrong) {
       const at = `${String(lo)}..${String(hi)}`;
       const v = codec.vector(codec.uint, bad(lo), bad(hi));
@@ -756,7 +794,75 @@ describe("forged previews and schema arguments of the wrong type", () => {
       expect(codec.sizedBytes(bad(lo), bad(hi)).decode(expectOk(Value.bytes(Uint8Array.of(1)), "bytes")), at).toEqual(misused("schemaSizeBounds"));
       expect(codec.sizedText(bad(lo), bad(hi)).encode("a"), at).toStrictEqual(sizes);
       expect(codec.sizedText(bad(lo), bad(hi)).decode(expectOk(Value.text("a"), "text")), at).toEqual(misused("schemaSizeBounds"));
+      expect(codec.sizedMatching("([0-9a-f]{2})*", bad(lo), bad(hi)).encode("ab"), at).toStrictEqual(sizes);
+      expect(codec.sizedMatching("([0-9a-f]{2})*", bad(lo), bad(hi)).decode(expectOk(Value.text("ab"), "text")), at).toEqual(misused("schemaSizeBounds"));
     }
+    // refused before any input or value is read, by every entry point, and by every codec built from one, before an
+    // empty array or an unchosen alternative could hide it
+    const misusedBytes = codec.sizedBytes(0, ceiling + 1);
+    const refused = { path: [], reason: { kind: "Misuse", misuse: "schemaSizeBounds" } };
+    expect(codec.fromCbor(misusedBytes, new Uint8Array()), "empty input").toEqual({ ok: false, error: { kind: "Decode", failure: refused } });
+    expect(codec.fromJson(misusedBytes, "{"), "malformed JSON").toEqual({ ok: false, error: { kind: "Decode", failure: refused } });
+    expect(codec.decodeWithin(misusedBytes, Value.null, 0n), "a zero weight budget").toEqual(misused("schemaSizeBounds"));
+    expect(codec.toCbor(misusedBytes, bad(5)), "a value of the wrong type").toStrictEqual(sizes);
+    const vectorOf = codec.vector(misusedBytes, 0, null);
+    expect(vectorOf.encode([]), "an empty array of it").toStrictEqual(sizes);
+    expect(vectorOf.decode(expectOk(Value.array([]), "array")), "an empty array of it").toEqual(misused("schemaSizeBounds"));
+    expect(codec.fromCbor(vectorOf, Uint8Array.of(0x80)), "an empty array's CBOR").toEqual({ ok: false, error: { kind: "Decode", failure: refused } });
+    const absent = codec.record<{ a?: Uint8Array }>({ a: codec.optional("a", misusedBytes) });
+    expect(absent.encode({}), "an absent field of it").toStrictEqual(sizes);
+    // a sized pattern is a codec of its own, built from a sized text: misused as it is
+    const misusedPattern = codec.vector(codec.sizedMatching("([0-9a-f]{2})*", bad(-1), 4), 0, null);
+    expect(misusedPattern.encode([]), "an empty array of a sized pattern").toStrictEqual(sizes);
+    expect(codec.fromCbor(misusedPattern, new Uint8Array()), "a sized pattern's empty input").toEqual({ ok: false, error: { kind: "Decode", failure: refused } });
+    expect(codec.decodeWithin(misusedPattern, Value.null, 0n), "a sized pattern's zero weight budget").toEqual(misused("schemaSizeBounds"));
+    // a reference is known once followed: refused there, before it reads the value
+    const deferred = codec.defer(() => misusedBytes);
+    expect(deferred.encode(Uint8Array.of(1)), "a reference to it").toStrictEqual(sizes);
+    expect(deferred.decode(expectOk(Value.bytes(Uint8Array.of(1)), "bytes")), "a reference to it").toEqual(misused("schemaSizeBounds"));
+    // and by every entry point and enclosing codec once it is used, built before the reference was followed or after
+    const early = codec.vector(codec.defer(() => misusedBytes), 0, null);
+    const reference = codec.defer(() => codec.sizedBytes(2, 1));
+    expect(codec.fromCbor(reference, new Uint8Array()), "a reference's empty input").toEqual({ ok: false, error: { kind: "Decode", failure: refused } });
+    expect(codec.decodeWithin(reference, Value.null, 0n), "a reference's zero weight budget").toEqual(misused("schemaSizeBounds"));
+    expect(codec.vector(reference, 0, null).encode([]), "an empty array of a reference, built after it was followed").toStrictEqual(sizes);
+    expect(early.encode([]), "an empty array of a reference, built before it was followed").toStrictEqual(sizes);
+    expect(early.decode(expectOk(Value.array([]), "array")), "an empty array of a reference").toEqual(misused("schemaSizeBounds"));
+    // two records that reach each other and a misuse each: each refuses the first its own parts meet, in either order
+    interface RingA {
+      readonly next?: RingB;
+      readonly own?: Uint8Array;
+    }
+    interface RingB {
+      readonly next?: RingA;
+      readonly own?: never;
+    }
+    const ring = (): readonly [Codec<RingA>, Codec<RingB>] => {
+      const a: Codec<RingA> = codec.record<RingA>({ next: codec.optional("next", codec.defer(() => b)), own: codec.optional("own", codec.defer(() => codec.sizedBytes(2, 1))) });
+      const b: Codec<RingB> = codec.record<RingB>({ next: codec.optional("next", codec.defer(() => a)), own: codec.optional("own", codec.defer(() => codec.family<never>("F", {}))) });
+      return [a, b];
+    };
+    const cases = encodeMisused("schemaCases");
+    // a record's first field reaches its misuse through a reference, its second holds one directly: the first is refused
+    const firstField = codec.record<{ readonly a?: never; readonly b?: Uint8Array }>({
+      a: codec.optional("a", codec.defer(() => codec.family<never>("F", {}))),
+      b: codec.optional("b", codec.sizedBytes(2, 1)),
+    });
+    expect(firstField.encode({}), "the first field's misuse, though only the second's is held directly").toStrictEqual(cases);
+    expect(firstField.decode(expectOk(Value.map([]), "map")), "the first field's misuse, decoding").toEqual(misused("schemaCases"));
+    const [aFirst, bSecond] = ring();
+    expect(aFirst.encode({}), "a, used first, meets b's misuse through its first field").toStrictEqual(cases);
+    expect(bSecond.encode({}), "b, used second, meets a's").toStrictEqual(sizes);
+    const [aSecond, bFirst] = ring();
+    expect(bFirst.encode({}), "b, used first").toStrictEqual(sizes);
+    expect(aSecond.encode({}), "a, used second, as when used first").toStrictEqual(cases);
+    // 0 and the ceiling are bounds, reported exactly
+    expect(codec.sizedBytes(0, 0).decode(expectOk(Value.bytes(new Uint8Array()), "bytes"))).toEqual({ ok: true, value: new Uint8Array() });
+    expect(codec.sizedBytes(ceiling, ceiling).decode(expectOk(Value.bytes(Uint8Array.of(1)), "bytes"))).toEqual({
+      ok: false,
+      error: { path: [], reason: { kind: "ByteLength", actual: 1n, lower: ceiling, upper: ceiling } },
+    });
+    expect(codec.sizedText(ceiling, null).encode("a")).toStrictEqual({ ok: false, error: { kind: "TypeMismatch", reason: { kind: "TextLength", actual: 1, lower: ceiling } } });
     // a range of sizes: equal ends, and none above
     expect(codec.vector(codec.uint, 1, 1).decode(expectOk(Value.array([int(1n)]), "array"))).toEqual({ ok: true, value: [1n] });
     expect(codec.sizedBytes(0, null).decode(expectOk(Value.bytes(Uint8Array.of(1)), "bytes")).ok).toBe(true);

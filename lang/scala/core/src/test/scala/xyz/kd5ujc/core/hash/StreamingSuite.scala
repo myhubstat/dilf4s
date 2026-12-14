@@ -18,9 +18,10 @@ import weaver.SimpleIOSuite
 import weaver.scalacheck.{CheckConfig, Checkers}
 
 /**
- * Encodings streamed into the hash equal the old path, which builds the whole encoding and hashes it in one call
- * ([[BufferedCbor]], the oracle, hashed straight through BouncyCastle), for vectors, edge cases and generated values
- * under every hash; and the hashing path holds a bounded window of the encoding, whatever the value's size.
+ * An encoding absorbed into the hash as the walk writes it hashes as the same walk's bytes kept whole (`Cbor.encode`,
+ * whose bytes decode back to the value) and hashed in one call straight through BouncyCastle, for vectors, edge cases
+ * and generated values under every hash; and the hashing path holds a bounded window of the encoding, whatever the
+ * value's size.
  */
 object StreamingSuite extends SimpleIOSuite with Checkers {
 
@@ -59,8 +60,8 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
   private def ok[A](e: Either[?, A]): A = e.fixture
 
   private def same(name: String, v: CanonicalValue): weaver.Expectations = {
-    val buffered = BufferedCbor.encode(v)
-    algos.foldLeft(expect(xyz.kd5ujc.core.canonical.CanonicalGens.encoded(v) == buffered, s"$name: the encoding")) { (acc, a) =>
+    val buffered = CanonicalGens.encoded(v)
+    algos.foldLeft(expect(Cbor.decode(buffered) == Right(v), s"$name: the encoding decodes to the value")) { (acc, a) =>
       def check[H](a: Algo[H]): weaver.Expectations = {
         implicit val H: Hasher[H] = a.hasher
         val t = TaggedHash[H](tag)
@@ -94,17 +95,19 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
       BigInt(1) << 63,
       (BigInt(1) << 64) - 1
     )
+    // a text, byte string or array of 256 or more takes a 3-byte head: these end either side of the hash's window
     val lengths = List(
       23,
       24,
       255,
       256,
+      Hasher.Window - 4,
+      Hasher.Window - 3,
+      Hasher.Window - 2,
       Hasher.Window - 1,
       Hasher.Window,
       Hasher.Window + 1,
-      Cbor.TextWindow - 1,
-      Cbor.TextWindow,
-      Cbor.TextWindow + 1,
+      2 * Hasher.Window - 3,
       65535,
       65536
     )
@@ -129,10 +132,13 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
       "keys of every length order" -> obj(List("", "a", "b", "aa", "z", "zz", "é", "😀", "￿", "").zipWithIndex.map {
         case (k, i) => k -> CInt(i)
       }),
-      // a surrogate pair straddling the text window's edge: the window must not split it
-      "pair at the window edge" -> txt("a" * (Cbor.TextWindow - 1) + "😀" + "b"),
-      "pairs throughout"        -> txt("😀" * (Cbor.TextWindow + 3))
+      "pairs throughout" -> txt("😀" * (Hasher.Window + 3))
     ) ++
+    // a character of 2, 3 and 4 UTF-8 bytes (a surrogate pair) written across the hash window's edge at every split:
+    // the text's 3-byte head and `n` ASCII characters before it
+    List("\u00e9", "\u4e2d", "\ud83d\ude00").flatMap { c =>
+      (Hasher.Window - 3 - 3 to Hasher.Window - 3).map(n => s"${c.codePointAt(0).toHexString} after $n" -> txt("a" * n + c + "b"))
+    } ++
     boundaries.flatMap(n => List(s"int $n" -> CanonicalGens.int(n), s"int -1-$n" -> CanonicalGens.int(-1 - n))) ++
     lengths.flatMap(n =>
       List(
@@ -144,16 +150,16 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
     bignums.map(n => s"bignum $n" -> CanonicalGens.int(n))
   }
 
-  edgeCases.foreach { case (name, v) => pureTest(s"streamed equals buffered: $name")(same(name, v)) }
+  edgeCases.foreach { case (name, v) => pureTest(s"absorbed hashes as kept: $name")(same(name, v)) }
 
-  pureTest("streamed equals buffered for every canonical vector") {
+  pureTest("absorbed hashes as kept for every canonical vector") {
     val json = CanonicalVectors.jsonInputs.flatMap(in => CanonicalJson.parse(in).toOption.map(in.take(40) -> _))
     val all = json ++ CanonicalVectors.modelInputs
-    // the inputs JSON reads: the 71 accepted rows of canonical_encoding_v2.json's 138, and its 11 model values
+    // the inputs JSON reads: the 71 accepted rows of canonical_encoding_v3.json's 138, and its 11 model values
     all.foldLeft(expect.same((71, 11), (json.size, CanonicalVectors.modelInputs.size)))((acc, c) => acc.and(same(c._1, c._2)))
   }
 
-  test("streamed equals buffered for generated values") {
+  test("absorbed hashes as kept for generated values") {
     forall(CanonicalGens.value(5))(v => same(v.toString.take(60), v))
   }
 
@@ -181,36 +187,24 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
     def reset(): Unit = inner.reset()
   }
 
-  /**
-   * What the walk itself hands a sink: the total, and the longest piece other than a byte string of the value, which
-   * goes to the sink as it is. Pure: the state is the counts.
-   */
-  final private case class Pieces(total: Long, longestMade: Long)
-
-  private def piecesSink(lent: List[ByteVector]): ByteSink[Pieces] = new ByteSink[Pieces] {
-    def byte(s: Pieces, b: Int): Pieces = Pieces(s.total + 1, math.max(s.longestMade, 1L))
-    def bytes(s: Pieces, b: FlatBytes): Pieces =
-      Pieces(s.total + b.size, if (lent.exists(_ eq b)) s.longestMade else math.max(s.longestMade, b.size))
-  }
-
-  private def structures(n: Int): List[(String, CanonicalValue, List[ByteVector])] =
+  private def structures(n: Int): List[(String, CanonicalValue)] =
     List(
-      ("wide", arr(Vector.tabulate(n / 10)(i => CanonicalGens.int(BigInt(i) << 40))), Nil),
-      ("keyed", obj(List.tabulate(n / 20)(i => s"k$i" -> CBool(i % 2 == 0))), Nil),
-      ("deep", nested(CanonicalValue.MaxDepth, arr(Vector.fill(n / 10)(txt("x"))), maps = true), Nil)
+      ("wide", arr(Vector.tabulate(n / 10)(i => CanonicalGens.int(BigInt(i) << 40)))),
+      ("keyed", obj(List.tabulate(n / 20)(i => s"k$i" -> CBool(i % 2 == 0)))),
+      ("deep", nested(CanonicalValue.MaxDepth, arr(Vector.fill(n / 10)(txt("x"))), maps = true))
     )
 
-  private def strings(n: Int): List[(String, CanonicalValue, List[ByteVector])] = {
+  private def strings(n: Int): List[(String, CanonicalValue)] = {
     val bytes = ByteVector.fill(n.toLong)(0x5a)
     val text = txt("é😀" * (n / 6))
     List(
-      ("text", text, Nil),
-      ("bytes", CBytes(bytes), List(bytes)),
-      ("both in an array", arr(Vector(text, CBytes(bytes))), List(bytes))
+      ("text", text),
+      ("bytes", CBytes(bytes)),
+      ("both in an array", arr(Vector(text, CBytes(bytes))))
     )
   }
 
-  private val bounded: List[(String, List[(String, CanonicalValue, List[ByteVector])])] = List(
+  private val bounded: List[(String, List[(String, CanonicalValue)])] = List(
     "structures of about 1000 bytes"   -> structures(1000),
     "structures of about 100000 bytes" -> structures(100000),
     "strings of about 1000 bytes"      -> strings(1000),
@@ -221,39 +215,34 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
     case (what, cases) =>
       test(s"the hashing path holds a bounded window of $what") {
         cases.traverse {
-          case (name, v, lent) =>
+          case (name, v) =>
             IO(new Counting(new SHA256Digest())).map { counting =>
               val H = Hasher.bouncyCastle[Sha256](HashAlgorithm.Sha256, () => counting)
               val streamed = H.digestOf(ok(Cbor.source(v)))
-              val length = Cbor.encodedLength(v)
-              val pieces = ok(Cbor.source(v)).writeTo(Pieces(0L, 0L))(using piecesSink(lent))
-              expect(counting.total.get == length, s"$name: every byte absorbed once")
+              val bytes = CanonicalGens.encoded(v)
+              val windows = (bytes.size + Hasher.Window - 1) / Hasher.Window
+              expect(counting.total.get == bytes.size, s"$name: every byte absorbed once")
+                .and(expect.same(windows, counting.calls.get))
                 .and(
                   expect(counting.longest.get <= Hasher.Window.toLong, s"$name: updates of at most the window, got ${counting.longest.get}")
                 )
-                .and(expect(pieces.total == length, s"$name: the walk writes every byte"))
-                .and(
-                  expect(
-                    pieces.longestMade <= 3L * Cbor.TextWindow,
-                    s"$name: the walk makes pieces of at most a text window, got ${pieces.longestMade}"
-                  )
-                )
-                .and(expect(streamed.bytes == oneShot(() => new SHA256Digest(), BufferedCbor.encode(v)), s"$name: the digest"))
+                .and(expect(streamed.bytes == oneShot(() => new SHA256Digest(), bytes), s"$name: the digest"))
             }
         }.map(_.combineAll)
       }
   }
 
-  test("a bignum's magnitude is the one piece the walk copies whole, and the hash still takes it in windows") {
-    // the widest integer: 4153 bytes of magnitude, past the hash's window
+  test("the widest integer's magnitude, past the hash's window, is absorbed a window at a time") {
+    // 4153 bytes of magnitude, after a 1-byte tag and a 3-byte head
     val v = CanonicalGens.int((BigInt(1) << CanonicalValue.MaxIntegerBits) - 1)
+    val bytes = CanonicalGens.encoded(v)
     IO(new Counting(new SHA256Digest())).map { counting =>
       val streamed = Hasher.bouncyCastle[Sha256](HashAlgorithm.Sha256, () => counting).digestOf(ok(Cbor.source(v)))
-      val pieces = ok(Cbor.source(v)).writeTo(Pieces(0L, 0L))(using piecesSink(Nil))
       expect
-        .same(4153L, pieces.longestMade)
-        .and(expect(counting.longest.get <= Hasher.Window.toLong))
-        .and(expect(streamed.bytes == oneShot(() => new SHA256Digest(), BufferedCbor.encode(v))))
+        .same(4157L, bytes.size)
+        .and(expect.same(9L, counting.calls.get))
+        .and(expect.same(Hasher.Window.toLong, counting.longest.get))
+        .and(expect(streamed.bytes == oneShot(() => new SHA256Digest(), bytes)))
     }
   }
 
@@ -334,7 +323,7 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
    * values they are flat ([[FlatBytes]]), whatever they were built from.
    */
   private def builtEveryWay(n: Int): List[(String, CanonicalValue)] = {
-    val encoded = BufferedCbor.encode(CBytes(ByteVector.fill(n.toLong)(4)))
+    val encoded = CanonicalGens.encoded(CBytes(ByteVector.fill(n.toLong)(4)))
     val decodedFromRope = Cbor.decode(encoded.grouped(1000L).foldLeft(ByteVector.empty)(_ ++ _))
     List(
       "an array"                     -> CBytes(ByteVector.view(Array.fill[Byte](n)(1))),
@@ -360,10 +349,10 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
             val wrapped = arr(Vector(v, v))
             val (_, inArray) = allocated(ok(t.value(wrapped)))
             // no copy of the bytes: the window, and a few small objects per window copied (scodec-bits slices the chunk)
-            val size = BufferedCbor.encode(v).size
+            val size = CanonicalGens.encoded(v).size
             val limit = (64L << 10) + size / 4
             expect(d == warm, s"$name: the same digest twice")
-              .and(expect(d.bytes == oracleTagged(() => new SHA256Digest(), BufferedCbor.encode(v)), s"$name: the digest"))
+              .and(expect(d.bytes == oracleTagged(() => new SHA256Digest(), CanonicalGens.encoded(v)), s"$name: the digest"))
               .and(expect(bytes >= 0 && bytes <= limit, s"$name: allocated $bytes bytes, at most $limit"))
               .and(
                 expect(inArray >= 0 && inArray <= 2 * limit, s"$name, twice in an array: allocated $inArray bytes, at most ${2 * limit}")
@@ -382,8 +371,8 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
   }
 
   test("ordering a map's keys encodes none of them: a map hashes with what its keys, as plain texts, would take") {
-    // A text is converted a window at a time (TextWindow characters), so what hashing one allocates is a few windows'
-    // worth of short-lived pieces, never the text whole; a map's keys must add nothing to that to be ordered.
+    // A text is written a character at a time into the hash's window, so hashing one allocates nothing per character
+    // and never the text whole; a map's keys must add nothing to that to be ordered.
     val key = "\u00e9\uD83D\uDE00k" * (1 << 20)
     val keys = List(key, "a", key + "x")
     val asMap = obj(keys.zipWithIndex.map { case (k, i) => k -> CInt(i) })
@@ -394,7 +383,7 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
       val (d, map) = allocated(ok(t.value(asMap)))
       val (_, texts) = allocated(ok(t.value(asTexts)))
       val limit = texts + texts / 10 + (64L << 10)
-      expect(d.bytes == oracleTagged(() => new SHA256Digest(), BufferedCbor.encode(asMap)), "the digest")
+      expect(d.bytes == oracleTagged(() => new SHA256Digest(), CanonicalGens.encoded(asMap)), "the digest")
         .and(expect(map >= 0 && map <= limit, s"the map allocated $map bytes, its keys as texts $texts"))
     }
   }
@@ -417,11 +406,13 @@ object StreamingSuite extends SimpleIOSuite with Checkers {
       expect
         .same((ceiling, 0L), absorbed(t.value(heavy)))
         .and(expect.same((ceiling, 0L), absorbed(t.value(lazyBytes))))
-        .and(expect.same((Left(Cbor.TooLarge(1000L)), 0L), absorbed(t.valueWithin(long, 1000L))))
-        .and(expect.same((Left(Cbor.TooLarge(1002L)), 0L), absorbed(t.valueWithin(long, 1002L))))
+        .and(expect.same((Left(Cbor.TooLarge(1000)), 0L), absorbed(t.valueWithin(long, 1000L))))
+        .and(expect.same((Left(Cbor.TooLarge(1002)), 0L), absorbed(t.valueWithin(long, 1002L))))
         .and(expect.same(1003L + prefix, absorbed(t.valueWithin(long, 1003L))._2))
-        .and(expect.same(Right(oracleTagged(() => new SHA256Digest(), BufferedCbor.encode(long))), t.valueWithin(long, 1003L).map(_.bytes)))
-        .and(expect.same(Left(Cbor.TooLarge(0L)), Cbor.sourceWithin(CNull, -1L).map(_ => ())))
+        .and(
+          expect.same(Right(oracleTagged(() => new SHA256Digest(), CanonicalGens.encoded(long))), t.valueWithin(long, 1003L).map(_.bytes))
+        )
+        .and(expect.same(Left(Cbor.TooLarge(0)), Cbor.sourceWithin(CNull, -1L).map(_ => ())))
         .and(expect.same(ceiling, Cbor.source(heavy).map(_ => ())))
     }
   }

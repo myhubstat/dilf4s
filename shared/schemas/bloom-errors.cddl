@@ -1,9 +1,8 @@
 ; The Bloom filter's error family (docs/specs/bloom.md; conformance.md section 6), defined as crypto-errors.cddl defines
 ; the crypto families: `bloom-error` is a choice of maps, each led by a distinct "kind" literal, and `bloom-error-kind`
-; lists the same kinds in the same order. The reference raises it (Scala `xyz.kd5ujc.core.bloom.BloomError`, which
-; projects onto its generated view); the other SDKs have no Bloom filter, so they get the type and its codec only, and
-; no vector pins it (bloom.cddl has no vector file). Sizes and counts are the reference's own: `int` widths and hash
-; counts (Scala `Int`) and byte lengths (Scala `Long`).
+; lists the same kinds in the same order. Scala (`xyz.kd5ujc.core.bloom.BloomError`, which projects onto its
+; generated view), Rust, TypeScript and Go raise it, and shared/vectors/bloom_v1.json records it whole. Sizes and counts
+; are the reference's own: `int` widths and hash counts (Scala `Int`) and byte lengths (Scala `Long`).
 
 ; Why Bloom filter parameters, a combination of filters, or a filter's encoding are refused.
 bloom-error = {

@@ -4,7 +4,7 @@ package xyz.kd5ujc.dilf4s;
 final class Labels {
   private Labels() {}
 
-  /** A key-derivation check of {@code signing_v2.json} {@code keyRefusals} ({@code key-check} of signing-vectors.cddl). */
+  /** A key-derivation check of {@code signing_v3.json} {@code keyRefusals} ({@code key-check} of signing-vectors.cddl). */
   enum KeyCheck implements V.Wire {
     BIP39_ENTROPY("bip39-entropy"),
     BIP39_PHRASE("bip39-phrase"),
@@ -66,7 +66,7 @@ final class Labels {
     }
   }
 
-  /** A Merkle proof kind of {@code merkle_v2.json} {@code malformed}. */
+  /** A Merkle proof kind of {@code merkle_v3.json} {@code malformed}. */
   enum MerkleProof implements V.Wire {
     INCLUSION("inclusion"),
     CONSISTENCY("consistency");
@@ -99,7 +99,7 @@ final class Labels {
     }
   }
 
-  /** A check of {@code refusals_v2.json} {@code cases} ({@code refusal-check} of refusal-vectors.cddl). */
+  /** A check of {@code refusals_v3.json} {@code cases} ({@code refusal-check} of refusal-vectors.cddl). */
   enum RefusalCheck implements V.Wire {
     VT_VALUE("vt-value"),
     VT_CHUNK("vt-chunk"),
@@ -115,7 +115,9 @@ final class Labels {
     POSEIDON_PROOF("poseidon-proof"),
     MERKLE_VERIFY("merkle-verify"),
     TRIE_VERIFY("trie-verify"),
-    TRIE_PREFIX_VERIFY("trie-prefix-verify");
+    TRIE_PREFIX_VERIFY("trie-prefix-verify"),
+    MERKLE_CONSISTENCY_VERIFY("merkle-consistency-verify"),
+    TRIE_RANGE_VERIFY("trie-range-verify");
 
     private final String wire;
 
@@ -129,7 +131,7 @@ final class Labels {
     }
   }
 
-  /** A check of {@code versioned_trie_v2.json} {@code versionErrors}. */
+  /** A check of {@code versioned_trie_v3.json} {@code versionErrors}. */
   enum VtVersionCheck implements V.Wire {
     REPLICA("replica"),
     HISTORICAL("historical");
@@ -146,7 +148,7 @@ final class Labels {
     }
   }
 
-  /** A versioned-trie proof kind of {@code versioned_trie_v2.json} {@code proofs}. */
+  /** A versioned-trie proof kind of {@code versioned_trie_v3.json} {@code proofs}. */
   enum VtProof implements V.Wire {
     STATE("state"),
     HISTORICAL("historical"),
@@ -167,7 +169,23 @@ final class Labels {
     }
   }
 
-  /** A signature's verdict in {@code signing_v2.json} {@code verification}. */
+  /** A well-formed signature that recovers no key, in {@code signing_v3.json} {@code ecrecover}. */
+  enum Recovered implements V.Wire {
+    NO_KEY("noKey");
+
+    private final String wire;
+
+    Recovered(String wire) {
+      this.wire = wire;
+    }
+
+    @Override
+    public String wire() {
+      return wire;
+    }
+  }
+
+  /** A signature's verdict in {@code signing_v3.json} {@code verification}. */
   enum Verdict implements V.Wire {
     VALID("valid"),
     INVALID("invalid");
@@ -263,10 +281,11 @@ final class Labels {
     }
   }
 
-  /** A {@code limits} row's encoding in {@code canonical_encoding_v2.json}. */
+  /** A {@code limits} row's encoding in {@code canonical_encoding_v3.json}. */
   enum LimitEncoding implements V.Wire {
     CBOR("cbor"),
-    JSON("json");
+    JSON("json"),
+    CONTENT_HASH("contentHash");
 
     private final String wire;
 
@@ -280,7 +299,7 @@ final class Labels {
     }
   }
 
-  /** A signature scheme of {@code signing_v2.json}, by the name its rows write. */
+  /** A signature scheme of {@code signing_v3.json}, by the name its rows write. */
   enum Scheme implements V.Wire {
     ED25519("Ed25519"),
     ED25519_STRICT("Ed25519-strict"),
@@ -371,7 +390,7 @@ final class Labels {
     }
   }
 
-  /** A trie lookup's text result in {@code trie_v2.json}; a present value is a map instead. */
+  /** A trie lookup's text result in {@code trie_v3.json}; a present value is a map instead. */
   enum LookupText implements V.Wire {
     ABSENT("absent"),
     NOT_COVERED("notCovered");
@@ -388,7 +407,7 @@ final class Labels {
     }
   }
 
-  /** A trie range listing's text result in {@code trie_v2.json}; an answered range is a map instead. */
+  /** A trie range listing's text result in {@code trie_v3.json}; an answered range is a map instead. */
   enum RangeText implements V.Wire {
     NOT_COVERED("notCovered");
 

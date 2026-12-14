@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
+import xyz.kd5ujc.dilf4s.error.EncodeError;
 import xyz.kd5ujc.dilf4s.error.Groth16Error;
 import xyz.kd5ujc.dilf4s.error.MerkleError;
 import xyz.kd5ujc.dilf4s.error.PoseidonMerkleError;
@@ -36,7 +37,7 @@ public class ProofVectorsTest {
 
   @Test
   void merkle() throws IOException {
-    final Value.Map m = file("merkle_v2.json");
+    final Value.Map m = file("merkle_v3.json");
     final List<byte[]> leaves = items(get(m, "leaves")).stream().map(v -> hex(text(v))).toList();
     final List<byte[]> hashes = items(get(m, "leafHashes")).stream().map(v -> hex(text(v))).toList();
     final List<Value.Map> trees = rows(m, "trees");
@@ -63,6 +64,26 @@ public class ProofVectorsTest {
         final Value v = cbor(str(c, "cbor"));
         same(hexAt(c, "commitment"), ok(ValueCommitment.bytes(v), "commitment"), "commitment of " + str(c, "cbor"));
         same(hexAt(c, "leafHash"), ok(Merkle.valueLeafHash(SHA256, v), "value leaf"), "leaf hash of " + str(c, "cbor"));
+      }),
+      Stream.<Executable>of(() -> assertEquals(8, rows(m, "commitmentLimits").size(), "commitment limit rows")),
+      rows(m, "commitmentLimits").stream().map(c -> (Executable) () -> {
+        // the tag byte and a byte string's raw bytes, or any other value's encoding, count against the limit
+        final String name = str(c, "name");
+        final Value v = built(c, "value");
+        final long max = limit(c, "maxBytes");
+        final Result<byte[], EncodeError> within = ValueCommitment.bytesWithin(v, max);
+        // the outcome decides; the commitment is present exactly when it is accepted
+        if (accepted(c)) {
+          same(hexAt(c, "commitment"), ok(within, name), name);
+        } else {
+          assertEquals(get(map(get(c, "outcome")), "encodeError"), ErrorWire.encode(err(within, name)), name);
+          assertEquals(Optional.empty(), c.get("commitment"), name + ": no commitment");
+        }
+        if (max >= Cbor.MAX_ENCODED_BYTES) {
+          final Result<byte[], EncodeError> whole = ValueCommitment.bytes(v);
+          assertEquals(within instanceof Result.Ok<byte[], EncodeError> limited ? hex(limited.value()) : err(within, name),
+            whole instanceof Result.Ok<byte[], EncodeError> unlimited ? hex(unlimited.value()) : err(whole, name), name + ": without a limit");
+        }
       }),
       Stream.<Executable>of(() -> assertEquals(13, rows(m, "malformed").size(), "malformed rows")),
       rows(m, "malformed").stream().map(x -> (Executable) () -> {
@@ -107,11 +128,11 @@ public class ProofVectorsTest {
 
   @Test
   void trie() throws IOException {
-    final Value.Map t = file("trie_v2.json");
+    final Value.Map t = file("trie_v3.json");
     final Trie.KeyMode any = ok(Trie.fixed(2), "fixed");
     same(hexAt(t, "emptyRoot"), ok(Trie.root(SHA256, any, List.of()), "empty"), "the empty root");
     final List<Value.Map> fixtures = rows(t, "fixtures");
-    assertEquals(7, fixtures.size());
+    assertEquals(8, fixtures.size());
     assertEquals(18, rows(t, "malformed").size(), "malformed rows");
     assertAll(Stream.concat(
       fixtures.stream().map(f -> (Executable) () -> {
@@ -156,9 +177,34 @@ public class ProofVectorsTest {
     ));
   }
 
+  /**
+   * The prover, byte for byte: each fixture's proof of its queries over its entries is the fixture's CBOR, and checks
+   * against the fixture's root.
+   */
+  @Test
+  void trieProver() throws IOException {
+    final List<Value.Map> fixtures = rows(file("trie_v3.json"), "fixtures");
+    final List<String> produced = fixtures.stream().map(f -> {
+      final String name = str(f, "name");
+      final Trie.KeyMode mode = mode(map(get(f, "mode")));
+      final Value.Map proof = map(get(f, "proof"));
+      final List<Map.Entry<byte[], byte[]>> entries = rows(f, "entries").stream().map(e -> Map.entry(hexAt(e, "key"), hexAt(e, "valueHash"))).toList();
+      final List<byte[]> keys = items(get(proof, "keys")).stream().map(k -> hex(text(k))).toList();
+      final List<byte[]> prefixes = items(get(proof, "prefixes")).stream().map(p -> hex(text(p))).toList();
+      final List<Map.Entry<byte[], Optional<byte[]>>> ranges = rows(proof, "ranges").stream()
+        .map(r -> Map.entry(hexAt(r, "from"), r.get("until").map(u -> hex(text(u)))))
+        .toList();
+      final Value made = ok(Trie.prove(SHA256, mode, entries, keys, prefixes, ranges), name + ": the produced proof");
+      ok(Trie.check(SHA256, mode, hexAt(f, "root"), made), name + ": the produced proof against the fixture's root");
+      return hex(ok(Cbor.encode(made), name + ": its CBOR"));
+    }).toList();
+    assertEquals(fixtures.stream().map(f -> str(map(get(f, "proof")), "cbor")).toList(), produced, "every fixture's proof, produced byte for byte");
+    assertEquals(8, produced.size(), "fixtures proved");
+  }
+
   @Test
   void versionedTrie() throws IOException {
-    final Value.Map v = file("versioned_trie_v2.json");
+    final Value.Map v = file("versioned_trie_v3.json");
     final int width = (int) num(v, "width");
     final byte[] root = hexAt(v, "root");
     final Value.Map head = map(get(v, "head"));
@@ -209,7 +255,7 @@ public class ProofVectorsTest {
         check.execute();
       }),
       Stream.<Executable>of(() -> assertEquals(
-        List.of(33L, 25L, 8L, 6L, 8L, 5L, 9L, 3L),
+        List.of(34L, 26L, 8L, 6L, 8L, 5L, 9L, 3L),
         Stream.of("stateKeys", "stateKeyBytes", "namespaces", "versionKeys")
           .flatMap(section -> Stream.of((long) rows(v, section).size(), rows(v, section).stream().filter(r -> !accepted(r)).count()))
           .toList(),
@@ -304,13 +350,18 @@ public class ProofVectorsTest {
     };
   }
 
-  /** The version key width of {@code refusals_v2.json}'s versioned trie: a version is a long. */
+  /** The version key width of {@code refusals_v3.json}'s versioned trie: a version is a long. */
   private static final int REFUSAL_WIDTH = Long.BYTES;
 
-  /** Why the binding runs no call for a case of {@code refusals_v2.json}. */
+  /** Why the binding runs no call for a case of {@code refusals_v3.json}. */
   private enum Unbound {
-    /** It has no call for the check: the versioned trie's value check, chunk and delta decoding, replica and commit. */
+    /**
+     * It has no call for the check: the versioned trie's value check, chunk and delta decoding, replica and commit, and
+     * the boolean consistency of two heads.
+     */
     NO_CALL,
+    /** It takes a Merkle head's size as a {@code long}: a size past a long's range has no argument to give. */
+    SIZE_PAST_LONG,
     /** It answers a Merkle proof that proves something else ({@code InvalidProof}, {@code RootMismatch}) {@code false}. */
     ANSWERED_FALSE,
     /**
@@ -320,15 +371,82 @@ public class ProofVectorsTest {
     DECODED_FIRST
   }
 
-  /** The Merkle cases the binding cannot run, by exact name: every other case of the two checks runs. */
-  private static final Map<String, Unbound> MERKLE_GAPS = Map.of(
-    "merkle inclusion: against another root", Unbound.ANSWERED_FALSE,
-    "merkle inclusion: a path one digest short", Unbound.ANSWERED_FALSE,
-    "merkle inclusion: precedence: a path one digest short, against another root: the path first", Unbound.ANSWERED_FALSE,
-    "merkle inclusion: precedence: an index not below the size, and a 31-byte leaf hash: the leaf hash first", Unbound.DECODED_FIRST,
-    "merkle inclusion: precedence: a proof over the weight cap, against a 33-byte root: the root first", Unbound.DECODED_FIRST,
-    "merkle consistency: precedence: a 31-byte old root, and sizes 3 to 1: the old root first", Unbound.DECODED_FIRST,
-    "merkle consistency: precedence: a 33-byte new root, and a saturated weight: the root first", Unbound.DECODED_FIRST
+  /** A row's literal outcome {@code accepted}, as a row is read ({@link ErrorWire#row}). */
+  private static final Object ACCEPTED = Labels.Accepted.ACCEPTED.wire();
+
+  /** A wire map of keys and values in turn, as a row's map is read ({@link ErrorWire#plainMap}): its keys sorted. */
+  private static Map<String, Object> w(Object... keysAndValues) {
+    final Map<String, Object> out = new java.util.TreeMap<>();
+    IntStream.range(0, keysAndValues.length / 2).forEach(i -> out.put((String) keysAndValues[2 * i], keysAndValues[2 * i + 1]));
+    return out;
+  }
+
+  /** A case the binding runs no call for: why, and its row's whole outcome and verdict, which the Scala reference replays. */
+  private record Excluded(Unbound why, Ran row) {}
+
+  /** The checks the binding has no call for: every case of each is excluded, by name, as {@link Unbound#NO_CALL}. */
+  private static final java.util.Set<Labels.RefusalCheck> NO_CALL_CHECKS = java.util.EnumSet.of(
+    Labels.RefusalCheck.VT_VALUE,
+    Labels.RefusalCheck.VT_CHUNK,
+    Labels.RefusalCheck.VT_DELTA,
+    Labels.RefusalCheck.VT_REPLICA,
+    Labels.RefusalCheck.VT_COMMIT,
+    Labels.RefusalCheck.MERKLE_CONSISTENCY_VERIFY
+  );
+
+  /** Every case the binding cannot run, by exact name, with why and its row's outcome: every other case runs. */
+  private static final Map<String, Excluded> EXCLUDED = Map.ofEntries(
+    Map.entry("value: exactly 2^20 bytes, measured (weight 327,680)", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.empty()))),
+    Map.entry("value: 2^20 + 1 bytes, measured to the limit (weight 327,681)", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "TooLarge", "limit", 1048576L, "subject", w("key", w("head", "a/1", "length", 3L), "kind", "StateValue"))), Optional.empty()))),
+    Map.entry("value: weight 2^21 - 1, refused by weight alone", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "TooLarge", "limit", 1048576L, "subject", w("key", w("head", "a/1", "length", 3L), "kind", "StateValue"))), Optional.empty()))),
+    Map.entry("value: a saturated weight (70 doublings)", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "TooLarge", "limit", 1048576L, "subject", w("key", w("head", "a/1", "length", 3L), "kind", "StateValue"))), Optional.empty()))),
+    Map.entry("value: 253 levels deep", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.empty()))),
+    Map.entry("value: 254 levels deep", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("depth", 254L, "kind", "TooDeep", "limit", 253L, "subject", w("key", w("head", "a/1", "length", 3L), "kind", "StateValue"))), Optional.empty()))),
+    Map.entry("chunk: 2^22 zero bytes pass the size check and do not decode", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("cause", w("kind", "TrailingBytes", "offset", 1L), "kind", "Canonical"), "kind", "Value"))), Optional.empty()))),
+    Map.entry("chunk: 2^22 + 1 zero bytes, refused by size", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "TooLarge", "limit", 4194304L, "subject", w("kind", "SnapshotChunk"))), Optional.empty()))),
+    Map.entry("chunk: a state chunk with a 257-byte key, refused by the key's size", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "state", "length", 5L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", 257L, "kind", "TextLength", "lower", 1L, "upper", 256L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("chunk: a state chunk with a key of an empty segment, refused by the key's pattern", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "state", "length", 5L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", w("head", "a//b", "length", 4L), "kind", "PatternMismatch", "pattern", "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*")), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta: weight exactly 2^24 decodes", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.empty()))),
+    Map.entry("delta: weight 2^24 + 1, refused before decoding", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 0L, "kind", "Decode", "path", List.of(), "reason", w("kind", "OverWeight", "limit", 16777216L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta: a saturated weight, refused before decoding", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 0L, "kind", "Decode", "path", List.of(), "reason", w("kind", "OverWeight", "limit", 16777216L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta: a key the schema pattern accepts but the grammar refuses (a 65-byte segment)", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("error", w("key", w("head", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "length", 65L), "kind", "SegmentTooLong", "limit", 64L, "segment", 0L), "kind", "Key")), Optional.empty()))),
+    Map.entry("delta: a 256-byte key of 128 segments passes the size, and the grammar refuses it", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("error", w("key", w("head", "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/", "length", 256L), "kind", "TooManySegments", "limit", 16L), "kind", "Key")), Optional.empty()))),
+    Map.entry("delta: a 257-byte key the pattern accepts, refused by its size", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "upserts", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", 257L, "kind", "TextLength", "lower", 1L, "upper", 256L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta: a removed 257-byte key that breaks the pattern at its end: its size first", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 2L, "kind", "Decode", "path", List.of(w("key", w("head", "removes", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index")), "reason", w("actual", 257L, "kind", "TextLength", "lower", 1L, "upper", 256L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta: an empty key, refused by its size", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "upserts", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", 0L, "kind", "TextLength", "lower", 1L, "upper", 256L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta: a key of an empty segment, refused by its pattern", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "upserts", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", w("head", "a//b", "length", 4L), "kind", "PatternMismatch", "pattern", "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*")), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta precedence: a 31-byte parent root, and head version 2^63: the parent first", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("error", w("actual", 31L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", "encoded"))), Optional.empty()))),
+    Map.entry("delta precedence: head version 2^63, and an upserted key the grammar refuses: the head first", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "InvalidVersion", "reason", w("bits", 64L, "kind", "EncodedRange", "maximum", 9223372036854775807L))), Optional.empty()))),
+    Map.entry("delta precedence: head version 2^63, and a 257-byte upserted key: the key's size first, as shape", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "upserts", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", 257L, "kind", "TextLength", "lower", 1L, "upper", 256L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta precedence: head version 2^63, and an upserted key of an empty segment: the key's pattern first, as shape", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "upserts", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "k", "length", 1L), "kind", "Key")), "reason", w("actual", w("head", "a//b", "length", 4L), "kind", "PatternMismatch", "pattern", "[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*")), "kind", "Value"))), Optional.empty()))),
+    Map.entry("delta precedence: head version 2^63, and upserts that are not an array: the shape first", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 1L, "kind", "Decode", "path", List.of(w("key", w("head", "upserts", "length", 7L), "kind", "Key")), "reason", w("actual", "int", "expected", List.of("array"), "kind", "ExpectedType")), "kind", "Value"))), Optional.empty()))),
+    Map.entry("chunk precedence: a history version 2^63 with a state root that is not bytes: the shape first", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "Malformed", "reason", w("cause", w("depth", 3L, "kind", "Decode", "path", List.of(w("key", w("head", "history", "length", 7L), "kind", "Key"), w("index", 0L, "kind", "Index"), w("key", w("head", "s", "length", 1L), "kind", "Key")), "reason", w("actual", "int", "expected", List.of("bytes"), "kind", "ExpectedType")), "kind", "Value"))), Optional.empty()))),
+    Map.entry("chunk precedence: a history version 2^63 with a 31-byte state root: v first", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "InvalidVersion", "reason", w("bits", 64L, "kind", "EncodedRange", "maximum", 9223372036854775807L))), Optional.empty()))),
+    Map.entry("replica: the first delta", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.empty()))),
+    Map.entry("replica: the first delta, then version 1 again", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("head", "0000000000000001", "kind", "VersionNotIncreasing", "next", "0000000000000001")), Optional.empty()))),
+    Map.entry("merkle inclusion: against another root", new Excluded(Unbound.ANSWERED_FALSE, new Ran(w("merkle", w("computed", "fd9059f90b02335e997391cf63cc3c4643189a71df05d8becc43f06875365b7d", "expected", "747064cc7b5acbbee230be16fd3faad34883f4c619a283631934a20e29a85970", "kind", "RootMismatch")), Optional.empty()))),
+    Map.entry("merkle inclusion: a path one digest short", new Excluded(Unbound.ANSWERED_FALSE, new Ran(w("merkle", w("kind", "InvalidProof", "reason", w("kind", "PathTooShort", "proof", "inclusion"))), Optional.empty()))),
+    Map.entry("merkle inclusion: precedence: a path one digest short, against another root: the path first", new Excluded(Unbound.ANSWERED_FALSE, new Ran(w("merkle", w("kind", "InvalidProof", "reason", w("kind", "PathTooShort", "proof", "inclusion"))), Optional.empty()))),
+    Map.entry("merkle inclusion: precedence: an index not below the size, and a 31-byte leaf hash: the leaf hash first", new Excluded(Unbound.DECODED_FIRST, new Ran(w("merkle", w("kind", "Encoding", "reason", w("error", w("actual", 31L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", w("kind", "LeafHash")))), Optional.empty()))),
+    Map.entry("merkle inclusion: precedence: a proof over the weight cap, against a 33-byte root: the root first", new Excluded(Unbound.DECODED_FIRST, new Ran(w("merkle", w("kind", "Encoding", "reason", w("error", w("actual", 33L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", w("kind", "Root")))), Optional.empty()))),
+    Map.entry("merkle consistency: precedence: a 31-byte old root, and sizes 3 to 1: the old root first", new Excluded(Unbound.DECODED_FIRST, new Ran(w("merkle", w("kind", "Encoding", "reason", w("error", w("actual", 31L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", w("kind", "OldRoot")))), Optional.empty()))),
+    Map.entry("merkle consistency: precedence: a 33-byte new root, and a saturated weight: the root first", new Excluded(Unbound.DECODED_FIRST, new Ran(w("merkle", w("kind", "Encoding", "reason", w("error", w("actual", 33L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", w("kind", "NewRoot")))), Optional.empty()))),
+    // refused HeadSize(Head, false, 64) by the reference; a long holds no such size
+    Map.entry("merkle verify: a head size of 2^63", new Excluded(Unbound.SIZE_PAST_LONG, new Ran(w("merkle", w("kind", "Encoding", "reason", w("bits", 64L, "head", "head", "kind", "HeadSize", "negative", false))), Optional.empty()))),
+    Map.entry("merkle consistency verify: 1 to 3", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.of(true)))),
+    Map.entry("merkle consistency verify: heads of sizes 2 and 3, against a proof from 1: false", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.of(false)))),
+    Map.entry("merkle consistency verify: against another new root: false", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.of(false)))),
+    Map.entry("merkle consistency verify: a saturated weight", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("cause", w("depth", 0L, "kind", "Decode", "path", List.of(), "reason", w("kind", "OverWeight", "limit", 16777216L)), "kind", "Value"))), Optional.empty()))),
+    Map.entry("merkle consistency verify: a new size of -2^64", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("bits", 65L, "head", "newHead", "kind", "HeadSize", "negative", true))), Optional.empty()))),
+    Map.entry("merkle consistency verify: an old size of -2^63", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("bits", 64L, "head", "oldHead", "kind", "HeadSize", "negative", true))), Optional.empty()))),
+    Map.entry("merkle consistency verify: precedence: an old size of 2^63, and a saturated weight: the head first", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("bits", 64L, "head", "oldHead", "kind", "HeadSize", "negative", false))), Optional.empty()))),
+    Map.entry("merkle consistency verify: precedence: an old size of 2^63, and a 33-byte new root: the old head first", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("bits", 64L, "head", "oldHead", "kind", "HeadSize", "negative", false))), Optional.empty()))),
+    Map.entry("merkle consistency verify: precedence: a 31-byte old root, and an old size of -1: the root first", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("error", w("actual", 31L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", w("kind", "OldRoot")))), Optional.empty()))),
+    Map.entry("merkle consistency verify: precedence: a new size of -1, and a saturated weight: the head first", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("bits", 1L, "head", "newHead", "kind", "HeadSize", "negative", true))), Optional.empty()))),
+    Map.entry("merkle consistency verify: precedence: a 31-byte new root, and a saturated weight: the root first", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "Encoding", "reason", w("error", w("actual", 31L, "algorithm", "SHA-256", "expected", 32L, "kind", "InvalidLength"), "kind", "InvalidDigest", "subject", w("kind", "NewRoot")))), Optional.empty()))),
+    Map.entry("merkle consistency verify: precedence: a proof from 3 to 1, against heads of 3 and 1: the proof first", new Excluded(Unbound.NO_CALL, new Ran(w("merkle", w("kind", "InvalidSizes", "newSize", 1L, "oldSize", 3L)), Optional.empty()))),
+    Map.entry("commit: a batch whose delta weighs exactly 2^24", new Excluded(Unbound.NO_CALL, new Ran(ACCEPTED, Optional.empty()))),
+    Map.entry("commit: a batch whose delta would weigh 2^24 + 1, refused before anything is written", new Excluded(Unbound.NO_CALL, new Ran(w("versionedTrie", w("kind", "TooLarge", "limit", 16777216L, "subject", w("kind", "Delta"))), Optional.empty())))
   );
 
   private static Labels.RefusalCheck refusalCheck(Value.Map c) {
@@ -336,11 +454,7 @@ public class ProofVectorsTest {
   }
 
   private static Optional<Unbound> unbound(Value.Map c) {
-    return switch (refusalCheck(c)) {
-      case VT_VALUE, VT_CHUNK, VT_DELTA, VT_REPLICA, VT_COMMIT -> Optional.of(Unbound.NO_CALL);
-      case MERKLE_INCLUSION, MERKLE_CONSISTENCY -> Optional.ofNullable(MERKLE_GAPS.get(str(c, "name")));
-      case VT_PROOF, VT_STATE, VT_HISTORICAL, TRIE_LOOKUP, POSEIDON_PROOF, MERKLE_VERIFY, TRIE_VERIFY, TRIE_PREFIX_VERIFY -> Optional.empty();
-    };
+    return Optional.ofNullable(EXCLUDED.get(str(c, "name"))).map(Excluded::why);
   }
 
   /** A verdict other than {@code true}, which no row records: a case answered so fails. */
@@ -349,16 +463,29 @@ public class ProofVectorsTest {
   }
 
   /** A Merkle verification's outcome: {@code true} is {@code accepted}, and a refusal the family's whole error. */
-  private static Object verdict(Result<Boolean, MerkleError> r) {
-    return r.fold(e -> Map.of("merkle", ProofErrorWire.merkle(e)), held -> held ? Labels.Accepted.ACCEPTED.wire() : Verdict.FALSE);
+  private static Ran verdict(Result<Boolean, MerkleError> r) {
+    return new Ran(r.fold(e -> Map.of("merkle", ProofErrorWire.merkle(e)), held -> held ? Labels.Accepted.ACCEPTED.wire() : Verdict.FALSE), Optional.empty());
+  }
+
+  /** A case's result as its row records it: the outcome, and a Boolean check's verdict on an accepted call ({@code holds}). */
+  private record Ran(Object outcome, Optional<Boolean> holds) {}
+
+  /** A row's outcome and verdict. */
+  private static Ran recorded(Value.Map c) {
+    return new Ran(ErrorWire.row(c, "outcome"), opt(c, "holds").map(h -> bool(c, "holds")));
+  }
+
+  /** A Boolean check's result: {@code accepted} with its verdict, or the family's whole refusal under its name. */
+  private static <E> Ran held(Result<Boolean, E> r, String family, Function<E, Map<String, Object>> wire) {
+    return new Ran(r.fold(e -> Map.of(family, wire.apply(e)), x -> Labels.Accepted.ACCEPTED.wire()), r.fold(e -> Optional.empty(), Optional::of));
   }
 
   /** A trusted root of the default width, which no refusal case's proof decodes against before it is refused. */
   private static final byte[] ANY_ROOT = new byte[32];
 
   /** A case's outcome as its row writes it: {@code accepted}, or the family's whole refusal under the family's name. */
-  private static <T, E> Object refusal(Result<T, E> r, String family, Function<E, Map<String, Object>> wire) {
-    return r.fold(e -> Map.of(family, wire.apply(e)), x -> Labels.Accepted.ACCEPTED.wire());
+  private static <T, E> Ran refusal(Result<T, E> r, String family, Function<E, Map<String, Object>> wire) {
+    return new Ran(r.fold(e -> Map.of(family, wire.apply(e)), x -> Labels.Accepted.ACCEPTED.wire()), Optional.empty());
   }
 
   /** A trie lookup as the check answers it: a key the proof does not cover is {@code NotCovered}. */
@@ -371,7 +498,7 @@ public class ProofVectorsTest {
   }
 
   /** A bound case's outcome, by its check (conformance.md section 6), each argument checked in the check's order. */
-  private static Object refusalOutcome(Labels.RefusalCheck check, Value.Map c) {
+  private static Ran refusalOutcome(Labels.RefusalCheck check, Value.Map c) {
     final Value input = built(get(c, "input"));
     return switch (check) {
       case VT_STATE -> refusal(
@@ -400,36 +527,42 @@ public class ProofVectorsTest {
         Merkle.decodeConsistency(SHA256, input)
           .flatMap(p -> Merkle.verifyConsistency(Merkle.Profile.DILF4S, SHA256, hexAt(c, "oldRoot"), hexAt(c, "root"), p))
       );
-      case MERKLE_VERIFY -> refusal(Merkle.verifyLeaf(SHA256, hexAt(c, "root"), num(c, "size"), built(get(c, "claim")), input), "merkle", ProofErrorWire::merkle);
-      case TRIE_VERIFY -> refusal(
+      case MERKLE_VERIFY -> held(Merkle.verifyLeaf(SHA256, hexAt(c, "root"), num(c, "size"), built(get(c, "claim")), input), "merkle", ProofErrorWire::merkle);
+      case TRIE_VERIFY -> held(
         Trie.verify(SHA256, mode(map(get(c, "mode"))), hexAt(c, "root"), hexAt(c, "key"), opt(c, "claim").map(V::built), input),
         "trie",
         ProofErrorWire::trie
       );
       case TRIE_PREFIX_VERIFY -> {
         final List<Map.Entry<byte[], Value>> entries = rows(c, "entries").stream().map(e -> Map.entry(hexAt(e, "key"), built(get(e, "value")))).toList();
-        yield refusal(Trie.verifyPrefix(SHA256, mode(map(get(c, "mode"))), hexAt(c, "root"), hexAt(c, "prefix"), entries, input), "trie", ProofErrorWire::trie);
+        yield held(Trie.verifyPrefix(SHA256, mode(map(get(c, "mode"))), hexAt(c, "root"), hexAt(c, "prefix"), entries, input), "trie", ProofErrorWire::trie);
       }
-      case VT_VALUE, VT_CHUNK, VT_DELTA, VT_REPLICA, VT_COMMIT -> throw new MisplacedLabel("the refusal cases the binding calls", check);
+      case TRIE_RANGE_VERIFY -> {
+        final List<Map.Entry<byte[], Value>> entries = rows(c, "entries").stream().map(e -> Map.entry(hexAt(e, "key"), built(get(e, "value")))).toList();
+        // no "until" is unbounded above
+        final Optional<byte[]> until = opt(c, "until").map(u -> hexAt(c, "until"));
+        yield held(Trie.verifyRange(SHA256, mode(map(get(c, "mode"))), hexAt(c, "root"), hexAt(c, "from"), until, entries, input), "trie", ProofErrorWire::trie);
+      }
+      case VT_VALUE, VT_CHUNK, VT_DELTA, VT_REPLICA, VT_COMMIT, MERKLE_CONSISTENCY_VERIFY -> throw new MisplacedLabel("the refusal cases the binding calls", check);
     };
   }
 
   /**
-   * {@code refusals_v2.json}: every case the binding has a call for gives its row's outcome whole. The cases of a check
+   * {@code refusals_v3.json}: every case the binding has a call for gives its row's outcome whole. The cases of a check
    * it has no call for, and the Merkle cases it answers another way ({@link Unbound}, by exact name), are left out and
    * counted; the Scala reference replays each of them whole ({@code RefusalVectors}).
    */
   @Test
   void refusals() throws IOException {
-    final List<Value.Map> cases = rows(file("refusals_v2.json"), "cases");
+    final List<Value.Map> cases = rows(file("refusals_v3.json"), "cases");
     final List<Value.Map> bound = cases.stream().filter(c -> unbound(c).isEmpty()).toList();
     assertAll(Stream.concat(
       Stream.<Executable>of(
         () -> assertEquals(
           Map.ofEntries(
             Map.entry(Labels.RefusalCheck.VT_VALUE, 6L),
-            Map.entry(Labels.RefusalCheck.VT_CHUNK, 4L),
-            Map.entry(Labels.RefusalCheck.VT_DELTA, 7L),
+            Map.entry(Labels.RefusalCheck.VT_CHUNK, 6L),
+            Map.entry(Labels.RefusalCheck.VT_DELTA, 14L),
             Map.entry(Labels.RefusalCheck.VT_PROOF, 8L),
             Map.entry(Labels.RefusalCheck.VT_STATE, 4L),
             Map.entry(Labels.RefusalCheck.VT_HISTORICAL, 1L),
@@ -439,26 +572,40 @@ public class ProofVectorsTest {
             Map.entry(Labels.RefusalCheck.MERKLE_CONSISTENCY, 5L),
             Map.entry(Labels.RefusalCheck.TRIE_LOOKUP, 8L),
             Map.entry(Labels.RefusalCheck.POSEIDON_PROOF, 5L),
-            Map.entry(Labels.RefusalCheck.MERKLE_VERIFY, 5L),
+            Map.entry(Labels.RefusalCheck.MERKLE_VERIFY, 9L),
             Map.entry(Labels.RefusalCheck.TRIE_VERIFY, 10L),
-            Map.entry(Labels.RefusalCheck.TRIE_PREFIX_VERIFY, 5L)
+            Map.entry(Labels.RefusalCheck.TRIE_PREFIX_VERIFY, 5L),
+            Map.entry(Labels.RefusalCheck.MERKLE_CONSISTENCY_VERIFY, 12L),
+            Map.entry(Labels.RefusalCheck.TRIE_RANGE_VERIFY, 17L)
           ),
           cases.stream().collect(Collectors.groupingBy(ProofVectorsTest::refusalCheck, Collectors.counting())),
           "the cases of each check"
         ),
         () -> assertEquals(
-          Map.of(Unbound.NO_CALL, 21L, Unbound.ANSWERED_FALSE, 3L, Unbound.DECODED_FIRST, 4L),
+          Map.of(Unbound.NO_CALL, 42L, Unbound.ANSWERED_FALSE, 3L, Unbound.DECODED_FIRST, 4L, Unbound.SIZE_PAST_LONG, 1L),
           cases.stream().flatMap(c -> unbound(c).stream()).collect(Collectors.groupingBy(Function.identity(), Collectors.counting())),
           "the cases left out, by why"
         ),
         () -> assertEquals(
-          MERKLE_GAPS.keySet(),
-          cases.stream().map(c -> str(c, "name")).filter(MERKLE_GAPS::containsKey).collect(Collectors.toSet()),
-          "every Merkle case left out names a case"
+          EXCLUDED.keySet(),
+          cases.stream().map(c -> str(c, "name")).filter(EXCLUDED::containsKey).collect(Collectors.toSet()),
+          "every case left out names a case"
         ),
-        () -> assertEquals(53, bound.size(), "the cases the binding calls")
+        () -> assertEquals(50, cases.size() - bound.size(), "the cases left out"),
+        () -> assertEquals(
+          cases.stream().filter(c -> NO_CALL_CHECKS.contains(refusalCheck(c))).map(c -> str(c, "name")).collect(Collectors.toSet()),
+          EXCLUDED.entrySet().stream().filter(e -> e.getValue().why() == Unbound.NO_CALL).map(Map.Entry::getKey).collect(Collectors.toSet()),
+          "every case of a check the binding has no call for is left out as such, and no other"
+        ),
+        () -> assertEquals(15, cases.stream().filter(c -> opt(c, "holds").isPresent()).count(), "the verdicts the rows record"),
+        () -> assertEquals(73, bound.size(), "the cases the binding calls")
       ),
-      bound.stream().map(c -> (Executable) () -> assertEquals(ErrorWire.row(c, "outcome"), refusalOutcome(refusalCheck(c), c), str(c, "name")))
+      Stream.concat(
+        cases.stream()
+          .filter(c -> EXCLUDED.containsKey(str(c, "name")))
+          .map(c -> (Executable) () -> assertEquals(EXCLUDED.get(str(c, "name")).row(), recorded(c), str(c, "name") + ": left out, its row's whole outcome and verdict")),
+        bound.stream().map(c -> (Executable) () -> assertEquals(recorded(c), refusalOutcome(refusalCheck(c), c), str(c, "name")))
+      )
     ));
   }
 

@@ -531,13 +531,21 @@ public sealed interface JlvmError
   }
 
   /** Why a program is malformed (the schema's {@code jlvm-malformed-reason}). */
-  sealed interface MalformedReason permits MalformedReason.Canonical, MalformedReason.Render, MalformedReason.Decode, MalformedReason.NotJson, MalformedReason.HexTextSurface, MalformedReason.MissingSubexpression, MalformedReason.ObjectShape, MalformedReason.VarPathShape, MalformedReason.VarArguments, MalformedReason.UnquotedDefault, MalformedReason.VarPath, MalformedReason.UnspellablePath, MalformedReason.NullDefault, MalformedReason.SpreadUnsupported, MalformedReason.SpreadArgumentList, MalformedReason.SpreadKind, MalformedReason.BindingShadow, MalformedReason.ObjectKey, MalformedReason.FormArguments, MalformedReason.BindingName, MalformedReason.BindingShape, MalformedReason.BindingsShape, MalformedReason.DuplicateBinding, MalformedReason.UnboundBinding, MalformedReason.UnsupportedOperation, MalformedReason.ArrayCall, MalformedReason.RemovedOperation, MalformedReason.UnknownOperation {
+  sealed interface MalformedReason permits MalformedReason.Canonical, MalformedReason.Data, MalformedReason.Render, MalformedReason.Decode, MalformedReason.NotJson, MalformedReason.HexTextSurface, MalformedReason.MissingSubexpression, MalformedReason.ObjectShape, MalformedReason.VarPathShape, MalformedReason.VarArguments, MalformedReason.UnquotedDefault, MalformedReason.VarPath, MalformedReason.UnspellablePath, MalformedReason.NullDefault, MalformedReason.SpreadUnsupported, MalformedReason.SpreadArgumentList, MalformedReason.SpreadKind, MalformedReason.BindingShadow, MalformedReason.ObjectKey, MalformedReason.FormArguments, MalformedReason.BindingName, MalformedReason.BindingShape, MalformedReason.BindingsShape, MalformedReason.DuplicateBinding, MalformedReason.UnboundBinding, MalformedReason.UnsupportedOperation, MalformedReason.ArrayCall, MalformedReason.RemovedOperation, MalformedReason.UnknownOperation {
     /**
      * The program text or a binding is not canonical JSON.
      *
      * @param cause the codec's refusal
      */
     record Canonical(CanonicalError cause) implements MalformedReason {}
+
+    /**
+     * The strict JSON parser refused the data's text, or the CBOR decoder its encoding, a depth past the bound too
+     * ({@code docs/specs/jlvm.md} section 7, "Inputs and results").
+     *
+     * @param cause the codec's refusal
+     */
+    record Data(CanonicalError cause) implements MalformedReason {}
 
     /**
      * The program has no JSON surface.

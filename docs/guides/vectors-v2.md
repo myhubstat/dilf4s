@@ -19,8 +19,9 @@ Version 2 changes three things:
 - **Gas.** `unique` and `intersect` deduplicate at most 2^22 elements per array (`jlvm.md` §2), and schedule v1's
   rates for them rise from 540 to 711 (`unique`) and from 450 to 462 (`intersect`) per element (`jlvm.md` §7). Of the
   version 1 rows that call either, the 70 in which one reads an element were repriced, and the 7 in which neither does
-  (no arguments, an empty array, or a program refused before either runs) use the gas they did. The input and result rates of schedule v2 (`IoCharges`)
-  are still provisional and price no row.
+  (no arguments, an empty array, or a program refused before either runs) use the gas they did. The input and result
+  rates of schedule v2 (`IoCharges`) price no version 2 row: they took effect with the version 3 rows
+  (`vectors-v3.md`).
 - **The bit-length rule.** A field that reports a bit length names the caller's integer by its sign and the bit length
   of its magnitude: 0 has 0 bits, 1 and -1 have 1, and `2^k` and `-2^k` have `k + 1` (`conformance.md` §8). Before,
   some fields used Java's `bitLength`, where -1 has 0 bits and `-2^k` has `k`, and had no sign. Rows now pin the rule
@@ -50,7 +51,8 @@ Counts are rows, version 1 → version 2.
 Since version 2, the sigma prover draws its randomness under a framed key (`sigma.md` §7), so the proofs it made were
 made again in place, with the same row counts and outcomes: every `proof` of `sigma_dilf4s_v1.json` (120 rows; Ergo's
 verifier accepts the 20 valid ones, and its verdict on every row is unchanged) and of `sigma_refusals_v2.json`'s
-`cases` (20 of 21 rows; `empty-proof` holds none). Their names move with the next version sweep.
+`cases` (20 of 21 rows; `empty-proof` holds none). Their names move with the next version sweep: version 3
+(`vectors-v3.md`).
 
 ## The bit-length rows
 

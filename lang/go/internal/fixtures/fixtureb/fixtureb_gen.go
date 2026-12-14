@@ -14,13 +14,29 @@ type BoundedBytes = []byte
 
 // EncodeBoundedBytes is the canonical value of x, encoded at at.
 func EncodeBoundedBytes(x BoundedBytes, at core.Encoding) (core.Value, error) {
-	return core.SizedBytes{Lo: 0, Hi: 1024}.Encode(x, at)
+	return core.SizedBytes{Lo: 0, Hi: core.Some(1024)}.Encode(x, at)
 }
 
 // DecodeBoundedBytes is the BoundedBytes of v.
 func DecodeBoundedBytes(v core.Value) (BoundedBytes, error) {
-	return core.SizedBytes{Lo: 0, Hi: 1024}.Decode(v)
+	return core.SizedBytes{Lo: 0, Hi: core.Some(1024)}.Decode(v)
 }
+
+// BoundedBytesCodec is BoundedBytes's codec (EncodeBoundedBytes, DecodeBoundedBytes), as composites and entry points take it.
+type BoundedBytesCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBoundedBytes.
+func (BoundedBytesCodec) Encode(x BoundedBytes, at core.Encoding) (core.Value, error) {
+	return EncodeBoundedBytes(x, at)
+}
+
+// Decode is DecodeBoundedBytes.
+func (BoundedBytesCodec) Decode(v core.Value) (BoundedBytes, error) {
+	return DecodeBoundedBytes(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BoundedBytesCodec) IsNil() bool { return c == nil }
 
 // Branch is `branch` (lang/go/internal/fixtures/schemas/fixture-b.cddl): a choice of Tree and Leaf, each held by value (a pointer to one is no alternative).
 type Branch interface {
@@ -65,6 +81,22 @@ func DecodeBranch(v core.Value) (Branch, error) {
 	}
 }
 
+// BranchCodec is Branch's codec (EncodeBranch, DecodeBranch), as composites and entry points take it.
+type BranchCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBranch.
+func (BranchCodec) Encode(x Branch, at core.Encoding) (core.Value, error) {
+	return EncodeBranch(x, at)
+}
+
+// Decode is DecodeBranch.
+func (BranchCodec) Decode(v core.Value) (Branch, error) {
+	return DecodeBranch(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BranchCodec) IsNil() bool { return c == nil }
+
 // Choice is `choice` (lang/go/internal/fixtures/schemas/fixture-b.cddl): a choice of ChoiceItem, Local, ChoiceEmpty and ChoiceMode, each held by value (a pointer to one is no alternative).
 //
 // A record of another package, a record of this one, a text, and another package's choice of texts.
@@ -78,6 +110,18 @@ type ChoiceItem struct {
 	Value fixturea.Item
 }
 
+// ShowAt writes x into s as fmt formats it, its value by core.ShowValue, depth levels in (core.Show).
+func (x ChoiceItem) ShowAt(s *core.Show, depth int) {
+	s.Text("{")
+	core.ShowValue(s, depth, x.Value)
+	s.Text("}")
+}
+
+// ShowPointer shows the wrapper x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *ChoiceItem) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[ChoiceItem])(s, depth, x)
+}
+
 // ChoiceEmpty is the text "empty", an alternative of Choice.
 type ChoiceEmpty struct{}
 
@@ -85,6 +129,18 @@ type ChoiceEmpty struct{}
 type ChoiceMode struct {
 	// Value is the alternative.
 	Value fixturea.Mode
+}
+
+// ShowAt writes x into s as fmt formats it, its value by core.ShowValue, depth levels in (core.Show).
+func (x ChoiceMode) ShowAt(s *core.Show, depth int) {
+	s.Text("{")
+	core.ShowValue(s, depth, x.Value)
+	s.Text("}")
+}
+
+// ShowPointer shows the wrapper x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *ChoiceMode) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[ChoiceMode])(s, depth, x)
 }
 
 func (ChoiceItem) isChoice() {}
@@ -138,6 +194,22 @@ func DecodeChoice(v core.Value) (Choice, error) {
 		return ChoiceMode{Value: fixturea.ModeOff}, nil
 	}
 }
+
+// ChoiceCodec is Choice's codec (EncodeChoice, DecodeChoice), as composites and entry points take it.
+type ChoiceCodec struct{ core.NoMisuse }
+
+// Encode is EncodeChoice.
+func (ChoiceCodec) Encode(x Choice, at core.Encoding) (core.Value, error) {
+	return EncodeChoice(x, at)
+}
+
+// Decode is DecodeChoice.
+func (ChoiceCodec) Decode(v core.Value) (Choice, error) {
+	return DecodeChoice(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ChoiceCodec) IsNil() bool { return c == nil }
 
 // Everything is `everything` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 type Everything struct {
@@ -276,11 +348,11 @@ func EncodeEverything(x Everything, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f11, err := encodeBytes4(x.Fixed, inner)
+	f11, err := bytes4{}.Encode(x.Fixed, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f12, err := core.SizedBytes{Lo: 1, Hi: 3}.Encode(x.Sized, inner)
+	f12, err := core.SizedBytes{Lo: 1, Hi: core.Some(3)}.Encode(x.Sized, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -292,7 +364,7 @@ func EncodeEverything(x Everything, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f15, err := core.SizedText{Lo: 0, Hi: 8}.Encode(x.SizedText, inner)
+	f15, err := core.SizedText{Lo: 0, Hi: core.Some(8)}.Encode(x.SizedText, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -320,23 +392,23 @@ func EncodeEverything(x Everything, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f22, err := core.VecOf[[]uint64]{Lo: 0, Hi: -1, Enc: core.VecOf[uint64]{Lo: 0, Hi: -1, Enc: core.EncodeUint, Dec: core.DecodeUint}.Encode, Dec: core.VecOf[uint64]{Lo: 0, Hi: -1, Enc: core.EncodeUint, Dec: core.DecodeUint}.Decode}.Encode(x.List, inner)
+	f22, err := core.VecOf[[]uint64]{Lo: 0, Hi: core.None[int](), Elem: core.VecOf[uint64]{Lo: 0, Hi: core.None[int](), Elem: core.UintCodec{}}}.Encode(x.List, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f23, err := core.VecOf[string]{Lo: 1, Hi: 3, Enc: core.EncodeText, Dec: core.DecodeText}.Encode(x.Bounded, inner)
+	f23, err := core.VecOf[string]{Lo: 1, Hi: core.Some(3), Elem: core.TextCodec{}}.Encode(x.Bounded, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f24, err := core.TextMapCodec[fixturea.Items]{Enc: fixturea.EncodeItems, Dec: fixturea.DecodeItems}.Encode(x.Map, inner)
+	f24, err := core.TextMapCodec[fixturea.Items]{Value: fixturea.ItemsCodec{}}.Encode(x.Map, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f25, err := core.EncodeOptional(x.Maybe, inner, EncodeWide)
+	f25, err := core.EncodeOptional(x.Maybe, inner, WideCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f26, err := core.EncodeOptional(x.Choice, inner, EncodeChoice)
+	f26, err := core.EncodeOptional(x.Choice, inner, ChoiceCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -361,126 +433,142 @@ func DecodeEverything(v core.Value) (Everything, error) {
 	if err != nil {
 		return Everything{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 1}); err != nil {
 		return Everything{}, err
 	}
-	if _, err := core.Required(f, "tag", core.LiteralText("fixture")); err != nil {
+	if _, err := core.Required(f, "tag", core.LiteralText{Lit: "fixture"}); err != nil {
 		return Everything{}, err
 	}
-	f2, err := core.Required(f, "u", core.DecodeUint)
+	f2, err := core.Required(f, "u", core.UintCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f3, err := core.Required(f, "i", core.DecodeInt)
+	f3, err := core.Required(f, "i", core.IntCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f4, err := core.Required(f, "n", core.DecodeNint)
+	f4, err := core.Required(f, "n", core.NintCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f5, err := core.Required(f, "u32", core.Uint32In{Lo: 0, Hi: 255}.Decode)
+	f5, err := core.Required(f, "u32", core.Uint32In{Lo: 0, Hi: 255})
 	if err != nil {
 		return Everything{}, err
 	}
-	f6, err := core.Required(f, "i32", core.Int32In{Lo: -5, Hi: 5}.Decode)
+	f6, err := core.Required(f, "i32", core.Int32In{Lo: -5, Hi: 5})
 	if err != nil {
 		return Everything{}, err
 	}
-	f7, err := core.Required(f, "u64", core.Uint64In{Lo: 0, Hi: 18446744073709551615}.Decode)
+	f7, err := core.Required(f, "u64", core.Uint64In{Lo: 0, Hi: 18446744073709551615})
 	if err != nil {
 		return Everything{}, err
 	}
-	f8, err := core.Required(f, "i64", core.Int64In{Lo: -9223372036854775808, Hi: 9223372036854775807}.Decode)
+	f8, err := core.Required(f, "i64", core.Int64In{Lo: -9223372036854775808, Hi: 9223372036854775807})
 	if err != nil {
 		return Everything{}, err
 	}
-	f9, err := core.Required(f, "big", core.IntIn{Lo: core.BigBound{Negative: false, Magnitude: ""}, Hi: core.BigBound{Negative: false, Magnitude: "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"}}.Decode)
+	f9, err := core.Required(f, "big", core.IntIn{Lo: core.BigBound{Negative: false, Magnitude: ""}, Hi: core.BigBound{Negative: false, Magnitude: "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"}})
 	if err != nil {
 		return Everything{}, err
 	}
-	f10, err := core.Required(f, "bytes", core.DecodeBytes)
+	f10, err := core.Required(f, "bytes", core.BytesCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f11, err := core.Required(f, "fixed", decodeBytes4)
+	f11, err := core.Required(f, "fixed", bytes4{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f12, err := core.Required(f, "sized", core.SizedBytes{Lo: 1, Hi: 3}.Decode)
+	f12, err := core.Required(f, "sized", core.SizedBytes{Lo: 1, Hi: core.Some(3)})
 	if err != nil {
 		return Everything{}, err
 	}
-	f13, err := core.Required(f, "bounded-by-limit", DecodeBoundedBytes)
+	f13, err := core.Required(f, "bounded-by-limit", BoundedBytesCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f14, err := core.Required(f, "text", core.DecodeText)
+	f14, err := core.Required(f, "text", core.TextCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f15, err := core.Required(f, "sized-text", core.SizedText{Lo: 0, Hi: 8}.Decode)
+	f15, err := core.Required(f, "sized-text", core.SizedText{Lo: 0, Hi: core.Some(8)})
 	if err != nil {
 		return Everything{}, err
 	}
-	f16, err := core.Required(f, "hex", core.Matching{Pattern: core.PatternHex}.Decode)
+	f16, err := core.Required(f, "hex", core.Matching{Pattern: core.PatternHex})
 	if err != nil {
 		return Everything{}, err
 	}
-	f17, err := core.Required(f, "hex0x", core.Matching{Pattern: core.PatternHex0x}.Decode)
+	f17, err := core.Required(f, "hex0x", core.Matching{Pattern: core.PatternHex0x})
 	if err != nil {
 		return Everything{}, err
 	}
-	f18, err := core.Required(f, "decimal", core.Matching{Pattern: core.PatternDecimal}.Decode)
+	f18, err := core.Required(f, "decimal", core.Matching{Pattern: core.PatternDecimal})
 	if err != nil {
 		return Everything{}, err
 	}
-	f19, err := core.Required(f, "state-key", core.Matching{Pattern: core.PatternStateKey}.Decode)
+	f19, err := core.Required(f, "state-key", core.Matching{Pattern: core.PatternStateKey})
 	if err != nil {
 		return Everything{}, err
 	}
-	f20, err := core.Required(f, "flag", core.DecodeBool)
+	f20, err := core.Required(f, "flag", core.BoolCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f21, err := core.Required(f, "any", core.DecodeAny)
+	f21, err := core.Required(f, "any", core.AnyCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f22, err := core.Required(f, "list", core.VecOf[[]uint64]{Lo: 0, Hi: -1, Enc: core.VecOf[uint64]{Lo: 0, Hi: -1, Enc: core.EncodeUint, Dec: core.DecodeUint}.Encode, Dec: core.VecOf[uint64]{Lo: 0, Hi: -1, Enc: core.EncodeUint, Dec: core.DecodeUint}.Decode}.Decode)
+	f22, err := core.Required(f, "list", core.VecOf[[]uint64]{Lo: 0, Hi: core.None[int](), Elem: core.VecOf[uint64]{Lo: 0, Hi: core.None[int](), Elem: core.UintCodec{}}})
 	if err != nil {
 		return Everything{}, err
 	}
-	f23, err := core.Required(f, "bounded", core.VecOf[string]{Lo: 1, Hi: 3, Enc: core.EncodeText, Dec: core.DecodeText}.Decode)
+	f23, err := core.Required(f, "bounded", core.VecOf[string]{Lo: 1, Hi: core.Some(3), Elem: core.TextCodec{}})
 	if err != nil {
 		return Everything{}, err
 	}
-	f24, err := core.Required(f, "map", core.TextMapCodec[fixturea.Items]{Enc: fixturea.EncodeItems, Dec: fixturea.DecodeItems}.Decode)
+	f24, err := core.Required(f, "map", core.TextMapCodec[fixturea.Items]{Value: fixturea.ItemsCodec{}})
 	if err != nil {
 		return Everything{}, err
 	}
-	f25, err := core.OptionalField(f, "maybe", DecodeWide)
+	f25, err := core.OptionalField(f, "maybe", WideCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f26, err := core.OptionalField(f, "choice", DecodeChoice)
+	f26, err := core.OptionalField(f, "choice", ChoiceCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f27, err := core.Required(f, "mode", fixturea.DecodeMode)
+	f27, err := core.Required(f, "mode", fixturea.ModeCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f28, err := core.Required(f, "op", DecodeOp)
+	f28, err := core.Required(f, "op", OpCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
-	f29, err := core.Required(f, "items", DecodeItemsAgain)
+	f29, err := core.Required(f, "items", ItemsAgainCodec{})
 	if err != nil {
 		return Everything{}, err
 	}
 	return Everything{U: f2, I: f3, N: f4, U32: f5, I32: f6, U64: f7, I64: f8, Big: f9, Bytes: f10, Fixed: f11, Sized: f12, BoundedByLimit: f13, Text: f14, SizedText: f15, Hex: f16, Hex0x: f17, Decimal: f18, StateKey: f19, Flag: f20, Any: f21, List: f22, Bounded: f23, Map: f24, Maybe: f25, Choice: f26, Mode: f27, Op: f28, Items: f29}, nil
 }
+
+// EverythingCodec is Everything's codec (EncodeEverything, DecodeEverything), as composites and entry points take it.
+type EverythingCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEverything.
+func (EverythingCodec) Encode(x Everything, at core.Encoding) (core.Value, error) {
+	return EncodeEverything(x, at)
+}
+
+// Decode is DecodeEverything.
+func (EverythingCodec) Decode(v core.Value) (Everything, error) {
+	return DecodeEverything(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *EverythingCodec) IsNil() bool { return c == nil }
 
 // ItemsAgain is `items-again` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 type ItemsAgain = fixturea.Items
@@ -494,6 +582,22 @@ func EncodeItemsAgain(x ItemsAgain, at core.Encoding) (core.Value, error) {
 func DecodeItemsAgain(v core.Value) (ItemsAgain, error) {
 	return fixturea.DecodeItems(v)
 }
+
+// ItemsAgainCodec is ItemsAgain's codec (EncodeItemsAgain, DecodeItemsAgain), as composites and entry points take it.
+type ItemsAgainCodec struct{ core.NoMisuse }
+
+// Encode is EncodeItemsAgain.
+func (ItemsAgainCodec) Encode(x ItemsAgain, at core.Encoding) (core.Value, error) {
+	return EncodeItemsAgain(x, at)
+}
+
+// Decode is DecodeItemsAgain.
+func (ItemsAgainCodec) Decode(v core.Value) (ItemsAgain, error) {
+	return DecodeItemsAgain(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ItemsAgainCodec) IsNil() bool { return c == nil }
 
 // Leaf is `leaf` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 type Leaf struct {
@@ -520,12 +624,28 @@ func DecodeLeaf(v core.Value) (Leaf, error) {
 	if err != nil {
 		return Leaf{}, err
 	}
-	f0, err := core.Required(f, "leaf", core.DecodeUint)
+	f0, err := core.Required(f, "leaf", core.UintCodec{})
 	if err != nil {
 		return Leaf{}, err
 	}
 	return Leaf{Leaf: f0}, nil
 }
+
+// LeafCodec is Leaf's codec (EncodeLeaf, DecodeLeaf), as composites and entry points take it.
+type LeafCodec struct{ core.NoMisuse }
+
+// Encode is EncodeLeaf.
+func (LeafCodec) Encode(x Leaf, at core.Encoding) (core.Value, error) {
+	return EncodeLeaf(x, at)
+}
+
+// Decode is DecodeLeaf.
+func (LeafCodec) Decode(v core.Value) (Leaf, error) {
+	return DecodeLeaf(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *LeafCodec) IsNil() bool { return c == nil }
 
 // Local is `local` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 type Local struct {
@@ -552,12 +672,28 @@ func DecodeLocal(v core.Value) (Local, error) {
 	if err != nil {
 		return Local{}, err
 	}
-	f0, err := core.Required(f, "y", core.DecodeUint)
+	f0, err := core.Required(f, "y", core.UintCodec{})
 	if err != nil {
 		return Local{}, err
 	}
 	return Local{Y: f0}, nil
 }
+
+// LocalCodec is Local's codec (EncodeLocal, DecodeLocal), as composites and entry points take it.
+type LocalCodec struct{ core.NoMisuse }
+
+// Encode is EncodeLocal.
+func (LocalCodec) Encode(x Local, at core.Encoding) (core.Value, error) {
+	return EncodeLocal(x, at)
+}
+
+// Decode is DecodeLocal.
+func (LocalCodec) Decode(v core.Value) (Local, error) {
+	return DecodeLocal(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *LocalCodec) IsNil() bool { return c == nil }
 
 // MaxSmall is `max-small` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 const MaxSmall = 1024
@@ -589,11 +725,11 @@ func EncodeNode(x Node, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Next, inner, core.Pointer[Node]{Enc: EncodeNode, Dec: DecodeNode}.Encode)
+	f1, err := core.EncodeOptional(x.Next, inner, core.Pointer[Node]{Elem: NodeCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[Node]{Lo: 0, Hi: -1, Enc: EncodeNode, Dec: DecodeNode}.Encode(x.Children, inner)
+	f2, err := core.VecOf[Node]{Lo: 0, Hi: core.None[int](), Elem: NodeCodec{}}.Encode(x.Children, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -606,19 +742,61 @@ func DecodeNode(v core.Value) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	f0, err := core.Required(f, "value", core.DecodeUint)
+	f0, err := core.Required(f, "value", core.UintCodec{})
 	if err != nil {
 		return Node{}, err
 	}
-	f1, err := core.OptionalField(f, "next", core.Pointer[Node]{Enc: EncodeNode, Dec: DecodeNode}.Decode)
+	f1, err := core.OptionalField(f, "next", core.Pointer[Node]{Elem: NodeCodec{}})
 	if err != nil {
 		return Node{}, err
 	}
-	f2, err := core.Required(f, "children", core.VecOf[Node]{Lo: 0, Hi: -1, Enc: EncodeNode, Dec: DecodeNode}.Decode)
+	f2, err := core.Required(f, "children", core.VecOf[Node]{Lo: 0, Hi: core.None[int](), Elem: NodeCodec{}})
 	if err != nil {
 		return Node{}, err
 	}
 	return Node{Value: f0, Next: f1, Children: f2}, nil
+}
+
+// NodeCodec is Node's codec (EncodeNode, DecodeNode), as composites and entry points take it.
+type NodeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeNode.
+func (NodeCodec) Encode(x Node, at core.Encoding) (core.Value, error) {
+	return EncodeNode(x, at)
+}
+
+// Decode is DecodeNode.
+func (NodeCodec) Decode(v core.Value) (Node, error) {
+	return DecodeNode(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *NodeCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x Node) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "Node{") {
+		return
+	}
+	s.Text("Value: ")
+	core.ShowValue[uint64](s, depth+1, x.Value)
+	s.Text(", Next: ")
+	core.ShowOptionalOf(core.ShowPointerOf(core.ShowValue[Node]))(s, depth+1, x.Next)
+	s.Text(", Children: ")
+	core.ShowSliceOf(core.ShowValue[Node])(s, depth+1, x.Children)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x Node) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x Node) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *Node) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[Node])(s, depth, x)
 }
 
 // Op is `op` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
@@ -644,6 +822,15 @@ func AllOp() []Op {
 	return []Op{OpNot, OpEq}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x Op) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *Op) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[Op])(s, depth, x)
+}
+
 // EncodeOp is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeOp(x Op, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "Op", at)
@@ -653,6 +840,22 @@ func EncodeOp(x Op, at core.Encoding) (core.Value, error) {
 func DecodeOp(v core.Value) (Op, error) {
 	return core.DecodeTextChoice(v, Op.Valid)
 }
+
+// OpCodec is Op's codec (EncodeOp, DecodeOp), as composites and entry points take it.
+type OpCodec struct{ core.NoMisuse }
+
+// Encode is EncodeOp.
+func (OpCodec) Encode(x Op, at core.Encoding) (core.Value, error) {
+	return EncodeOp(x, at)
+}
+
+// Decode is DecodeOp.
+func (OpCodec) Decode(v core.Value) (Op, error) {
+	return DecodeOp(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *OpCodec) IsNil() bool { return c == nil }
 
 // OuterError is `outer-error` (lang/go/internal/fixtures/schemas/fixture-b.cddl): an error family, by kind (OuterErrorKind).
 type OuterError interface {
@@ -729,7 +932,7 @@ func EncodeOuterError(x OuterError, at core.Encoding) (core.Value, error) {
 		if err != nil {
 			return core.Value{}, err
 		}
-		f1, err := core.EncodeOptional(e.Limit, inner, core.Uint32In{Lo: 0, Hi: 1024}.Encode)
+		f1, err := core.EncodeOptional(e.Limit, inner, core.Uint32In{Lo: 0, Hi: 1024})
 		if err != nil {
 			return core.Value{}, err
 		}
@@ -754,7 +957,7 @@ func DecodeOuterError(v core.Value) (OuterError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "error", fixturea.DecodeInnerError)
+		f0, err := core.Required(f, "error", fixturea.InnerErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -764,17 +967,33 @@ func DecodeOuterError(v core.Value) (OuterError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.OptionalField(f, "limit", core.Uint32In{Lo: 0, Hi: 1024}.Decode)
+		f0, err := core.OptionalField(f, "limit", core.Uint32In{Lo: 0, Hi: 1024})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "mode", fixturea.DecodeMode)
+		f1, err := core.Required(f, "mode", fixturea.ModeCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return OuterErrorBare{Limit: f0, Mode: f1}, nil
 	}
 }
+
+// OuterErrorCodec is OuterError's codec (EncodeOuterError, DecodeOuterError), as composites and entry points take it.
+type OuterErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeOuterError.
+func (OuterErrorCodec) Encode(x OuterError, at core.Encoding) (core.Value, error) {
+	return EncodeOuterError(x, at)
+}
+
+// Decode is DecodeOuterError.
+func (OuterErrorCodec) Decode(v core.Value) (OuterError, error) {
+	return DecodeOuterError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *OuterErrorCodec) IsNil() bool { return c == nil }
 
 // OuterErrorKind is `outer-error-kind` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 type OuterErrorKind string
@@ -799,6 +1018,15 @@ func AllOuterErrorKind() []OuterErrorKind {
 	return []OuterErrorKind{OuterErrorKindWrap, OuterErrorKindBare}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x OuterErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *OuterErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[OuterErrorKind])(s, depth, x)
+}
+
 // EncodeOuterErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeOuterErrorKind(x OuterErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "OuterErrorKind", at)
@@ -808,6 +1036,22 @@ func EncodeOuterErrorKind(x OuterErrorKind, at core.Encoding) (core.Value, error
 func DecodeOuterErrorKind(v core.Value) (OuterErrorKind, error) {
 	return core.DecodeTextChoice(v, OuterErrorKind.Valid)
 }
+
+// OuterErrorKindCodec is OuterErrorKind's codec (EncodeOuterErrorKind, DecodeOuterErrorKind), as composites and entry points take it.
+type OuterErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeOuterErrorKind.
+func (OuterErrorKindCodec) Encode(x OuterErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodeOuterErrorKind(x, at)
+}
+
+// Decode is DecodeOuterErrorKind.
+func (OuterErrorKindCodec) Decode(v core.Value) (OuterErrorKind, error) {
+	return DecodeOuterErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *OuterErrorKindCodec) IsNil() bool { return c == nil }
 
 // Ping is `ping` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
 type Ping struct {
@@ -821,7 +1065,7 @@ func EncodePing(x Ping, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.EncodeOptional(x.Pong, inner, core.Pointer[Pong]{Enc: EncodePong, Dec: DecodePong}.Encode)
+	f0, err := core.EncodeOptional(x.Pong, inner, core.Pointer[Pong]{Elem: PongCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -834,11 +1078,49 @@ func DecodePing(v core.Value) (Ping, error) {
 	if err != nil {
 		return Ping{}, err
 	}
-	f0, err := core.OptionalField(f, "pong", core.Pointer[Pong]{Enc: EncodePong, Dec: DecodePong}.Decode)
+	f0, err := core.OptionalField(f, "pong", core.Pointer[Pong]{Elem: PongCodec{}})
 	if err != nil {
 		return Ping{}, err
 	}
 	return Ping{Pong: f0}, nil
+}
+
+// PingCodec is Ping's codec (EncodePing, DecodePing), as composites and entry points take it.
+type PingCodec struct{ core.NoMisuse }
+
+// Encode is EncodePing.
+func (PingCodec) Encode(x Ping, at core.Encoding) (core.Value, error) {
+	return EncodePing(x, at)
+}
+
+// Decode is DecodePing.
+func (PingCodec) Decode(v core.Value) (Ping, error) {
+	return DecodePing(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PingCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x Ping) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "Ping{") {
+		return
+	}
+	s.Text("Pong: ")
+	core.ShowOptionalOf(core.ShowPointerOf(core.ShowValue[Pong]))(s, depth+1, x.Pong)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x Ping) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x Ping) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *Ping) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[Ping])(s, depth, x)
 }
 
 // Pong is `pong` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
@@ -853,7 +1135,7 @@ func EncodePong(x Pong, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.Pointer[Ping]{Enc: EncodePing, Dec: DecodePing}.Encode(x.Ping, inner)
+	f0, err := core.Pointer[Ping]{Elem: PingCodec{}}.Encode(x.Ping, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -866,11 +1148,49 @@ func DecodePong(v core.Value) (Pong, error) {
 	if err != nil {
 		return Pong{}, err
 	}
-	f0, err := core.Required(f, "ping", core.Pointer[Ping]{Enc: EncodePing, Dec: DecodePing}.Decode)
+	f0, err := core.Required(f, "ping", core.Pointer[Ping]{Elem: PingCodec{}})
 	if err != nil {
 		return Pong{}, err
 	}
 	return Pong{Ping: f0}, nil
+}
+
+// PongCodec is Pong's codec (EncodePong, DecodePong), as composites and entry points take it.
+type PongCodec struct{ core.NoMisuse }
+
+// Encode is EncodePong.
+func (PongCodec) Encode(x Pong, at core.Encoding) (core.Value, error) {
+	return EncodePong(x, at)
+}
+
+// Decode is DecodePong.
+func (PongCodec) Decode(v core.Value) (Pong, error) {
+	return DecodePong(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PongCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x Pong) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "Pong{") {
+		return
+	}
+	s.Text("Ping: ")
+	core.ShowPointerOf(core.ShowValue[Ping])(s, depth+1, x.Ping)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x Pong) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x Pong) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *Pong) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[Pong])(s, depth, x)
 }
 
 // Tree is `tree` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
@@ -907,15 +1227,55 @@ func DecodeTree(v core.Value) (Tree, error) {
 	if err != nil {
 		return Tree{}, err
 	}
-	f0, err := core.Required(f, "left", DecodeBranch)
+	f0, err := core.Required(f, "left", BranchCodec{})
 	if err != nil {
 		return Tree{}, err
 	}
-	f1, err := core.Required(f, "right", DecodeBranch)
+	f1, err := core.Required(f, "right", BranchCodec{})
 	if err != nil {
 		return Tree{}, err
 	}
 	return Tree{Left: f0, Right: f1}, nil
+}
+
+// TreeCodec is Tree's codec (EncodeTree, DecodeTree), as composites and entry points take it.
+type TreeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTree.
+func (TreeCodec) Encode(x Tree, at core.Encoding) (core.Value, error) {
+	return EncodeTree(x, at)
+}
+
+// Decode is DecodeTree.
+func (TreeCodec) Decode(v core.Value) (Tree, error) {
+	return DecodeTree(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TreeCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x Tree) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "Tree{") {
+		return
+	}
+	s.Text("Left: ")
+	core.ShowValue[Branch](s, depth+1, x.Left)
+	s.Text(", Right: ")
+	core.ShowValue[Branch](s, depth+1, x.Right)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x Tree) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x Tree) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *Tree) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[Tree])(s, depth, x)
 }
 
 // Wide is `wide` (lang/go/internal/fixtures/schemas/fixture-b.cddl).
@@ -967,13 +1327,33 @@ func DecodeWide(v core.Value) (Wide, error) {
 	return core.DecodeEnum(v, AllWide(), Wide.Wire, "Wide")
 }
 
-// encodeBytes4 is the byte string holding a copy of x.
-func encodeBytes4(x [4]byte, at core.Encoding) (core.Value, error) {
+// WideCodec is Wide's codec (EncodeWide, DecodeWide), as composites and entry points take it.
+type WideCodec struct{ core.NoMisuse }
+
+// Encode is EncodeWide.
+func (WideCodec) Encode(x Wide, at core.Encoding) (core.Value, error) {
+	return EncodeWide(x, at)
+}
+
+// Decode is DecodeWide.
+func (WideCodec) Decode(v core.Value) (Wide, error) {
+	return DecodeWide(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *WideCodec) IsNil() bool { return c == nil }
+
+// bytes4 is the codec of a byte string of 4 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes4 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes4) Encode(x [4]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes4 is the byte string v, if it is exactly 4 bytes long.
-func decodeBytes4(v core.Value) ([4]byte, error) {
+// Decode is the byte string v, if it is exactly 4 bytes long.
+func (bytes4) Decode(v core.Value) ([4]byte, error) {
 	var x [4]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err

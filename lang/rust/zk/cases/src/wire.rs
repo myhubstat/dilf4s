@@ -9,8 +9,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
-use dilf4s_core::CanonicalError;
-use dilf4s_core::codec::{Model, ModelError};
+use dilf4s_core::codec::{Model, ModelError, ToCborError};
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -22,8 +21,9 @@ pub struct Wire<T> {
 }
 
 impl<T: Model> Wire<T> {
-    /// `value`'s canonical CBOR, refused as its codec refuses it (a field outside its schema, a depth past the bound).
-    pub fn new(value: &T) -> Result<Self, CanonicalError> {
+    /// `value`'s canonical CBOR, refused as its codec refuses it (a field outside its schema, a depth past the bound) or
+    /// as the encoder refuses an encoding past the ceiling.
+    pub fn new(value: &T) -> Result<Self, ToCborError> {
         value.to_cbor().map(|cbor| Self { cbor, model: PhantomData })
     }
 

@@ -17,7 +17,7 @@ import weaver.SimpleIOSuite
 
 /**
  * The coverage gate of docs/specs/conformance.md §6 for the JLVM's errors: every case of `JlvmError` has a row of
- * `jlvm_v2.json` pinning it whole, both kinds of `Site` (an operation, and the `var` read of a computed path) have a
+ * `jlvm_v3.json` pinning it whole, both kinds of `Site` (an operation, and the `var` read of a computed path) have a
  * row pinning an error's `op` (jlvm.md §3), and the reasons, roles, constructs, path refusals, call names and counts
  * no row pins are exactly the listed unreachable ones. The cases come
  * from the compiler (`Mirror.SumOf`) and the generated kinds, so a new kind, site or reason fails this suite until a
@@ -62,7 +62,7 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
     case _                               => None
   }
 
-  test("exactly 114 Crypto refusals record the expected cause families") {
+  test("exactly 116 Crypto refusals record the expected cause families") {
     errors.map { es =>
       val caused = es.filter(cause(_).isDefined)
       val expected = Set(
@@ -77,7 +77,7 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
       )
       expect
         .same(Set(JlvmErrorKind.Crypto), caused.map(_.kind).toSet)
-        .and(expect.same(114, caused.size))
+        .and(expect.same(116, caused.size))
         .and(expect.same(expected, caused.flatMap(cause).map(_.kind).toSet))
     }
   }
@@ -91,7 +91,7 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
       val crypto = es.collect { case e: views.JlvmError.Crypto => e }
       expect
         .same(Vector.empty, crypto.filter(e => refusal(e.reason) != e.cause.isDefined))
-        .and(expect.same(114, crypto.count(e => refusal(e.reason))))
+        .and(expect.same(116, crypto.count(e => refusal(e.reason))))
     }
   }
 
@@ -212,9 +212,6 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
     Pin.Malformed(views.JlvmMalformedReasonKind.UnsupportedOperation),
     Pin.Malformed(views.JlvmMalformedReasonKind.IndexFault),
     Pin.Crypto(views.JlvmCryptoReasonKind.Unavailable),
-    // rendering a program's surface: no vector row renders one
-    Pin.Malformed(views.JlvmMalformedReasonKind.Render),
-    Pin.Malformed(views.JlvmMalformedReasonKind.HexTextSurface),
     // a program built through the API: neither the surface nor the canonical form reads as one
     Pin.Malformed(views.JlvmMalformedReasonKind.UnspellablePath),
     Pin.Malformed(views.JlvmMalformedReasonKind.NullDefault),

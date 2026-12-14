@@ -5,7 +5,7 @@ import cats.syntax.all._
 import xyz.kd5ujc.accumulators.ProofInput
 import xyz.kd5ujc.accumulators.trie.{TrieProof, TrieProofs}
 import xyz.kd5ujc.accumulators.versioned.VersionedTrie.Head
-import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, DecodeFailure}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, Codec, DecodeFailure, SchemaReason}
 import xyz.kd5ujc.core.hash.{Digest, HashError, Hasher}
 import xyz.kd5ujc.models.{trie => WT, versioned_trie => W}
 
@@ -63,14 +63,30 @@ object VersionedTrieWire {
     VersionedTrie.trie(TrieProofs.encode(p)).flatMap(WT.TrieProof.codec.decoder.decode(_).leftMap(decoded))
 
   private def fromTrieProof[H: Hasher](w: WT.TrieProof): Either[VersionedTrieError, TrieProof[H]] =
-    WT.TrieProof.codec.encode(w).leftMap(canonical).flatMap(v => VersionedTrie.trie(TrieProofs.decode[H](v)))
+    WT.TrieProof.codec
+      .encodeWithin(w, ProofInput.MaxProofWeight)
+      .leftMap(reencoded)
+      .flatMap(v => VersionedTrie.trie(TrieProofs.decode[H](v)))
 
   /**
-   * A record no verifier would decode is never produced: one heavier than `ProofInput.MaxProofWeight` is `TooLarge`
-   * with that limit (docs/specs/conformance.md §5).
+   * A caller's proof read back to its value: outside the data model is `Malformed` keeping the codec's refusal, and
+   * heavier than `ProofInput.MaxProofWeight` is `Malformed`, as [[bounded]] refuses it (a part of a proof it bounded
+   * never is).
    */
-  private def producible(what: LimitSubject)(v: CanonicalValue): Either[VersionedTrieError, CanonicalValue] =
-    Either.cond(v.weight <= ProofInput.MaxProofWeight, v, VersionedTrieError.TooLarge(what, ProofInput.MaxProofWeight))
+  private def reencoded(e: Codec.Refusal): VersionedTrieError = e match {
+    case c: CanonicalError => canonical(c)
+    case t: Cbor.TooLarge  => VersionedTrieError.Malformed(MalformedReason.ProofWeight(t.limit.toLong))
+  }
+
+  /**
+   * A record no verifier would decode is never produced: it is encoded within `ProofInput.MaxProofWeight`, and one
+   * heavier is `TooLarge` with that limit (docs/specs/conformance.md §5), refused before more than it is built.
+   */
+  private def producible[A](what: LimitSubject)(codec: Codec[A])(a: A): Either[VersionedTrieError, CanonicalValue] =
+    codec.encodeWithin(a, ProofInput.MaxProofWeight).leftMap {
+      case e: CanonicalError => canonical(e)
+      case t: Cbor.TooLarge  => VersionedTrieError.TooLarge(what, t.limit.toLong)
+    }
 
   def encodeProof[V: VersionKey, H](p: VersionedTrieProof[V, H]): Either[VersionedTrieError, CanonicalValue] =
     (
@@ -80,8 +96,7 @@ object VersionedTrieWire {
       p.history.traverse(trieProof),
       p.state.traverse(trieProof)
     ).mapN(W.VersionedTrieProof(_, _, _, _, _))
-      .flatMap(W.VersionedTrieProof.codec.encode(_).leftMap(canonical))
-      .flatMap(producible(LimitSubject.Proof))
+      .flatMap(producible(LimitSubject.Proof)(W.VersionedTrieProof.codec))
 
   /** A caller's input heavier than `ProofInput.MaxProofWeight` is `Malformed`, refused before it is decoded. */
   private def bounded(v: CanonicalValue): Either[VersionedTrieError, CanonicalValue] =
@@ -103,20 +118,43 @@ object VersionedTrieWire {
     }
 
   def encodeDelta[V: VersionKey, H](d: Delta[V, H]): Either[VersionedTrieError, CanonicalValue] =
-    (d.parent.traverse(head(_)), head(d.head)).tupled.flatMap {
+    (d.parent.traverse(head(_)), head(d.head)).tupled.flatTap(_ => deltaFits(d)).flatMap {
       case (parent, h) =>
-        W.VersionedTrieDelta.codec
-          .encode(
-            W.VersionedTrieDelta(
-              parent,
-              h,
-              d.upserts.map { case (k, v) => W.VersionedTrieUpsert(k.value, v) }.toVector,
-              d.removes.map(_.value).toVector
-            )
+        producible(LimitSubject.Delta)(W.VersionedTrieDelta.codec)(
+          W.VersionedTrieDelta(
+            parent,
+            h,
+            d.upserts.map { case (k, v) => W.VersionedTrieUpsert(k.value, v) }.toVector,
+            d.removes.map(_.value).toVector
           )
-          .leftMap(canonical)
-          .flatMap(producible(LimitSubject.Delta))
+        )
     }
+
+  /**
+   * A delta's writes against the proof weight, in field order, before any is converted: each upsert weighs at least its
+   * key's UTF-16 length (no more than its UTF-8 length) and its value's weight, each remove its key's, so a running sum
+   * past the limit, found at the first write that passes it with nothing after it read, is the `TooLarge` the encoder
+   * would refuse the delta with. The sum stops, deciding nothing past it, after the first upsert whose value the delta
+   * would nest past the depth bound (its record, the upserts' array and the delta's own map): the encoder charges that
+   * upsert's key and value before it checks a depth, but may refuse it for its depth before any later weight, so the
+   * encoder then decides, in its own order.
+   */
+  private def deltaFits[V, H](d: Delta[V, H]): Either[VersionedTrieError, Unit] = {
+    val upserts = d.upserts.iterator.map {
+      case (k, v) => (List(k.value.length.toLong, v.weight), v.depth + DeltaNesting > CanonicalValue.MaxDepth)
+    }
+    val removes = d.removes.iterator.map(k => (List(k.value.length.toLong), false))
+    val (shallow, rest) = (upserts ++ removes).span { case (_, deep) => !deep }
+    val least = (shallow ++ rest.take(1)).flatMap { case (weights, _) => weights }
+    Either.cond(
+      least.scanLeft(ProofInput.MaxProofWeight)((left, w) => if (w > left) -1L else left - w).forall(_ >= 0L),
+      (),
+      VersionedTrieError.TooLarge(LimitSubject.Delta, ProofInput.MaxProofWeight)
+    )
+  }
+
+  /** The containers a delta holds an upsert's value in: its record, the upserts' array and the delta's map. */
+  private val DeltaNesting = 3
 
   def decodeDelta[V: VersionKey, H: Hasher](v: CanonicalValue): Either[VersionedTrieError, Delta[V, H]] =
     bounded(v).flatMap(W.VersionedTrieDelta.codec.decoder.decode(_).leftMap(decoded)).flatMap { w =>
@@ -137,15 +175,32 @@ object VersionedTrieWire {
     val wire: Either[VersionedTrieError, W.VersionedTrieSnapshotChunk] = c match {
       case SnapshotChunk.Top(h) => head(h).map(W.VersionedTrieSnapshotHead(_))
       case SnapshotChunk.State(es) =>
-        W.VersionedTrieSnapshotState(es.map { case (k, v) => W.VersionedTrieUpsert(k.value, v) }).asRight
+        counted(es.size) >> W.VersionedTrieSnapshotState(es.map { case (k, v) => W.VersionedTrieUpsert(k.value, v) }).asRight
       case SnapshotChunk.History(vs) =>
-        vs.traverse { case (u, s) => VersionKey[V].keyOf(u).map(W.VersionedTrieVersion(_, s.bytes)) }
+        counted(vs.size) >> vs.traverse { case (u, s) => VersionKey[V].keyOf(u).map(W.VersionedTrieVersion(_, s.bytes)) }
           .map(W.VersionedTrieSnapshotHistory(_))
     }
     wire
-      .flatMap(W.VersionedTrieSnapshotChunk.codec.encode(_).leftMap(canonical))
+      .flatMap(
+        W.VersionedTrieSnapshotChunk.codec.encodeWithin(_, VersionedTrie.MaxChunkBytes).leftMap {
+          case e: CanonicalError => canonical(e)
+          case t: Cbor.TooLarge  => VersionedTrieError.TooLarge(LimitSubject.SnapshotChunk, t.limit.toLong)
+        }
+      )
       .flatMap(Cbor.encodeWithin(_, VersionedTrie.MaxChunkBytes).leftMap(_ => tooLargeChunk))
   }
+
+  /**
+   * A state or history chunk's count against the schema's bound, 1 to `VersionedTrie.MaxChunkEntries`, before any of its
+   * items is converted: refused as the generated codec refuses the array (`ArrayLength`), so a chunk too long is refused
+   * for its count whatever its items hold.
+   */
+  private def counted(n: Int): Either[VersionedTrieError, Unit] =
+    Either.cond(
+      n >= 1 && n <= VersionedTrie.MaxChunkEntries,
+      (),
+      canonical(CanonicalError.TypeMismatch(SchemaReason.ArrayLength(n.toLong, 1, Some(VersionedTrie.MaxChunkEntries))))
+    )
 
   private val tooLargeChunk: VersionedTrieError = VersionedTrieError.TooLarge(LimitSubject.SnapshotChunk, VersionedTrie.MaxChunkBytes)
 

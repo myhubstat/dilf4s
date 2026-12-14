@@ -21,6 +21,22 @@ func DecodeHex(v core.Value) (Hex, error) {
 	return core.Matching{Pattern: core.PatternHex}.Decode(v)
 }
 
+// HexCodec is Hex's codec (EncodeHex, DecodeHex), as composites and entry points take it.
+type HexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeHex.
+func (HexCodec) Encode(x Hex, at core.Encoding) (core.Value, error) {
+	return EncodeHex(x, at)
+}
+
+// Decode is DecodeHex.
+func (HexCodec) Decode(v core.Value) (Hex, error) {
+	return DecodeHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *HexCodec) IsNil() bool { return c == nil }
+
 // ZkJlvmCall is `zk-jlvm-call` (shared/schemas/zk-jlvm-vectors.cddl).
 type ZkJlvmCall struct {
 	// Name is the `name` entry.
@@ -66,7 +82,7 @@ func EncodeZkJlvmCall(x ZkJlvmCall, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.EncodeOptional(x.Env, inner, core.TextMapCodec[string]{Enc: core.EncodeText, Dec: core.DecodeText}.Encode)
+	f3, err := core.EncodeOptional(x.Env, inner, core.TextMapCodec[string]{Value: core.TextCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -82,7 +98,7 @@ func EncodeZkJlvmCall(x ZkJlvmCall, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f7, err := core.EncodeOptional(x.ProofBytes, inner, EncodeHex)
+	f7, err := core.EncodeOptional(x.ProofBytes, inner, HexCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -95,40 +111,56 @@ func DecodeZkJlvmCall(v core.Value) (ZkJlvmCall, error) {
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f1, err := core.Required(f, "program", core.DecodeText)
+	f1, err := core.Required(f, "program", core.TextCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f2, err := core.Required(f, "data", core.DecodeText)
+	f2, err := core.Required(f, "data", core.TextCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f3, err := core.OptionalField(f, "env", core.TextMapCodec[string]{Enc: core.EncodeText, Dec: core.DecodeText}.Decode)
+	f3, err := core.OptionalField(f, "env", core.TextMapCodec[string]{Value: core.TextCodec{}})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f4, err := core.Required(f, "gasLimit", core.DecodeUint)
+	f4, err := core.Required(f, "gasLimit", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f5, err := core.Required(f, "statement", DecodeZkJlvmStatementHex)
+	f5, err := core.Required(f, "statement", ZkJlvmStatementHexCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f6, err := core.Required(f, "publicValues", DecodeHex)
+	f6, err := core.Required(f, "publicValues", HexCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f7, err := core.OptionalField(f, "proofBytes", DecodeHex)
+	f7, err := core.OptionalField(f, "proofBytes", HexCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
 	return ZkJlvmCall{Name: f0, Program: f1, Data: f2, Env: f3, GasLimit: f4, Statement: f5, PublicValues: f6, ProofBytes: f7}, nil
 }
+
+// ZkJlvmCallCodec is ZkJlvmCall's codec (EncodeZkJlvmCall, DecodeZkJlvmCall), as composites and entry points take it.
+type ZkJlvmCallCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmCall.
+func (ZkJlvmCallCodec) Encode(x ZkJlvmCall, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmCall(x, at)
+}
+
+// Decode is DecodeZkJlvmCall.
+func (ZkJlvmCallCodec) Decode(v core.Value) (ZkJlvmCall, error) {
+	return DecodeZkJlvmCall(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmCallCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmOutcomeHex is `zk-jlvm-outcome-hex` (shared/schemas/zk-jlvm-vectors.cddl): a choice of ZkJlvmResultHex and ZkJlvmOutcomeHexZkJlvmError, each held by value (a pointer to one is no alternative).
 type ZkJlvmOutcomeHex interface {
@@ -139,6 +171,18 @@ type ZkJlvmOutcomeHex interface {
 type ZkJlvmOutcomeHexZkJlvmError struct {
 	// Value is the alternative.
 	Value zkjlvm.ZkJlvmError
+}
+
+// ShowAt writes x into s as fmt formats it, its value by core.ShowValue, depth levels in (core.Show).
+func (x ZkJlvmOutcomeHexZkJlvmError) ShowAt(s *core.Show, depth int) {
+	s.Text("{")
+	core.ShowValue(s, depth, x.Value)
+	s.Text("}")
+}
+
+// ShowPointer shows the wrapper x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *ZkJlvmOutcomeHexZkJlvmError) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[ZkJlvmOutcomeHexZkJlvmError])(s, depth, x)
 }
 
 func (ZkJlvmResultHex) isZkJlvmOutcomeHex() {}
@@ -179,6 +223,22 @@ func DecodeZkJlvmOutcomeHex(v core.Value) (ZkJlvmOutcomeHex, error) {
 	}
 }
 
+// ZkJlvmOutcomeHexCodec is ZkJlvmOutcomeHex's codec (EncodeZkJlvmOutcomeHex, DecodeZkJlvmOutcomeHex), as composites and entry points take it.
+type ZkJlvmOutcomeHexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmOutcomeHex.
+func (ZkJlvmOutcomeHexCodec) Encode(x ZkJlvmOutcomeHex, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmOutcomeHex(x, at)
+}
+
+// Decode is DecodeZkJlvmOutcomeHex.
+func (ZkJlvmOutcomeHexCodec) Decode(v core.Value) (ZkJlvmOutcomeHex, error) {
+	return DecodeZkJlvmOutcomeHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmOutcomeHexCodec) IsNil() bool { return c == nil }
+
 // ZkJlvmResultHex is `zk-jlvm-result-hex` (shared/schemas/zk-jlvm-vectors.cddl).
 type ZkJlvmResultHex struct {
 	// Result is the `result` entry.
@@ -204,12 +264,28 @@ func DecodeZkJlvmResultHex(v core.Value) (ZkJlvmResultHex, error) {
 	if err != nil {
 		return ZkJlvmResultHex{}, err
 	}
-	f0, err := core.Required(f, "result", DecodeHex)
+	f0, err := core.Required(f, "result", HexCodec{})
 	if err != nil {
 		return ZkJlvmResultHex{}, err
 	}
 	return ZkJlvmResultHex{Result: f0}, nil
 }
+
+// ZkJlvmResultHexCodec is ZkJlvmResultHex's codec (EncodeZkJlvmResultHex, DecodeZkJlvmResultHex), as composites and entry points take it.
+type ZkJlvmResultHexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmResultHex.
+func (ZkJlvmResultHexCodec) Encode(x ZkJlvmResultHex, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmResultHex(x, at)
+}
+
+// Decode is DecodeZkJlvmResultHex.
+func (ZkJlvmResultHexCodec) Decode(v core.Value) (ZkJlvmResultHex, error) {
+	return DecodeZkJlvmResultHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmResultHexCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmStatementHex is `zk-jlvm-statement-hex` (shared/schemas/zk-jlvm-vectors.cddl).
 type ZkJlvmStatementHex struct {
@@ -285,40 +361,56 @@ func DecodeZkJlvmStatementHex(v core.Value) (ZkJlvmStatementHex, error) {
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f0, err := core.Required(f, "language", core.DecodeUint)
+	f0, err := core.Required(f, "language", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f1, err := core.Required(f, "schedule", core.DecodeUint)
+	f1, err := core.Required(f, "schedule", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f2, err := core.Required(f, "program", DecodeHex)
+	f2, err := core.Required(f, "program", HexCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f3, err := core.Required(f, "input", DecodeHex)
+	f3, err := core.Required(f, "input", HexCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f4, err := core.Required(f, "bindings", DecodeHex)
+	f4, err := core.Required(f, "bindings", HexCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f5, err := core.Required(f, "gasLimit", core.DecodeUint)
+	f5, err := core.Required(f, "gasLimit", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f6, err := core.Required(f, "gasUsed", core.DecodeUint)
+	f6, err := core.Required(f, "gasUsed", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
-	f7, err := core.Required(f, "outcome", DecodeZkJlvmOutcomeHex)
+	f7, err := core.Required(f, "outcome", ZkJlvmOutcomeHexCodec{})
 	if err != nil {
 		return ZkJlvmStatementHex{}, err
 	}
 	return ZkJlvmStatementHex{Language: f0, Schedule: f1, Program: f2, Input: f3, Bindings: f4, GasLimit: f5, GasUsed: f6, Outcome: f7}, nil
 }
+
+// ZkJlvmStatementHexCodec is ZkJlvmStatementHex's codec (EncodeZkJlvmStatementHex, DecodeZkJlvmStatementHex), as composites and entry points take it.
+type ZkJlvmStatementHexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmStatementHex.
+func (ZkJlvmStatementHexCodec) Encode(x ZkJlvmStatementHex, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmStatementHex(x, at)
+}
+
+// Decode is DecodeZkJlvmStatementHex.
+func (ZkJlvmStatementHexCodec) Decode(v core.Value) (ZkJlvmStatementHex, error) {
+	return DecodeZkJlvmStatementHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmStatementHexCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmVectors is `zk-jlvm-vectors` (shared/schemas/zk-jlvm-vectors.cddl).
 type ZkJlvmVectors struct {
@@ -348,7 +440,7 @@ func EncodeZkJlvmVectors(x ZkJlvmVectors, at core.Encoding) (core.Value, error) 
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeLiteralInt(2, inner)
+	f1, err := core.EncodeLiteralInt(3, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -368,7 +460,7 @@ func EncodeZkJlvmVectors(x ZkJlvmVectors, at core.Encoding) (core.Value, error) 
 	if err != nil {
 		return core.Value{}, err
 	}
-	f6, err := core.VecOf[ZkJlvmCall]{Lo: 0, Hi: -1, Enc: EncodeZkJlvmCall, Dec: DecodeZkJlvmCall}.Encode(x.Calls, inner)
+	f6, err := core.VecOf[ZkJlvmCall]{Lo: 0, Hi: core.None[int](), Elem: ZkJlvmCallCodec{}}.Encode(x.Calls, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -381,31 +473,47 @@ func DecodeZkJlvmVectors(v core.Value) (ZkJlvmVectors, error) {
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/zk-jlvm.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/zk-jlvm.md"}); err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(2)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 3}); err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	f2, err := core.Required(f, "sp1", core.DecodeText)
+	f2, err := core.Required(f, "sp1", core.TextCodec{})
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	f3, err := core.Required(f, "circuit", core.DecodeText)
+	f3, err := core.Required(f, "circuit", core.TextCodec{})
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	f4, err := core.Required(f, "programVKey", DecodeHex)
+	f4, err := core.Required(f, "programVKey", HexCodec{})
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	f5, err := core.Required(f, "elfSha256", DecodeHex)
+	f5, err := core.Required(f, "elfSha256", HexCodec{})
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	f6, err := core.Required(f, "calls", core.VecOf[ZkJlvmCall]{Lo: 0, Hi: -1, Enc: EncodeZkJlvmCall, Dec: DecodeZkJlvmCall}.Decode)
+	f6, err := core.Required(f, "calls", core.VecOf[ZkJlvmCall]{Lo: 0, Hi: core.None[int](), Elem: ZkJlvmCallCodec{}})
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
 	return ZkJlvmVectors{Sp1: f2, Circuit: f3, ProgramVKey: f4, ElfSha256: f5, Calls: f6}, nil
 }
+
+// ZkJlvmVectorsCodec is ZkJlvmVectors's codec (EncodeZkJlvmVectors, DecodeZkJlvmVectors), as composites and entry points take it.
+type ZkJlvmVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmVectors.
+func (ZkJlvmVectorsCodec) Encode(x ZkJlvmVectors, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmVectors(x, at)
+}
+
+// Decode is DecodeZkJlvmVectors.
+func (ZkJlvmVectorsCodec) Decode(v core.Value) (ZkJlvmVectors, error) {
+	return DecodeZkJlvmVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmVectorsCodec) IsNil() bool { return c == nil }

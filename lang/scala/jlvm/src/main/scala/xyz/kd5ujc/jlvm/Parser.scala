@@ -5,7 +5,7 @@ import cats.syntax.all._
 import scala.annotation.tailrec
 import scala.collection.immutable.TreeMap
 
-import xyz.kd5ujc.core.canonical.{CanonicalEntries, CanonicalError, CanonicalJson, CanonicalValue, Cbor, Preview}
+import xyz.kd5ujc.core.canonical.{CanonicalEntries, CanonicalError, CanonicalJson, CanonicalValue, Cbor, CodePointOrder, Codec, Preview}
 import xyz.kd5ujc.core.hash.{Digest, DomainTag, Hasher, TaggedHash}
 import xyz.kd5ujc.jlvm.JlvmError._
 import xyz.kd5ujc.jlvm.SurfaceTree.{Kind, Source}
@@ -63,8 +63,11 @@ object Parser {
    * production passes the default.
    */
   private[jlvm] def parse(json: String, kernels: Kernels): Either[JlvmError, Program] =
+    SurfaceTree.read(json, kernels.steps.spanned).leftMap(canonicalError).flatMap(program(_, kernels))
+
+  /** The program of text the strict parser accepted, split into its tree ([[SurfaceTree.read]]). */
+  private[jlvm] def program(read: Option[Source], kernels: Kernels): Either[JlvmError, Program] =
     for {
-      read <- SurfaceTree.read(json, kernels.steps.spanned).leftMap(canonicalError)
       src  <- read.toRight(JlvmError.Malformed(MalformedReason.NotJson))
       expr <- expression(src.root)(using src, kernels)
       prog <- Program.from(expr, kernels)
@@ -255,11 +258,40 @@ object Parser {
   // ------------------------------------------------------------------ the surface, written back
 
   /**
-   * The surface text of a program: [[parse]] reads it back as the same program. A literal holding `0x`-hex text or a
-   * non-terminating rational has no surface form (only the canonical form can carry it), and is an error. Scalars and
-   * literals are written by [[JsonSurface.render]].
+   * The surface text of a program: [[parse]] reads it back as the same program. Every program has one: a tree whose
+   * literal or default has no surface form (`0x`-hex text, a rational with no terminating decimal within the JSON
+   * bounds) is no program ([[surface]], from [[Program.from]]). Scalars and literals are written by
+   * [[JsonSurface.render]].
    */
-  def render(p: Program): Either[JlvmError, String] = toJson(p.expr).map(Out.print)
+  def render(p: Program): Either[JlvmError, String] = toJson(p.expr)(using Literals.Written).map(Out.print)
+
+  /**
+   * That every literal and default of `e` has a surface form, refusing the first the text writes as [[render]] would
+   * (jlvm.md section 1, "Every program has a surface form"): the same walk, each literal only checked
+   * ([[JsonSurface.check]], which writes no digit), and no text joined.
+   */
+  private[jlvm] def surface(e: Expr): Either[JlvmError, Unit] = toJson(e)(using Literals.Checked).void
+
+  /**
+   * What [[toJson]] does with what it writes: renders it, or only checks that each literal and default has a surface
+   * form, writing no name, key or literal. A name or key never fails to render once a program's canonical form exists:
+   * it is valid text, far under the rendering bound.
+   */
+  private enum Literals {
+    case Written, Checked
+
+    def apply(v: CanonicalValue): Either[JlvmError, Out] =
+      this match {
+        case Written => JsonSurface.render(v).map(Out.Raw(_))
+        case Checked => JsonSurface.check(v).as(Out.Raw(""))
+      }
+
+    def name(s: String): Either[JlvmError, String] =
+      this match {
+        case Written => text(s)
+        case Checked => "".asRight
+      }
+  }
 
   /** JSON being written: text already rendered, or a container of it. A map expression may hold null fields, which no value can. */
   private enum Out {
@@ -304,25 +336,25 @@ object Parser {
       .leftMap(e => JlvmError.Malformed(MalformedReason.Canonical(e)))
       .flatMap(v => CanonicalJson.render(v).leftMap(e => JlvmError.Malformed(MalformedReason.Render(e))))
 
-  private def member(name: String, arg: Out): Either[JlvmError, Out] = text(name).map(k => Out.Obj(Vector(k -> arg)))
+  private def member(name: String, arg: Out)(using literal: Literals): Either[JlvmError, Out] =
+    literal.name(name).map(k => Out.Obj(Vector(k -> arg)))
 
-  private def literal(v: CanonicalValue): Either[JlvmError, Out] = JsonSurface.render(v).map(Out.Raw(_))
+  private def quoted(v: CanonicalValue)(using literal: Literals): Either[JlvmError, Out] = literal(v).flatMap(member(Literal, _))
 
-  private def quoted(v: CanonicalValue): Either[JlvmError, Out] = literal(v).flatMap(member(Literal, _))
-
-  private def defaultJson(v: CanonicalValue): Either[JlvmError, Out] =
+  private def defaultJson(v: CanonicalValue)(using literal: Literals): Either[JlvmError, Out] =
     v match {
       case CanonicalValue.CArray(_) | CanonicalValue.CMap(_) => quoted(v)
       case other                                             => literal(other)
     }
 
   /** Depth is bounded by [[Program.MaxDepth]], so this recursion is bounded too. */
-  private def toJson(e: Expr): Either[JlvmError, Out] =
+  private def toJson(e: Expr)(using literal: Literals): Either[JlvmError, Out] =
     e match {
       case Expr.Lit(v @ (CanonicalValue.CArray(_) | CanonicalValue.CMap(_))) => quoted(v)
       case Expr.Lit(v)                                                       => literal(v)
       case Expr.Var(ref, default) =>
-        text(ref.render)
+        literal
+          .name(ref.render)
           .map(Out.Raw(_))
           .flatMap(r => default.fold(r.asRight[JlvmError])(d => defaultJson(d).map(dj => Out.Arr(Vector(r, dj)))))
           .flatMap(member(Variable, _))
@@ -355,15 +387,16 @@ object Parser {
           case (x, _)                                                    => toJson(x)
         }.map(Out.Arr(_))
       case Expr.Obj(fields) =>
-        fields.toVector.traverse { case (k, x) => (text(k), toJson(x)).tupled.map(k -> _) }.flatMap {
+        // in code-point order of the keys, as the text writes them, whatever ordering the map was built with
+        CodePointOrder.sorted(fields.toVector).traverse { case (k, x) => (literal.name(k), toJson(x)).tupled.map(k -> _) }.flatMap {
           case Vector((k, (_, x))) if !k.startsWith(DataPrefix) => member(k, x).flatMap(member(ObjectKey, _))
           case fs                                               => Out.Obj(fs.map(_._2)).asRight
         }
     }
 
   /**
-   * How deep [[render]] nests a program's JSON, counted as the canonical JSON parser counts it (non-empty arrays and
-   * objects), so [[Program.from]] can bound it without rendering. It follows [[toJson]] case by case. A worklist of
+   * How deep [[render]] nests a program's JSON, counted as the canonical JSON parser counts it (every array and object,
+   * empty ones included), so [[Program.from]] can bound it without rendering. It follows [[toJson]] case by case. A worklist of
    * (expression, nesting of the JSON container holding it), so an unchecked tree cannot overflow the stack.
    */
   private[jlvm] def surfaceDepth(e: Expr, kernels: Kernels): Int = {
@@ -379,12 +412,15 @@ object Parser {
     go(List(e -> 0), 0)
   }
 
-  /** A literal value's nesting: bounded by the value depth (256), so this recursion is bounded too. */
+  /**
+   * A literal value's nesting, every array and map counted, an empty one as 1: bounded by the value depth (256), so this
+   * recursion is bounded too.
+   */
   private def valueDepth(v: CanonicalValue): Int =
     v match {
-      case CanonicalValue.CArray(vs) if vs.nonEmpty => 1 + vs.foldLeft(0)((d, x) => math.max(d, valueDepth(x)))
-      case CanonicalValue.CMap(m) if m.nonEmpty     => 1 + m.values.foldLeft(0)((d, x) => math.max(d, valueDepth(x)))
-      case _                                        => 0
+      case CanonicalValue.CArray(vs) => 1 + vs.foldLeft(0)((d, x) => math.max(d, valueDepth(x)))
+      case CanonicalValue.CMap(m)    => 1 + m.values.foldLeft(0)((d, x) => math.max(d, valueDepth(x)))
+      case _                         => 0
     }
 
   /** A literal or default as [[toJson]] writes it: quoted, `{"literal": v}`, when it is an array or a map. */
@@ -412,20 +448,18 @@ object Parser {
           case Expr.Arr(Vector(Expr.Lit(CanonicalValue.CText(_)), x)) => (l + 4, List(x -> (l + 4)))
           case other                                                  => (l + 3, List(other -> (l + 3)))
         }
-        (steps.foldLeft(l + 2)((d, s) => math.max(d, s._1)), (body -> (l + 2)) :: steps.flatMap(_._2))
-      case Expr.Apply(_, as) => (if (as.isEmpty) l + 1 else l + 2, as.toList.map(_ -> (l + 2)))
+        (steps.foldLeft(l + 3)((d, s) => math.max(d, s._1)), (body -> (l + 2)) :: steps.flatMap(_._2))
+      case Expr.Apply(_, as) => (l + 2, as.toList.map(_ -> (l + 2)))
       case Expr.Spread(_, a) => (l + 1, List(a -> (l + 1)))
       case Expr.Arr(items) =>
         items.toList match {
           // a leading text naming a call is quoted
           case Expr.Lit(CanonicalValue.CText(s)) :: rest if callName(s) => (l + 2, rest.map(_ -> (l + 1)))
-          case Nil                                                      => (l, Nil)
           case is                                                       => (l + 1, is.map(_ -> (l + 1)))
         }
       case Expr.Obj(fields) =>
         fields.toList match {
           case List((k, x)) if !k.startsWith(DataPrefix) => (l + 2, List(x -> (l + 2)))
-          case Nil                                       => (l, Nil)
           case fs                                        => (l + 1, fs.map(_._2 -> (l + 1)))
         }
     }
@@ -479,10 +513,20 @@ object Parser {
       }
     }
 
-  def canonical(p: Program): Either[JlvmError, CanonicalValue] = CanonicalForm.write(toWire(p.expr)).leftMap(canonicalError)
+  def canonical(p: Program): Either[JlvmError, CanonicalValue] =
+    CanonicalForm.write(toWire(p.expr), MaxCanonicalWeight).leftMap(encodingError)
+
+  /**
+   * An encoder's refusal: past its weight budget, the heaviest form a program may have, is a [[JlvmError.Limit]]
+   * (`CanonicalWeight`, as a form read past it is); the rest as [[canonicalError]].
+   */
+  private def encodingError(e: Codec.Refusal): JlvmError = e match {
+    case c: CanonicalError => canonicalError(c)
+    case t: Cbor.TooLarge  => JlvmError.Limit(LimitReason.CanonicalWeight(t.limit.toLong))
+  }
 
   /** A depth bound is a [[JlvmError.Limit]], however it is reached; anything else malformed is [[JlvmError.Malformed]]. */
-  private def canonicalError(e: CanonicalError): JlvmError = e match {
+  private[jlvm] def canonicalError(e: CanonicalError): JlvmError = e match {
     case CanonicalError.DepthExceeded(n) => JlvmError.Limit(LimitReason.CanonicalDepth(n))
     case other                           => JlvmError.Malformed(MalformedReason.Canonical(other))
   }

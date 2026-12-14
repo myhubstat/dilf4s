@@ -31,8 +31,12 @@ object FlatBytesSuite extends IOSuite {
   private def arr(vs:   Vector[CanonicalValue]): CanonicalValue = get(CanonicalValue.array(vs))
   private def obj(kvs:  (String, CanonicalValue)*): CanonicalValue = get(CanonicalValue.map(kvs.toVector))
 
+  /**
+   * Evaluated on schedule v2's operation costs without its input and result charges: the depth a program reaches is
+   * what its operations' charges allow, the same for a result of one byte or of thousands.
+   */
   private def eval(jlvm: Jlvm, json: String, data: CanonicalValue): Outcome =
-    jlvm.evaluate(get(Parser.parse(json)), data, Map.empty, Config())
+    jlvm.evaluate(get(Parser.parse(json)), data, Map.empty, Config(schedule = GasSchedule.V2.copy(io = None)))
 
   private val one: CanonicalValue = CBytes(ByteVector(1))
 
@@ -95,7 +99,7 @@ object FlatBytesSuite extends IOSuite {
       val o = eval(jlvm, prepend, prepending(d))
       // the k-th cat copies the element and the k bytes before it
       val copied = (1L to d.toLong).map(_ + 1).sum
-      // 5,604 on schedule v1: a loose bound, so repricing cat does not fail it
+      // a loose bound, so repricing cat does not fail it
       expect(d >= 1000, s"the default limit reaches $d elements")
         .and(expect(o.result.exists(isFlat), s"the result is one chunk: ${o.result.map(_.weight)}"))
         .and(expect(o.result.exists(_.weight == d + 2L), s"the result holds every byte: ${o.result.map(_.weight)}"))

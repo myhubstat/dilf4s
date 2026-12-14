@@ -8,6 +8,10 @@
 // the boundary for caller byte arguments: proofs and signing take their bytes through these alone (a test scans for it)
 export { bytesLength, copyBytes, isBytes, isStableBuffer, onePassView, ownCopy, ownCopyPrefix, UNBOUNDED } from "./bytes.js";
 export { bitLengthOf, magnitudeBitsOf } from "./bigint.js";
+// the JLVM checks that a program's numbers have a JSON form without writing their digits (jlvm.md section 1)
+export { decimalRefusal } from "./decimal.js";
+// a commitment checked against the ceiling before anything is hashed, so that several are checked before any is
+export { commitmentFitsOf } from "./commitment.js";
 export { blockSizeOf, digestOf, hashPartsOf, isAlgorithm, isDomainTag, MAX_OUTPUT_SIZE, outputSizeOf, startHashOf, type RawHash } from "./hash.js";
 // the refusals of caller input outside its host type, and the typed path steps of a decode failure, as core builds them
 export { argumentType, givenRefusal, indexSegment, keepGiven, keySegment, misused, readDecodeFailure, receiverType, typeMismatch, valueType } from "./error.js";
@@ -28,4 +32,9 @@ export { bytesView } from "./value.js";
 export { codePointKeys, codePointValues, MapShape, treeStats, unsharedNodes, type TreeStats } from "./value.js";
 export { close, isArrayLength, isResult, open, openWith, readStep, walksAsArray, type Reader, type Step } from "./iterator.js";
 // the JLVM measures and orders the text it holds, and orders encodings, as core does: one form of each, never a copy
-export { compareBytes, compareCodePoints, utf8LengthOf } from "./utf8.js";
+export { compareBytes, compareCodePoints, isWellFormed, utf8LengthOf } from "./utf8.js";
+// the JLVM charges what an evaluation reads as given, before each part of it is read (jlvm.md section 7, "Inputs and
+// results"): the readers ask for each charge, and core prices none
+export { decodeMetered, encodedLengthUpTo } from "./cbor.js";
+export { parseMetered } from "./json.js";
+export { partWidth, rationals, textLengthWithin, UNLIMITED, type Allowance, type InputCharge, type Stopped } from "./metering.js";

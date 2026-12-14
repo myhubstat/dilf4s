@@ -2,7 +2,8 @@ import Jlvm.Json
 
 /-
 Programs (docs/specs/jlvm.md section 1): the syntax tree, the JSON surface parser, the bounds checked before anything
-runs, and compilation into the evaluation form (`Node`), whose shape errors are `Malformed` with no gas used.
+runs, and compilation into the evaluation form (`Node`), whose shape errors are `Malformed`, with the gas the inputs'
+charges took (jlvm.md section 7).
 The parser and the bounds follow the reference (`Parser.scala`, `Ast.scala`, `Node.scala`); only evaluation is
 restricted to the slice (`Eval.lean`).
 -/
@@ -450,15 +451,27 @@ def compileFields : List (String × Expr) → Except Err (List (String × Node))
 end
 
 /-- Program text to its form (`Parser.parse`): the strict JSON parser (a depth refusal is `Limit`, anything else
-`Malformed`), the surface, then the bounds. -/
-def readProgram (text : String) : Except Err Expr := do
-  let j ← match Json.parse text with
-    | .ok j => pure j
-    | .error .depthExceeded => throw .limit
-    | .error _ => throw .malformed
-  let e ← expression j
-  checkProgram e
-  pure e
+`Malformed`), the surface, then the bounds; with the exponent units the parse spent, a refusal's included (jlvm.md
+section 7 charges them as the parser reaches each literal). -/
+def readProgramSpent (text : String) : Except (Err × Nat) (Expr × Nat) := do
+  let (j, units) ← match Json.parseSpent text with
+    | .ok r => pure r
+    | .error (.depthExceeded, n) => throw (.limit, n)
+    | .error (_, n) => throw (.malformed, n)
+  let e ← (expression j).mapError (·, units)
+  (checkProgram e).mapError (·, units)
+  pure (e, units)
+
+/-- Program text to its form: `readProgramSpent`'s, without the units. -/
+def readProgram (text : String) : Except Err Expr :=
+  ((readProgramSpent text).map Prod.fst).mapError Prod.fst
+
+/-- Data text to its value, the JSON surface (`0x`-hex strings are bytes), with the exponent units the parse spent: a
+refusal of the text, its depth included, is `Malformed` (the `Data` reason, jlvm.md section 3), never `Limit`. -/
+def readDataSpent (text : String) : Except (Err × Nat) (Value × Nat) :=
+  match Json.parseSpent text with
+  | .ok (j, units) => .ok (Json.toValue j, units)
+  | .error (_, units) => .error (.malformed, units)
 
 /-- Program text to its evaluation form: `readProgram`, then compilation. -/
 def parseProgram (text : String) : Except Err Node := do

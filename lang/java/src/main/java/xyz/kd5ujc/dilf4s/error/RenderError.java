@@ -30,9 +30,9 @@ public sealed interface RenderError permits RenderError.Canonical, RenderError.T
    * {@code TooLarge}: JSON longer than a byte limit, by the limit as applied, never how far past it the output would
    * go ({@code docs/specs/conformance.md} section 3).
    *
-   * @param limit the limit, in bytes
+   * @param limit the limit, in bytes: at most the rendering ceiling, 2^29 - 24, which a larger limit is applied as
    */
-  record TooLarge(long limit) implements RenderError {
+  record TooLarge(int limit) implements RenderError {
     @Override
     public Kind kind() {
       return Kind.TOO_LARGE;

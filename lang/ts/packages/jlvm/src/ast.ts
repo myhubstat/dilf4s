@@ -4,12 +4,13 @@
  * codec. {@link Program} bounds a tree's size and depth before anything else reads it, and checks that it has exactly
  * one surface and canonical form (jlvm.md section 1).
  */
-import { cbor, models, NullValue, Preview, type CanonicalError, type HashAlgorithm, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
+import { cbor, codec, models, NullValue, Preview, type CanonicalError, type HashAlgorithm, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
 import { argumentType, compareCodePoints, digestOf, hashPartsOf, isAlgorithm, receiverType, utf8LengthOf } from "@kd5ujc/dilf4s-core/internal";
 
 import { limit, malformed, type JlvmError, type PathRefusal } from "./error.js";
 import { amount } from "./gas.js";
 import { callName, isVariadic, opFromWire, type JlvmOp } from "./op.js";
+import { surfaceRefusal } from "./render.js";
 
 /** A program's expression: the canonical syntax tree (generated). */
 export type Expr = models.jlvm.JlvmExpr;
@@ -263,16 +264,16 @@ function check(root: Expr): JlvmError | undefined {
 
 // ---- the depth of the rendered surface (Parser.surfaceDepth)
 
-/** A literal value's nesting, counting only non-empty arrays and maps (as the canonical JSON parser counts a rendered value). */
+/** A literal value's nesting, counting every array and map, an empty one as 1 (as the canonical JSON parser counts a rendered value). */
 function valueDepth(root: Value): number {
   let deepest = 0;
   const todo: (readonly [Value, number])[] = [[root, 0]];
   for (let top = todo.pop(); top !== undefined; top = todo.pop()) {
     const [x, above] = top;
-    if (x.kind === "array" && x.length > 0) {
+    if (x.kind === "array") {
       deepest = Math.max(deepest, above + 1);
       for (const c of x.items) todo.push([c, above + 1]);
-    } else if (x.kind === "map" && x.size > 0) {
+    } else if (x.kind === "map") {
       deepest = Math.max(deepest, above + 1);
       for (const [, c] of x.entries()) todo.push([c, above + 1]);
     }
@@ -319,7 +320,8 @@ function surfaceDepth(root: Expr): number {
         const pairs = bindings === undefined ? undefined : view(bindings);
         if (v.op === "let" && v.args.length === 2 && pairs?.t === "arr" && body !== undefined) {
           todo.push([body, l + 2]);
-          own = l + 2;
+          // the pairs array, even when empty
+          own = l + 3;
           for (const pair of pairs.items) {
             const nx = view(pair);
             const [name, x] = nx.t === "arr" ? nx.items : [];
@@ -333,7 +335,7 @@ function surfaceDepth(root: Expr): number {
           }
         } else {
           for (const a of v.args) todo.push([a, l + 2]);
-          own = v.args.length === 0 ? l + 1 : l + 2;
+          own = l + 2;
         }
         break;
       }
@@ -343,8 +345,7 @@ function surfaceDepth(root: Expr): number {
         break;
       case "arr": {
         const [first, ...rest] = v.items;
-        if (first === undefined) own = l;
-        else if (isCallText(first)) {
+        if (first !== undefined && isCallText(first)) {
           for (const x of rest) todo.push([x, l + 1]);
           own = l + 2;
         } else {
@@ -356,8 +357,7 @@ function surfaceDepth(root: Expr): number {
       case "map": {
         const fs = [...v.fields.entries()];
         const [only] = fs;
-        if (fs.length === 0) own = l;
-        else if (fs.length === 1 && only !== undefined && !only[0].startsWith("_")) {
+        if (fs.length === 1 && only !== undefined && !only[0].startsWith("_")) {
           todo.push([only[1], l + 2]);
           own = l + 2;
         } else {
@@ -432,7 +432,7 @@ export class Program {
   encode(): Result<Uint8Array, JlvmError | TypeMismatch> {
     if (!this.#made) return { ok: false, error: receiverType("program") };
     const e = cbor.encode(this.#canonical);
-    return e.ok ? e : { ok: false, error: limit({ kind: "ProgramEncoding", max: e.error.kind === "TooLarge" ? Number(e.error.limit) : cbor.MAX_ENCODED_BYTES, cause: e.error }) };
+    return e.ok ? e : { ok: false, error: limit({ kind: "ProgramEncoding", max: e.error.kind === "TooLarge" ? e.error.limit : cbor.MAX_ENCODED_BYTES, cause: e.error }) };
   }
 
   /**
@@ -451,7 +451,8 @@ export class Program {
 
 /**
  * The program of `expr`: the size and depth bounds, then the shapes no surface text can produce, then the rendered
- * surface's depth and the canonical form (`Program.from`).
+ * surface's depth and the canonical form, and last, the costliest, that every literal and default has a surface form,
+ * so rendering a program never fails (`Program.from`).
  */
 export function programOf(expr: Expr): Result<Program, JlvmError> {
   // the normative order (jlvm.md section 1): `var` paths that do not parse, then the size and depth bounds, then the
@@ -460,8 +461,11 @@ export function programOf(expr: Expr): Result<Program, JlvmError> {
   if (bounded !== undefined) return { ok: false, error: bounded };
   const surface = surfaceDepth(expr);
   if (surface > MAX_SURFACE_DEPTH) return { ok: false, error: limit({ kind: "SurfaceDepth", actual: surface, max: MAX_SURFACE_DEPTH }) };
-  const c = models.jlvm.JlvmProgram.encode({ jlvm: 1n, expr });
-  return c.ok ? { ok: true, value: make(expr, c.value) } : { ok: false, error: canonicalError(c.error) };
+  // within the heaviest form a program may have: past it is `Limit`, as a form decoded past it is
+  const c = codec.encodeWithin(models.jlvm.JlvmProgram, { jlvm: 1n, expr }, MAX_CANONICAL_WEIGHT);
+  if (!c.ok) return { ok: false, error: c.error.kind === "TooLarge" ? limit({ kind: "CanonicalWeight", max: c.error.limit }) : canonicalError(c.error) };
+  const unwritable = surfaceRefusal(expr);
+  return unwritable === undefined ? { ok: true, value: make(expr, c.value) } : { ok: false, error: unwritable };
 }
 
 /** The program a canonical form denotes (`Parser.fromCanonical`): it must decode, then pass {@link programOf}. */

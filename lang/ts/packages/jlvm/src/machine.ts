@@ -306,13 +306,16 @@ class Machine {
   readonly #slots: Value[][] = [];
   readonly #warnings: Warning[] = [];
   readonly #seen: string[] = [];
-  #used = 0;
+  #used: number;
 
   constructor(
     private readonly schedule: GasSchedule,
     private readonly data: Value,
     private readonly limit: number,
-  ) {}
+    inputs: number,
+  ) {
+    this.#used = inputs;
+  }
 
   /** The direct driver (`Machine.direct`): the step, an explicit stack of continuations, and the meter. */
   run(root: Node, env: HostEnv | undefined): Ran {
@@ -876,6 +879,6 @@ function lookups(op: "missing" | "missing_some", args: Elements, absent: (path: 
 }
 
 /** Evaluates a compiled program (`Machine.run`): the gas used, the value or error, and the warnings. */
-export function run(schedule: GasSchedule, root: Node, data: Value, env: HostEnv | undefined, gasLimit: number): Ran {
-  return new Machine(schedule, data, gasLimit).run(root, env);
+export function run(schedule: GasSchedule, root: Node, data: Value, env: HostEnv | undefined, gasLimit: number, inputs: number): Ran {
+  return new Machine(schedule, data, gasLimit, inputs).run(root, env);
 }

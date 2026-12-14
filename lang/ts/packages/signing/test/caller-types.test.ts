@@ -266,8 +266,15 @@ describe("a message that is not bytes is a TypeMismatch, never read as empty and
       for (const period of [bad("0"), 1.5, 2 ** 53, Number.NaN]) expect(scheme.verify(key.verifyingKey, period, empty, sig), String(period)).toStrictEqual(mismatch("wholeNumber", 1));
       expect(scheme.verify(bad(null), 0, empty, sig)).toStrictEqual(notBytes(0));
       expect(scheme.verify(key.verifyingKey, 0, empty, bad(null))).toStrictEqual(notBytes(3));
+      // every argument's type, in argument order, before any width (conformance.md section 5)
+      expect(scheme.verify(key.verifyingKey.subarray(1), 0, empty, bad(null)), "a short key, a signature not bytes").toStrictEqual(notBytes(3));
+      expect(scheme.verify(key.verifyingKey.subarray(1), 1.5, empty, sig), "a short key, a fractional period").toStrictEqual(mismatch("wholeNumber", 1));
+      expect(scheme.verify(bad(null), bad("0"), bad(null), bad(null)), "nothing of its type").toStrictEqual(notBytes(0));
+      expect(scheme.verify(key.verifyingKey, bad("0"), bad(null), bad(null)), "the period before the message").toStrictEqual(mismatch("wholeNumber", 1));
+      expect(scheme.verify(key.verifyingKey, 0, bad(null), sig.subarray(1)), "a message not bytes, a short signature").toStrictEqual(notBytes(2));
       expect(scheme.generate(bad(null))).toStrictEqual(notBytes(0));
       expect(scheme.load(bad(null), 0)).toStrictEqual(notBytes(0));
+      expect(scheme.load(new Uint8Array(1), bad("0")), "a short key, a period no whole number").toStrictEqual(mismatch("wholeNumber", 1));
       expect(key.evolveTo(bad("1"))).toStrictEqual(mismatch("wholeNumber", 0));
       expect((scheme as { evolveTo(k: unknown, t: unknown): unknown }).evolveTo(key, bad("1"))).toStrictEqual(mismatch("wholeNumber", 1));
     }

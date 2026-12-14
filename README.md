@@ -2,7 +2,7 @@
 **Di**stributed **L**edger **F**unctionalities for **S**cala
 
 ## Description
-Canonical data, cryptography, authenticated storage and a deterministic, gas-metered JSON expression language (JLVM) for distributed ledger protocols. Scala is the reference implementation; the other languages implement the same specified behavior or expose it through bindings.
+Canonical data, cryptography, authenticated storage and a deterministic, gas-metered JSON expression language (JLVM) for distributed ledger protocols. Scala is the reference implementation; the other languages implement the same specified behavior or expose it through bindings. The [JLVM guide](docs/guides/jlvm.md) explains how the JLVM runs, what it can express, and how it compares with the EVM and Untyped Plutus Core.
 
 ## Repository layout
 
@@ -54,7 +54,7 @@ repository source root to Scalafix; direct Scalafix invocations need `--sourcero
 
 Conformance tests pin exact coverage and check every row's expected result or refusal. Adding vectors requires
 updating those expectations after rebasing; a merge conflict is not a reason to replace them with lower bounds.
-The canonical round-trip suites also check `shared/vectors/jlvm_parse_refusals_v2.tsv`: one case name and error kind
+The canonical round-trip suites also check `shared/vectors/jlvm_parse_refusals_v3.tsv`: one case name and error kind
 per tab-separated row, naming every program that cannot be parsed. `JlvmVectorGen` regenerates it with the main
 JLVM corpus, and the Scala staleness suite checks it against the reference parser.
 

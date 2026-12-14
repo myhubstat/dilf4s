@@ -26,10 +26,10 @@ pub enum ExpansionRefusal {
 }
 
 impl c::Model for ExpansionRefusal {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::EmptyDst => Ok(c::Value::text("emptyDst")),
-            Self::OutputLength => Ok(c::Value::text("outputLength")),
+            Self::EmptyDst => at.leaf(c::Value::text("emptyDst")),
+            Self::OutputLength => at.leaf(c::Value::text("outputLength")),
         }
     }
 
@@ -137,8 +137,8 @@ impl core::fmt::Display for HashAlgorithm {
 }
 
 impl c::Model for HashAlgorithm {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
-        Ok(c::Value::text(self.wire()))
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        at.leaf(c::Value::text(self.wire()))
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
@@ -225,30 +225,30 @@ impl core::fmt::Display for HashError {
 impl core::error::Error for HashError {}
 
 impl c::Model for HashError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::InvalidLength { algorithm: a0, expected: a1, actual: a2 } => c::record([
+            Self::InvalidLength { algorithm: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidLength"), &(), inner)?,
                 c::field("algorithm", &c::ModelOf::<HashAlgorithm>::NEW, a0, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::InvalidHex { offset: a0 } => c::record([
+            Self::InvalidHex { offset: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidHex"), &(), inner)?,
                 c::field("offset", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::InvalidDomainTag { tag: a0 } => c::record([
+            Self::InvalidDomainTag { tag: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidDomainTag"), &(), inner)?,
                 c::field("tag", &c::Previewed, a0, inner)?,
             ]),
-            Self::InvalidExpansion { refusal: a0, algorithm: a1, limit: a2 } => c::record([
+            Self::InvalidExpansion { refusal: a0, algorithm: a1, limit: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidExpansion"), &(), inner)?,
                 c::field("refusal", &c::ModelOf::<ExpansionRefusal>::NEW, a0, inner)?,
                 c::field("algorithm", &c::ModelOf::<HashAlgorithm>::NEW, a1, inner)?,
                 c::field("limit", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a2, inner)?,
             ]),
-            Self::UnknownAlgorithm { name: a0 } => c::record([
+            Self::UnknownAlgorithm { name: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnknownAlgorithm"), &(), inner)?,
                 c::field("name", &c::Previewed, a0, inner)?,
             ]),
@@ -306,13 +306,13 @@ pub enum HashErrorKind {
 }
 
 impl c::Model for HashErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::InvalidLength => Ok(c::Value::text("InvalidLength")),
-            Self::InvalidHex => Ok(c::Value::text("InvalidHex")),
-            Self::InvalidDomainTag => Ok(c::Value::text("InvalidDomainTag")),
-            Self::InvalidExpansion => Ok(c::Value::text("InvalidExpansion")),
-            Self::UnknownAlgorithm => Ok(c::Value::text("UnknownAlgorithm")),
+            Self::InvalidLength => at.leaf(c::Value::text("InvalidLength")),
+            Self::InvalidHex => at.leaf(c::Value::text("InvalidHex")),
+            Self::InvalidDomainTag => at.leaf(c::Value::text("InvalidDomainTag")),
+            Self::InvalidExpansion => at.leaf(c::Value::text("InvalidExpansion")),
+            Self::UnknownAlgorithm => at.leaf(c::Value::text("UnknownAlgorithm")),
         }
     }
 

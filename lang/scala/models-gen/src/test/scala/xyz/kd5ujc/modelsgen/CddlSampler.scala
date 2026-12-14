@@ -151,21 +151,23 @@ final class CddlSampler(schema: Schema, maxDepth: Int = 7, sortMapKeys: Boolean 
             .map(parts => head(4, parts.size) ++ parts.flatten)
         case RT.MapT(es) =>
           es.flatTraverse { en =>
-            (0 until count(en.occ, rnd, depth)).toVector
-              .foldLeftM((Set.empty[Vector[Byte]], Vector.empty[(Vector[Byte], Vector[Byte])])) {
-                case ((seen, pairs), _) =>
-                  val key = en.key match
-                    case Some(RKey.IntKey(v))     => success(int(v))
-                    case Some(RKey.TextKey(s))    => success(text(s))
-                    case Some(RKey.OfType(kt, _)) => ty(kt, rnd, depth + 1, cutoffPath)
-                    case None                     => unsupported(UnsupportedFeature.MapWithoutKey)
-                  key.flatMap { kb =>
-                    if seen(kb) then success((seen, pairs))
-                    else
-                      ty(en.value, rnd, depth + 1, cutoffPath)
-                        .map(v => (seen + kb, pairs :+ ((kb, v))))
-                  }
-              }
+            count(en.occ, ProfileRefusal.MapEntry(en.occ, en.key), rnd, depth)
+              .flatMap(n =>
+                (0 until n).toVector.foldLeftM((Set.empty[Vector[Byte]], Vector.empty[(Vector[Byte], Vector[Byte])])) {
+                  case ((seen, pairs), _) =>
+                    val key = en.key match
+                      case Some(RKey.IntKey(v))     => success(int(v))
+                      case Some(RKey.TextKey(s))    => success(text(s))
+                      case Some(RKey.OfType(kt, _)) => ty(kt, rnd, depth + 1, cutoffPath)
+                      case None                     => unsupported(UnsupportedFeature.MapWithoutKey)
+                    key.flatMap { kb =>
+                      if seen(kb) then success((seen, pairs))
+                      else
+                        ty(en.value, rnd, depth + 1, cutoffPath)
+                          .map(v => (seen + kb, pairs :+ ((kb, v))))
+                    }
+                }
+              )
               .map(_._2)
           }.map { pairs =>
             val ordered =
@@ -179,9 +181,14 @@ final class CddlSampler(schema: Schema, maxDepth: Int = 7, sortMapKeys: Boolean 
         case RT.Unsupported(feature) => unsupported(feature)
     }
 
-  private def count(occ: Ast.Occ, rnd: Random, depth: Int): Int =
-    val hi = occ.max.getOrElse(occ.min + 3)
-    if depth > maxDepth then occ.min else occ.min + rnd.nextInt(math.min(hi - occ.min, 3) + 1)
+  // how many times an entry of occurrence `occ` is sampled: the occurrence is checked as a size first, as the profile
+  // checks it (`0 <= min <= max <= ` the codec ceiling), so a count fits an Int; any other is `refusal`, never narrowed
+  private def count(occ: Ast.Occ, refusal: => ProfileRefusal, rnd: Random, depth: Int): GenResult[Int] =
+    Profile.arrayBounds(occ) match
+      case None => failure(GenError.Unsupported("sampler", UnsupportedFeature.OutsideProfile(refusal)))
+      case Some((min, max)) =>
+        val hi = max.getOrElse(min + 3)
+        success(if depth > maxDepth then min else min + rnd.nextInt((hi - min).min(3) + 1))
 
   /**
    * Conservatively include optionals before a required suffix. CDDL matches greedily, so an absent
@@ -212,16 +219,19 @@ final class CddlSampler(schema: Schema, maxDepth: Int = 7, sortMapKeys: Boolean 
     requiredAfter: Boolean
   ): GenResult[Vector[Vector[Byte]]] =
     deferred {
-      val occurrences = if requiredAfter && en.occ.isOptional then 1 else count(en.occ, rnd, depth)
-      (0 until occurrences).toVector.flatTraverse { _ =>
-        en.value match
-          case RT.GroupRef(g) =>
-            enter(g, depth, cutoffPath) { next =>
-              fromEither(schema.rule(g)).flatMap(_.body match
-                case RuleBody.GroupBody(es) => arrayItems(es, rnd, depth + 1, next, requiredAfter)
-                case _                      => unsupported(UnsupportedFeature.NotGroup(g))
-              )
-            }
-          case v => ty(v, rnd, depth + 1, cutoffPath).map(Vector(_))
-      }
+      val occurrences =
+        if requiredAfter && en.occ.isOptional then success(1) else count(en.occ, ProfileRefusal.ArrayOccurrence(en.occ), rnd, depth)
+      occurrences.flatMap(n =>
+        (0 until n).toVector.flatTraverse { _ =>
+          en.value match
+            case RT.GroupRef(g) =>
+              enter(g, depth, cutoffPath) { next =>
+                fromEither(schema.rule(g)).flatMap(_.body match
+                  case RuleBody.GroupBody(es) => arrayItems(es, rnd, depth + 1, next, requiredAfter)
+                  case _                      => unsupported(UnsupportedFeature.NotGroup(g))
+                )
+              }
+            case v => ty(v, rnd, depth + 1, cutoffPath).map(Vector(_))
+        }
+      )
     }

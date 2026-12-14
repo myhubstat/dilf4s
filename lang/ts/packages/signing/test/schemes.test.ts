@@ -125,7 +125,7 @@ describe("BIP-340 and tagged Schnorr", { timeout: 60_000 }, () => {
     }
   });
 
-  test("messages are exactly 32 bytes, aux is 32 bytes, and the schemes never cross-verify", () => {
+  test("messages are exactly 32 bytes, aux is 32 bytes, and neither scheme verifies the other's signature of the same message", () => {
     expect(kind(Message32.of(new Uint8Array(31)))).toBe("InvalidEncoding");
     const seed = bigToBE(3n, 32);
     const std = expectOk(bip340.fromSeed(seed), "std");

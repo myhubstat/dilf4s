@@ -1,4 +1,4 @@
-# dilf4s authenticated dictionary: binary Patricia Merkle trie (v1, draft)
+# dilf4s authenticated dictionary: binary Patricia Merkle trie (v1)
 
 Status: normative (v1), reviewed 2026-10-29. Replaces the 16-ary Merkle-Patricia trie and the separate sparse Merkle tree for the generic
 fixed-length and variable-length key cases. (The Poseidon sparse Merkle tree used by zk opcodes is specified separately.)

@@ -101,7 +101,7 @@ object TypedCanonicalErrorSuite extends FunSuite {
   }
 
   test("schema refusals retain exact range and size bounds") {
-    val cases: Vector[(Either[CanonicalError, CanonicalValue], SchemaReason)] = Vector(
+    val cases: Vector[(Either[Codec.Refusal, CanonicalValue], SchemaReason)] = Vector(
       Codec.intRange(Some(BigInt(0)), Some(BigInt(7))).encode(BigInt(8)) -> SchemaReason
         .IntegerRange(false, 4, Some(IntegerBound.of(BigInt(0))), Some(IntegerBound.of(BigInt(7)))),
       Codec.intIn(0, 12).encode(13) -> SchemaReason

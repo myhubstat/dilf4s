@@ -1,7 +1,5 @@
 package xyz.kd5ujc.core.canonical
 
-import cats.syntax.either._
-
 import xyz.kd5ujc.test.fixture
 
 import weaver.SimpleIOSuite
@@ -37,7 +35,10 @@ object CodecSuite extends SimpleIOSuite {
       .map(List("a" -> CanonicalValue.CInt(1), "unexpected" -> CanonicalValue.CInt(2)))
       .fixture
     val record = CanonicalDecoder.record(List("a", "a"))(f => f.required[BigInt]("a")).decode(m)
-    val chosen = Codec.selectAlternative(m, List((List("a"), List("a", "a"), CanonicalDecoder.record(List("a", "a"))(_ => 1.asRight))))
+    val chosen = Codec.selectAlternative(
+      m,
+      List((List("a"), List("a", "a"), CanonicalDecoder.record(List("a", "a"))(_ => CanonicalDecoder.decoded(1))))
+    )
     val fits = CanonicalValue.map(List("a" -> CanonicalValue.CInt(1))).fixture
     expect
       .same(Left(DecodeFailure(Nil, DecodeReason.UnknownKeys(1, Preview.of("unexpected")))), record)
@@ -46,7 +47,10 @@ object CodecSuite extends SimpleIOSuite {
       .and(
         expect.same(
           Right(1),
-          Codec.selectAlternative(fits, List((List("a"), List("a", "a"), CanonicalDecoder.record(List("a", "a"))(_ => 1.asRight))))
+          Codec.selectAlternative(
+            fits,
+            List((List("a"), List("a", "a"), CanonicalDecoder.record(List("a", "a"))(_ => CanonicalDecoder.decoded(1))))
+          )
         )
       )
   }

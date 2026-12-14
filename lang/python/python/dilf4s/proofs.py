@@ -1,9 +1,12 @@
-"""Proof verifiers: Merkle trees, tries, versioned tries, Poseidon, BN254, Groth16 and SP1's verifier.
+"""Proof verifiers and producers: Merkle trees, tries, versioned tries, Poseidon, BN254, Groth16 and SP1's verifier.
 
 The specifications are docs/specs/merkle.md, trie.md, versioned-trie.md and zk.md. Malformed input is a typed error; a
 well-formed proof that does not prove the claim is `False` (or `None`), as the JLVM's verification operations require.
 The hash is chosen by name (SHA-256 unless given). Proofs are passed in their canonical form, a `Value`, and decoded
-within `MAX_PROOF_WEIGHT`. Pairings, Groth16 and SP1 verification release the GIL.
+within `MAX_PROOF_WEIGHT`. The producers build a tree from its leaf hashes or entries and prove from it
+(`merkle_inclusion_proof`, `merkle_consistency_proof`, `trie_prove`), or give a sparse Poseidon tree's root
+(`poseidon_tree_root`), refusing the caller's index, sizes, widths and keys before anything is hashed. Pairings,
+Groth16 and SP1 verification, and the producers, release the GIL.
 """
 
 from typing import Final
@@ -30,8 +33,10 @@ from dilf4s._native import (
     groth16_verify,
     merkle_check_consistency,
     merkle_check_inclusion,
+    merkle_consistency_proof,
     merkle_consistency_verify,
     merkle_head,
+    merkle_inclusion_proof,
     merkle_root,
     merkle_verify,
     merkle_verify_consistency,
@@ -39,6 +44,7 @@ from dilf4s._native import (
     poseidon_compress,
     poseidon_hash,
     poseidon_merkle_root,
+    poseidon_tree_root,
     poseidon_verify_absence,
     poseidon_verify_inclusion,
     poseidon_zero_hashes,
@@ -49,6 +55,7 @@ from dilf4s._native import (
     state_namespace_parse,
     trie_check,
     trie_prefix_verify,
+    trie_prove,
     trie_range_verify,
     trie_root,
     trie_verify,
@@ -63,6 +70,7 @@ from dilf4s._proof_types import (
     Lookup,
     NotCovered,
     Present,
+    SnapshotBudgetExceeded,
     SnapshotChunk,
     StateChunk,
     VersionedHead,
@@ -134,6 +142,7 @@ __all__ = [
     "PoseidonMerkleProof",
     "Present",
     "Replica",
+    "SnapshotBudgetExceeded",
     "SnapshotChunk",
     "StateChunk",
     "StateKeyError",
@@ -158,8 +167,10 @@ __all__ = [
     "groth16_verify",
     "merkle_check_consistency",
     "merkle_check_inclusion",
+    "merkle_consistency_proof",
     "merkle_consistency_verify",
     "merkle_head",
+    "merkle_inclusion_proof",
     "merkle_root",
     "merkle_verify",
     "merkle_verify_consistency",
@@ -167,6 +178,7 @@ __all__ = [
     "poseidon_compress",
     "poseidon_hash",
     "poseidon_merkle_root",
+    "poseidon_tree_root",
     "poseidon_verify_absence",
     "poseidon_verify_inclusion",
     "poseidon_zero_hashes",
@@ -177,6 +189,7 @@ __all__ = [
     "state_namespace_parse",
     "trie_check",
     "trie_prefix_verify",
+    "trie_prove",
     "trie_range_verify",
     "trie_root",
     "trie_verify",

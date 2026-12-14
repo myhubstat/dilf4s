@@ -33,9 +33,9 @@ pub struct SigmaCase {
 }
 
 impl c::Model for SigmaCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("kind", &c::ModelOf::<SigmaKind>::NEW, &self.kind, inner)?,
             c::field("proposition", &c::ModelOf::<SigmaProposition>::NEW, &self.proposition, inner)?,
@@ -77,14 +77,14 @@ pub enum SigmaKind {
 }
 
 impl c::Model for SigmaKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Valid => Ok(c::Value::text("valid")),
-            Self::OtherMessage => Ok(c::Value::text("other-message")),
-            Self::FlippedResponse => Ok(c::Value::text("flipped-response")),
-            Self::FlippedChallenge => Ok(c::Value::text("flipped-challenge")),
-            Self::TrailingByte => Ok(c::Value::text("trailing-byte")),
-            Self::Truncated => Ok(c::Value::text("truncated")),
+            Self::Valid => at.leaf(c::Value::text("valid")),
+            Self::OtherMessage => at.leaf(c::Value::text("other-message")),
+            Self::FlippedResponse => at.leaf(c::Value::text("flipped-response")),
+            Self::FlippedChallenge => at.leaf(c::Value::text("flipped-challenge")),
+            Self::TrailingByte => at.leaf(c::Value::text("trailing-byte")),
+            Self::Truncated => at.leaf(c::Value::text("truncated")),
         }
     }
 
@@ -134,7 +134,9 @@ impl core::fmt::Display for SigmaKind {
 ///
 /// The JLVM form of a proposition (docs/specs/sigma.md section 3). Shape only: which fields each type takes is checked
 /// by the domain decoder (SigmaProp.fromCanonical).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// It holds itself, as deep as a caller builds it: its `Clone`, `PartialEq` and `Drop` keep their own stacks, and
+/// its `Debug` shows `c::DEBUG_DEPTH` levels (conformance.md section 4).
 pub struct SigmaProposition {
     /// The `type` entry.
     pub r#type: SigmaType,
@@ -155,9 +157,9 @@ pub struct SigmaProposition {
 }
 
 impl c::Model for SigmaProposition {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("type", &c::ModelOf::<SigmaType>::NEW, &self.r#type, inner)?,
             c::optional_field("pk", &HEX0X, self.pk.as_ref(), inner)?,
             c::optional_field("g", &HEX0X, self.g.as_ref(), inner)?,
@@ -183,6 +185,99 @@ impl c::Model for SigmaProposition {
     }
 }
 
+impl SigmaProposition {
+    /// A `SigmaProposition` that holds none: what a walk puts where one is still to come, or was taken.
+    fn leaf() -> Self {
+        Self { r#type: SigmaType::Dlog, pk: None, g: None, h: None, u: None, v: None, k: None, children: None }
+    }
+
+    /// This node, each `SigmaProposition` it holds a [`Self::leaf`].
+    fn shell(&self) -> Self {
+        Self { r#type: self.r#type, pk: self.pk.clone(), g: self.g.clone(), h: self.h.clone(), u: self.u.clone(), v: self.v.clone(), k: self.k, children: self.children.as_ref().map(|v0| v0.iter().map(|_| Self::leaf()).collect()) }
+    }
+
+    /// Each `SigmaProposition` this shell of `from` holds, with the one `from` holds in its place.
+    fn pair<'a, 'b>(&'a mut self, from: &'b Self, out: &mut Vec<(&'a mut Self, &'b Self)>) {
+        if let (Some(v0), Some(w0)) = (self.children.as_mut(), from.children.as_ref()) { out.extend(v0.iter_mut().zip(w0)); }
+    }
+
+    /// Whether this node and `other` agree but for the `SigmaProposition`s they hold, each pushed with its counterpart.
+    fn matched<'a>(&'a self, other: &'a Self, out: &mut Vec<(&'a Self, &'a Self)>) -> bool {
+        let agree = self.r#type == other.r#type && self.pk.is_some() == other.pk.is_some() && self.pk.as_ref().zip(other.pk.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len()) && self.g.is_some() == other.g.is_some() && self.g.as_ref().zip(other.g.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len()) && self.h.is_some() == other.h.is_some() && self.h.as_ref().zip(other.h.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len()) && self.u.is_some() == other.u.is_some() && self.u.as_ref().zip(other.u.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len()) && self.v.is_some() == other.v.is_some() && self.v.as_ref().zip(other.v.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len()) && self.k == other.k && self.children.is_some() == other.children.is_some() && self.children.as_ref().zip(other.children.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len()) && self.pk == other.pk && self.g == other.g && self.h == other.h && self.u == other.u && self.v == other.v;
+        if !agree {
+            return false;
+        }
+        if let (Some(v0), Some(w0)) = (self.children.as_ref(), other.children.as_ref()) { out.extend(v0.iter().zip(w0)); }
+        true
+    }
+
+    /// Moves the `SigmaProposition`s this node holds to `out`, a [`Self::leaf`] left where one was boxed.
+    fn surrender(&mut self, out: &mut Vec<Self>) {
+        if let Some(v0) = self.children.take() { out.extend(v0); }
+    }
+
+    /// This node as a derived `Debug` shows it, `depth` levels into what is formatted: `…` past [`c::DEBUG_DEPTH`].
+    fn shown(&self, depth: usize, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if depth >= c::DEBUG_DEPTH {
+            return f.write_str("…");
+        }
+        let d = depth.saturating_add(1);
+        f.debug_struct("SigmaProposition")
+            .field("type", &self.r#type)
+            .field("pk", &self.pk)
+            .field("g", &self.g)
+            .field("h", &self.h)
+            .field("u", &self.u)
+            .field("v", &self.v)
+            .field("k", &self.k)
+            .field("children", &self.children.as_ref().map(|v0| core::fmt::from_fn(move |f| f.debug_list().entries(v0.iter().map(|v1| core::fmt::from_fn(move |f| v1.shown(d, f)))).finish())))
+            .finish()
+    }
+}
+
+impl core::clone::Clone for SigmaProposition {
+    fn clone(&self) -> Self {
+        let mut copy = self.shell();
+        let mut work = Vec::new();
+        copy.pair(self, &mut work);
+        while let Some((to, from)) = work.pop() {
+            *to = from.shell();
+            to.pair(from, &mut work);
+        }
+        copy
+    }
+}
+
+impl core::cmp::PartialEq for SigmaProposition {
+    fn eq(&self, other: &Self) -> bool {
+        let mut work = Vec::from([(self, other)]);
+        while let Some((a, b)) = work.pop() {
+            if !a.matched(b, &mut work) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl core::cmp::Eq for SigmaProposition {}
+
+impl core::fmt::Debug for SigmaProposition {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.shown(0, f)
+    }
+}
+
+impl core::ops::Drop for SigmaProposition {
+    fn drop(&mut self) {
+        let mut work = Vec::new();
+        self.surrender(&mut work);
+        while let Some(mut next) = work.pop() {
+            next.surrender(&mut work);
+        }
+    }
+}
+
 /// `sigma-type` (`shared/schemas/sigma-vectors.cddl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SigmaType {
@@ -199,13 +294,13 @@ pub enum SigmaType {
 }
 
 impl c::Model for SigmaType {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Dlog => Ok(c::Value::text("dlog")),
-            Self::Dhtuple => Ok(c::Value::text("dhtuple")),
-            Self::And => Ok(c::Value::text("and")),
-            Self::Or => Ok(c::Value::text("or")),
-            Self::Threshold => Ok(c::Value::text("threshold")),
+            Self::Dlog => at.leaf(c::Value::text("dlog")),
+            Self::Dhtuple => at.leaf(c::Value::text("dhtuple")),
+            Self::And => at.leaf(c::Value::text("and")),
+            Self::Or => at.leaf(c::Value::text("or")),
+            Self::Threshold => at.leaf(c::Value::text("threshold")),
         }
     }
 
@@ -258,9 +353,9 @@ pub struct SigmaVectors {
 }
 
 impl c::Model for SigmaVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/sigma.md"), &(), inner)?,
             c::field("version", &c::LiteralInt(1), &(), inner)?,
             c::field("source", &c::Text, &self.source, inner)?,

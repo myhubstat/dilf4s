@@ -34,6 +34,7 @@ pub const ADDRESS_BYTES: usize = 20;
 /// in that order: the digest, the signature, then `v`. A well-formed signature that recovers no key is `Ok(None)`: `r`
 /// or `s` zero or not below the order, a high `s`, an `r` that is no point's x-coordinate, or a recovered identity.
 pub fn recover(digest: &[u8], signature: &[u8]) -> Result<Option<[u8; ADDRESS_BYTES]>, CryptoError> {
+    widths(digest.len(), signature.len())?;
     let digest: [u8; DIGEST_BYTES] = digest.try_into().map_err(|_| {
         refused(CryptoSubject::EcrecoverDigest, EcrecoverError::DigestLength { actual: size(digest.len()) })
     })?;
@@ -51,6 +52,21 @@ pub fn recover(digest: &[u8], signature: &[u8]) -> Result<Option<[u8; ADDRESS_BY
     };
     let (r, s) = rs.split_at(32);
     Ok(key(&digest, r, s, parity).map(|q| address(&q)))
+}
+
+/// [`recover`]'s width checks, on the lengths alone: the digest's, then the signature's. A binding that takes a caller's
+/// buffers measures them with this before it copies either, so a call refused for a width copies nothing.
+pub fn widths(digest: usize, signature: usize) -> Result<(), CryptoError> {
+    if digest != DIGEST_BYTES {
+        return Err(refused(CryptoSubject::EcrecoverDigest, EcrecoverError::DigestLength { actual: size(digest) }));
+    }
+    if signature != SIGNATURE_BYTES {
+        return Err(refused(
+            CryptoSubject::EcrecoverSignature,
+            EcrecoverError::SignatureLength { actual: size(signature) },
+        ));
+    }
+    Ok(())
 }
 
 /// `Q = r^-1 (s R - e G)`, where `R` has x-coordinate `r` and the given y parity; `None` where no key is recovered.
@@ -83,19 +99,31 @@ fn address(key: &AffinePoint) -> [u8; ADDRESS_BYTES] {
 /// compact form (`05 || x`), which is not a SEC 1 encoding, is refused as the reference refuses it; then the point
 /// (`NotOnCurve`).
 pub fn address_of_key(key: &[u8]) -> Result<[u8; ADDRESS_BYTES], CryptoError> {
-    let refused = |fault| CryptoError::InvalidKey {
-        reason: CryptoKeyReason::Recovery { error: EcrecoverError::InvalidPublicKey { fault } },
-    };
+    key_length(key.len())?;
     let length = size(key.len());
     match (key.len(), key.first()) {
         (33, Some(0x02 | 0x03)) | (65, Some(0x04)) => {}
-        (33 | 65, Some(prefix)) => {
-            return Err(refused(EcrecoverKeyFault::Prefix { actual: u32::from(*prefix), length }));
+        (_, prefix) => {
+            let actual = u32::from(prefix.copied().unwrap_or_default());
+            return Err(key_refused(EcrecoverKeyFault::Prefix { actual, length }));
         }
-        _ => return Err(refused(EcrecoverKeyFault::Length { actual: length })),
     }
-    let point = k256::PublicKey::from_sec1_bytes(key).map_err(|_| refused(EcrecoverKeyFault::NotOnCurve))?;
+    let point = k256::PublicKey::from_sec1_bytes(key).map_err(|_| key_refused(EcrecoverKeyFault::NotOnCurve))?;
     Ok(address(point.as_affine()))
+}
+
+/// [`address_of_key`]'s first check, on the length alone: 33 or 65 bytes. A binding that takes a caller's buffer
+/// measures it with this before it copies it, so a key refused for its length is never copied.
+pub fn key_length(length: usize) -> Result<(), CryptoError> {
+    match length {
+        33 | 65 => Ok(()),
+        _ => Err(key_refused(EcrecoverKeyFault::Length { actual: size(length) })),
+    }
+}
+
+/// `InvalidKey` of a public key whose form is `fault`.
+const fn key_refused(fault: EcrecoverKeyFault) -> CryptoError {
+    CryptoError::InvalidKey { reason: CryptoKeyReason::Recovery { error: EcrecoverError::InvalidPublicKey { fault } } }
 }
 
 /// `InvalidEncoding` of an ecrecover input, for `error`.

@@ -1,14 +1,29 @@
 package core
 
-import "math"
+import (
+	"math"
+	"strconv"
+)
 
-// ToHex is the lowercase hexadecimal of b; TooLarge (with the longest string a Go int indexes) when it would be longer
-// than that, which a byte string of half of it is on a 32-bit int.
+// ToHex is the lowercase hexadecimal of b; HexTooLong when no Go string can hold it, which only a byte string of more
+// than math.MaxInt/2 bytes, on a 32-bit int, makes.
 func ToHex(b []byte) (string, error) {
 	if len(b) > math.MaxInt/2 {
-		return "", TooLarge{Limit: math.MaxInt}
+		return "", HexTooLong{Length: len(b)}
 	}
 	return toHex(b), nil
+}
+
+// HexTooLong is a byte string whose hexadecimal is longer than the longest Go string (math.MaxInt bytes): reachable only
+// on a 32-bit int. It is a limit of the Go platform, not an encoding's, so it is not TooLarge, whose limit is at most
+// MaxEncodedBytes on the wire, and it has no wire form: no other SDK's hex is refused.
+type HexTooLong struct {
+	// Length is the byte string's length.
+	Length int
+}
+
+func (h HexTooLong) Error() string {
+	return "the hexadecimal of " + strconv.Itoa(h.Length) + " bytes is longer than a Go string can be"
 }
 
 // toHex is the lowercase hexadecimal of b, which is short enough for it.

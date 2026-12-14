@@ -3,7 +3,10 @@
 // Package jlvm holds the models of shared/schemas/jlvm.cddl.
 package jlvm
 
-import "github.com/scasplte2/dilf4s/lang/go/core"
+import (
+	"fmt"
+	"github.com/scasplte2/dilf4s/lang/go/core"
+)
 
 // JlvmApply is `jlvm-apply` (shared/schemas/jlvm.cddl).
 type JlvmApply struct {
@@ -24,7 +27,7 @@ func EncodeJlvmApply(x JlvmApply, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.VecOf[JlvmExpr]{Lo: 0, Hi: -1, Enc: EncodeJlvmExpr, Dec: DecodeJlvmExpr}.Encode(x.Args, inner)
+	f1, err := core.VecOf[JlvmExpr]{Lo: 0, Hi: core.None[int](), Elem: JlvmExprCodec{}}.Encode(x.Args, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -37,15 +40,55 @@ func DecodeJlvmApply(v core.Value) (JlvmApply, error) {
 	if err != nil {
 		return JlvmApply{}, err
 	}
-	f0, err := core.Required(f, "op", DecodeJlvmOp)
+	f0, err := core.Required(f, "op", JlvmOpCodec{})
 	if err != nil {
 		return JlvmApply{}, err
 	}
-	f1, err := core.Required(f, "args", core.VecOf[JlvmExpr]{Lo: 0, Hi: -1, Enc: EncodeJlvmExpr, Dec: DecodeJlvmExpr}.Decode)
+	f1, err := core.Required(f, "args", core.VecOf[JlvmExpr]{Lo: 0, Hi: core.None[int](), Elem: JlvmExprCodec{}})
 	if err != nil {
 		return JlvmApply{}, err
 	}
 	return JlvmApply{Op: f0, Args: f1}, nil
+}
+
+// JlvmApplyCodec is JlvmApply's codec (EncodeJlvmApply, DecodeJlvmApply), as composites and entry points take it.
+type JlvmApplyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmApply.
+func (JlvmApplyCodec) Encode(x JlvmApply, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmApply(x, at)
+}
+
+// Decode is DecodeJlvmApply.
+func (JlvmApplyCodec) Decode(v core.Value) (JlvmApply, error) {
+	return DecodeJlvmApply(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmApplyCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x JlvmApply) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "JlvmApply{") {
+		return
+	}
+	s.Text("Op: ")
+	core.ShowValue[JlvmOp](s, depth+1, x.Op)
+	s.Text(", Args: ")
+	core.ShowSliceOf(core.ShowValue[JlvmExpr])(s, depth+1, x.Args)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x JlvmApply) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x JlvmApply) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *JlvmApply) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[JlvmApply])(s, depth, x)
 }
 
 // JlvmArray is `jlvm-array` (shared/schemas/jlvm.cddl).
@@ -60,7 +103,7 @@ func EncodeJlvmArray(x JlvmArray, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.VecOf[JlvmExpr]{Lo: 0, Hi: -1, Enc: EncodeJlvmExpr, Dec: DecodeJlvmExpr}.Encode(x.Arr, inner)
+	f0, err := core.VecOf[JlvmExpr]{Lo: 0, Hi: core.None[int](), Elem: JlvmExprCodec{}}.Encode(x.Arr, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -73,11 +116,49 @@ func DecodeJlvmArray(v core.Value) (JlvmArray, error) {
 	if err != nil {
 		return JlvmArray{}, err
 	}
-	f0, err := core.Required(f, "arr", core.VecOf[JlvmExpr]{Lo: 0, Hi: -1, Enc: EncodeJlvmExpr, Dec: DecodeJlvmExpr}.Decode)
+	f0, err := core.Required(f, "arr", core.VecOf[JlvmExpr]{Lo: 0, Hi: core.None[int](), Elem: JlvmExprCodec{}})
 	if err != nil {
 		return JlvmArray{}, err
 	}
 	return JlvmArray{Arr: f0}, nil
+}
+
+// JlvmArrayCodec is JlvmArray's codec (EncodeJlvmArray, DecodeJlvmArray), as composites and entry points take it.
+type JlvmArrayCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmArray.
+func (JlvmArrayCodec) Encode(x JlvmArray, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmArray(x, at)
+}
+
+// Decode is DecodeJlvmArray.
+func (JlvmArrayCodec) Decode(v core.Value) (JlvmArray, error) {
+	return DecodeJlvmArray(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmArrayCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x JlvmArray) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "JlvmArray{") {
+		return
+	}
+	s.Text("Arr: ")
+	core.ShowSliceOf(core.ShowValue[JlvmExpr])(s, depth+1, x.Arr)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x JlvmArray) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x JlvmArray) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *JlvmArray) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[JlvmArray])(s, depth, x)
 }
 
 // JlvmExpr is `jlvm-expr` (shared/schemas/jlvm.cddl): a choice of JlvmNull, JlvmLit, JlvmVar, JlvmVarAt, JlvmApply, JlvmSpread, JlvmArray and JlvmMap, each held by value (a pointer to one is no alternative).
@@ -183,18 +264,50 @@ func DecodeJlvmExpr(v core.Value) (JlvmExpr, error) {
 	}
 }
 
+// JlvmExprCodec is JlvmExpr's codec (EncodeJlvmExpr, DecodeJlvmExpr), as composites and entry points take it.
+type JlvmExprCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmExpr.
+func (JlvmExprCodec) Encode(x JlvmExpr, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmExpr(x, at)
+}
+
+// Decode is DecodeJlvmExpr.
+func (JlvmExprCodec) Decode(v core.Value) (JlvmExpr, error) {
+	return DecodeJlvmExpr(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmExprCodec) IsNil() bool { return c == nil }
+
 // JlvmFields is `jlvm-fields` (shared/schemas/jlvm.cddl).
 type JlvmFields = core.TextMap[JlvmExpr]
 
 // EncodeJlvmFields is the canonical value of x, encoded at at.
 func EncodeJlvmFields(x JlvmFields, at core.Encoding) (core.Value, error) {
-	return core.TextMapCodec[JlvmExpr]{Enc: EncodeJlvmExpr, Dec: DecodeJlvmExpr}.Encode(x, at)
+	return core.TextMapCodec[JlvmExpr]{Value: JlvmExprCodec{}}.Encode(x, at)
 }
 
 // DecodeJlvmFields is the JlvmFields of v.
 func DecodeJlvmFields(v core.Value) (JlvmFields, error) {
-	return core.TextMapCodec[JlvmExpr]{Enc: EncodeJlvmExpr, Dec: DecodeJlvmExpr}.Decode(v)
+	return core.TextMapCodec[JlvmExpr]{Value: JlvmExprCodec{}}.Decode(v)
 }
+
+// JlvmFieldsCodec is JlvmFields's codec (EncodeJlvmFields, DecodeJlvmFields), as composites and entry points take it.
+type JlvmFieldsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmFields.
+func (JlvmFieldsCodec) Encode(x JlvmFields, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmFields(x, at)
+}
+
+// Decode is DecodeJlvmFields.
+func (JlvmFieldsCodec) Decode(v core.Value) (JlvmFields, error) {
+	return DecodeJlvmFields(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmFieldsCodec) IsNil() bool { return c == nil }
 
 // JlvmLit is `jlvm-lit` (shared/schemas/jlvm.cddl).
 type JlvmLit struct {
@@ -221,12 +334,28 @@ func DecodeJlvmLit(v core.Value) (JlvmLit, error) {
 	if err != nil {
 		return JlvmLit{}, err
 	}
-	f0, err := core.Required(f, "lit", core.DecodeAny)
+	f0, err := core.Required(f, "lit", core.AnyCodec{})
 	if err != nil {
 		return JlvmLit{}, err
 	}
 	return JlvmLit{Lit: f0}, nil
 }
+
+// JlvmLitCodec is JlvmLit's codec (EncodeJlvmLit, DecodeJlvmLit), as composites and entry points take it.
+type JlvmLitCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmLit.
+func (JlvmLitCodec) Encode(x JlvmLit, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmLit(x, at)
+}
+
+// Decode is DecodeJlvmLit.
+func (JlvmLitCodec) Decode(v core.Value) (JlvmLit, error) {
+	return DecodeJlvmLit(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmLitCodec) IsNil() bool { return c == nil }
 
 // JlvmMap is `jlvm-map` (shared/schemas/jlvm.cddl).
 type JlvmMap struct {
@@ -253,11 +382,49 @@ func DecodeJlvmMap(v core.Value) (JlvmMap, error) {
 	if err != nil {
 		return JlvmMap{}, err
 	}
-	f0, err := core.Required(f, "map", DecodeJlvmFields)
+	f0, err := core.Required(f, "map", JlvmFieldsCodec{})
 	if err != nil {
 		return JlvmMap{}, err
 	}
 	return JlvmMap{Map: f0}, nil
+}
+
+// JlvmMapCodec is JlvmMap's codec (EncodeJlvmMap, DecodeJlvmMap), as composites and entry points take it.
+type JlvmMapCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmMap.
+func (JlvmMapCodec) Encode(x JlvmMap, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmMap(x, at)
+}
+
+// Decode is DecodeJlvmMap.
+func (JlvmMapCodec) Decode(v core.Value) (JlvmMap, error) {
+	return DecodeJlvmMap(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmMapCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x JlvmMap) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "JlvmMap{") {
+		return
+	}
+	s.Text("Map: ")
+	core.ShowTextMapOf(core.ShowValue[JlvmExpr])(s, depth+1, x.Map)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x JlvmMap) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x JlvmMap) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *JlvmMap) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[JlvmMap])(s, depth, x)
 }
 
 // JlvmNull is `jlvm-null` (shared/schemas/jlvm.cddl).
@@ -281,6 +448,22 @@ func DecodeJlvmNull(v core.Value) (JlvmNull, error) {
 	}
 	return JlvmNull{}, nil
 }
+
+// JlvmNullCodec is JlvmNull's codec (EncodeJlvmNull, DecodeJlvmNull), as composites and entry points take it.
+type JlvmNullCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmNull.
+func (JlvmNullCodec) Encode(x JlvmNull, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmNull(x, at)
+}
+
+// Decode is DecodeJlvmNull.
+func (JlvmNullCodec) Decode(v core.Value) (JlvmNull, error) {
+	return DecodeJlvmNull(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmNullCodec) IsNil() bool { return c == nil }
 
 // JlvmOp is `jlvm-op` (shared/schemas/jlvm.cddl).
 //
@@ -585,6 +768,15 @@ func AllJlvmOp() []JlvmOp {
 	return []JlvmOp{JlvmOpIf, JlvmOpAnd, JlvmOpOr, JlvmOpNot, JlvmOpTruthy, JlvmOpDefault, JlvmOpLet, JlvmOpEq, JlvmOpNe, JlvmOpStrictEq, JlvmOpStrictNe, JlvmOpLt, JlvmOpLe, JlvmOpGt, JlvmOpGe, JlvmOpAdd, JlvmOpSub, JlvmOpMul, JlvmOpDiv, JlvmOpMod, JlvmOpMin, JlvmOpMax, JlvmOpAbs, JlvmOpRound, JlvmOpRoundHalfUp, JlvmOpFloor, JlvmOpCeil, JlvmOpPow, JlvmOpMap, JlvmOpFilter, JlvmOpReduce, JlvmOpAll, JlvmOpSome, JlvmOpNone, JlvmOpFind, JlvmOpCount, JlvmOpMerge, JlvmOpIn, JlvmOpIntersect, JlvmOpUnique, JlvmOpSlice, JlvmOpReverse, JlvmOpFlatten, JlvmOpLength, JlvmOpCat, JlvmOpSubstr, JlvmOpLower, JlvmOpUpper, JlvmOpJoin, JlvmOpSplit, JlvmOpTrim, JlvmOpStartsWith, JlvmOpEndsWith, JlvmOpKeys, JlvmOpValues, JlvmOpEntries, JlvmOpGet, JlvmOpHas, JlvmOpSet, JlvmOpUnset, JlvmOpExists, JlvmOpMissing, JlvmOpMissingSome, JlvmOpTypeOf, JlvmOpHex, JlvmOpUnhex, JlvmOpHexToInt, JlvmOpBytesToInt, JlvmOpIntToBytes, JlvmOpSha256, JlvmOpSha3_256, JlvmOpKeccak256, JlvmOpBlake2b256, JlvmOpEd25519Verify, JlvmOpEd25519VerifyStrict, JlvmOpSecp256k1Verify, JlvmOpBip340Verify, JlvmOpEcrecover, JlvmOpBlsVerify, JlvmOpBlsAggregateVerify, JlvmOpPoseidon, JlvmOpPmtVerify, JlvmOpGroth16Verify, JlvmOpEcvrfVerify, JlvmOpBn254Add, JlvmOpBn254Mul, JlvmOpBn254Pairing, JlvmOpSchnorrVerify, JlvmOpSigmaVerify, JlvmOpMerkleVerify, JlvmOpMerkleConsistencyVerify, JlvmOpTrieVerify, JlvmOpTriePrefixVerify, JlvmOpTrieRangeVerify}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x JlvmOp) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *JlvmOp) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[JlvmOp])(s, depth, x)
+}
+
 // EncodeJlvmOp is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeJlvmOp(x JlvmOp, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "JlvmOp", at)
@@ -594,6 +786,22 @@ func EncodeJlvmOp(x JlvmOp, at core.Encoding) (core.Value, error) {
 func DecodeJlvmOp(v core.Value) (JlvmOp, error) {
 	return core.DecodeTextChoice(v, JlvmOp.Valid)
 }
+
+// JlvmOpCodec is JlvmOp's codec (EncodeJlvmOp, DecodeJlvmOp), as composites and entry points take it.
+type JlvmOpCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmOp.
+func (JlvmOpCodec) Encode(x JlvmOp, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmOp(x, at)
+}
+
+// Decode is DecodeJlvmOp.
+func (JlvmOpCodec) Decode(v core.Value) (JlvmOp, error) {
+	return DecodeJlvmOp(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmOpCodec) IsNil() bool { return c == nil }
 
 // JlvmProgram is `jlvm-program` (shared/schemas/jlvm.cddl).
 type JlvmProgram struct {
@@ -624,15 +832,31 @@ func DecodeJlvmProgram(v core.Value) (JlvmProgram, error) {
 	if err != nil {
 		return JlvmProgram{}, err
 	}
-	if _, err := core.Required(f, "jlvm", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "jlvm", core.LiteralInt{Lit: 1}); err != nil {
 		return JlvmProgram{}, err
 	}
-	f1, err := core.Required(f, "expr", DecodeJlvmExpr)
+	f1, err := core.Required(f, "expr", JlvmExprCodec{})
 	if err != nil {
 		return JlvmProgram{}, err
 	}
 	return JlvmProgram{Expr: f1}, nil
 }
+
+// JlvmProgramCodec is JlvmProgram's codec (EncodeJlvmProgram, DecodeJlvmProgram), as composites and entry points take it.
+type JlvmProgramCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmProgram.
+func (JlvmProgramCodec) Encode(x JlvmProgram, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmProgram(x, at)
+}
+
+// Decode is DecodeJlvmProgram.
+func (JlvmProgramCodec) Decode(v core.Value) (JlvmProgram, error) {
+	return DecodeJlvmProgram(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmProgramCodec) IsNil() bool { return c == nil }
 
 // JlvmSpread is `jlvm-spread` (shared/schemas/jlvm.cddl).
 //
@@ -670,15 +894,55 @@ func DecodeJlvmSpread(v core.Value) (JlvmSpread, error) {
 	if err != nil {
 		return JlvmSpread{}, err
 	}
-	f0, err := core.Required(f, "spread", DecodeJlvmOp)
+	f0, err := core.Required(f, "spread", JlvmOpCodec{})
 	if err != nil {
 		return JlvmSpread{}, err
 	}
-	f1, err := core.Required(f, "arg", DecodeJlvmExpr)
+	f1, err := core.Required(f, "arg", JlvmExprCodec{})
 	if err != nil {
 		return JlvmSpread{}, err
 	}
 	return JlvmSpread{Spread: f0, Arg: f1}, nil
+}
+
+// JlvmSpreadCodec is JlvmSpread's codec (EncodeJlvmSpread, DecodeJlvmSpread), as composites and entry points take it.
+type JlvmSpreadCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmSpread.
+func (JlvmSpreadCodec) Encode(x JlvmSpread, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmSpread(x, at)
+}
+
+// Decode is DecodeJlvmSpread.
+func (JlvmSpreadCodec) Decode(v core.Value) (JlvmSpread, error) {
+	return DecodeJlvmSpread(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmSpreadCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x JlvmSpread) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "JlvmSpread{") {
+		return
+	}
+	s.Text("Spread: ")
+	core.ShowValue[JlvmOp](s, depth+1, x.Spread)
+	s.Text(", Arg: ")
+	core.ShowValue[JlvmExpr](s, depth+1, x.Arg)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x JlvmSpread) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x JlvmSpread) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *JlvmSpread) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[JlvmSpread])(s, depth, x)
 }
 
 // JlvmVar is `jlvm-var` (shared/schemas/jlvm.cddl).
@@ -702,7 +966,7 @@ func EncodeJlvmVar(x JlvmVar, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Default, inner, core.EncodeAny)
+	f1, err := core.EncodeOptional(x.Default, inner, core.AnyCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -715,16 +979,32 @@ func DecodeJlvmVar(v core.Value) (JlvmVar, error) {
 	if err != nil {
 		return JlvmVar{}, err
 	}
-	f0, err := core.Required(f, "var", core.DecodeText)
+	f0, err := core.Required(f, "var", core.TextCodec{})
 	if err != nil {
 		return JlvmVar{}, err
 	}
-	f1, err := core.OptionalField(f, "default", core.DecodeAny)
+	f1, err := core.OptionalField(f, "default", core.AnyCodec{})
 	if err != nil {
 		return JlvmVar{}, err
 	}
 	return JlvmVar{Var: f0, Default: f1}, nil
 }
+
+// JlvmVarCodec is JlvmVar's codec (EncodeJlvmVar, DecodeJlvmVar), as composites and entry points take it.
+type JlvmVarCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmVar.
+func (JlvmVarCodec) Encode(x JlvmVar, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmVar(x, at)
+}
+
+// Decode is DecodeJlvmVar.
+func (JlvmVarCodec) Decode(v core.Value) (JlvmVar, error) {
+	return DecodeJlvmVar(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmVarCodec) IsNil() bool { return c == nil }
 
 // JlvmVarAt is `jlvm-var-at` (shared/schemas/jlvm.cddl).
 //
@@ -747,7 +1027,7 @@ func EncodeJlvmVarAt(x JlvmVarAt, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Default, inner, core.EncodeAny)
+	f1, err := core.EncodeOptional(x.Default, inner, core.AnyCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -760,13 +1040,53 @@ func DecodeJlvmVarAt(v core.Value) (JlvmVarAt, error) {
 	if err != nil {
 		return JlvmVarAt{}, err
 	}
-	f0, err := core.Required(f, "path", DecodeJlvmExpr)
+	f0, err := core.Required(f, "path", JlvmExprCodec{})
 	if err != nil {
 		return JlvmVarAt{}, err
 	}
-	f1, err := core.OptionalField(f, "default", core.DecodeAny)
+	f1, err := core.OptionalField(f, "default", core.AnyCodec{})
 	if err != nil {
 		return JlvmVarAt{}, err
 	}
 	return JlvmVarAt{Path: f0, Default: f1}, nil
+}
+
+// JlvmVarAtCodec is JlvmVarAt's codec (EncodeJlvmVarAt, DecodeJlvmVarAt), as composites and entry points take it.
+type JlvmVarAtCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmVarAt.
+func (JlvmVarAtCodec) Encode(x JlvmVarAt, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmVarAt(x, at)
+}
+
+// Decode is DecodeJlvmVarAt.
+func (JlvmVarAtCodec) Decode(v core.Value) (JlvmVarAt, error) {
+	return DecodeJlvmVarAt(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmVarAtCodec) IsNil() bool { return c == nil }
+
+// ShowAt writes x into s, depth levels into a recursive model: from core.DebugDepth levels on, "…" (core.Show).
+func (x JlvmVarAt) ShowAt(s *core.Show, depth int) {
+	if !s.Open(depth, "JlvmVarAt{") {
+		return
+	}
+	s.Text("Path: ")
+	core.ShowValue[JlvmExpr](s, depth+1, x.Path)
+	s.Text(", Default: ")
+	core.ShowOptionalOf(core.ShowValue[core.Value])(s, depth+1, x.Default)
+	s.Text("}")
+}
+
+// String is x shown within core.DebugDepth levels and core.DebugBudget bytes, the rest elided as "…".
+func (x JlvmVarAt) String() string { return core.ShowOf(x) }
+
+// Format writes String under verb as fmt formats a string: fmt's own walk of x would recurse once per level.
+func (x JlvmVarAt) Format(f fmt.State, verb rune) { core.FormatShown(f, verb, x) }
+
+// ShowPointer shows the record x points to, depth levels in, or "nil": a choice may hold a pointer to one, though
+// none is an alternative, and a nil one is never followed.
+func (x *JlvmVarAt) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[JlvmVarAt])(s, depth, x)
 }

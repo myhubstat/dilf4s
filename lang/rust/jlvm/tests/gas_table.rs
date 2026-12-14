@@ -6,7 +6,7 @@
 
 use dilf4s_jlvm::{GasSchedule, Op, OpCost, Rate, SizeUnit};
 
-const BEGIN: &str = "<!-- gas-table: generated from GasSchedule.V1 by GasTableGen; do not edit -->";
+const BEGIN: &str = "<!-- gas-table: generated from GasSchedule.V2 by GasTableGen; do not edit -->";
 const END: &str = "<!-- gas-table: end -->";
 
 fn unit(u: SizeUnit) -> String {
@@ -76,5 +76,5 @@ fn the_specs_gas_table_is_this_schedule() {
     let spec = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let (Some(b), Some(e)) = (spec.find(BEGIN), spec.find(END)) else { panic!("{path} has no gas-table markers") };
     let table = spec.get(b..e.saturating_add(END.len())).unwrap_or_default();
-    assert_eq!(table, render(&GasSchedule::V1), "the spec's gas table and the Rust schedule disagree");
+    assert_eq!(table, render(&GasSchedule::V2), "the spec's gas table and the Rust schedule disagree");
 }

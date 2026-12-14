@@ -20,7 +20,7 @@ fn render(io: &IoCharges) -> String {
     [
         BEGIN.to_owned(),
         String::new(),
-        format!("Schedule v2, inputs and results (provisional): {line}."),
+        format!("Schedule v2, inputs and results: {line}."),
         String::new(),
         END.to_owned(),
     ]
@@ -47,11 +47,32 @@ fn a_program_and_the_data_pay_per_byte_each_at_its_own_rate() {
 }
 
 #[test]
-fn a_rational_pays_per_squared_limb_from_its_parts_lengths() {
-    // a maximal rational: two 33,219-bit parts, 4,153 bytes each, 519 limbs each
-    assert_eq!(IoCharges::V2.rational(4153, 4153), Gas::new(3 * 1046 * 1046));
-    assert_eq!(IoCharges::V2.rational(1, 7), Gas::new(3 * 64));
-    assert_eq!(IoCharges::V2.rational(8, 0), Gas::new(3 * 81));
+fn a_rational_pays_per_squared_limb_none_for_a_heads_part_a_bignums_rounded_up() {
+    // (numerator bytes, denominator bytes, limbs): a part of at most 8 bytes, in its head, counts 0 limbs; a bignum's
+    // payload of 8k + 1 to 8k + 8 bytes k + 1 (at least 9 bytes, 2 limbs); a maximal rational's two 33,219-bit parts,
+    // 4,153 bytes each, 520 each. Scala's and TypeScript's tests pin the same edges, and a length below 0, which a u64
+    // cannot hold
+    let edges: [(u64, u64, u64); 16] = [
+        (0, 0, 8),
+        (1, 0, 8),
+        (2, 0, 8),
+        (4, 0, 8),
+        (8, 0, 8),
+        (8, 8, 8),
+        (9, 0, 10),
+        (16, 0, 10),
+        (17, 0, 11),
+        (0, 9, 10),
+        (8, 9, 10),
+        (9, 16, 12),
+        (16, 17, 13),
+        (4152, 4152, 1046),
+        (4153, 4153, 1048),
+        (4160, 4160, 1048),
+    ];
+    for (n, d, limbs) in edges {
+        assert_eq!((n, d, IoCharges::V2.rational(n, d)), (n, d, Gas::new(5 * limbs * limbs)));
+    }
     assert_eq!(IoCharges::V2.rational(u64::MAX, u64::MAX), Gas::MAX);
 }
 

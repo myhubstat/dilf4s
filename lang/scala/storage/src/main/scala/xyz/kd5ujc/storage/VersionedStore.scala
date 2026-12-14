@@ -9,7 +9,7 @@ import cats.{Order, Show}
 
 import scala.collection.immutable.TreeMap
 
-import xyz.kd5ujc.core.canonical.Cbor
+import xyz.kd5ujc.core.canonical.{CanonicalError, Cbor}
 import xyz.kd5ujc.models.storage.VersionedRecord
 
 import fs2.Stream
@@ -188,9 +188,12 @@ object VersionedStore {
 
     private def record(before: Option[ByteVector], after: Option[ByteVector]): F[ByteVector] =
       liftE(
-        VersionedRecord.codec
-          .encode(VersionedRecord(before, after))
-          .leftMap(e => StoreError.Corrupt(CorruptionReason.Canonical(StoreContext.VersionRecord, e)))
+        ValueCodec
+          .encodedWithin(VersionedRecord.codec, VersionedRecord(before, after))
+          .leftMap {
+            case e: CanonicalError => StoreError.Corrupt(CorruptionReason.Canonical(StoreContext.VersionRecord, e))
+            case t: Cbor.TooLarge  => StoreError.Encoding(StoreContext.VersionRecord, EncodingReason.EncodedSize(t))
+          }
           .flatMap(Cbor.encode(_).leftMap(e => StoreError.Encoding(StoreContext.VersionRecord, EncodingReason.EncodedSize(e))))
       )
 

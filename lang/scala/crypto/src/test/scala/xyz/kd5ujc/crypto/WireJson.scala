@@ -2,7 +2,7 @@ package xyz.kd5ujc.crypto
 
 import cats.syntax.all._
 
-import xyz.kd5ujc.core.canonical.{Canonical, CanonicalError, CanonicalJson, WireProjection}
+import xyz.kd5ujc.core.canonical.{Canonical, CanonicalError, CanonicalJson, Cbor, WireProjection}
 
 import io.circe.{Json, ParsingFailure}
 
@@ -13,7 +13,7 @@ import io.circe.{Json, ParsingFailure}
 object WireJson {
 
   /** A wire view that does not encode, render or read back; generation fails with the typed cause. */
-  final case class Unwritable(cause: CanonicalError | CanonicalJson.RenderError | ParsingFailure) extends RuntimeException {
+  final case class Unwritable(cause: CanonicalError | Cbor.TooLarge | CanonicalJson.RenderError | ParsingFailure) extends RuntimeException {
     override def getMessage: String = cause.toString
   }
 

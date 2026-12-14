@@ -7,6 +7,7 @@ import cats.syntax.all._
 import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor}
 import xyz.kd5ujc.jlvm.{JlvmError, Op, Ops, Parser, Program}
+import xyz.kd5ujc.numerics.Ratio
 import xyz.kd5ujc.test.fixtureAt
 
 import scodec.bits.ByteVector
@@ -234,6 +235,40 @@ object Mutate {
 
   private def without(m: CMap, k: String): CanonicalValue = built(CanonicalValue.map(m.entries.iterator.toList.filterNot(_._1 == k)), m)
 
+  /**
+   * Literal values at the edge of the JSON surface (jlvm.md section 1): rationals within 50 of the digit bound for
+   * their denominator (`d 10^(10000 - s)`) or of the powers of two either side of it, at and past the scale bound, and
+   * with no terminating decimal, and `0x`-hex text; alone, in an array, or in a map whose keys' encoded order is not
+   * their code-point order. Every JLVM reads or refuses a form holding one by checking it without rendering it, and
+   * must agree with the others on which, and why.
+   */
+  private val unwritten: G[CanonicalValue] = {
+    val exponent: G[Int] = weighted(3 -> below(41), 3 -> below(21).map(9990 + _), 1 -> below(14307))
+    val rational: G[CanonicalValue] =
+      (exponent, exponent, weighted(9 -> pure(BigInt(1)), 1 -> oneOf(BigInt(3), BigInt(7))), below(5), below(101), below(2)).mapN {
+        (twos, fives, extra, mode, delta, sign) =>
+          val d = (BigInt(1) << twos) * BigInt(5).pow(fives) * extra
+          val bound = d * BigInt(10).pow(math.max(0, 10000 - math.max(twos, fives)))
+          val n = mode match {
+            case 0 | 1 => bound + delta - 50
+            case 2     => (BigInt(1) << bound.bitLength) + delta - 50
+            case 3     => (BigInt(1) << (bound.bitLength - 1)) + delta - 50
+            case _     => BigInt(delta + 1)
+          }
+          CanonicalValue.number(Ratio.of(if (sign == 0) -n else n, d).fixtureAt("a rational over a positive denominator")) match {
+            case Right(v) => v
+            // a part past the width bound is no value: such a case is null, which every surface writes
+            case Left(CanonicalError.RationalTooWide(_) | CanonicalError.IntegerTooWide(_)) => CNull
+          }
+      }
+    val one: G[CanonicalValue] = weighted(4 -> rational, 1 -> oneOf("0xab", "0x", "0xAB", "0xabc", "0x00ff").map(text))
+    weighted(
+      6 -> one,
+      2 -> (one, one).mapN((x, y) => built(CanonicalValue.array(Vector(x, y)), CNull)),
+      2 -> (one, one).mapN((x, y) => built(CanonicalValue.map(List("b" -> x, "aa" -> y)), CNull))
+    )
+  }
+
   /** A node of the form edited: the shapes `jlvm.cddl` and the domain decoder refuse, and some it admits. */
   private def formNode(x: CanonicalValue): G[CanonicalValue] = x match {
     case m: CMap =>
@@ -264,6 +299,7 @@ object Mutate {
           weighted(
             3 -> oneOf("a..b", "", "$", ".a", "$x.", "a.", "$a.b", "x", "$current").map(p => withEntry(m, "var", text(p))),
             1 -> pure(withEntry(m, "default", CInt(5))),
+            1 -> unwritten.map(v => withEntry(m, "default", v)),
             1 -> pure(withEntry(m, "var", CInt(1)))
           )
         case ks if ks.contains("jlvm") =>
@@ -271,6 +307,7 @@ object Mutate {
         case ks if ks.contains("lit") =>
           weighted(
             2 -> oneOf(CNull, text("0xab"), CBytes(ByteVector(1, 2)), CanonicalValue.EmptyMap, text("$")).map(v => withEntry(m, "lit", v)),
+            2 -> unwritten.map(v => withEntry(m, "lit", v)),
             1 -> pure(without(m, "lit"))
           )
         case _ => pure(m)
@@ -404,6 +441,13 @@ object Mutate {
       case Right(v) =>
         weighted(
           1 -> bounds,
+          1 -> unwritten.map(v =>
+            Cbor
+              .encode(
+                built(CanonicalValue.map(List("jlvm" -> CInt(1), "expr" -> built(CanonicalValue.map(List("lit" -> v)), CNull))), CNull)
+              )
+              .fixtureAt("a literal's program")
+          ),
           2 -> randomForm,
           2 -> pure(Cbor.encode(v).fixtureAt("a program's canonical form")),
           4 -> pick(NonEmptyVector(Nil, maps(v))).flatMap(path =>

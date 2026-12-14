@@ -1,10 +1,17 @@
 package xyz.kd5ujc.dilf4s;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+import java.util.OptionalLong;
 
 import org.junit.jupiter.api.Test;
 
 import xyz.kd5ujc.dilf4s.error.CryptoError;
+import xyz.kd5ujc.dilf4s.error.HostType;
+import xyz.kd5ujc.dilf4s.error.SchemaReason;
 
 final class EcrecoverErrorTest {
 
@@ -44,5 +51,44 @@ final class EcrecoverErrorTest {
       new CryptoError.EncodingReason.Recovery(new CryptoError.RecoveryError.InvalidRecoveryId(2))), recoveryId);
     assertEquals("ecrecover signature", ((CryptoError.InvalidEncoding) recoveryId).what());
     assertEquals("v is 27 or 28 (or 0 or 1), got 2", ((CryptoError.InvalidEncoding) recoveryId).message());
+  }
+
+  /** Every argument's type before any width (conformance.md section 5): a short digest with a null signature. */
+  @Test
+  void everyArgumentsTypeComesBeforeAnyWidth() {
+    assertEquals(
+      new CryptoError.TypeMismatch(new SchemaReason.ArgumentType(HostType.BYTES, 1, OptionalLong.empty())),
+      V.err(Ecrecover.recover(new byte[31], null), "a short digest and no signature"));
+  }
+
+  /**
+   * A width is measured on the caller's array before it is copied: refusing a 64 MiB digest, signature or key
+   * allocates nothing in proportion to it.
+   */
+  @Test
+  void aWidthIsMeasuredBeforeTheArrayIsCopied() {
+    final byte[] wide = new byte[64 << 20];
+    final long[] spent = {
+      allocated(() -> assertEquals(new CryptoError.InvalidEncoding(CryptoError.Subject.Input.ECRECOVER_DIGEST,
+        new CryptoError.EncodingReason.Recovery(new CryptoError.RecoveryError.DigestLength(wide.length))),
+        V.err(Ecrecover.recover(wide, wide), "a wide digest"))),
+      allocated(() -> assertEquals(new CryptoError.InvalidEncoding(CryptoError.Subject.Input.ECRECOVER_SIGNATURE,
+        new CryptoError.EncodingReason.Recovery(new CryptoError.RecoveryError.SignatureLength(wide.length))),
+        V.err(Ecrecover.recover(new byte[32], wide), "a wide signature"))),
+      allocated(() -> assertEquals(new CryptoError.InvalidKey(new CryptoError.KeyReason.Recovery(
+        new CryptoError.RecoveryError.InvalidPublicKey(new CryptoError.KeyFault.Length(wide.length)))),
+        V.err(Ecrecover.address(wide), "a wide key"))),
+    };
+    for (final long bytes : spent) {
+      assertTrue(bytes < wide.length / 4, "a refusal allocated " + bytes + " bytes");
+    }
+  }
+
+  /** The bytes this thread allocates running {@code f} (the JDK's supported management API). */
+  private static long allocated(final Runnable f) {
+    final ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final long before = mx.getCurrentThreadAllocatedBytes();
+    f.run();
+    return mx.getCurrentThreadAllocatedBytes() - before;
   }
 }

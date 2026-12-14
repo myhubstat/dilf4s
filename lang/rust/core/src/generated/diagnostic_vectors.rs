@@ -18,9 +18,9 @@ pub struct DiagnosticPreview {
 }
 
 impl c::Model for DiagnosticPreview {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("json", &c::Text, &self.json, inner)?,
             c::field("head", &c::Text, &self.head, inner)?,
             c::field("length", &c::UINT, &self.length, inner)?,
@@ -46,9 +46,9 @@ pub struct DiagnosticVectors {
 }
 
 impl c::Model for DiagnosticVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/conformance.md"), &(), inner)?,
             c::field("version", &c::LiteralInt(1), &(), inner)?,
             c::field("previews", &c::VecOf { element: c::ModelOf::<DiagnosticPreview>::NEW, min: 0, max: None }, &self.previews, inner)?,

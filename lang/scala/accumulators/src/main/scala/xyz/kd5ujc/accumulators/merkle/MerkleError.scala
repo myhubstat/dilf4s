@@ -1,6 +1,6 @@
 package xyz.kd5ujc.accumulators.merkle
 
-import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalWire, DecodeFailure, MagnitudeBits, WireProjection}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalWire, DecodeFailure, WireProjection}
 import xyz.kd5ujc.core.hash.HashError
 
 import scodec.bits.ByteVector
@@ -83,9 +83,8 @@ object MerkleError {
     case EncodingReason.Decode(cause)    => wire.MerkleEncodingReason.Value(CanonicalWire.decodeFailure.wire(cause))
     case EncodingReason.InvalidDigest(subject, cause) =>
       wire.MerkleEncodingReason.InvalidDigest(WireProjection[DigestSubject, wire.MerkleDigestSubject].wire(subject), cause)
-    case EncodingReason.ProofWeight(limit) => wire.MerkleEncodingReason.Value(CanonicalWire.overWeight(limit))
-    case EncodingReason.HeadSize(head, size) =>
-      wire.MerkleEncodingReason.HeadSize(head, size < 0, MagnitudeBits.of(size).toLong)
+    case EncodingReason.ProofWeight(limit)             => wire.MerkleEncodingReason.Value(CanonicalWire.overWeight(limit))
+    case EncodingReason.HeadSize(head, negative, bits) => wire.MerkleEncodingReason.HeadSize(head, negative, bits)
   }
 
   given WireProjection[MerkleError, wire.MerkleError] = {
@@ -170,15 +169,18 @@ object MerkleError {
     /** A proof heavier than `limit` (`ProofInput.MaxProofWeight`), refused before it is decoded. */
     case ProofWeight(limit: Long)
 
-    /** A tree head whose size is negative: not a tree size. */
-    case HeadSize(head: MerkleHead, size: Long)
+    /**
+     * A tree head whose size is outside the tree-index range (0 to 2^63 - 1): not a tree size, named by its sign and the
+     * bit length of its magnitude (conformance.md §8), never by its digits.
+     */
+    case HeadSize(head: MerkleHead, negative: Boolean, bits: Long)
 
     def message: String = this match {
       case Canonical(cause)              => s"the proof does not encode: $cause"
       case Decode(cause)                 => cause.message
       case InvalidDigest(subject, cause) => s"${subject.label}: $cause"
       case ProofWeight(limit)            => s"the input weighs over $limit"
-      case HeadSize(head, size)          => s"${head.wire}.size of ${MagnitudeBits.of(size)} bits is not a tree size"
+      case HeadSize(head, _, bits)       => s"${head.wire}.size of $bits bits is not a tree size"
     }
   }
 }

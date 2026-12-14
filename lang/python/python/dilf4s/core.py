@@ -18,6 +18,7 @@ from dilf4s._native import (
     cbor_encode_within,
     cbor_encoded_length_within,
     content_hash,
+    content_hash_within,
     digest,
     digest_from_hex,
     domain_tag,
@@ -31,6 +32,7 @@ from dilf4s._native import (
     preview,
     tagged_hash,
     value_commitment,
+    value_commitment_within,
 )
 from dilf4s._native_types import Buffer, Data, HashAlgorithmName, PythonData
 from dilf4s._preview import Preview
@@ -91,6 +93,7 @@ __all__ = [
     "cbor_encode_within",
     "cbor_encoded_length_within",
     "content_hash",
+    "content_hash_within",
     "digest",
     "digest_from_hex",
     "domain_tag",
@@ -104,4 +107,5 @@ __all__ = [
     "preview",
     "tagged_hash",
     "value_commitment",
+    "value_commitment_within",
 ]

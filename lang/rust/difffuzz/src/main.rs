@@ -2,17 +2,20 @@
 //! lines, from a file named as its one argument or from standard input, and writes one record line per case to
 //! standard output, flushed per record, so a driver can stream to it.
 //!
-//! A case is a `jlvm_v2.json` input case, every text as the hex of its UTF-8 (so no transport parser reads it before
+//! A case is a `jlvm_v3.json` input case, every text as the hex of its UTF-8 (so no transport parser reads it before
 //! the JLVM's own parser does): `name`; `program` (surface text) or `form` (a canonical form's CBOR, read by
-//! [`decode`]); `data`; `env`, `[name, text]` pairs; `built`, `[name, built-value]` pairs; `gasLimit`. It is run as
-//! the reference's `JlvmVectors.run` runs a vector case: the program, then the data, then each binding in order; the
-//! first that fails is the outcome, with no gas. Then the bindings built with shared parts are added, and the program
-//! is evaluated with the case's limit (2^24 when absent), the latest schedule and the native backend.
+//! [`decode`]); `data`; `dataCbor`, the data's canonical encoding given in place of its text; `env`, `[name, text]`
+//! pairs; `built`, `[name, built-value]` pairs; `gasLimit`. It is run as the reference's `JlvmVectors.run` runs a
+//! vector case: each binding in order, the first that fails the outcome, with no gas. Then the bindings built with
+//! shared parts are added, and the program as given (its text, or its form's CBOR) and the data as given are evaluated
+//! with the case's limit (2^24 when absent), the latest schedule and the native backend, so the evaluation reads and
+//! charges them (jlvm.md section 7).
 //!
-//! A record holds what the vectors pin, and what is as normative: `program`, the canonical CBOR of the program read
-//! (its identity, jlvm.md section 1); `outcome`, the vectors' `jlvm-outcome` (a value's CBOR, or the whole typed
-//! error, jlvm-errors.cddl); `gasUsed`; and `warnings`, each path preview as `[head, length]`. A line that cannot be
-//! read is a [`Fault`]: the runner says why on standard error, the only place a fault is rendered, and exits non-zero.
+//! A record holds what the vectors pin, and what is as normative: `program`, the canonical CBOR of the program, if it
+//! reads, whatever the outcome (its identity, jlvm.md section 1); `outcome`, the vectors' `jlvm-outcome` (a value's
+//! CBOR, or the whole typed error, jlvm-errors.cddl); `gasUsed`; and `warnings`, each path preview as `[head, length]`.
+//! A line that cannot be read is a [`Fault`]: the runner says why on standard error, the only place a fault is
+//! rendered, and exits non-zero.
 
 extern crate alloc;
 
@@ -21,13 +24,13 @@ use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
 use dilf4s_core::built::{self, BuildError, Step};
-use dilf4s_core::codec::Model;
+use dilf4s_core::codec::{Model, ToCborError};
 use dilf4s_core::generated::jlvm_vectors::{BuiltStep, BuiltValue, JlvmError as VectorError, JlvmOutcome, JlvmValue};
 use dilf4s_core::hash::HashError;
 use dilf4s_core::json::RenderError;
 use dilf4s_core::{CanonicalError, DecodeFailure, cbor, hex, json};
 use dilf4s_jlvm::{
-    Config, Gas, GasLimit, GasSchedule, Jlvm, JlvmError, Native, Outcome, Program, Value, Warning, decode, parse,
+    Config, Gas, GasLimit, GasSchedule, Input, Jlvm, JlvmError, Native, Outcome, Value, Warning, decode, parse,
     parse_value,
 };
 
@@ -38,6 +41,7 @@ enum Field {
     Program,
     Form,
     Data,
+    DataCbor,
     Env,
     Built,
 }
@@ -49,6 +53,7 @@ impl core::fmt::Display for Field {
             Self::Program => "program",
             Self::Form => "form",
             Self::Data => "data",
+            Self::DataCbor => "dataCbor",
             Self::Env => "env",
             Self::Built => "built",
         })
@@ -85,8 +90,12 @@ enum Fault {
     Recipe { binding: String, cause: BuildError },
     /// The record's value could not be built.
     Record(CanonicalError),
+    /// The outcome's value could not be built.
+    Outcome(ToCborError),
     /// The record could not be rendered.
     Render(RenderError),
+    /// The result's encoding passes the encoding ceiling.
+    Encode(cbor::TooLarge),
     /// The input could not be read.
     Read(std::io::Error),
 }
@@ -110,7 +119,9 @@ impl core::fmt::Display for Fault {
             Self::RecipeHex { binding, cause } => write!(f, "built {binding}: {cause}"),
             Self::Recipe { binding, cause } => write!(f, "built {binding}: recipe: {cause}"),
             Self::Record(e) => write!(f, "the record: {e}"),
+            Self::Outcome(e) => write!(f, "the outcome: {e}"),
             Self::Render(e) => write!(f, "rendering the record: {e}"),
+            Self::Encode(e) => write!(f, "encoding the result: {e}"),
             Self::Read(e) => write!(f, "reading: {e}"),
         }
     }
@@ -121,11 +132,13 @@ impl core::error::Error for Fault {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Json(e) | Self::Record(e) => Some(e),
+            Self::Outcome(e) => Some(e),
             Self::Hex(_, e) | Self::RecipeHex { cause: e, .. } => Some(e),
             Self::Utf8(_, e) => Some(e),
             Self::BuiltShape { cause, .. } => Some(cause.as_ref()),
             Self::Recipe { cause, .. } => Some(cause),
             Self::Render(e) => Some(e),
+            Self::Encode(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::NotAMap
             | Self::Missing(_)
@@ -150,6 +163,8 @@ struct Case {
     name: String,
     source: Source,
     data: String,
+    /// The data given as its canonical encoding in place of its text, as a vector row's `dataCbor` gives it.
+    data_cbor: Option<Vec<u8>>,
     env: Vec<(String, String)>,
     built: Vec<(String, BuiltValue)>,
     gas_limit: Option<u64>,
@@ -196,6 +211,9 @@ fn read(line: &str) -> Result<Case, Fault> {
         (p, f) => return Err(Fault::SourceChoice { program: p.is_some(), form: f.is_some() }),
     };
     let data = utf8(field(m, "data").ok_or(Fault::Missing(Field::Data))?, Field::Data)?;
+    let data_cbor = field(m, "dataCbor")
+        .map(|d| hex::decode(text(d, Field::DataCbor)?).map_err(|e| Fault::Hex(Field::DataCbor, e)))
+        .transpose()?;
     let env = pairs(field(m, "env"), Field::Env)?
         .into_iter()
         .map(|(k, v)| utf8(v, Field::Env).map(|t| (k, t)))
@@ -210,7 +228,7 @@ fn read(line: &str) -> Result<Case, Fault> {
     let gas_limit = field(m, "gasLimit")
         .map(|g| g.as_int().and_then(|n| u64::try_from(n).ok()).ok_or(Fault::GasLimit))
         .transpose()?;
-    Ok(Case { name, source, data, env, built, gas_limit })
+    Ok(Case { name, source, data, data_cbor, env, built, gas_limit })
 }
 
 /// A recipe that does not build is a broken case file, never an outcome.
@@ -242,19 +260,11 @@ fn build(binding: &str, b: &BuiltValue) -> Result<Value, Fault> {
 /// The record of one case: `Err` only for a broken recipe.
 fn run(jlvm: &Jlvm<Native>, case: &Case) -> Result<(Option<String>, Outcome), Fault> {
     let failed = |e: JlvmError| Outcome { gas_used: Gas::ZERO, result: Err(e), warnings: Vec::new() };
-    let program: Result<Program, JlvmError> = match &case.source {
-        Source::Surface(t) => parse(t),
-        Source::Form(b) => decode(b),
+    let (program, given) = match &case.source {
+        Source::Surface(t) => (parse(t), Input::Text(t)),
+        Source::Form(b) => (decode(b), Input::Cbor(b)),
     };
-    let program = match program {
-        Ok(p) => p,
-        Err(e) => return Ok((None, failed(e))),
-    };
-    let form = program.encode().ok().map(|b| hex::encode(&b));
-    let data = match parse_value(&case.data) {
-        Ok(d) => d,
-        Err(e) => return Ok((form, failed(e))),
-    };
+    let form = program.ok().and_then(|p| p.encode().ok()).map(|b| hex::encode(&b));
     let mut env = BTreeMap::new();
     for (k, v) in &case.env {
         match parse_value(v) {
@@ -269,14 +279,21 @@ fn run(jlvm: &Jlvm<Native>, case: &Case) -> Result<(Option<String>, Outcome), Fa
     }
     // a limit past the largest is named by its own bit length, before a Gas would saturate it
     match GasLimit::requested(case.gas_limit.unwrap_or(GasLimit::DEFAULT.0.value())) {
-        Ok(limit) => Ok((form, jlvm.evaluate(&program, &data, &env, &Config { limit, schedule: GasSchedule::LATEST }))),
+        Ok(limit) => {
+            let config = Config { limit, schedule: GasSchedule::LATEST };
+            let data = case.data_cbor.as_deref().map_or(Input::Text(&case.data), Input::Cbor);
+            Ok((form, jlvm.evaluate_input(given, data, &env, &config)))
+        }
         Err(reason) => Ok((form, failed(JlvmError::Limit(reason)))),
     }
 }
 
 fn record(name: &str, form: Option<String>, o: &Outcome) -> Result<String, Fault> {
     let outcome = match &o.result {
-        Ok(v) => JlvmOutcome::JlvmValue(JlvmValue { cbor: hex::encode(&cbor::encode(v)), json: None }),
+        Ok(v) => JlvmOutcome::JlvmValue(JlvmValue {
+            cbor: hex::encode(&cbor::encode(v).map_err(Fault::Encode)?),
+            json: None,
+        }),
         Err(e) => JlvmOutcome::JlvmError(VectorError { error: e.view() }),
     };
     let warnings = o
@@ -289,7 +306,7 @@ fn record(name: &str, form: Option<String>, o: &Outcome) -> Result<String, Fault
         .map_err(Fault::Record)?;
     let mut fields = vec![
         ("name".to_owned(), Value::text(name)),
-        ("outcome".to_owned(), outcome.to_value().map_err(Fault::Record)?),
+        ("outcome".to_owned(), outcome.to_value().map_err(Fault::Outcome)?),
         ("gasUsed".to_owned(), Value::int(o.gas_used.value())),
         ("warnings".to_owned(), Value::array(warnings).map_err(Fault::Record)?),
     ];
@@ -360,15 +377,17 @@ mod tests {
 
     const SUM: &str = r#"{"+": [1, {"var": "x"}]}"#;
     const SUM_FORM: &str = "a26465787072a2626f70612b646172677382a1636c697401a1637661726178646a6c766d01";
-    /// The form cut by its last byte: the canonical decoder's refusal, whole.
+    /// The form cut by its last byte: the canonical decoder's refusal, whole, after its 36 bytes' charge and the
+    /// data's 8 (208 × 36 + 49 × 8).
     const CUT_FORM_RECORD: &str = concat!(
-        r#"{"gasUsed":0,"name":"d","outcome":{"error":{"kind":"Malformed","reason":"#,
+        r#"{"gasUsed":7880,"name":"d","outcome":{"error":{"kind":"Malformed","reason":"#,
         r#"{"cause":{"kind":"UnexpectedEnd","offset":36},"kind":"Canonical"}}},"warnings":[]}"#
     );
-    /// A one-byte key: the signing family's refusal, whole, as `jlvm_v2.json` holds it for the row
-    /// `dilf4s ed25519_verify: 3 × bytes`.
+    /// A one-byte key: the signing family's refusal, whole, as `jlvm_v3.json` holds it for the row
+    /// `dilf4s ed25519_verify: 3 × bytes`. The gas is this text's: the run's 20,036, the program's 44 bytes and the
+    /// data's 4 (208 × 44 + 49 × 4).
     const ED25519_RECORD: &str = concat!(
-        r#"{"gasUsed":20036,"name":"f","outcome":{"error":{"cause":{"error":{"kind":"InvalidEncoding","reason":"#,
+        r#"{"gasUsed":29384,"name":"f","outcome":{"error":{"cause":{"error":{"kind":"InvalidEncoding","reason":"#,
         r#"{"actual":1,"expected":32,"kind":"Width"},"subject":{"kind":"VerifyingKey","scheme":"Ed25519"}},"#,
         r#""kind":"Signing"},"kind":"Crypto","op":"ed25519_verify","reason":{"kind":"Refused","role":"#,
         r#"{"kind":"Argument"}}}},"#,
@@ -380,8 +399,9 @@ mod tests {
     fn a_case_gives_its_record_and_out_of_gas_its_whole_error() {
         let jlvm = Jlvm::new(Native::new().unwrap());
         let done = line(&jlvm, &case("a", SUM, r#"{"x": 2}"#, "")).unwrap();
+        // The run's 212, the program's 24 bytes, the data's 8 and the result's 1: 208 × 24 + 49 × 8 + 27.
         let want =
-            format!(r#"{{"gasUsed":212,"name":"a","outcome":{{"cbor":"03"}},"program":"{SUM_FORM}","warnings":[]}}"#);
+            format!(r#"{{"gasUsed":5623,"name":"a","outcome":{{"cbor":"03"}},"program":"{SUM_FORM}","warnings":[]}}"#);
         assert_eq!(done, want);
         let starved = line(&jlvm, &case("b", SUM, r#"{"x": 2}"#, r#","gasLimit":5"#)).unwrap();
         let want = format!(
@@ -395,8 +415,9 @@ mod tests {
         let jlvm = Jlvm::new(Native::new().unwrap());
         let data = hex::encode(br#"{"x": 2}"#);
         let decoded = line(&jlvm, &format!(r#"{{"name":"c","form":"{SUM_FORM}","data":"{data}"}}"#)).unwrap();
+        // The run's 212, the form's 37 bytes, the data's 8 and the result's 1: 208 × 37 + 49 × 8 + 27.
         let want =
-            format!(r#"{{"gasUsed":212,"name":"c","outcome":{{"cbor":"03"}},"program":"{SUM_FORM}","warnings":[]}}"#);
+            format!(r#"{{"gasUsed":8327,"name":"c","outcome":{{"cbor":"03"}},"program":"{SUM_FORM}","warnings":[]}}"#);
         assert_eq!(decoded, want);
         let cut = SUM_FORM.get(..SUM_FORM.len() - 2).unwrap();
         let refused = line(&jlvm, &format!(r#"{{"name":"d","form":"{cut}","data":"{data}"}}"#)).unwrap();

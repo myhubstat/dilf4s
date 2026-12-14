@@ -15,7 +15,8 @@ import scala.jdk.CollectionConverters._
 
 import xyz.kd5ujc.accumulators.versioned.Harness._
 import xyz.kd5ujc.accumulators.versioned.VersionedTrie.Head
-import xyz.kd5ujc.core.canonical.{CanonicalValue, Cbor}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, SchemaReason}
+import xyz.kd5ujc.models.{versioned_trie => W}
 import xyz.kd5ujc.storage.{Batch, ByteRange, Generations, RawStore, WatchedRawStore}
 
 import fs2.Stream
@@ -507,6 +508,33 @@ object RestoreSuite extends SimpleIOSuite with Checkers {
         .and(expect(VersionedTrieWire.decodeChunk[Long, H](reordered).isLeft, s"reordered keys: ${reordered.toHex}"))
         .and(expect(VersionedTrieWire.decodeChunk[Long, H](widened).isLeft, s"a widened header: ${widened.toHex}"))
         .and(expect.same(bytes.size, reordered.size))
+    }
+  }
+
+  test("a chunk's count is refused before any of its items is converted, as the generated codec refuses the array") {
+    ok(attempt { implicit h =>
+      fresh.flatMap(s => commitAll(s._2, List(1L -> Batch.put(key("a"), int(1)))) >> s._2.snapshot().compile.toList)
+    }) { chunks =>
+      val historyChunk = get(chunks.collectFirst { case c: SnapshotChunk.History[Long, H] => c }.toRight(FixtureIssue.MissingHistoryChunk))
+      val root = historyChunk.versions.head._2
+      // a version no key holds: refused for itself in a chunk of one, and for the count in a chunk past the bound
+      val unkeyed = Vector.fill(VersionedTrie.MaxChunkEntries + 1)(-1L -> root)
+      def length(n: Int): CanonicalError =
+        CanonicalError.TypeMismatch(SchemaReason.ArrayLength(n.toLong, 1, Some(VersionedTrie.MaxChunkEntries)))
+      def count(n: Int): Either[VersionedTrieError, ByteVector] = Left(VersionedTrieError.Malformed(MalformedReason.Canonical(length(n))))
+      val wire = W.VersionedTrieSnapshotHistory(Vector.fill(1025)(W.VersionedTrieVersion(ByteVector.low(8), root.bytes)))
+      expect
+        .same(Left(length(1025)), W.VersionedTrieSnapshotChunk.codec.encode(wire))
+        .and(expect.same(count(1025), VersionedTrieWire.encodeChunk(SnapshotChunk.History[Long, H](unkeyed))))
+        .and(
+          expect.same(
+            VersionKey[Long].keyOf(-1L).map(_ => ByteVector.empty),
+            VersionedTrieWire.encodeChunk(SnapshotChunk.History[Long, H](unkeyed.take(1))).map(_ => ByteVector.empty)
+          )
+        )
+        .and(expect.same(count(0), VersionedTrieWire.encodeChunk(SnapshotChunk.History[Long, H](Vector.empty))))
+        .and(expect.same(count(0), VersionedTrieWire.encodeChunk(SnapshotChunk.State[Long, H](Vector.empty))))
+        .and(expect.same(count(1025), VersionedTrieWire.encodeChunk(SnapshotChunk.State[Long, H](Vector.fill(1025)(key("a") -> int(1))))))
     }
   }
 

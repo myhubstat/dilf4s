@@ -95,8 +95,8 @@ object CanonicalWire {
     case DecodeReason.IntegerRange(neg, bits, lo, hi) =>
       wire.DecodeReason.IntegerRange(neg, bits.toLong, lo.map(project(_)), hi.map(project(_)))
     case DecodeReason.ByteLength(actual, lo, hi)  => wire.DecodeReason.ByteLength(actual, lo, hi)
-    case DecodeReason.TextLength(actual, lo, hi)  => wire.DecodeReason.TextLength(actual, lo.toLong, hi.map(_.toLong))
-    case DecodeReason.ArrayLength(actual, lo, hi) => wire.DecodeReason.ArrayLength(actual.toLong, lo.toLong, hi.map(_.toLong))
+    case DecodeReason.TextLength(actual, lo, hi)  => wire.DecodeReason.TextLength(actual, lo, hi)
+    case DecodeReason.ArrayLength(actual, lo, hi) => wire.DecodeReason.ArrayLength(actual.toLong, lo, hi)
     case DecodeReason.MissingKey(key)             => wire.DecodeReason.MissingKey(key)
     case DecodeReason.UnknownKeys(count, first)   => wire.DecodeReason.UnknownKeys(count.toLong, first)
     case DecodeReason.IntegerLiteral(expected, neg, bits) =>

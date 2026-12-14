@@ -11,6 +11,7 @@ import xyz.kd5ujc.models.sigma_vectors.SigmaType
 import xyz.kd5ujc.test.{absent, fixtureAt, unexpected}
 
 import io.circe.{ACursor, Json}
+import scodec.bits.ByteVector
 
 /**
  * A cryptographic operation's arguments from a vector row, each as surface JSON (byte strings as `0x` text, maps as
@@ -19,9 +20,9 @@ import io.circe.{ACursor, Json}
 final case class CryptoSeed(op: Op, args: Vector[Sj], from: String)
 
 /**
- * What the generator draws on: every `jlvm_v2.json` input case (to mutate), split into the light ones and the heavy
+ * What the generator draws on: every `jlvm_v3.json` input case (to mutate), split into the light ones and the heavy
  * ones (built bindings, a raised gas limit, or long text), which are drawn rarely; and the cryptographic arguments of
- * the vector rows (`signing_v2.json`, `sigma_v1.json`, `zk_v2.json`, `vrf_v2.json`, and the JLVM cases' own).
+ * the vector rows (`signing_v3.json`, `sigma_v1.json`, `zk_v2.json`, `vrf_v2.json`, and the JLVM cases' own).
  */
 final case class Corpus(light: Vector[FuzzCase], heavy: Vector[FuzzCase], crypto: Map[Op, Vector[CryptoSeed]]) {
   def all: Vector[FuzzCase] = light ++ heavy
@@ -35,7 +36,7 @@ object Corpus {
   /** A text field every row of its section has (each vector schema requires it): a row without it is a broken fixture. */
   private def str(c: ACursor, field: String): String = c.downField(field).as[String].fixtureAt(field)
 
-  /** A signing scheme of `signing_v2.json`, by its wire name, and the JLVM operation that verifies it, if one does. */
+  /** A signing scheme of `signing_v3.json`, by its wire name, and the JLVM operation that verifies it, if one does. */
   private enum Scheme(val wire: String, val op: Option[Op]) {
     case Ed25519 extends Scheme("Ed25519", Some(Op.Ed25519Verify))
     case Ed25519Strict extends Scheme("Ed25519-strict", Some(Op.Ed25519VerifyStrict))
@@ -50,7 +51,7 @@ object Corpus {
 
   private def scheme(c: ACursor): Scheme = {
     val wire = str(c, "scheme")
-    Scheme.values.find(_.wire == wire).getOrElse(unexpected(wire, "a signing scheme of signing_v2.json"))
+    Scheme.values.find(_.wire == wire).getOrElse(unexpected(wire, "a signing scheme of signing_v3.json"))
   }
 
   /** A VRF suite of `vrf_v2.json`, by its wire name: the JLVM's `ecvrf_verify` is TAI's. */
@@ -71,16 +72,23 @@ object Corpus {
   private def rows(j: Json, field: String): Vector[ACursor] =
     j.hcursor.downField(field).as[Vector[Json]].fixtureAt(field).map(_.hcursor)
 
-  /** A vector case as the generator's case: the bindings in the order they are read, code-point order of their names. */
+  /**
+   * A vector case as the generator's case: the program and the data as the row gives them (text, or `programCbor` and
+   * `dataCbor`), and the bindings in the order they are read, code-point order of their names.
+   */
   private def fuzzCase(i: JlvmVectors.Input): FuzzCase =
     FuzzCase(
       i.name,
-      FuzzCase.Source.Surface(i.program),
+      i.programCbor.fold[FuzzCase.Source](FuzzCase.Source.Surface(i.program))(h => FuzzCase.Source.Form(hexBytes(i.name, h))),
       i.data,
       JlvmVectors.bindingOrder(i.env),
       i.built.getOrElse(Map.empty).toVector.sortBy(_._1),
-      i.gasLimit
+      i.gasLimit,
+      i.dataCbor.map(hexBytes(i.name, _))
     )
+
+  /** A row's hex: hex that does not read is a broken vector file. */
+  private def hexBytes(name: String, hex: String): ByteVector = WireError.bytes(hex).fixtureAt(s"$name: hex")
 
   /** The vector cases, as the generator's cases. */
   val cases: IO[Vector[FuzzCase]] = JlvmVectors.inputs.map(_.cases.toVector.map(fuzzCase))
@@ -89,7 +97,7 @@ object Corpus {
     c.built.nonEmpty || c.gasLimit.exists(_ > (1L << 24)) || (c.source match {
       case FuzzCase.Source.Surface(t) => t.length > 20000
       case FuzzCase.Source.Form(b)    => b.size > 20000
-    }) || c.data.length > 200000 || c.env.exists(_._2.length > 200000)
+    }) || c.data.length > 200000 || c.dataCbor.exists(_.size > 200000) || c.env.exists(_._2.length > 200000)
 
   /**
    * A case whose root calls a cryptographic operation, its arguments read from the data or written inline. A row of the
@@ -173,7 +181,7 @@ object Corpus {
     val verification = rows(j, "verification").flatMap { r =>
       scheme(r).op.map { op =>
         val (k, m, s) = (str(r, "verifyingKey"), str(r, "message"), str(r, "signature"))
-        CryptoSeed(op, Vector(bytes(k), bytes(m), bytes(s)), s"signing_v2 verification ${str(r, "name")}")
+        CryptoSeed(op, Vector(bytes(k), bytes(m), bytes(s)), s"signing_v3 verification ${str(r, "name")}")
       }
     }
     val signatures = rows(j, "signing").flatMap { s =>
@@ -181,7 +189,7 @@ object Corpus {
         rows(s.focus.getOrElse(absent("a vector row")), "keys").flatMap { k =>
           val vk = str(k, "verifyingKey")
           rows(k.focus.getOrElse(absent("a vector row")), "signatures").map { sig =>
-            CryptoSeed(op, Vector(bytes(vk), bytes(str(sig, "message")), bytes(str(sig, "signature"))), "signing_v2 signing")
+            CryptoSeed(op, Vector(bytes(vk), bytes(str(sig, "message")), bytes(str(sig, "signature"))), "signing_v3 signing")
           }
         }
       }
@@ -259,7 +267,7 @@ object Corpus {
   val load: IO[Corpus] =
     (
       JlvmVectors.inputs,
-      vector("signing_v2.json"),
+      vector("signing_v3.json"),
       vector("sigma_v1.json"),
       vector("zk_v2.json"),
       vector("vrf_v2.json"),

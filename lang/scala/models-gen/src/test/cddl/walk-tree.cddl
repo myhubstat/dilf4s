@@ -1,0 +1,7 @@
+; Scala emitter fixture (not a dilf4s format): a choice whose records hold it from another module, beside texts named
+; like what the generated walks refer to, which their names in full keep from shadowing it.
+;# import walk-branch as b
+
+tree = b.branch / leaf / "walks" / "some" / "none" / "iterator"
+
+leaf = { "n": uint }

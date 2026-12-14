@@ -6,7 +6,7 @@ import scala.annotation.tailrec
 import scala.collection.immutable.TreeMap
 
 import xyz.kd5ujc.accumulators.ProofInput
-import xyz.kd5ujc.core.canonical.{CanonicalValue, MagnitudeBits}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, MagnitudeBits}
 import xyz.kd5ujc.core.hash.{Fr, Poseidon, PoseidonError}
 import xyz.kd5ujc.models.poseidon.{PoseidonMerkleProof => Wire}
 
@@ -32,11 +32,18 @@ object PoseidonMerkleProof {
   def element(subject: PoseidonMerkleError.ElementSubject)(cause: PoseidonError): PoseidonMerkleError =
     PoseidonMerkleError.Encoding(PoseidonMerkleError.EncodingReason.Element(subject, cause))
 
-  /** The wire form of shared/schemas/poseidon.cddl, through its generated codec. */
+  /**
+   * The wire form of shared/schemas/poseidon.cddl, through its generated codec, within `ProofInput.MaxProofWeight`. The
+   * type bounds it (a position below 2^256 and at most `MaxDepth` siblings, each a field element, about a thousand of
+   * weight in all), so it never meets the budget; past it would be `Encoding` as `ProofWeight` with the budget.
+   */
   def toCanonical(p: PoseidonMerkleProof): Either[PoseidonMerkleError, CanonicalValue] =
     Wire.codec
-      .encode(Wire(p.position, p.siblings.map(_.value)))
-      .leftMap(e => PoseidonMerkleError.Encoding(PoseidonMerkleError.EncodingReason.Canonical(e)))
+      .encodeWithin(Wire(p.position, p.siblings.map(_.value)), ProofInput.MaxProofWeight)
+      .leftMap {
+        case e: CanonicalError => PoseidonMerkleError.Encoding(PoseidonMerkleError.EncodingReason.Canonical(e))
+        case t: Cbor.TooLarge  => PoseidonMerkleError.Encoding(PoseidonMerkleError.EncodingReason.ProofWeight(t.limit.toLong))
+      }
 
   /**
    * The schema fixes shape and field ranges; this adds the invariant it cannot state (`position < 2^depth`). A proof

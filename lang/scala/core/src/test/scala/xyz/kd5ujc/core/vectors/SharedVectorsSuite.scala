@@ -7,7 +7,7 @@ import cats.effect.IO
 import cats.syntax.all._
 
 import xyz.kd5ujc.core.canonical.CanonicalWire.given
-import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalJson, Cbor, DecodeFailure, WireProjection}
+import xyz.kd5ujc.core.canonical.{BuiltValues, CanonicalError, CanonicalJson, Cbor, DecodeFailure, WireProjection}
 import xyz.kd5ujc.models.canonical_vectors.{
   CanonicalLimitEncodeRefusal,
   CanonicalLimitEncoding,
@@ -15,8 +15,8 @@ import xyz.kd5ujc.models.canonical_vectors.{
   CanonicalVectors => WireVectors
 }
 import xyz.kd5ujc.models.codec_errors.EncodeError
+import xyz.kd5ujc.test.fixture
 
-import scodec.bits.ByteVector
 import weaver.SimpleIOSuite
 
 object SharedVectorsSuite extends SimpleIOSuite {
@@ -38,8 +38,9 @@ object SharedVectorsSuite extends SimpleIOSuite {
       .flatMap { vectors =>
         val rows = vectors.limits.filter(_.encoding == CanonicalLimitEncoding.Cbor)
         rows.traverse { row =>
-          Cbor.decode(ByteVector.fromValidHex(row.value)).leftMap(ReadFailure(_)).liftTo[IO].map { value =>
-            val measured = Cbor.encodedLengthWithin(value, row.maxBytes.bigInteger.longValueExact)
+          IO(BuiltValues.limitValue(row.value, row.steps.getOrElse(Vector.empty).map(w => w.template -> w.times)).fixture).map { value =>
+            // a limit past a Long is past the ceiling: saturated, never wrapped, so the SDK applies its own ceiling
+            val measured = Cbor.encodedLengthWithin(value, row.maxBytes.min(BigInt(Long.MaxValue)).toLong)
             val outcome: CanonicalLimitOutcome = measured.fold(
               e => CanonicalLimitEncodeRefusal(WireProjection[Cbor.TooLarge, EncodeError].wire(e)),
               _ => CanonicalLimitOutcome.Accepted
@@ -48,7 +49,7 @@ object SharedVectorsSuite extends SimpleIOSuite {
               .same(row.name -> row.outcome, row.name -> outcome)
               .and(expect.same(row.name -> row.output.map(_.length.toLong / 2), row.name -> measured.toOption))
           }
-        }.map(_.foldLeft(expect.same(19, vectors.limits.size).and(expect.same(9, rows.size)))(_ and _))
+        }.map(_.foldLeft(expect.same(28, vectors.limits.size).and(expect.same(11, rows.size)))(_ and _))
       }
   }
 }

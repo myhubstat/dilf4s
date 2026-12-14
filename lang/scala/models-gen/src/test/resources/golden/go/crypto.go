@@ -10,13 +10,29 @@ type Bip340Message = [32]byte
 
 // EncodeBip340Message is the canonical value of x, encoded at at.
 func EncodeBip340Message(x Bip340Message, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeBip340Message is the Bip340Message of v.
 func DecodeBip340Message(v core.Value) (Bip340Message, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Bip340MessageCodec is Bip340Message's codec (EncodeBip340Message, DecodeBip340Message), as composites and entry points take it.
+type Bip340MessageCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBip340Message.
+func (Bip340MessageCodec) Encode(x Bip340Message, at core.Encoding) (core.Value, error) {
+	return EncodeBip340Message(x, at)
+}
+
+// Decode is DecodeBip340Message.
+func (Bip340MessageCodec) Decode(v core.Value) (Bip340Message, error) {
+	return DecodeBip340Message(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Bip340MessageCodec) IsNil() bool { return c == nil }
 
 // Bip39Entropy is `bip39-entropy` (shared/schemas/crypto.cddl).
 //
@@ -25,26 +41,58 @@ type Bip39Entropy = []byte
 
 // EncodeBip39Entropy is the canonical value of x, encoded at at.
 func EncodeBip39Entropy(x Bip39Entropy, at core.Encoding) (core.Value, error) {
-	return core.SizedBytes{Lo: 16, Hi: 32}.Encode(x, at)
+	return core.SizedBytes{Lo: 16, Hi: core.Some(32)}.Encode(x, at)
 }
 
 // DecodeBip39Entropy is the Bip39Entropy of v.
 func DecodeBip39Entropy(v core.Value) (Bip39Entropy, error) {
-	return core.SizedBytes{Lo: 16, Hi: 32}.Decode(v)
+	return core.SizedBytes{Lo: 16, Hi: core.Some(32)}.Decode(v)
 }
+
+// Bip39EntropyCodec is Bip39Entropy's codec (EncodeBip39Entropy, DecodeBip39Entropy), as composites and entry points take it.
+type Bip39EntropyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBip39Entropy.
+func (Bip39EntropyCodec) Encode(x Bip39Entropy, at core.Encoding) (core.Value, error) {
+	return EncodeBip39Entropy(x, at)
+}
+
+// Decode is DecodeBip39Entropy.
+func (Bip39EntropyCodec) Decode(v core.Value) (Bip39Entropy, error) {
+	return DecodeBip39Entropy(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Bip39EntropyCodec) IsNil() bool { return c == nil }
 
 // BlsSignature is `bls-signature` (shared/schemas/crypto.cddl).
 type BlsSignature = [96]byte
 
 // EncodeBlsSignature is the canonical value of x, encoded at at.
 func EncodeBlsSignature(x BlsSignature, at core.Encoding) (core.Value, error) {
-	return encodeBytes96(x, at)
+	return bytes96{}.Encode(x, at)
 }
 
 // DecodeBlsSignature is the BlsSignature of v.
 func DecodeBlsSignature(v core.Value) (BlsSignature, error) {
-	return decodeBytes96(v)
+	return bytes96{}.Decode(v)
 }
+
+// BlsSignatureCodec is BlsSignature's codec (EncodeBlsSignature, DecodeBlsSignature), as composites and entry points take it.
+type BlsSignatureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBlsSignature.
+func (BlsSignatureCodec) Encode(x BlsSignature, at core.Encoding) (core.Value, error) {
+	return EncodeBlsSignature(x, at)
+}
+
+// Decode is DecodeBlsSignature.
+func (BlsSignatureCodec) Decode(v core.Value) (BlsSignature, error) {
+	return DecodeBlsSignature(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BlsSignatureCodec) IsNil() bool { return c == nil }
 
 // BlsSigningKey is `bls-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -53,52 +101,116 @@ type BlsSigningKey = [32]byte
 
 // EncodeBlsSigningKey is the canonical value of x, encoded at at.
 func EncodeBlsSigningKey(x BlsSigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeBlsSigningKey is the BlsSigningKey of v.
 func DecodeBlsSigningKey(v core.Value) (BlsSigningKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// BlsSigningKeyCodec is BlsSigningKey's codec (EncodeBlsSigningKey, DecodeBlsSigningKey), as composites and entry points take it.
+type BlsSigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBlsSigningKey.
+func (BlsSigningKeyCodec) Encode(x BlsSigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeBlsSigningKey(x, at)
+}
+
+// Decode is DecodeBlsSigningKey.
+func (BlsSigningKeyCodec) Decode(v core.Value) (BlsSigningKey, error) {
+	return DecodeBlsSigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BlsSigningKeyCodec) IsNil() bool { return c == nil }
 
 // BlsVerifyingKey is `bls-verifying-key` (shared/schemas/crypto.cddl).
 type BlsVerifyingKey = [48]byte
 
 // EncodeBlsVerifyingKey is the canonical value of x, encoded at at.
 func EncodeBlsVerifyingKey(x BlsVerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes48(x, at)
+	return bytes48{}.Encode(x, at)
 }
 
 // DecodeBlsVerifyingKey is the BlsVerifyingKey of v.
 func DecodeBlsVerifyingKey(v core.Value) (BlsVerifyingKey, error) {
-	return decodeBytes48(v)
+	return bytes48{}.Decode(v)
 }
+
+// BlsVerifyingKeyCodec is BlsVerifyingKey's codec (EncodeBlsVerifyingKey, DecodeBlsVerifyingKey), as composites and entry points take it.
+type BlsVerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBlsVerifyingKey.
+func (BlsVerifyingKeyCodec) Encode(x BlsVerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeBlsVerifyingKey(x, at)
+}
+
+// Decode is DecodeBlsVerifyingKey.
+func (BlsVerifyingKeyCodec) Decode(v core.Value) (BlsVerifyingKey, error) {
+	return DecodeBlsVerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BlsVerifyingKeyCodec) IsNil() bool { return c == nil }
 
 // ChainCode is `chain-code` (shared/schemas/crypto.cddl).
 type ChainCode = [32]byte
 
 // EncodeChainCode is the canonical value of x, encoded at at.
 func EncodeChainCode(x ChainCode, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeChainCode is the ChainCode of v.
 func DecodeChainCode(v core.Value) (ChainCode, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// ChainCodeCodec is ChainCode's codec (EncodeChainCode, DecodeChainCode), as composites and entry points take it.
+type ChainCodeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeChainCode.
+func (ChainCodeCodec) Encode(x ChainCode, at core.Encoding) (core.Value, error) {
+	return EncodeChainCode(x, at)
+}
+
+// Decode is DecodeChainCode.
+func (ChainCodeCodec) Decode(v core.Value) (ChainCode, error) {
+	return DecodeChainCode(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ChainCodeCodec) IsNil() bool { return c == nil }
 
 // EcdsaSignature is `ecdsa-signature` (shared/schemas/crypto.cddl).
 type EcdsaSignature = [64]byte
 
 // EncodeEcdsaSignature is the canonical value of x, encoded at at.
 func EncodeEcdsaSignature(x EcdsaSignature, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeEcdsaSignature is the EcdsaSignature of v.
 func DecodeEcdsaSignature(v core.Value) (EcdsaSignature, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// EcdsaSignatureCodec is EcdsaSignature's codec (EncodeEcdsaSignature, DecodeEcdsaSignature), as composites and entry points take it.
+type EcdsaSignatureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEcdsaSignature.
+func (EcdsaSignatureCodec) Encode(x EcdsaSignature, at core.Encoding) (core.Value, error) {
+	return EncodeEcdsaSignature(x, at)
+}
+
+// Decode is DecodeEcdsaSignature.
+func (EcdsaSignatureCodec) Decode(v core.Value) (EcdsaSignature, error) {
+	return DecodeEcdsaSignature(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *EcdsaSignatureCodec) IsNil() bool { return c == nil }
 
 // EcdsaSigningKey is `ecdsa-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -107,26 +219,58 @@ type EcdsaSigningKey = [32]byte
 
 // EncodeEcdsaSigningKey is the canonical value of x, encoded at at.
 func EncodeEcdsaSigningKey(x EcdsaSigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeEcdsaSigningKey is the EcdsaSigningKey of v.
 func DecodeEcdsaSigningKey(v core.Value) (EcdsaSigningKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// EcdsaSigningKeyCodec is EcdsaSigningKey's codec (EncodeEcdsaSigningKey, DecodeEcdsaSigningKey), as composites and entry points take it.
+type EcdsaSigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEcdsaSigningKey.
+func (EcdsaSigningKeyCodec) Encode(x EcdsaSigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeEcdsaSigningKey(x, at)
+}
+
+// Decode is DecodeEcdsaSigningKey.
+func (EcdsaSigningKeyCodec) Decode(v core.Value) (EcdsaSigningKey, error) {
+	return DecodeEcdsaSigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *EcdsaSigningKeyCodec) IsNil() bool { return c == nil }
 
 // EcdsaVerifyingKey is `ecdsa-verifying-key` (shared/schemas/crypto.cddl).
 type EcdsaVerifyingKey = [33]byte
 
 // EncodeEcdsaVerifyingKey is the canonical value of x, encoded at at.
 func EncodeEcdsaVerifyingKey(x EcdsaVerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes33(x, at)
+	return bytes33{}.Encode(x, at)
 }
 
 // DecodeEcdsaVerifyingKey is the EcdsaVerifyingKey of v.
 func DecodeEcdsaVerifyingKey(v core.Value) (EcdsaVerifyingKey, error) {
-	return decodeBytes33(v)
+	return bytes33{}.Decode(v)
 }
+
+// EcdsaVerifyingKeyCodec is EcdsaVerifyingKey's codec (EncodeEcdsaVerifyingKey, DecodeEcdsaVerifyingKey), as composites and entry points take it.
+type EcdsaVerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEcdsaVerifyingKey.
+func (EcdsaVerifyingKeyCodec) Encode(x EcdsaVerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeEcdsaVerifyingKey(x, at)
+}
+
+// Decode is DecodeEcdsaVerifyingKey.
+func (EcdsaVerifyingKeyCodec) Decode(v core.Value) (EcdsaVerifyingKey, error) {
+	return DecodeEcdsaVerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *EcdsaVerifyingKeyCodec) IsNil() bool { return c == nil }
 
 // Ed25519Bip32SigningKey is `ed25519-bip32-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -135,26 +279,58 @@ type Ed25519Bip32SigningKey = [64]byte
 
 // EncodeEd25519Bip32SigningKey is the canonical value of x, encoded at at.
 func EncodeEd25519Bip32SigningKey(x Ed25519Bip32SigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeEd25519Bip32SigningKey is the Ed25519Bip32SigningKey of v.
 func DecodeEd25519Bip32SigningKey(v core.Value) (Ed25519Bip32SigningKey, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// Ed25519Bip32SigningKeyCodec is Ed25519Bip32SigningKey's codec (EncodeEd25519Bip32SigningKey, DecodeEd25519Bip32SigningKey), as composites and entry points take it.
+type Ed25519Bip32SigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEd25519Bip32SigningKey.
+func (Ed25519Bip32SigningKeyCodec) Encode(x Ed25519Bip32SigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeEd25519Bip32SigningKey(x, at)
+}
+
+// Decode is DecodeEd25519Bip32SigningKey.
+func (Ed25519Bip32SigningKeyCodec) Decode(v core.Value) (Ed25519Bip32SigningKey, error) {
+	return DecodeEd25519Bip32SigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ed25519Bip32SigningKeyCodec) IsNil() bool { return c == nil }
 
 // Ed25519Signature is `ed25519-signature` (shared/schemas/crypto.cddl).
 type Ed25519Signature = [64]byte
 
 // EncodeEd25519Signature is the canonical value of x, encoded at at.
 func EncodeEd25519Signature(x Ed25519Signature, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeEd25519Signature is the Ed25519Signature of v.
 func DecodeEd25519Signature(v core.Value) (Ed25519Signature, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// Ed25519SignatureCodec is Ed25519Signature's codec (EncodeEd25519Signature, DecodeEd25519Signature), as composites and entry points take it.
+type Ed25519SignatureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEd25519Signature.
+func (Ed25519SignatureCodec) Encode(x Ed25519Signature, at core.Encoding) (core.Value, error) {
+	return EncodeEd25519Signature(x, at)
+}
+
+// Decode is DecodeEd25519Signature.
+func (Ed25519SignatureCodec) Decode(v core.Value) (Ed25519Signature, error) {
+	return DecodeEd25519Signature(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ed25519SignatureCodec) IsNil() bool { return c == nil }
 
 // Ed25519SigningKey is `ed25519-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -163,26 +339,58 @@ type Ed25519SigningKey = [32]byte
 
 // EncodeEd25519SigningKey is the canonical value of x, encoded at at.
 func EncodeEd25519SigningKey(x Ed25519SigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeEd25519SigningKey is the Ed25519SigningKey of v.
 func DecodeEd25519SigningKey(v core.Value) (Ed25519SigningKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Ed25519SigningKeyCodec is Ed25519SigningKey's codec (EncodeEd25519SigningKey, DecodeEd25519SigningKey), as composites and entry points take it.
+type Ed25519SigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEd25519SigningKey.
+func (Ed25519SigningKeyCodec) Encode(x Ed25519SigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeEd25519SigningKey(x, at)
+}
+
+// Decode is DecodeEd25519SigningKey.
+func (Ed25519SigningKeyCodec) Decode(v core.Value) (Ed25519SigningKey, error) {
+	return DecodeEd25519SigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ed25519SigningKeyCodec) IsNil() bool { return c == nil }
 
 // Ed25519VerifyingKey is `ed25519-verifying-key` (shared/schemas/crypto.cddl).
 type Ed25519VerifyingKey = [32]byte
 
 // EncodeEd25519VerifyingKey is the canonical value of x, encoded at at.
 func EncodeEd25519VerifyingKey(x Ed25519VerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeEd25519VerifyingKey is the Ed25519VerifyingKey of v.
 func DecodeEd25519VerifyingKey(v core.Value) (Ed25519VerifyingKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Ed25519VerifyingKeyCodec is Ed25519VerifyingKey's codec (EncodeEd25519VerifyingKey, DecodeEd25519VerifyingKey), as composites and entry points take it.
+type Ed25519VerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeEd25519VerifyingKey.
+func (Ed25519VerifyingKeyCodec) Encode(x Ed25519VerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeEd25519VerifyingKey(x, at)
+}
+
+// Decode is DecodeEd25519VerifyingKey.
+func (Ed25519VerifyingKeyCodec) Decode(v core.Value) (Ed25519VerifyingKey, error) {
+	return DecodeEd25519VerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ed25519VerifyingKeyCodec) IsNil() bool { return c == nil }
 
 // Groth16Proof is `groth16-proof` (shared/schemas/crypto.cddl).
 //
@@ -191,26 +399,58 @@ type Groth16Proof = [256]byte
 
 // EncodeGroth16Proof is the canonical value of x, encoded at at.
 func EncodeGroth16Proof(x Groth16Proof, at core.Encoding) (core.Value, error) {
-	return encodeBytes256(x, at)
+	return bytes256{}.Encode(x, at)
 }
 
 // DecodeGroth16Proof is the Groth16Proof of v.
 func DecodeGroth16Proof(v core.Value) (Groth16Proof, error) {
-	return decodeBytes256(v)
+	return bytes256{}.Decode(v)
 }
+
+// Groth16ProofCodec is Groth16Proof's codec (EncodeGroth16Proof, DecodeGroth16Proof), as composites and entry points take it.
+type Groth16ProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeGroth16Proof.
+func (Groth16ProofCodec) Encode(x Groth16Proof, at core.Encoding) (core.Value, error) {
+	return EncodeGroth16Proof(x, at)
+}
+
+// Decode is DecodeGroth16Proof.
+func (Groth16ProofCodec) Decode(v core.Value) (Groth16Proof, error) {
+	return DecodeGroth16Proof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Groth16ProofCodec) IsNil() bool { return c == nil }
 
 // Ristretto255Signature is `ristretto255-signature` (shared/schemas/crypto.cddl).
 type Ristretto255Signature = [64]byte
 
 // EncodeRistretto255Signature is the canonical value of x, encoded at at.
 func EncodeRistretto255Signature(x Ristretto255Signature, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeRistretto255Signature is the Ristretto255Signature of v.
 func DecodeRistretto255Signature(v core.Value) (Ristretto255Signature, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// Ristretto255SignatureCodec is Ristretto255Signature's codec (EncodeRistretto255Signature, DecodeRistretto255Signature), as composites and entry points take it.
+type Ristretto255SignatureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeRistretto255Signature.
+func (Ristretto255SignatureCodec) Encode(x Ristretto255Signature, at core.Encoding) (core.Value, error) {
+	return EncodeRistretto255Signature(x, at)
+}
+
+// Decode is DecodeRistretto255Signature.
+func (Ristretto255SignatureCodec) Decode(v core.Value) (Ristretto255Signature, error) {
+	return DecodeRistretto255Signature(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ristretto255SignatureCodec) IsNil() bool { return c == nil }
 
 // Ristretto255SigningKey is `ristretto255-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -219,39 +459,87 @@ type Ristretto255SigningKey = [32]byte
 
 // EncodeRistretto255SigningKey is the canonical value of x, encoded at at.
 func EncodeRistretto255SigningKey(x Ristretto255SigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeRistretto255SigningKey is the Ristretto255SigningKey of v.
 func DecodeRistretto255SigningKey(v core.Value) (Ristretto255SigningKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Ristretto255SigningKeyCodec is Ristretto255SigningKey's codec (EncodeRistretto255SigningKey, DecodeRistretto255SigningKey), as composites and entry points take it.
+type Ristretto255SigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeRistretto255SigningKey.
+func (Ristretto255SigningKeyCodec) Encode(x Ristretto255SigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeRistretto255SigningKey(x, at)
+}
+
+// Decode is DecodeRistretto255SigningKey.
+func (Ristretto255SigningKeyCodec) Decode(v core.Value) (Ristretto255SigningKey, error) {
+	return DecodeRistretto255SigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ristretto255SigningKeyCodec) IsNil() bool { return c == nil }
 
 // Ristretto255VerifyingKey is `ristretto255-verifying-key` (shared/schemas/crypto.cddl).
 type Ristretto255VerifyingKey = [32]byte
 
 // EncodeRistretto255VerifyingKey is the canonical value of x, encoded at at.
 func EncodeRistretto255VerifyingKey(x Ristretto255VerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeRistretto255VerifyingKey is the Ristretto255VerifyingKey of v.
 func DecodeRistretto255VerifyingKey(v core.Value) (Ristretto255VerifyingKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Ristretto255VerifyingKeyCodec is Ristretto255VerifyingKey's codec (EncodeRistretto255VerifyingKey, DecodeRistretto255VerifyingKey), as composites and entry points take it.
+type Ristretto255VerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeRistretto255VerifyingKey.
+func (Ristretto255VerifyingKeyCodec) Encode(x Ristretto255VerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeRistretto255VerifyingKey(x, at)
+}
+
+// Decode is DecodeRistretto255VerifyingKey.
+func (Ristretto255VerifyingKeyCodec) Decode(v core.Value) (Ristretto255VerifyingKey, error) {
+	return DecodeRistretto255VerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Ristretto255VerifyingKeyCodec) IsNil() bool { return c == nil }
 
 // SchnorrSignature is `schnorr-signature` (shared/schemas/crypto.cddl).
 type SchnorrSignature = [64]byte
 
 // EncodeSchnorrSignature is the canonical value of x, encoded at at.
 func EncodeSchnorrSignature(x SchnorrSignature, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeSchnorrSignature is the SchnorrSignature of v.
 func DecodeSchnorrSignature(v core.Value) (SchnorrSignature, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// SchnorrSignatureCodec is SchnorrSignature's codec (EncodeSchnorrSignature, DecodeSchnorrSignature), as composites and entry points take it.
+type SchnorrSignatureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSchnorrSignature.
+func (SchnorrSignatureCodec) Encode(x SchnorrSignature, at core.Encoding) (core.Value, error) {
+	return EncodeSchnorrSignature(x, at)
+}
+
+// Decode is DecodeSchnorrSignature.
+func (SchnorrSignatureCodec) Decode(v core.Value) (SchnorrSignature, error) {
+	return DecodeSchnorrSignature(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SchnorrSignatureCodec) IsNil() bool { return c == nil }
 
 // SchnorrSigningKey is `schnorr-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -260,65 +548,145 @@ type SchnorrSigningKey = [32]byte
 
 // EncodeSchnorrSigningKey is the canonical value of x, encoded at at.
 func EncodeSchnorrSigningKey(x SchnorrSigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeSchnorrSigningKey is the SchnorrSigningKey of v.
 func DecodeSchnorrSigningKey(v core.Value) (SchnorrSigningKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// SchnorrSigningKeyCodec is SchnorrSigningKey's codec (EncodeSchnorrSigningKey, DecodeSchnorrSigningKey), as composites and entry points take it.
+type SchnorrSigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSchnorrSigningKey.
+func (SchnorrSigningKeyCodec) Encode(x SchnorrSigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeSchnorrSigningKey(x, at)
+}
+
+// Decode is DecodeSchnorrSigningKey.
+func (SchnorrSigningKeyCodec) Decode(v core.Value) (SchnorrSigningKey, error) {
+	return DecodeSchnorrSigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SchnorrSigningKeyCodec) IsNil() bool { return c == nil }
 
 // SchnorrVerifyingKey is `schnorr-verifying-key` (shared/schemas/crypto.cddl).
 type SchnorrVerifyingKey = [32]byte
 
 // EncodeSchnorrVerifyingKey is the canonical value of x, encoded at at.
 func EncodeSchnorrVerifyingKey(x SchnorrVerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeSchnorrVerifyingKey is the SchnorrVerifyingKey of v.
 func DecodeSchnorrVerifyingKey(v core.Value) (SchnorrVerifyingKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// SchnorrVerifyingKeyCodec is SchnorrVerifyingKey's codec (EncodeSchnorrVerifyingKey, DecodeSchnorrVerifyingKey), as composites and entry points take it.
+type SchnorrVerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSchnorrVerifyingKey.
+func (SchnorrVerifyingKeyCodec) Encode(x SchnorrVerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeSchnorrVerifyingKey(x, at)
+}
+
+// Decode is DecodeSchnorrVerifyingKey.
+func (SchnorrVerifyingKeyCodec) Decode(v core.Value) (SchnorrVerifyingKey, error) {
+	return DecodeSchnorrVerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *SchnorrVerifyingKeyCodec) IsNil() bool { return c == nil }
 
 // Sp1ProgramVkey is `sp1-program-vkey` (shared/schemas/crypto.cddl).
 type Sp1ProgramVkey = [32]byte
 
 // EncodeSp1ProgramVkey is the canonical value of x, encoded at at.
 func EncodeSp1ProgramVkey(x Sp1ProgramVkey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeSp1ProgramVkey is the Sp1ProgramVkey of v.
 func DecodeSp1ProgramVkey(v core.Value) (Sp1ProgramVkey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Sp1ProgramVkeyCodec is Sp1ProgramVkey's codec (EncodeSp1ProgramVkey, DecodeSp1ProgramVkey), as composites and entry points take it.
+type Sp1ProgramVkeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSp1ProgramVkey.
+func (Sp1ProgramVkeyCodec) Encode(x Sp1ProgramVkey, at core.Encoding) (core.Value, error) {
+	return EncodeSp1ProgramVkey(x, at)
+}
+
+// Decode is DecodeSp1ProgramVkey.
+func (Sp1ProgramVkeyCodec) Decode(v core.Value) (Sp1ProgramVkey, error) {
+	return DecodeSp1ProgramVkey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Sp1ProgramVkeyCodec) IsNil() bool { return c == nil }
 
 // Sp1Proof is `sp1-proof` (shared/schemas/crypto.cddl).
 type Sp1Proof = [356]byte
 
 // EncodeSp1Proof is the canonical value of x, encoded at at.
 func EncodeSp1Proof(x Sp1Proof, at core.Encoding) (core.Value, error) {
-	return encodeBytes356(x, at)
+	return bytes356{}.Encode(x, at)
 }
 
 // DecodeSp1Proof is the Sp1Proof of v.
 func DecodeSp1Proof(v core.Value) (Sp1Proof, error) {
-	return decodeBytes356(v)
+	return bytes356{}.Decode(v)
 }
+
+// Sp1ProofCodec is Sp1Proof's codec (EncodeSp1Proof, DecodeSp1Proof), as composites and entry points take it.
+type Sp1ProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSp1Proof.
+func (Sp1ProofCodec) Encode(x Sp1Proof, at core.Encoding) (core.Value, error) {
+	return EncodeSp1Proof(x, at)
+}
+
+// Decode is DecodeSp1Proof.
+func (Sp1ProofCodec) Decode(v core.Value) (Sp1Proof, error) {
+	return DecodeSp1Proof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Sp1ProofCodec) IsNil() bool { return c == nil }
 
 // Sum6KesSignature is `sum6-kes-signature` (shared/schemas/crypto.cddl).
 type Sum6KesSignature = [448]byte
 
 // EncodeSum6KesSignature is the canonical value of x, encoded at at.
 func EncodeSum6KesSignature(x Sum6KesSignature, at core.Encoding) (core.Value, error) {
-	return encodeBytes448(x, at)
+	return bytes448{}.Encode(x, at)
 }
 
 // DecodeSum6KesSignature is the Sum6KesSignature of v.
 func DecodeSum6KesSignature(v core.Value) (Sum6KesSignature, error) {
-	return decodeBytes448(v)
+	return bytes448{}.Decode(v)
 }
+
+// Sum6KesSignatureCodec is Sum6KesSignature's codec (EncodeSum6KesSignature, DecodeSum6KesSignature), as composites and entry points take it.
+type Sum6KesSignatureCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSum6KesSignature.
+func (Sum6KesSignatureCodec) Encode(x Sum6KesSignature, at core.Encoding) (core.Value, error) {
+	return EncodeSum6KesSignature(x, at)
+}
+
+// Decode is DecodeSum6KesSignature.
+func (Sum6KesSignatureCodec) Decode(v core.Value) (Sum6KesSignature, error) {
+	return DecodeSum6KesSignature(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Sum6KesSignatureCodec) IsNil() bool { return c == nil }
 
 // Sum6KesSigningKey is `sum6-kes-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -327,65 +695,145 @@ type Sum6KesSigningKey = [608]byte
 
 // EncodeSum6KesSigningKey is the canonical value of x, encoded at at.
 func EncodeSum6KesSigningKey(x Sum6KesSigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes608(x, at)
+	return bytes608{}.Encode(x, at)
 }
 
 // DecodeSum6KesSigningKey is the Sum6KesSigningKey of v.
 func DecodeSum6KesSigningKey(v core.Value) (Sum6KesSigningKey, error) {
-	return decodeBytes608(v)
+	return bytes608{}.Decode(v)
 }
+
+// Sum6KesSigningKeyCodec is Sum6KesSigningKey's codec (EncodeSum6KesSigningKey, DecodeSum6KesSigningKey), as composites and entry points take it.
+type Sum6KesSigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSum6KesSigningKey.
+func (Sum6KesSigningKeyCodec) Encode(x Sum6KesSigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeSum6KesSigningKey(x, at)
+}
+
+// Decode is DecodeSum6KesSigningKey.
+func (Sum6KesSigningKeyCodec) Decode(v core.Value) (Sum6KesSigningKey, error) {
+	return DecodeSum6KesSigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Sum6KesSigningKeyCodec) IsNil() bool { return c == nil }
 
 // Sum6KesVerifyingKey is `sum6-kes-verifying-key` (shared/schemas/crypto.cddl).
 type Sum6KesVerifyingKey = [32]byte
 
 // EncodeSum6KesVerifyingKey is the canonical value of x, encoded at at.
 func EncodeSum6KesVerifyingKey(x Sum6KesVerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeSum6KesVerifyingKey is the Sum6KesVerifyingKey of v.
 func DecodeSum6KesVerifyingKey(v core.Value) (Sum6KesVerifyingKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// Sum6KesVerifyingKeyCodec is Sum6KesVerifyingKey's codec (EncodeSum6KesVerifyingKey, DecodeSum6KesVerifyingKey), as composites and entry points take it.
+type Sum6KesVerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeSum6KesVerifyingKey.
+func (Sum6KesVerifyingKeyCodec) Encode(x Sum6KesVerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeSum6KesVerifyingKey(x, at)
+}
+
+// Decode is DecodeSum6KesVerifyingKey.
+func (Sum6KesVerifyingKeyCodec) Decode(v core.Value) (Sum6KesVerifyingKey, error) {
+	return DecodeSum6KesVerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *Sum6KesVerifyingKeyCodec) IsNil() bool { return c == nil }
 
 // VrfDraft03SigningKey is `vrf-draft03-signing-key` (shared/schemas/crypto.cddl).
 type VrfDraft03SigningKey = [64]byte
 
 // EncodeVrfDraft03SigningKey is the canonical value of x, encoded at at.
 func EncodeVrfDraft03SigningKey(x VrfDraft03SigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeVrfDraft03SigningKey is the VrfDraft03SigningKey of v.
 func DecodeVrfDraft03SigningKey(v core.Value) (VrfDraft03SigningKey, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// VrfDraft03SigningKeyCodec is VrfDraft03SigningKey's codec (EncodeVrfDraft03SigningKey, DecodeVrfDraft03SigningKey), as composites and entry points take it.
+type VrfDraft03SigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfDraft03SigningKey.
+func (VrfDraft03SigningKeyCodec) Encode(x VrfDraft03SigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeVrfDraft03SigningKey(x, at)
+}
+
+// Decode is DecodeVrfDraft03SigningKey.
+func (VrfDraft03SigningKeyCodec) Decode(v core.Value) (VrfDraft03SigningKey, error) {
+	return DecodeVrfDraft03SigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfDraft03SigningKeyCodec) IsNil() bool { return c == nil }
 
 // VrfOutput is `vrf-output` (shared/schemas/crypto.cddl).
 type VrfOutput = [64]byte
 
 // EncodeVrfOutput is the canonical value of x, encoded at at.
 func EncodeVrfOutput(x VrfOutput, at core.Encoding) (core.Value, error) {
-	return encodeBytes64(x, at)
+	return bytes64{}.Encode(x, at)
 }
 
 // DecodeVrfOutput is the VrfOutput of v.
 func DecodeVrfOutput(v core.Value) (VrfOutput, error) {
-	return decodeBytes64(v)
+	return bytes64{}.Decode(v)
 }
+
+// VrfOutputCodec is VrfOutput's codec (EncodeVrfOutput, DecodeVrfOutput), as composites and entry points take it.
+type VrfOutputCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfOutput.
+func (VrfOutputCodec) Encode(x VrfOutput, at core.Encoding) (core.Value, error) {
+	return EncodeVrfOutput(x, at)
+}
+
+// Decode is DecodeVrfOutput.
+func (VrfOutputCodec) Decode(v core.Value) (VrfOutput, error) {
+	return DecodeVrfOutput(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfOutputCodec) IsNil() bool { return c == nil }
 
 // VrfProof is `vrf-proof` (shared/schemas/crypto.cddl).
 type VrfProof = [80]byte
 
 // EncodeVrfProof is the canonical value of x, encoded at at.
 func EncodeVrfProof(x VrfProof, at core.Encoding) (core.Value, error) {
-	return encodeBytes80(x, at)
+	return bytes80{}.Encode(x, at)
 }
 
 // DecodeVrfProof is the VrfProof of v.
 func DecodeVrfProof(v core.Value) (VrfProof, error) {
-	return decodeBytes80(v)
+	return bytes80{}.Decode(v)
 }
+
+// VrfProofCodec is VrfProof's codec (EncodeVrfProof, DecodeVrfProof), as composites and entry points take it.
+type VrfProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfProof.
+func (VrfProofCodec) Encode(x VrfProof, at core.Encoding) (core.Value, error) {
+	return EncodeVrfProof(x, at)
+}
+
+// Decode is DecodeVrfProof.
+func (VrfProofCodec) Decode(v core.Value) (VrfProof, error) {
+	return DecodeVrfProof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfProofCodec) IsNil() bool { return c == nil }
 
 // VrfSigningKey is `vrf-signing-key` (shared/schemas/crypto.cddl).
 //
@@ -394,142 +842,214 @@ type VrfSigningKey = [32]byte
 
 // EncodeVrfSigningKey is the canonical value of x, encoded at at.
 func EncodeVrfSigningKey(x VrfSigningKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeVrfSigningKey is the VrfSigningKey of v.
 func DecodeVrfSigningKey(v core.Value) (VrfSigningKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
+
+// VrfSigningKeyCodec is VrfSigningKey's codec (EncodeVrfSigningKey, DecodeVrfSigningKey), as composites and entry points take it.
+type VrfSigningKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfSigningKey.
+func (VrfSigningKeyCodec) Encode(x VrfSigningKey, at core.Encoding) (core.Value, error) {
+	return EncodeVrfSigningKey(x, at)
+}
+
+// Decode is DecodeVrfSigningKey.
+func (VrfSigningKeyCodec) Decode(v core.Value) (VrfSigningKey, error) {
+	return DecodeVrfSigningKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfSigningKeyCodec) IsNil() bool { return c == nil }
 
 // VrfVerifyingKey is `vrf-verifying-key` (shared/schemas/crypto.cddl).
 type VrfVerifyingKey = [32]byte
 
 // EncodeVrfVerifyingKey is the canonical value of x, encoded at at.
 func EncodeVrfVerifyingKey(x VrfVerifyingKey, at core.Encoding) (core.Value, error) {
-	return encodeBytes32(x, at)
+	return bytes32{}.Encode(x, at)
 }
 
 // DecodeVrfVerifyingKey is the VrfVerifyingKey of v.
 func DecodeVrfVerifyingKey(v core.Value) (VrfVerifyingKey, error) {
-	return decodeBytes32(v)
+	return bytes32{}.Decode(v)
 }
 
-// encodeBytes32 is the byte string holding a copy of x.
-func encodeBytes32(x [32]byte, at core.Encoding) (core.Value, error) {
+// VrfVerifyingKeyCodec is VrfVerifyingKey's codec (EncodeVrfVerifyingKey, DecodeVrfVerifyingKey), as composites and entry points take it.
+type VrfVerifyingKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfVerifyingKey.
+func (VrfVerifyingKeyCodec) Encode(x VrfVerifyingKey, at core.Encoding) (core.Value, error) {
+	return EncodeVrfVerifyingKey(x, at)
+}
+
+// Decode is DecodeVrfVerifyingKey.
+func (VrfVerifyingKeyCodec) Decode(v core.Value) (VrfVerifyingKey, error) {
+	return DecodeVrfVerifyingKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfVerifyingKeyCodec) IsNil() bool { return c == nil }
+
+// bytes32 is the codec of a byte string of 32 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes32 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes32) Encode(x [32]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes32 is the byte string v, if it is exactly 32 bytes long.
-func decodeBytes32(v core.Value) ([32]byte, error) {
+// Decode is the byte string v, if it is exactly 32 bytes long.
+func (bytes32) Decode(v core.Value) ([32]byte, error) {
 	var x [32]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes33 is the byte string holding a copy of x.
-func encodeBytes33(x [33]byte, at core.Encoding) (core.Value, error) {
+// bytes33 is the codec of a byte string of 33 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes33 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes33) Encode(x [33]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes33 is the byte string v, if it is exactly 33 bytes long.
-func decodeBytes33(v core.Value) ([33]byte, error) {
+// Decode is the byte string v, if it is exactly 33 bytes long.
+func (bytes33) Decode(v core.Value) ([33]byte, error) {
 	var x [33]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes48 is the byte string holding a copy of x.
-func encodeBytes48(x [48]byte, at core.Encoding) (core.Value, error) {
+// bytes48 is the codec of a byte string of 48 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes48 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes48) Encode(x [48]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes48 is the byte string v, if it is exactly 48 bytes long.
-func decodeBytes48(v core.Value) ([48]byte, error) {
+// Decode is the byte string v, if it is exactly 48 bytes long.
+func (bytes48) Decode(v core.Value) ([48]byte, error) {
 	var x [48]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes64 is the byte string holding a copy of x.
-func encodeBytes64(x [64]byte, at core.Encoding) (core.Value, error) {
+// bytes64 is the codec of a byte string of 64 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes64 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes64) Encode(x [64]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes64 is the byte string v, if it is exactly 64 bytes long.
-func decodeBytes64(v core.Value) ([64]byte, error) {
+// Decode is the byte string v, if it is exactly 64 bytes long.
+func (bytes64) Decode(v core.Value) ([64]byte, error) {
 	var x [64]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes80 is the byte string holding a copy of x.
-func encodeBytes80(x [80]byte, at core.Encoding) (core.Value, error) {
+// bytes80 is the codec of a byte string of 80 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes80 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes80) Encode(x [80]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes80 is the byte string v, if it is exactly 80 bytes long.
-func decodeBytes80(v core.Value) ([80]byte, error) {
+// Decode is the byte string v, if it is exactly 80 bytes long.
+func (bytes80) Decode(v core.Value) ([80]byte, error) {
 	var x [80]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes96 is the byte string holding a copy of x.
-func encodeBytes96(x [96]byte, at core.Encoding) (core.Value, error) {
+// bytes96 is the codec of a byte string of 96 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes96 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes96) Encode(x [96]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes96 is the byte string v, if it is exactly 96 bytes long.
-func decodeBytes96(v core.Value) ([96]byte, error) {
+// Decode is the byte string v, if it is exactly 96 bytes long.
+func (bytes96) Decode(v core.Value) ([96]byte, error) {
 	var x [96]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes256 is the byte string holding a copy of x.
-func encodeBytes256(x [256]byte, at core.Encoding) (core.Value, error) {
+// bytes256 is the codec of a byte string of 256 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes256 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes256) Encode(x [256]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes256 is the byte string v, if it is exactly 256 bytes long.
-func decodeBytes256(v core.Value) ([256]byte, error) {
+// Decode is the byte string v, if it is exactly 256 bytes long.
+func (bytes256) Decode(v core.Value) ([256]byte, error) {
 	var x [256]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes356 is the byte string holding a copy of x.
-func encodeBytes356(x [356]byte, at core.Encoding) (core.Value, error) {
+// bytes356 is the codec of a byte string of 356 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes356 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes356) Encode(x [356]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes356 is the byte string v, if it is exactly 356 bytes long.
-func decodeBytes356(v core.Value) ([356]byte, error) {
+// Decode is the byte string v, if it is exactly 356 bytes long.
+func (bytes356) Decode(v core.Value) ([356]byte, error) {
 	var x [356]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes448 is the byte string holding a copy of x.
-func encodeBytes448(x [448]byte, at core.Encoding) (core.Value, error) {
+// bytes448 is the codec of a byte string of 448 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes448 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes448) Encode(x [448]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes448 is the byte string v, if it is exactly 448 bytes long.
-func decodeBytes448(v core.Value) ([448]byte, error) {
+// Decode is the byte string v, if it is exactly 448 bytes long.
+func (bytes448) Decode(v core.Value) ([448]byte, error) {
 	var x [448]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err
 }
 
-// encodeBytes608 is the byte string holding a copy of x.
-func encodeBytes608(x [608]byte, at core.Encoding) (core.Value, error) {
+// bytes608 is the codec of a byte string of 608 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes608 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes608) Encode(x [608]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes608 is the byte string v, if it is exactly 608 bytes long.
-func decodeBytes608(v core.Value) ([608]byte, error) {
+// Decode is the byte string v, if it is exactly 608 bytes long.
+func (bytes608) Decode(v core.Value) ([608]byte, error) {
 	var x [608]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err

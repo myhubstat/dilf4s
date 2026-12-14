@@ -24,9 +24,9 @@ pub struct VrfKey {
 }
 
 impl c::Model for VrfKey {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("seed", &HEX, &self.seed, inner)?,
             c::field("signingKey", &HEX, &self.signing_key, inner)?,
             c::field("verifyingKey", &HEX, &self.verifying_key, inner)?,
@@ -62,9 +62,9 @@ pub struct VrfKeyCase {
 }
 
 impl c::Model for VrfKeyCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("suite", &c::Text, &self.suite, inner)?,
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("bytes", &HEX, &self.bytes, inner)?,
@@ -92,10 +92,10 @@ pub enum VrfKeyResult {
 }
 
 impl c::Model for VrfKeyResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::VrfRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::Accepted => Ok(c::Value::text("accepted")),
+            Self::VrfRefusal(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
         }
     }
 
@@ -124,9 +124,9 @@ pub struct VrfProof {
 }
 
 impl c::Model for VrfProof {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("alpha", &HEX, &self.alpha, inner)?,
             c::field("pi", &HEX, &self.pi, inner)?,
             c::field("beta", &HEX, &self.beta, inner)?,
@@ -152,9 +152,9 @@ pub struct VrfRefusal {
 }
 
 impl c::Model for VrfRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::crypto_errors::VrfError>::NEW, &self.error, inner)?,
         ])
     }
@@ -187,9 +187,9 @@ pub struct VrfRejection {
 }
 
 impl c::Model for VrfRejection {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("suite", &c::Text, &self.suite, inner)?,
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("verifyingKey", &HEX, &self.verifying_key, inner)?,
@@ -221,10 +221,10 @@ pub enum VrfResult {
 }
 
 impl c::Model for VrfResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::VrfRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::Valid => Ok(c::Value::text("valid")),
+            Self::VrfRefusal(a) => c::Model::to_value_at(a, at),
+            Self::Valid => at.leaf(c::Value::text("valid")),
         }
     }
 
@@ -251,9 +251,9 @@ pub struct VrfSuite {
 }
 
 impl c::Model for VrfSuite {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("suite", &c::Text, &self.suite, inner)?,
             c::field("keys", &c::VecOf { element: c::ModelOf::<VrfKey>::NEW, min: 0, max: None }, &self.keys, inner)?,
         ])
@@ -279,9 +279,9 @@ pub struct VrfVectors {
 }
 
 impl c::Model for VrfVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/vrf.md"), &(), inner)?,
             c::field("version", &c::LiteralInt(2), &(), inner)?,
             c::field("suites", &c::VecOf { element: c::ModelOf::<VrfSuite>::NEW, min: 0, max: None }, &self.suites, inner)?,

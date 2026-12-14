@@ -1,77 +1,221 @@
 /**
- * `shared/vectors/zk_jlvm_v2.json` (docs/specs/zk-jlvm.md), as the reference's `ZkJlvmVectorsSuite` and Rust's
- * `zk_jlvm.rs` run it: each call's statement, computed here from its texts with this package's JLVM, core's value
- * commitment and tagged hashing, is the file's, and its public values are that statement's canonical CBOR; each real SP1
- * Groth16 proof the file pins verifies under the guest's key, by the proofs package's verifier and through the JLVM's
- * `groth16_verify`, and claims nothing else (other public values, another key).
+ * `shared/vectors/zk_jlvm_v3.json` (docs/specs/zk-jlvm.md), as the reference's `ZkJlvmVectorsSuite` and Rust's
+ * `zk_jlvm.rs` run it: each call's statement, computed from its texts by this package's `statement`, is the file's, and
+ * its public values are that statement's canonical CBOR; `checkStatement` accepts each call's public values and refuses
+ * each field changed, naming it, in its order; each real SP1 Groth16 proof the file pins verifies under the guest's key,
+ * by the proofs package's verifier and through the JLVM's `groth16_verify`, and claims nothing else (other public
+ * values, another key).
  */
-import { cbor, DomainTag, models, taggedHash, Value, valueCommitment } from "@kd5ujc/dilf4s-core";
+import { cbor, models, Preview, Value } from "@kd5ujc/dilf4s-core";
 import { zk } from "@kd5ujc/dilf4s-proofs";
 import { describe, expect, it } from "vitest";
 
-import { Bindings, committedError, evaluate, NOT_A_JLVM_ERROR, parse, parseValue, VERSION, LATEST_SCHEDULE, type JlvmError } from "../src/index.js";
+import { Bindings, checkStatement, decodeStatement, evaluate, MAX_PROVED_GAS_LIMIT, parse, parseValue, publicValues, statement, type Mismatch, type ProvedCall, type Statement, type StatementField } from "../src/index.js";
 import { bytes, expectOk, hex, loadVectors } from "./vectors.js";
 
 type Call = models.zkJlvmVectors.ZkJlvmCall;
 type StatementHex = models.zkJlvmVectors.ZkJlvmStatementHex;
 
-const file = loadVectors("zk_jlvm_v2.json", models.zkJlvmVectors.ZkJlvmVectors);
+const file = loadVectors("zk_jlvm_v3.json", models.zkJlvmVectors.ZkJlvmVectors);
 
-const tagged = (tag: string, message: Uint8Array): Uint8Array => expectOk(taggedHash("SHA-256", expectOk(DomainTag.of(tag), tag), message), tag);
-const commit = (v: Value): Uint8Array => expectOk(valueCommitment(v), "a value commitment");
-const concat = (parts: readonly Uint8Array[]): Uint8Array => {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
-  return out;
-};
+/** The file's calls, by name, in its order. */
+const CALLS = [
+  "contract multisig_wallet: 2 of 3 owners sign",
+  "contract multisig_wallet: an unrecoverable signature is an error",
+  "contract erc721: mint with too little gas",
+  "contract threshold_treasury: 2 of 3 sign",
+  "contract vesting: release at 1333",
+  "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
+  "metakit JsonLogicSpec: division by zero should throw error for integer division",
+  "metakit gas vector 203",
+];
 
-/** The UTF-8 byte order of two names. */
-/** What a statement commits of an error `evaluate` gave, which is always a JLVM error. */
-function committed(e: JlvmError): models.zkJlvm.ZkJlvmError {
-  const c = committedError(e);
-  return c === NOT_A_JLVM_ERROR ? expect.unreachable("an error evaluate gives is a JLVM error") : c;
+/** The call a row writes, read from its texts. */
+function call(c: Call): ProvedCall {
+  const env = [...(c.env ?? [])].map(([k, v]) => [k, expectOk(parseValue(v), k)] as const);
+  return { program: expectOk(parse(c.program), "the program"), data: expectOk(parseValue(c.data), "the data"), env: expectOk(Bindings.of(env), "the bindings"), gasLimit: c.gasLimit };
 }
 
-function byUtf8(a: string, b: string): number {
-  const [x, y] = [new TextEncoder().encode(a), new TextEncoder().encode(b)];
-  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0);
-  return x.length - y.length;
-}
-
-/** The statement of `call`, from the spec's definitions alone, as the file writes it (digests in hex). */
-function statement(call: Call): StatementHex {
-  const program = expectOk(parse(call.program), "the program");
-  const data = expectOk(parseValue(call.data), "the data");
-  const env = [...(call.env ?? [])].map(([k, v]) => [k, expectOk(parseValue(v), k)] as const);
-  const o = expectOk(evaluate(program, data, { env: expectOk(Bindings.of(env), "the bindings"), gasLimit: call.gasLimit }), "evaluates");
-  const each = [...env].sort(([a], [b]) => byUtf8(a, b)).map(([k, v]) => tagged("dilf4s/zk/jlvm/binding/v1", concat([expectOk(cbor.encode(expectOk(Value.text(k), k)), k), commit(v)])));
-  return {
-    language: BigInt(VERSION),
-    schedule: BigInt(LATEST_SCHEDULE.version),
-    program: hex(expectOk(program.id(), "the program's identity")),
-    input: hex(tagged("dilf4s/zk/jlvm/input/v1", commit(data))),
-    bindings: hex(tagged("dilf4s/zk/jlvm/bindings/v1", concat(each))),
-    gasLimit: call.gasLimit,
-    gasUsed: BigInt(o.gasUsed),
-    outcome: o.result.ok ? { result: hex(tagged("dilf4s/zk/jlvm/result/v1", commit(o.result.value))) } : committed(o.result.error),
-  };
-}
-
-/** The statement's hex form, from its canonical value. */
+/** The statement's hex form, as the file writes it. */
 function asHex(s: models.zkJlvm.ZkJlvmStatement): StatementHex {
   const { language, schedule, gasLimit, gasUsed, outcome } = s;
   return { language, schedule, program: hex(s.program), input: hex(s.input), bindings: hex(s.bindings), gasLimit, gasUsed, outcome: "result" in outcome ? { result: hex(outcome.result) } : outcome };
 }
 
-describe("zk_jlvm_v2.json", { timeout: 120_000 }, () => {
+const FIELDS: readonly StatementField[] = ["language", "schedule", "program", "input", "bindings", "gasLimit", "gasUsed", "outcome"];
+/** The order `checkStatement` compares the fields in: those the call alone gives, the cheapest first, then its run's. */
+const CHECK_ORDER: readonly StatementField[] = ["language", "schedule", "gasLimit", "program", "input", "bindings", "gasUsed", "outcome"];
+
+/** `b` with its first byte's low bit flipped. */
+const flip = (b: Uint8Array): Uint8Array => b.map((x, i) => (i === 0 ? x ^ 1 : x));
+
+/**
+ * `field` of `s` changed: an integer's low bit flipped, a digest's first byte's, and an outcome made another (a result's
+ * digest with its first byte's low bit flipped; an error, the result of 32 zero bytes).
+ */
+function mutated(s: Statement, field: StatementField): Statement {
+  switch (field) {
+    case "language":
+    case "schedule":
+    case "gasLimit":
+    case "gasUsed":
+      return { ...s, [field]: s[field] ^ 1n };
+    case "program":
+    case "input":
+    case "bindings":
+      return { ...s, [field]: flip(s[field]) };
+    case "outcome":
+      return { ...s, outcome: "result" in s.outcome ? { result: flip(s.outcome.result) } : { result: new Uint8Array(32) } };
+  }
+}
+
+/** The mismatch of `committed` for a call whose statement is `s`, at `field`. */
+function mismatch(s: Statement, committed: Statement, field: StatementField): Mismatch {
+  switch (field) {
+    case "language":
+    case "schedule":
+    case "gasLimit":
+    case "gasUsed":
+      return { field, expected: s[field], committed: committed[field] };
+    case "program":
+    case "input":
+    case "bindings":
+      return { field, expected: s[field], committed: committed[field] };
+    case "outcome":
+      return { field, expected: s.outcome, committed: committed.outcome };
+  }
+}
+
+const encoded = (s: Statement): Uint8Array => expectOk(publicValues(s), "the public values");
+
+describe("zk_jlvm_v3.json", { timeout: 120_000 }, () => {
   it("each statement is its call's, and the public values are its canonical CBOR", () => {
-    expect(file.calls.length, "zk_jlvm_v2.json has calls").toBe(8);
+    expect(file.calls.map((c) => c.name)).toEqual(CALLS);
     for (const c of file.calls) {
-      expect(statement(c), `${c.name}: the statement`).toEqual(c.statement);
-      const decoded = expectOk(models.zkJlvm.ZkJlvmStatement.decode(expectOk(cbor.decode(bytes(c.publicValues)), "canonical CBOR")), "a statement");
-      expect(asHex(decoded), `${c.name}: the public values decode to the statement`).toEqual(c.statement);
-      expect(hex(expectOk(cbor.encode(expectOk(models.zkJlvm.ZkJlvmStatement.encode(decoded), "encodes")), "CBOR")), `${c.name}: canonical, once`).toBe(c.publicValues);
+      const s = expectOk(statement(call(c)), `${c.name}: the statement`);
+      expect(asHex(s), `${c.name}: the statement`).toEqual(c.statement);
+      expect(hex(encoded(s)), `${c.name}: the public values are its encoding`).toBe(c.publicValues);
+      expect(decodeStatement(bytes(c.publicValues)), `${c.name}: and decode to it`).toEqual({ ok: true, value: s });
     }
+  });
+
+  it("checkStatement accepts each call's public values and refuses each field changed, naming it, with both values", () => {
+    let refused = 0;
+    for (const c of file.calls) {
+      const s = expectOk(decodeStatement(bytes(c.publicValues)), c.name);
+      expect(checkStatement(call(c), bytes(c.publicValues)), `${c.name}: accepted`).toEqual({ ok: true, value: s });
+      for (const field of FIELDS) {
+        const changed = mutated(s, field);
+        expect(checkStatement(call(c), encoded(changed)), `${c.name}: ${field} changed`).toEqual({ ok: false, error: { kind: "Mismatch", mismatch: mismatch(s, changed, field) } });
+        refused++;
+      }
+    }
+    expect(refused, "8 calls, each with its 8 fields changed in turn").toBe(64);
+  });
+
+  it("checkStatement refuses the first field in its order that differs", () => {
+    expect(new Set(CHECK_ORDER)).toEqual(new Set(FIELDS));
+    expect(CHECK_ORDER.length).toBe(8);
+    for (const c of file.calls) {
+      const s = expectOk(decodeStatement(bytes(c.publicValues)), c.name);
+      CHECK_ORDER.forEach((first, k) => {
+        // every field from the k-th in the check's order on changed: the k-th is refused
+        const changed = CHECK_ORDER.slice(k).reduce(mutated, s);
+        expect(checkStatement(call(c), encoded(changed)), `${c.name}: from ${first} on`).toEqual({ ok: false, error: { kind: "Mismatch", mismatch: mismatch(s, changed, first) } });
+      });
+    }
+  });
+
+  it("a call the guest cannot read, or public values that are not a statement, are refused with their typed case", () => {
+    const first = file.calls[0] ?? expect.unreachable("a call");
+    const c = call(first);
+    const pv = bytes(first.publicValues);
+    // the gas limit, a caller's 64-bit unsigned integer, before the public values are read
+    // named by its sign and its magnitude's bit length, never its digits
+    expect(statement({ ...c, gasLimit: -1 })).toEqual({ ok: false, error: { kind: "GasLimit", negative: true, bits: 1 } });
+    expect(statement({ ...c, gasLimit: MAX_PROVED_GAS_LIMIT + 1n })).toEqual({ ok: false, error: { kind: "GasLimit", negative: false, bits: 65 } });
+    expect(statement({ ...c, gasLimit: 1n << 4096n })).toEqual({ ok: false, error: { kind: "GasLimit", negative: false, bits: 4097 } });
+    expect(checkStatement({ ...c, gasLimit: MAX_PROVED_GAS_LIMIT + 1n }, new Uint8Array([0xff]))).toEqual({ ok: false, error: { kind: "NoStatement", cause: { kind: "GasLimit", negative: false, bits: 65 } } });
+    // the public values' type before the gas limit's range
+    expect(checkStatement({ ...c, gasLimit: MAX_PROVED_GAS_LIMIT + 1n }, [0xff] as unknown as Uint8Array)).toEqual({ ok: false, error: { kind: "TypeMismatch", reason: { kind: "ArgumentType", expected: "bytes", position: 1 } } });
+    // 2^64 - 1 is a limit: the guest reads it, and it is `Limit`, with no gas used, whatever the program
+    const over = expectOk(statement({ ...c, gasLimit: MAX_PROVED_GAS_LIMIT }), "a statement");
+    expect([over.outcome, over.gasLimit, over.gasUsed]).toEqual([{ error: "Limit" }, MAX_PROVED_GAS_LIMIT, 0n]);
+    expect(checkStatement({ ...c, gasLimit: MAX_PROVED_GAS_LIMIT }, encoded(over))).toEqual({ ok: true, value: over });
+    // a binding name that is not text: no CBOR encodes it
+    const surrogate = "\ud800";
+    const env = expectOk(Bindings.of([[surrogate, Value.null]]), "bindings");
+    expect(statement({ ...c, env })).toEqual({ ok: false, error: { kind: "BindingName", name: Preview.of(surrogate), cause: { kind: "UnpairedSurrogate" } } });
+    // of two names that are not text, the first in code-point order, a lone surrogate its own code point
+    const two = expectOk(Bindings.of([[`\ue000${surrogate}`, Value.null], [surrogate, Value.null]]), "two names");
+    expect(statement({ ...c, env: two })).toEqual({ ok: false, error: { kind: "BindingName", name: Preview.of(surrogate), cause: { kind: "UnpairedSurrogate" } } });
+    // a value whose commitment passes the ceiling, refused where its digest is computed; every binding's before any is hashed
+    const heavy = Array.from({ length: 40 }).reduce<Value>((v) => expectOk(Value.array([v, v]), "array"), Value.null);
+    const ceiling = { kind: "TooLarge", limit: cbor.MAX_ENCODED_BYTES };
+    expect(statement({ ...c, data: heavy })).toEqual({ ok: false, error: { kind: "Input", cause: ceiling } });
+    expect(checkStatement({ ...c, data: heavy }, pv)).toEqual({ ok: false, error: { kind: "NoStatement", cause: { kind: "Input", cause: ceiling } } });
+    const heavyBinding = expectOk(Bindings.of([["a", Value.null], ["x", heavy]]), "bindings");
+    expect(statement({ ...c, env: heavyBinding })).toEqual({ ok: false, error: { kind: "BindingValue", name: Preview.of("x"), cause: ceiling } });
+    expect(checkStatement(c, new Uint8Array([...pv, 0]))).toEqual({ ok: false, error: { kind: "PublicValues", cause: { kind: "Cbor", cause: { kind: "TrailingBytes", offset: BigInt(pv.length) } } } });
+    expect(checkStatement(c, new Uint8Array([0xf6]))).toEqual({ ok: false, error: { kind: "PublicValues", cause: { kind: "Statement", cause: { path: [], reason: { kind: "ExpectedType", expected: ["map"], actual: "null" } } } } });
+  });
+
+  it("public values whose outcome is no error's record are refused, even in their canonical encoding", () => {
+    const first = file.calls[0] ?? expect.unreachable("a call");
+    const s = expectOk(decodeStatement(bytes(first.publicValues)), "the statement");
+    const hash = { hash: "InvalidLength" } as const;
+    const impossible: readonly models.zkJlvm.ZkJlvmError[] = [{ error: "Type" }, { error: "Limit", op: "var" }, { error: "Arity", op: "var", cause: hash }, { error: "OutOfGas", cause: hash }];
+    for (const record of impossible) {
+      const pv = encoded({ ...s, outcome: record });
+      expect(decodeStatement(pv)).toEqual({ ok: false, error: { kind: "ErrorRecord", record } });
+      expect(checkStatement(call(first), pv)).toEqual({ ok: false, error: { kind: "PublicValues", cause: { kind: "ErrorRecord", record } } });
+    }
+    for (const record of [{ error: "Crypto", op: "var", cause: hash }, { error: "Limit" }] as const) {
+      const changed = { ...s, outcome: record };
+      expect(decodeStatement(encoded(changed))).toEqual({ ok: true, value: changed });
+    }
+  });
+
+  it("an argument not of its type is a TypeMismatch, before anything is read", () => {
+    const first = file.calls[0] ?? expect.unreachable("a call");
+    const c = call(first);
+    const mismatchAt = (expected: string, position: number) => ({ ok: false, error: { kind: "TypeMismatch", reason: { kind: "ArgumentType", expected, position } } });
+    expect(statement(null as never)).toEqual(mismatchAt("record", 0));
+    expect(statement({ ...c, program: {} as never })).toEqual(mismatchAt("program", 0));
+    expect(statement({ ...c, data: 1 as never })).toEqual(mismatchAt("value", 0));
+    expect(statement({ ...c, env: new Map() as never })).toEqual(mismatchAt("bindings", 0));
+    expect(statement({ ...c, gasLimit: 1.5 })).toEqual(mismatchAt("wholeNumber", 0));
+    expect(checkStatement(c, [] as never)).toEqual(mismatchAt("bytes", 1));
+    expect(decodeStatement("00" as never)).toEqual(mismatchAt("bytes", 0));
+    // the call's type before the public values', and its gas limit after them
+    expect(checkStatement({ ...c, data: 1 as never }, [] as never)).toEqual(mismatchAt("value", 0));
+    expect(checkStatement({ ...c, gasLimit: -1 }, [] as never)).toEqual(mismatchAt("bytes", 1));
+    // each field is checked as it is read: none past the first not of its type is read
+    const reads: string[] = [];
+    const spied = (program: unknown): ProvedCall =>
+      ({
+        get program() {
+          reads.push("program");
+          return program;
+        },
+        get data() {
+          reads.push("data");
+          return c.data;
+        },
+        get env() {
+          reads.push("env");
+          return c.env;
+        },
+        get gasLimit() {
+          reads.push("gasLimit");
+          return c.gasLimit;
+        },
+      }) as ProvedCall;
+    expect(checkStatement(spied({}), [] as never)).toEqual(mismatchAt("program", 0));
+    expect(reads).toEqual(["program"]);
+    reads.length = 0;
+    expect(checkStatement(spied(c.program), [] as never)).toEqual(mismatchAt("bytes", 1));
+    expect(reads).toEqual(["program", "data", "env", "gasLimit"]);
   });
 
   const run = (vkey: string, publicValues: string, proof: string): string => {
@@ -83,7 +227,7 @@ describe("zk_jlvm_v2.json", { timeout: 120_000 }, () => {
 
   it("each pinned proof verifies under the guest's key, by the verifier and through groth16_verify, and only for its public values", () => {
     const proved = file.calls.flatMap((c) => (c.proofBytes === undefined ? [] : [[c, c.proofBytes] as const]));
-    expect(proved.length, 'zk_jlvm_v2.json pins no Groth16 proof: prove one on euler (lang/rust/zk/README.md, "On euler")').toBe(1);
+    expect(proved.length, 'zk_jlvm_v3.json pins no Groth16 proof: prove one on euler (lang/rust/zk/README.md, "On euler")').toBe(1);
     for (const [c, proof] of proved) {
       expect(zk.groth16.sp1.verify(bytes(file.programVKey), bytes(c.publicValues), bytes(proof)), `${c.name}: the verifier`).toEqual({ ok: true, value: undefined });
       expect(run(file.programVKey, c.publicValues, proof), `${c.name}: groth16_verify`).toBe(TRUE);

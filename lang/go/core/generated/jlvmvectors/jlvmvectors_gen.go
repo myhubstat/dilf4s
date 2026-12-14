@@ -34,12 +34,28 @@ func DecodeBuiltCopies(v core.Value) (BuiltCopies, error) {
 	if err != nil {
 		return BuiltCopies{}, err
 	}
-	f0, err := core.Required(f, "copies", core.DecodeUint)
+	f0, err := core.Required(f, "copies", core.UintCodec{})
 	if err != nil {
 		return BuiltCopies{}, err
 	}
 	return BuiltCopies{Copies: f0}, nil
 }
+
+// BuiltCopiesCodec is BuiltCopies's codec (EncodeBuiltCopies, DecodeBuiltCopies), as composites and entry points take it.
+type BuiltCopiesCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBuiltCopies.
+func (BuiltCopiesCodec) Encode(x BuiltCopies, at core.Encoding) (core.Value, error) {
+	return EncodeBuiltCopies(x, at)
+}
+
+// Decode is DecodeBuiltCopies.
+func (BuiltCopiesCodec) Decode(v core.Value) (BuiltCopies, error) {
+	return DecodeBuiltCopies(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BuiltCopiesCodec) IsNil() bool { return c == nil }
 
 // BuiltStep is `built-step` (shared/schemas/jlvm-vectors.cddl): a choice of BuiltWrap and BuiltCopies, each held by value (a pointer to one is no alternative).
 type BuiltStep interface {
@@ -84,6 +100,22 @@ func DecodeBuiltStep(v core.Value) (BuiltStep, error) {
 	}
 }
 
+// BuiltStepCodec is BuiltStep's codec (EncodeBuiltStep, DecodeBuiltStep), as composites and entry points take it.
+type BuiltStepCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBuiltStep.
+func (BuiltStepCodec) Encode(x BuiltStep, at core.Encoding) (core.Value, error) {
+	return EncodeBuiltStep(x, at)
+}
+
+// Decode is DecodeBuiltStep.
+func (BuiltStepCodec) Decode(v core.Value) (BuiltStep, error) {
+	return DecodeBuiltStep(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BuiltStepCodec) IsNil() bool { return c == nil }
+
 // BuiltValue is `built-value` (shared/schemas/jlvm-vectors.cddl).
 //
 // A host binding too heavy to write out (refusal-vectors.cddl defines the same rule): start from "leaf" (canonical
@@ -108,7 +140,7 @@ func EncodeBuiltValue(x BuiltValue, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Steps, inner, core.VecOf[BuiltStep]{Lo: 0, Hi: -1, Enc: EncodeBuiltStep, Dec: DecodeBuiltStep}.Encode)
+	f1, err := core.EncodeOptional(x.Steps, inner, core.VecOf[BuiltStep]{Lo: 0, Hi: core.None[int](), Elem: BuiltStepCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -121,16 +153,32 @@ func DecodeBuiltValue(v core.Value) (BuiltValue, error) {
 	if err != nil {
 		return BuiltValue{}, err
 	}
-	f0, err := core.Required(f, "leaf", DecodeHex)
+	f0, err := core.Required(f, "leaf", HexCodec{})
 	if err != nil {
 		return BuiltValue{}, err
 	}
-	f1, err := core.OptionalField(f, "steps", core.VecOf[BuiltStep]{Lo: 0, Hi: -1, Enc: EncodeBuiltStep, Dec: DecodeBuiltStep}.Decode)
+	f1, err := core.OptionalField(f, "steps", core.VecOf[BuiltStep]{Lo: 0, Hi: core.None[int](), Elem: BuiltStepCodec{}})
 	if err != nil {
 		return BuiltValue{}, err
 	}
 	return BuiltValue{Leaf: f0, Steps: f1}, nil
 }
+
+// BuiltValueCodec is BuiltValue's codec (EncodeBuiltValue, DecodeBuiltValue), as composites and entry points take it.
+type BuiltValueCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBuiltValue.
+func (BuiltValueCodec) Encode(x BuiltValue, at core.Encoding) (core.Value, error) {
+	return EncodeBuiltValue(x, at)
+}
+
+// Decode is DecodeBuiltValue.
+func (BuiltValueCodec) Decode(v core.Value) (BuiltValue, error) {
+	return DecodeBuiltValue(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BuiltValueCodec) IsNil() bool { return c == nil }
 
 // BuiltWrap is `built-wrap` (shared/schemas/jlvm-vectors.cddl).
 type BuiltWrap struct {
@@ -164,16 +212,32 @@ func DecodeBuiltWrap(v core.Value) (BuiltWrap, error) {
 	if err != nil {
 		return BuiltWrap{}, err
 	}
-	f0, err := core.Required(f, "template", DecodeHex)
+	f0, err := core.Required(f, "template", HexCodec{})
 	if err != nil {
 		return BuiltWrap{}, err
 	}
-	f1, err := core.Required(f, "times", core.DecodeUint)
+	f1, err := core.Required(f, "times", core.UintCodec{})
 	if err != nil {
 		return BuiltWrap{}, err
 	}
 	return BuiltWrap{Template: f0, Times: f1}, nil
 }
+
+// BuiltWrapCodec is BuiltWrap's codec (EncodeBuiltWrap, DecodeBuiltWrap), as composites and entry points take it.
+type BuiltWrapCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBuiltWrap.
+func (BuiltWrapCodec) Encode(x BuiltWrap, at core.Encoding) (core.Value, error) {
+	return EncodeBuiltWrap(x, at)
+}
+
+// Decode is DecodeBuiltWrap.
+func (BuiltWrapCodec) Decode(v core.Value) (BuiltWrap, error) {
+	return DecodeBuiltWrap(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BuiltWrapCodec) IsNil() bool { return c == nil }
 
 // Hex is `hex` (shared/schemas/jlvm-vectors.cddl).
 type Hex = string
@@ -187,6 +251,22 @@ func EncodeHex(x Hex, at core.Encoding) (core.Value, error) {
 func DecodeHex(v core.Value) (Hex, error) {
 	return core.Matching{Pattern: core.PatternHex}.Decode(v)
 }
+
+// HexCodec is Hex's codec (EncodeHex, DecodeHex), as composites and entry points take it.
+type HexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeHex.
+func (HexCodec) Encode(x Hex, at core.Encoding) (core.Value, error) {
+	return EncodeHex(x, at)
+}
+
+// Decode is DecodeHex.
+func (HexCodec) Decode(v core.Value) (Hex, error) {
+	return DecodeHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *HexCodec) IsNil() bool { return c == nil }
 
 // JlvmAlias is `jlvm-alias` (shared/schemas/jlvm-vectors.cddl).
 //
@@ -252,32 +332,48 @@ func DecodeJlvmAlias(v core.Value) (JlvmAlias, error) {
 	if err != nil {
 		return JlvmAlias{}, err
 	}
-	f0, err := core.Required(f, "alias", core.DecodeText)
+	f0, err := core.Required(f, "alias", core.TextCodec{})
 	if err != nil {
 		return JlvmAlias{}, err
 	}
-	f1, err := core.Required(f, "op", jlvm.DecodeJlvmOp)
+	f1, err := core.Required(f, "op", jlvm.JlvmOpCodec{})
 	if err != nil {
 		return JlvmAlias{}, err
 	}
-	f2, err := core.Required(f, "program", core.DecodeText)
+	f2, err := core.Required(f, "program", core.TextCodec{})
 	if err != nil {
 		return JlvmAlias{}, err
 	}
-	f3, err := core.Required(f, "own", core.DecodeText)
+	f3, err := core.Required(f, "own", core.TextCodec{})
 	if err != nil {
 		return JlvmAlias{}, err
 	}
-	f4, err := core.Required(f, "cbor", DecodeHex)
+	f4, err := core.Required(f, "cbor", HexCodec{})
 	if err != nil {
 		return JlvmAlias{}, err
 	}
-	f5, err := core.Required(f, "id", DecodeHex)
+	f5, err := core.Required(f, "id", HexCodec{})
 	if err != nil {
 		return JlvmAlias{}, err
 	}
 	return JlvmAlias{Alias: f0, Op: f1, Program: f2, Own: f3, Cbor: f4, Id: f5}, nil
 }
+
+// JlvmAliasCodec is JlvmAlias's codec (EncodeJlvmAlias, DecodeJlvmAlias), as composites and entry points take it.
+type JlvmAliasCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmAlias.
+func (JlvmAliasCodec) Encode(x JlvmAlias, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmAlias(x, at)
+}
+
+// Decode is DecodeJlvmAlias.
+func (JlvmAliasCodec) Decode(v core.Value) (JlvmAlias, error) {
+	return DecodeJlvmAlias(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmAliasCodec) IsNil() bool { return c == nil }
 
 // JlvmCase is `jlvm-case` (shared/schemas/jlvm-vectors.cddl).
 type JlvmCase struct {
@@ -289,6 +385,12 @@ type JlvmCase struct {
 
 	// Data is the `data` entry.
 	Data string
+
+	// the program as given, canonical CBOR (jlvm.cddl's jlvm-program) or bytes no reader accepts
+	ProgramCbor core.Optional[Hex]
+
+	// the data as given, canonical CBOR or bytes no reader accepts
+	DataCbor core.Optional[Hex]
 
 	// Env is the `env` entry.
 	Env core.Optional[core.TextMap[string]]
@@ -331,85 +433,117 @@ func EncodeJlvmCase(x JlvmCase, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.EncodeOptional(x.Env, inner, core.TextMapCodec[string]{Enc: core.EncodeText, Dec: core.DecodeText}.Encode)
+	f3, err := core.EncodeOptional(x.ProgramCbor, inner, HexCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := core.EncodeOptional(x.Built, inner, core.TextMapCodec[BuiltValue]{Enc: EncodeBuiltValue, Dec: DecodeBuiltValue}.Encode)
+	f4, err := core.EncodeOptional(x.DataCbor, inner, HexCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f5, err := core.EncodeOptional(x.GasLimit, inner, core.EncodeUint)
+	f5, err := core.EncodeOptional(x.Env, inner, core.TextMapCodec[string]{Value: core.TextCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f6, err := core.EncodeOptional(x.Sweep, inner, EncodeJlvmSweep)
+	f6, err := core.EncodeOptional(x.Built, inner, core.TextMapCodec[BuiltValue]{Value: BuiltValueCodec{}})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f7, err := EncodeJlvmOutcome(x.Outcome, inner)
+	f7, err := core.EncodeOptional(x.GasLimit, inner, core.UintCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f8, err := core.EncodeUint(x.GasUsed, inner)
+	f8, err := core.EncodeOptional(x.Sweep, inner, JlvmSweepCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f9, err := core.VecOf[jlvmerrors.JlvmWarning]{Lo: 0, Hi: -1, Enc: jlvmerrors.EncodeJlvmWarning, Dec: jlvmerrors.DecodeJlvmWarning}.Encode(x.Warnings, inner)
+	f9, err := EncodeJlvmOutcome(x.Outcome, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	return inner.Record(core.Req("name", f0), core.Req("program", f1), core.Req("data", f2), core.Opt("env", f3), core.Opt("built", f4), core.Opt("gasLimit", f5), core.Opt("sweep", f6), core.Req("outcome", f7), core.Req("gasUsed", f8), core.Req("warnings", f9))
+	f10, err := core.EncodeUint(x.GasUsed, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f11, err := core.VecOf[jlvmerrors.JlvmWarning]{Lo: 0, Hi: core.None[int](), Elem: jlvmerrors.JlvmWarningCodec{}}.Encode(x.Warnings, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	return inner.Record(core.Req("name", f0), core.Req("program", f1), core.Req("data", f2), core.Opt("programCbor", f3), core.Opt("dataCbor", f4), core.Opt("env", f5), core.Opt("built", f6), core.Opt("gasLimit", f7), core.Opt("sweep", f8), core.Req("outcome", f9), core.Req("gasUsed", f10), core.Req("warnings", f11))
 }
 
 // DecodeJlvmCase is the JlvmCase of v.
 func DecodeJlvmCase(v core.Value) (JlvmCase, error) {
-	f, err := core.RecordFields(v, "name", "program", "data", "env", "built", "gasLimit", "sweep", "outcome", "gasUsed", "warnings")
+	f, err := core.RecordFields(v, "name", "program", "data", "programCbor", "dataCbor", "env", "built", "gasLimit", "sweep", "outcome", "gasUsed", "warnings")
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f1, err := core.Required(f, "program", core.DecodeText)
+	f1, err := core.Required(f, "program", core.TextCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f2, err := core.Required(f, "data", core.DecodeText)
+	f2, err := core.Required(f, "data", core.TextCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f3, err := core.OptionalField(f, "env", core.TextMapCodec[string]{Enc: core.EncodeText, Dec: core.DecodeText}.Decode)
+	f3, err := core.OptionalField(f, "programCbor", HexCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f4, err := core.OptionalField(f, "built", core.TextMapCodec[BuiltValue]{Enc: EncodeBuiltValue, Dec: DecodeBuiltValue}.Decode)
+	f4, err := core.OptionalField(f, "dataCbor", HexCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f5, err := core.OptionalField(f, "gasLimit", core.DecodeUint)
+	f5, err := core.OptionalField(f, "env", core.TextMapCodec[string]{Value: core.TextCodec{}})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f6, err := core.OptionalField(f, "sweep", DecodeJlvmSweep)
+	f6, err := core.OptionalField(f, "built", core.TextMapCodec[BuiltValue]{Value: BuiltValueCodec{}})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f7, err := core.Required(f, "outcome", DecodeJlvmOutcome)
+	f7, err := core.OptionalField(f, "gasLimit", core.UintCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f8, err := core.Required(f, "gasUsed", core.DecodeUint)
+	f8, err := core.OptionalField(f, "sweep", JlvmSweepCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	f9, err := core.Required(f, "warnings", core.VecOf[jlvmerrors.JlvmWarning]{Lo: 0, Hi: -1, Enc: jlvmerrors.EncodeJlvmWarning, Dec: jlvmerrors.DecodeJlvmWarning}.Decode)
+	f9, err := core.Required(f, "outcome", JlvmOutcomeCodec{})
 	if err != nil {
 		return JlvmCase{}, err
 	}
-	return JlvmCase{Name: f0, Program: f1, Data: f2, Env: f3, Built: f4, GasLimit: f5, Sweep: f6, Outcome: f7, GasUsed: f8, Warnings: f9}, nil
+	f10, err := core.Required(f, "gasUsed", core.UintCodec{})
+	if err != nil {
+		return JlvmCase{}, err
+	}
+	f11, err := core.Required(f, "warnings", core.VecOf[jlvmerrors.JlvmWarning]{Lo: 0, Hi: core.None[int](), Elem: jlvmerrors.JlvmWarningCodec{}})
+	if err != nil {
+		return JlvmCase{}, err
+	}
+	return JlvmCase{Name: f0, Program: f1, Data: f2, ProgramCbor: f3, DataCbor: f4, Env: f5, Built: f6, GasLimit: f7, Sweep: f8, Outcome: f9, GasUsed: f10, Warnings: f11}, nil
 }
+
+// JlvmCaseCodec is JlvmCase's codec (EncodeJlvmCase, DecodeJlvmCase), as composites and entry points take it.
+type JlvmCaseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmCase.
+func (JlvmCaseCodec) Encode(x JlvmCase, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmCase(x, at)
+}
+
+// Decode is DecodeJlvmCase.
+func (JlvmCaseCodec) Decode(v core.Value) (JlvmCase, error) {
+	return DecodeJlvmCase(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmCaseCodec) IsNil() bool { return c == nil }
 
 // JlvmDecoding is `jlvm-decoding` (shared/schemas/jlvm-vectors.cddl).
 //
@@ -454,20 +588,36 @@ func DecodeJlvmDecoding(v core.Value) (JlvmDecoding, error) {
 	if err != nil {
 		return JlvmDecoding{}, err
 	}
-	f0, err := core.Required(f, "name", core.DecodeText)
+	f0, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return JlvmDecoding{}, err
 	}
-	f1, err := core.Required(f, "form", DecodeBuiltValue)
+	f1, err := core.Required(f, "form", BuiltValueCodec{})
 	if err != nil {
 		return JlvmDecoding{}, err
 	}
-	f2, err := core.Required(f, "outcome", DecodeJlvmOutcome)
+	f2, err := core.Required(f, "outcome", JlvmOutcomeCodec{})
 	if err != nil {
 		return JlvmDecoding{}, err
 	}
 	return JlvmDecoding{Name: f0, Form: f1, Outcome: f2}, nil
 }
+
+// JlvmDecodingCodec is JlvmDecoding's codec (EncodeJlvmDecoding, DecodeJlvmDecoding), as composites and entry points take it.
+type JlvmDecodingCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmDecoding.
+func (JlvmDecodingCodec) Encode(x JlvmDecoding, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmDecoding(x, at)
+}
+
+// Decode is DecodeJlvmDecoding.
+func (JlvmDecodingCodec) Decode(v core.Value) (JlvmDecoding, error) {
+	return DecodeJlvmDecoding(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmDecodingCodec) IsNil() bool { return c == nil }
 
 // JlvmError is `jlvm-error` (shared/schemas/jlvm-vectors.cddl).
 type JlvmError struct {
@@ -494,12 +644,28 @@ func DecodeJlvmError(v core.Value) (JlvmError, error) {
 	if err != nil {
 		return JlvmError{}, err
 	}
-	f0, err := core.Required(f, "error", jlvmerrors.DecodeJlvmError)
+	f0, err := core.Required(f, "error", jlvmerrors.JlvmErrorCodec{})
 	if err != nil {
 		return JlvmError{}, err
 	}
 	return JlvmError{Error: f0}, nil
 }
+
+// JlvmErrorCodec is JlvmError's codec (EncodeJlvmError, DecodeJlvmError), as composites and entry points take it.
+type JlvmErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmError.
+func (JlvmErrorCodec) Encode(x JlvmError, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmError(x, at)
+}
+
+// Decode is DecodeJlvmError.
+func (JlvmErrorCodec) Decode(v core.Value) (JlvmError, error) {
+	return DecodeJlvmError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmErrorCodec) IsNil() bool { return c == nil }
 
 // JlvmOutcome is `jlvm-outcome` (shared/schemas/jlvm-vectors.cddl): a choice of JlvmValue and JlvmError, each held by value (a pointer to one is no alternative).
 //
@@ -548,6 +714,22 @@ func DecodeJlvmOutcome(v core.Value) (JlvmOutcome, error) {
 	}
 }
 
+// JlvmOutcomeCodec is JlvmOutcome's codec (EncodeJlvmOutcome, DecodeJlvmOutcome), as composites and entry points take it.
+type JlvmOutcomeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmOutcome.
+func (JlvmOutcomeCodec) Encode(x JlvmOutcome, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmOutcome(x, at)
+}
+
+// Decode is DecodeJlvmOutcome.
+func (JlvmOutcomeCodec) Decode(v core.Value) (JlvmOutcome, error) {
+	return DecodeJlvmOutcome(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmOutcomeCodec) IsNil() bool { return c == nil }
+
 // JlvmSweep is `jlvm-sweep` (shared/schemas/jlvm-vectors.cddl): a choice of JlvmSweepEmpty and JlvmSweepRepeated, each held by value (a pointer to one is no alternative).
 //
 // A row of the operation sweep: its program calls one operation at its root on no arguments, or on 1 to 3 copies of
@@ -595,6 +777,22 @@ func DecodeJlvmSweep(v core.Value) (JlvmSweep, error) {
 	}
 }
 
+// JlvmSweepCodec is JlvmSweep's codec (EncodeJlvmSweep, DecodeJlvmSweep), as composites and entry points take it.
+type JlvmSweepCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmSweep.
+func (JlvmSweepCodec) Encode(x JlvmSweep, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmSweep(x, at)
+}
+
+// Decode is DecodeJlvmSweep.
+func (JlvmSweepCodec) Decode(v core.Value) (JlvmSweep, error) {
+	return DecodeJlvmSweep(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmSweepCodec) IsNil() bool { return c == nil }
+
 // JlvmSweepEmpty is `jlvm-sweep-empty` (shared/schemas/jlvm-vectors.cddl).
 type JlvmSweepEmpty struct{}
 
@@ -617,11 +815,27 @@ func DecodeJlvmSweepEmpty(v core.Value) (JlvmSweepEmpty, error) {
 	if err != nil {
 		return JlvmSweepEmpty{}, err
 	}
-	if _, err := core.Required(f, "arguments", core.LiteralInt(0)); err != nil {
+	if _, err := core.Required(f, "arguments", core.LiteralInt{Lit: 0}); err != nil {
 		return JlvmSweepEmpty{}, err
 	}
 	return JlvmSweepEmpty{}, nil
 }
+
+// JlvmSweepEmptyCodec is JlvmSweepEmpty's codec (EncodeJlvmSweepEmpty, DecodeJlvmSweepEmpty), as composites and entry points take it.
+type JlvmSweepEmptyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmSweepEmpty.
+func (JlvmSweepEmptyCodec) Encode(x JlvmSweepEmpty, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmSweepEmpty(x, at)
+}
+
+// Decode is DecodeJlvmSweepEmpty.
+func (JlvmSweepEmptyCodec) Decode(v core.Value) (JlvmSweepEmpty, error) {
+	return DecodeJlvmSweepEmpty(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmSweepEmptyCodec) IsNil() bool { return c == nil }
 
 // JlvmSweepRepeated is `jlvm-sweep-repeated` (shared/schemas/jlvm-vectors.cddl).
 type JlvmSweepRepeated struct {
@@ -655,16 +869,32 @@ func DecodeJlvmSweepRepeated(v core.Value) (JlvmSweepRepeated, error) {
 	if err != nil {
 		return JlvmSweepRepeated{}, err
 	}
-	f0, err := core.Required(f, "arguments", core.Uint32In{Lo: 1, Hi: 3}.Decode)
+	f0, err := core.Required(f, "arguments", core.Uint32In{Lo: 1, Hi: 3})
 	if err != nil {
 		return JlvmSweepRepeated{}, err
 	}
-	f1, err := core.Required(f, "kind", core.DecodeValueKind)
+	f1, err := core.Required(f, "kind", core.ValueKindCodec{})
 	if err != nil {
 		return JlvmSweepRepeated{}, err
 	}
 	return JlvmSweepRepeated{Arguments: f0, Kind: f1}, nil
 }
+
+// JlvmSweepRepeatedCodec is JlvmSweepRepeated's codec (EncodeJlvmSweepRepeated, DecodeJlvmSweepRepeated), as composites and entry points take it.
+type JlvmSweepRepeatedCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmSweepRepeated.
+func (JlvmSweepRepeatedCodec) Encode(x JlvmSweepRepeated, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmSweepRepeated(x, at)
+}
+
+// Decode is DecodeJlvmSweepRepeated.
+func (JlvmSweepRepeatedCodec) Decode(v core.Value) (JlvmSweepRepeated, error) {
+	return DecodeJlvmSweepRepeated(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmSweepRepeatedCodec) IsNil() bool { return c == nil }
 
 // JlvmValue is `jlvm-value` (shared/schemas/jlvm-vectors.cddl).
 type JlvmValue struct {
@@ -685,7 +915,7 @@ func EncodeJlvmValue(x JlvmValue, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Json, inner, core.EncodeText)
+	f1, err := core.EncodeOptional(x.Json, inner, core.TextCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -698,16 +928,32 @@ func DecodeJlvmValue(v core.Value) (JlvmValue, error) {
 	if err != nil {
 		return JlvmValue{}, err
 	}
-	f0, err := core.Required(f, "cbor", DecodeHex)
+	f0, err := core.Required(f, "cbor", HexCodec{})
 	if err != nil {
 		return JlvmValue{}, err
 	}
-	f1, err := core.OptionalField(f, "json", core.DecodeText)
+	f1, err := core.OptionalField(f, "json", core.TextCodec{})
 	if err != nil {
 		return JlvmValue{}, err
 	}
 	return JlvmValue{Cbor: f0, Json: f1}, nil
 }
+
+// JlvmValueCodec is JlvmValue's codec (EncodeJlvmValue, DecodeJlvmValue), as composites and entry points take it.
+type JlvmValueCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmValue.
+func (JlvmValueCodec) Encode(x JlvmValue, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmValue(x, at)
+}
+
+// Decode is DecodeJlvmValue.
+func (JlvmValueCodec) Decode(v core.Value) (JlvmValue, error) {
+	return DecodeJlvmValue(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmValueCodec) IsNil() bool { return c == nil }
 
 // JlvmVectors is `jlvm-vectors` (shared/schemas/jlvm-vectors.cddl).
 type JlvmVectors struct {
@@ -737,7 +983,7 @@ func EncodeJlvmVectors(x JlvmVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeLiteralInt(2, inner)
+	f1, err := core.EncodeLiteralInt(3, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -745,7 +991,7 @@ func EncodeJlvmVectors(x JlvmVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.EncodeLiteralInt(1, inner)
+	f3, err := core.EncodeLiteralInt(2, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -757,15 +1003,15 @@ func EncodeJlvmVectors(x JlvmVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f6, err := core.VecOf[JlvmCase]{Lo: 0, Hi: -1, Enc: EncodeJlvmCase, Dec: DecodeJlvmCase}.Encode(x.Cases, inner)
+	f6, err := core.VecOf[JlvmCase]{Lo: 0, Hi: core.None[int](), Elem: JlvmCaseCodec{}}.Encode(x.Cases, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f7, err := core.VecOf[JlvmAlias]{Lo: 0, Hi: -1, Enc: EncodeJlvmAlias, Dec: DecodeJlvmAlias}.Encode(x.Aliases, inner)
+	f7, err := core.VecOf[JlvmAlias]{Lo: 0, Hi: core.None[int](), Elem: JlvmAliasCodec{}}.Encode(x.Aliases, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f8, err := core.VecOf[JlvmDecoding]{Lo: 0, Hi: -1, Enc: EncodeJlvmDecoding, Dec: DecodeJlvmDecoding}.Encode(x.Decodings, inner)
+	f8, err := core.VecOf[JlvmDecoding]{Lo: 0, Hi: core.None[int](), Elem: JlvmDecodingCodec{}}.Encode(x.Decodings, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -778,37 +1024,53 @@ func DecodeJlvmVectors(v core.Value) (JlvmVectors, error) {
 	if err != nil {
 		return JlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/jlvm.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/jlvm.md"}); err != nil {
 		return JlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(2)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 3}); err != nil {
 		return JlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "language", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "language", core.LiteralInt{Lit: 1}); err != nil {
 		return JlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "schedule", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "schedule", core.LiteralInt{Lit: 2}); err != nil {
 		return JlvmVectors{}, err
 	}
-	f4, err := core.Required(f, "gasLimit", core.DecodeUint)
+	f4, err := core.Required(f, "gasLimit", core.UintCodec{})
 	if err != nil {
 		return JlvmVectors{}, err
 	}
-	f5, err := core.Required(f, "source", core.DecodeText)
+	f5, err := core.Required(f, "source", core.TextCodec{})
 	if err != nil {
 		return JlvmVectors{}, err
 	}
-	f6, err := core.Required(f, "cases", core.VecOf[JlvmCase]{Lo: 0, Hi: -1, Enc: EncodeJlvmCase, Dec: DecodeJlvmCase}.Decode)
+	f6, err := core.Required(f, "cases", core.VecOf[JlvmCase]{Lo: 0, Hi: core.None[int](), Elem: JlvmCaseCodec{}})
 	if err != nil {
 		return JlvmVectors{}, err
 	}
-	f7, err := core.Required(f, "aliases", core.VecOf[JlvmAlias]{Lo: 0, Hi: -1, Enc: EncodeJlvmAlias, Dec: DecodeJlvmAlias}.Decode)
+	f7, err := core.Required(f, "aliases", core.VecOf[JlvmAlias]{Lo: 0, Hi: core.None[int](), Elem: JlvmAliasCodec{}})
 	if err != nil {
 		return JlvmVectors{}, err
 	}
-	f8, err := core.Required(f, "decodings", core.VecOf[JlvmDecoding]{Lo: 0, Hi: -1, Enc: EncodeJlvmDecoding, Dec: DecodeJlvmDecoding}.Decode)
+	f8, err := core.Required(f, "decodings", core.VecOf[JlvmDecoding]{Lo: 0, Hi: core.None[int](), Elem: JlvmDecodingCodec{}})
 	if err != nil {
 		return JlvmVectors{}, err
 	}
 	return JlvmVectors{GasLimit: f4, Source: f5, Cases: f6, Aliases: f7, Decodings: f8}, nil
 }
+
+// JlvmVectorsCodec is JlvmVectors's codec (EncodeJlvmVectors, DecodeJlvmVectors), as composites and entry points take it.
+type JlvmVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeJlvmVectors.
+func (JlvmVectorsCodec) Encode(x JlvmVectors, at core.Encoding) (core.Value, error) {
+	return EncodeJlvmVectors(x, at)
+}
+
+// Decode is DecodeJlvmVectors.
+func (JlvmVectorsCodec) Decode(v core.Value) (JlvmVectors, error) {
+	return DecodeJlvmVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *JlvmVectorsCodec) IsNil() bool { return c == nil }

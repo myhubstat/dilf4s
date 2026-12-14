@@ -54,7 +54,7 @@ fn vector_values() -> Vec<(String, Value)> {
             out.push((name.clone(), json::parse(&read_vectors(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))));
         }
     }
-    let v: CanonicalVectors = load("canonical_encoding_v2.json");
+    let v: CanonicalVectors = load("canonical_encoding_v3.json");
     for case in &v.json {
         if let CanonicalJsonCase::CanonicalJsonAccepted(c) = case {
             out.push((c.json.clone(), cbor::decode(&bytes(&c.cbor)).unwrap()));
@@ -197,7 +197,7 @@ fn equality_is_on_content_not_identity() {
     assert!(!std::ptr::eq(pa.items(), pb.items()), "built separately");
     assert_eq!(a, b, "equal by content");
     assert_ne!(a, Value::array(vec![Value::text("x"), Value::int(2)]).unwrap(), "different content");
-    assert_eq!(cbor::encode(&a), cbor::encode(&b), "one encoding");
+    assert_eq!(cbor::encode(&a).unwrap(), cbor::encode(&b).unwrap(), "one encoding");
 }
 
 /// The resident set size in KiB, where `/proc` has it.
@@ -246,7 +246,7 @@ fn every_encoding_is_at_least_its_weight_and_the_budgeted_forms_agree() {
         let mut all = Vec::new();
         walk(root, &mut all);
         for v in all {
-            let full = cbor::encode(v);
+            let full = cbor::encode(v).unwrap();
             let n = full.len();
             assert!(u64::try_from(n).unwrap() >= v.weight(), "{name}: {n} bytes under weight {}", v.weight());
             let within = cbor::encode_within(v, n).unwrap();
@@ -276,7 +276,7 @@ fn budgeted_encoding_refuses_a_shared_expansion_without_expanding_it() {
     let ints = doubled(Value::int(u64::MAX), 17);
     assert!(ints.weight() < 1 << 20, "passes the weight check");
     assert_eq!(cbor::encode_within(&ints, 1 << 20), Err(refused), "refused at the limit");
-    assert_eq!(cbor::encoded_len_within(&ints, 1 << 21), Ok(cbor::encode(&ints).len()), "counted exactly");
+    assert_eq!(cbor::encoded_len_within(&ints, 1 << 21), Ok(cbor::encode(&ints).unwrap().len()), "counted exactly");
     assert!(start.elapsed().as_millis() < 2000, "took {:?}", start.elapsed());
 }
 
@@ -288,7 +288,7 @@ fn render_within_agrees_with_an_unlimited_render_and_refuses_with_the_limit_alon
         let n = full.len();
         assert!(u64::try_from(n).unwrap() >= root.weight(), "{name}: {n} bytes under weight {}", root.weight());
         assert_eq!(json::render_within(root, n).as_deref(), Ok(full.as_str()), "{name}: at the exact length");
-        let refused = Err(json::RenderError::TooLarge { limit: u64::try_from(n - 1).unwrap() });
+        let refused = Err(json::RenderError::TooLarge { limit: u32::try_from(n - 1).unwrap() });
         assert_eq!(json::render_within(root, n - 1), refused, "{name}: one byte short");
         rendered += 1;
     }
@@ -306,9 +306,10 @@ fn render_within_agrees_with_an_unlimited_render_and_refuses_with_the_limit_alon
 }
 
 #[test]
-fn equality_of_shared_dags_never_expands_them() {
+fn equality_of_shared_dags_walks_each_heavy_pair_once() {
     let start = Instant::now();
-    // separately allocated, so no pointer is shared between them: 2^60 leaves each
+    // separately allocated, so no pointer is shared between them: 2^60 leaves each, of which the walk expands the
+    // light parts under the lowest heavy pairs, under 2^16 units each
     let a = doubled(Value::text("a"), 60);
     let b = doubled(Value::text("a"), 60);
     assert!(a == b, "content-equal DAGs are equal");
@@ -354,7 +355,7 @@ fn debug_output_is_budgeted() {
 }
 
 #[test]
-fn equality_compares_each_pair_of_large_payloads_once() {
+fn equality_compares_each_pair_of_heavy_payloads_once() {
     const N: usize = 100_000;
     let mib = "x".repeat(1 << 20);
     // separately allocated, equal: without the memo this is N full comparisons of 1 MiB (about 100 GiB)
@@ -363,6 +364,7 @@ fn equality_compares_each_pair_of_large_payloads_once() {
     assert!(texts(&mib) == texts(&mib), "equal texts");
     let bytes = |b: &[u8]| Value::array(vec![Value::bytes(b); N]).unwrap();
     assert!(bytes(mib.as_bytes()) == bytes(mib.as_bytes()), "equal byte strings");
+    // no number is heavy, the widest integer 520 units: each pair is compared, about 4 KiB, within its charge
     let big = (BigInt::from(1) << dilf4s_core::MAX_INTEGER_BITS) - 1;
     let ints = |n: &BigInt| Value::array(vec![Value::integer(n.clone()).unwrap(); N]).unwrap();
     assert!(ints(&big) == ints(&big), "equal integers");
@@ -392,7 +394,7 @@ fn equality_of_unshared_trees_costs_about_a_walk() {
     let pairs: Vec<(Value, Value)> = vector_values()
         .into_iter()
         .map(|(_, v)| {
-            let copy = cbor::decode(&cbor::encode(&v)).unwrap();
+            let copy = cbor::decode(&cbor::encode(&v).unwrap()).unwrap();
             (v, copy)
         })
         .collect();
@@ -452,11 +454,11 @@ fn integers_are_streamed_exactly() {
     for n in &cases {
         let v = Value::integer(n.clone()).unwrap();
         let expected = reference_integer(n);
-        assert_eq!(cbor::encode(&v), expected, "encoding of {n}");
+        assert_eq!(cbor::encode(&v).unwrap(), expected, "encoding of {n}");
         assert_eq!(cbor::decode(&expected).unwrap(), v, "decodes back: {n}");
         assert_eq!(cbor::encoded_len_within(&v, expected.len()), Ok(expected.len()), "counted: {n}");
         let r = Value::number(n, &BigInt::from(7)).unwrap();
-        assert_eq!(cbor::decode(&cbor::encode(&r)).unwrap(), r, "a rational round-trips: {n}/7");
+        assert_eq!(cbor::decode(&cbor::encode(&r).unwrap()).unwrap(), r, "a rational round-trips: {n}/7");
     }
 }
 
@@ -467,7 +469,7 @@ fn an_integer_over_the_budget_is_refused_from_its_length_alone() {
     let n = (BigInt::from(1) << dilf4s_core::MAX_INTEGER_BITS) - 1;
     let v = Value::integer(n).unwrap();
     assert_eq!(v.weight(), 520);
-    assert_eq!(cbor::encode(&v).len(), 4_157);
+    assert_eq!(cbor::encode(&v).unwrap().len(), 4_157);
     let e = cbor::encoded_len_within(&v, 4_000).unwrap_err();
     assert_eq!(e, cbor::TooLarge { limit: 4_000 }, "refused from the bit length");
     assert_eq!(cbor::encode_within(&v, 4_000).unwrap_err(), e, "the same refusal when writing");
@@ -498,15 +500,15 @@ fn a_map_built_by_updates_in_any_order_is_the_same_value() {
     let fresh = Map::new(keys.iter().enumerate().map(|(i, k)| (k.clone(), Value::int(i % 97)))).unwrap();
     let (a, b, c) = (Value::Map(in_order), Value::Map(reversed), Value::Map(fresh));
     assert!(a == b && b == c, "equal whatever the tree's shape");
-    assert_eq!(cbor::encode(&a), cbor::encode(&c), "one encoding");
-    assert_eq!(cbor::encode(&b), cbor::encode(&c), "one encoding");
+    assert_eq!(cbor::encode(&a).unwrap(), cbor::encode(&c).unwrap(), "one encoding");
+    assert_eq!(cbor::encode(&b).unwrap(), cbor::encode(&c).unwrap(), "one encoding");
     assert_eq!(
         json::render_within(&a, usize::MAX).unwrap(),
         json::render_within(&c, usize::MAX).unwrap(),
         "one rendering"
     );
     assert_eq!(a.weight(), c.weight(), "one weight");
-    assert_eq!(cbor::decode(&cbor::encode(&a)).unwrap(), a, "decodes back");
+    assert_eq!(cbor::decode(&cbor::encode(&a).unwrap()).unwrap(), a, "decodes back");
 }
 
 #[test]
@@ -578,7 +580,7 @@ fn walking_a_deep_and_wide_value_keeps_to_explicit_or_depth_bounded_stacks() {
         let Value::Map(m) = &a else { panic!("a map") };
         assert_eq!(m.entries().count(), 2_001, "iteration");
         // the encoder and the renderer: explicit stacks of at most MAX_DEPTH open containers
-        let encoded = cbor::encode(&a);
+        let encoded = cbor::encode(&a).unwrap();
         assert_eq!(cbor::encoded_len_within(&a, encoded.len()), Ok(encoded.len()), "measured");
         assert!(json::render_within(&a, usize::MAX).unwrap().ends_with('}'), "rendered");
         // decoding keeps its own stack too
@@ -607,7 +609,7 @@ fn array_clone_and_read_costs() {
     let read = start.elapsed();
     let encoded = Value::array(vec![array; 1_000]).unwrap();
     let start = Instant::now();
-    let bytes = cbor::encode(&encoded).len();
+    let bytes = cbor::encode(&encoded).unwrap().len();
     let encoding = start.elapsed();
     eprintln!(
         "1M array clones {cloning:?}; 1G element reads {read:?} ({total}); encoding 1M elements {encoding:?} ({bytes} B)"

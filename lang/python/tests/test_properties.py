@@ -2,6 +2,7 @@
 caller buffers copied once, and refusals decided as the Rust SDK decides them."""
 
 import inspect
+import mmap
 import pickle
 import subprocess
 import sys
@@ -30,9 +31,11 @@ from dilf4s.errors import (
     build,
     canonical,
     crypto_encoding_reason,
+    crypto_key_reason,
     crypto_subject,
     decode_reason,
     decode_refusal,
+    ecrecover_key_fault,
     encode,
     groth16_malformed_reason,
     jlvm_malformed_reason,
@@ -44,6 +47,7 @@ from dilf4s.errors import (
     zk_malformed_reason,
 )
 from dilf4s.errors import crypto as crypto_errors
+from dilf4s.errors import ecrecover as ecrecover_errors
 from dilf4s.errors import groth16 as groth16_errors
 from dilf4s.errors import hash as hash_errors
 from dilf4s.errors import jlvm as jlvm_errors
@@ -307,7 +311,7 @@ def samples() -> dict[str, object]:
     vt = ok(proofs.VersionedTrie.of(ok(proofs.VersionKey.unsigned_long(), "key")), "vt")
     kes = ok(signing.Kes.sum("BLAKE2b-256", 2), "kes")
     program = ok(jlvm.parse('{"+": [1, {"var": "x"}]}'), "program")
-    versioned = load("versioned_trie_v2.json")
+    versioned = load("versioned_trie_v3.json")
     current = next(p for p in versioned["proofs"] if p["kind"] == "state")
     state_proof = ok(cbor_decode(bytes.fromhex(current["cbor"])), "proof")
     return {
@@ -428,11 +432,14 @@ def test_no_public_call_raises_on_any_arguments(draw: st.DataObject) -> None:
 
 def test_wrong_types_are_type_mismatches_never_type_errors() -> None:
     assert core.cbor_decode(untyped("text")) == mismatch(argument("bytes", 0))
-    assert core.cbor_encode(untyped(b"bytes")) == mismatch(argument("value", 0))
+    assert core.cbor_encode(untyped(b"bytes")) == Err(encode.TypeMismatch(reason=argument("value", 0)))
     assert Value.int(untyped(True)) == mismatch(argument("integer", 0)), "a bool is not an int"
     assert Value.int(untyped(1.0)) == mismatch(argument("integer", 0)), "a float is not an int"
-    assert jlvm.evaluate(untyped("program"), Value.null()) == mismatch(argument("programOrCompiled", 0))
+    assert jlvm.evaluate(untyped(1.5), Value.null()) == mismatch(argument("givenProgram", 0))
     assert Value.text("\ud800") == Err(canonical.UnpairedSurrogate())
+    assert Value.map({"\udc00": ok(Value.text("a"), "a")}) == Err(canonical.UnpairedSurrogate()), "a map key"
+    assert Value.of("\ud800") == Err(canonical.UnpairedSurrogate()), "Python data's text"
+    assert Value.of({"a": [{"\udfff": 1}]}) == Err(canonical.UnpairedSurrogate()), "Python data's key"
     two = proofs.poseidon_hash([1, 2])
     assert isinstance(two, Ok)
     assert proofs.poseidon_hash((1, 2)) == two, "a tuple"
@@ -577,13 +584,19 @@ def test_more_public_inputs_than_the_key_takes_are_refused_by_their_count_unread
 
     assert proofs.groth16_verify(key, proof, [word] * 4) == over(4), "fewer: refused by the count"
     assert proofs.groth16_verify(key, proof, [word] * 6) == over(6), "more: refused by the count"
-    assert proofs.groth16_verify(key, proof, untyped([1] * 10_000_000)) == over(10_000_000), "unread"
+    assert proofs.groth16_verify(key, proof, [word] * 1_000_000) == over(1_000_000), "none held past the key's"
+    # every argument's host type first, each input's among them (conformance.md section 5), the count's too
+    not_bytes = mismatch(argument("bytes", 2, 1_000_000))
+    assert proofs.groth16_verify(key, proof, untyped([word] * 1_000_000 + [1])) == not_bytes, "an input's type"
     no_proof = Err(
         groth16_errors.Malformed(
             reason=groth16_malformed_reason.Width(subject="proof", index=None, expected=256, actual=0)
         )
     )
-    assert proofs.groth16_verify(key, b"", untyped([1] * 6)) == no_proof, "the proof's own checks first"
+    assert proofs.groth16_verify(key, b"", untyped([word] * 5 + [1])) == mismatch(argument("bytes", 2, 5)), (
+        "an input's type before the proof's width"
+    )
+    assert proofs.groth16_verify(key, b"", [word] * 6) == no_proof, "then the proof's own checks"
     # then the inputs' number, refused by the count before any input's width is read, then each input's width
     assert proofs.groth16_verify(key, b"", [b""]) == no_proof, "the proof before an input's width"
     assert proofs.groth16_verify(key, proof, [b""]) == over(1), "the count before an input's width"
@@ -672,6 +685,9 @@ results = (
     proofs.bn254_pairing([(bytes(64), wide_a), (bytes(64), wide_b)]),
     proofs.groth16_verify(key, wide_proof, []),
     proofs.sp1_verify(wide_a, b"", wide_b),
+    signing.ecrecover_address(wide_a, wide_b),
+    signing.ecrecover_address(bytes(32), wide_b),
+    signing.eth_address_of_key(wide_a),
 )
 sys.stdout.buffer.write(pickle.dumps([result.error for result in results]))
 """
@@ -705,6 +721,9 @@ def test_a_refusal_of_a_large_argument_allocates_nothing_in_proportion_to_it() -
 
     def words(reason: word_list_reason.WordListReason, separator: Preview | None = None) -> object:
         return key_errors.InvalidWordList(reason=reason, separator=separator)
+
+    def recovery(subject: crypto_subject.CryptoSubject, error: ecrecover_errors.EcrecoverError) -> object:
+        return crypto_errors.InvalidEncoding(subject=subject, reason=crypto_encoding_reason.Recovery(error=error))
 
     def bls_width(actual: int) -> crypto_errors.InvalidEncoding:
         subject = crypto_subject.Signature(scheme="BLS12-381-PoP")
@@ -749,6 +768,13 @@ def test_a_refusal_of_a_large_argument_allocates_nothing_in_proportion_to_it() -
         zk_width("g2Point", 128, 20 * 2**20),
         groth16_width("proof", 256, 40 * 2**20),
         groth16_width("programVKey", 32, 20 * 2**20),
+        recovery(crypto_subject.EcrecoverDigest(), ecrecover_errors.DigestLength(actual=20 * 2**20)),
+        recovery(crypto_subject.EcrecoverSignature(), ecrecover_errors.SignatureLength(actual=20 * 2**20)),
+        crypto_errors.InvalidKey(
+            reason=crypto_key_reason.Recovery(
+                error=ecrecover_errors.InvalidPublicKey(fault=ecrecover_key_fault.Length(actual=20 * 2**20))
+            )
+        ),
     ]
 
 
@@ -763,6 +789,11 @@ def test_json_text_with_a_surrogate_is_refused_where_it_stands() -> None:
         assert parse('"\\\\\ud800"') == Err(canonical.UnpairedSurrogate()), "after an escaped backslash"
         assert parse("[1, \ud800]") == Err(canonical.JsonSyntax(offset=4, reason="expectedValue")), "outside"
         assert parse('"\ud800\\udc00"') == Ok(ok(Value.text("\U00010000"), "pair")), "a pair, as UTF-16 joins it"
+        assert parse('{"\udc00": 1}') == Err(canonical.UnpairedSurrogate()), "a member name's, when its object closes"
+        assert parse('{"\ud800": 1, "\ud800": 2}') == parse('{"\\ud800": 1, "\\ud800": 2}'), "a repeat first"
+        assert parse('{"\ud800": 1, "\ud800": 2}') == Err(
+            canonical.DuplicateKey(key=Preview(head="\ufffd", length=3, truncated=False))
+        ), "a repeat first, previewed as its UTF-8 would be: U+FFFD, 3 bytes"
     assert jlvm.parse_value('"\\\ud800"') == Err(
         jlvm_errors.Malformed(reason=jlvm_malformed_reason.Canonical(cause=invalid_escape))
     ), "JLVM data: the parser's own refusal, where it stands"
@@ -795,16 +826,28 @@ def test_a_built_value_asks_for_no_more_than_the_platform_holds() -> None:
     assert ok(core.build_value(null, [("wrap", pair, 40)]), "2**40 nulls").weight == 2**41 - 1
 
 
-def test_a_budget_past_the_wire_limit_is_refused_at_that_limit() -> None:
-    """A limit past 2**63 - 1, the largest a refusal holds, is applied as that one: no encoding is longer."""
+def test_a_budget_past_the_ceiling_is_refused_at_the_ceiling() -> None:
+    """A limit past the encoding ceiling (2**31 - 9) or the rendering ceiling (2**29 - 24) is applied as it, in every
+    form, and so is each form without a limit: no encoding or rendering is longer, and no digest is given past it."""
     pair = bytes.fromhex("8261246124")
     saturated = ok(core.build_value(bytes.fromhex("f6"), [("wrap", pair, 70)]), "2**70 nulls")
-    ceiling = 2**63 - 1
-    assert saturated.weight == ceiling
-    assert core.cbor_encoded_length_within(saturated, 2**64 - 1) == Err(encode.TooLarge(limit=ceiling))
-    assert core.cbor_encode_within(saturated, 2**64 - 1) == Err(encode.TooLarge(limit=ceiling))
-    assert core.json_render(saturated, 2**64 - 1) == Err(render.TooLarge(limit=ceiling))
+    assert saturated.weight == 2**63 - 1
+    encoding, rendering = 2**31 - 9, 2**29 - 24
+    refused = Err(encode.TooLarge(limit=encoding))
+    assert core.cbor_encoded_length_within(saturated, 2**64 - 1) == refused
+    assert core.cbor_encode_within(saturated, 2**64 - 1) == refused
+    assert core.cbor_encode(saturated) == refused, "the encoding without a limit"
+    assert core.value_commitment(saturated) == refused, "the commitment without a limit"
+    assert core.value_commitment_within(saturated, 2**64 - 1) == refused
+    assert core.content_hash("SHA-256", "dilf4s/test/ceiling/v1", saturated) == refused, "the content hash"
+    assert core.content_hash_within("SHA-256", "dilf4s/test/ceiling/v1", saturated, 2**64 - 1) == refused
+    assert core.json_render(saturated, 2**64 - 1) == Err(render.TooLarge(limit=rendering))
     assert core.cbor_encode_within(saturated, 5) == Err(encode.TooLarge(limit=5)), "a lower limit as given"
+    # a byte string as long as the ceiling commits one byte past it: refused from its length, its (anonymous, untouched)
+    # pages never copied or hashed
+    vt = ok(proofs.VersionedTrie.of(ok(proofs.VersionKey.unsigned_long(), "key")), "vt")
+    with mmap.mmap(-1, encoding) as long, memoryview(long) as view:
+        assert vt.bytes_hash(view) == refused, "a trie's bytes hash"
 
 
 # ------------------------------------------------------------------------------------------------ threads

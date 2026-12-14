@@ -15,9 +15,9 @@ pub struct TrieBranch {
 }
 
 impl c::Model for TrieBranch {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("s", &c::ModelOf::<TrieSegment>::NEW, &self.s, inner)?,
             c::optional_field("v", &c::Bytes, self.v.as_ref(), inner)?,
             c::field("c", &c::ModelOf::<TrieChildren>::NEW, &self.c, inner)?,
@@ -56,8 +56,8 @@ impl TrieChildren {
 }
 
 impl c::Model for TrieChildren {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
-        Ok(c::Value::int(self.wire()))
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        at.leaf(c::Value::int(self.wire()))
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
@@ -80,9 +80,9 @@ pub struct TrieLeaf {
 }
 
 impl c::Model for TrieLeaf {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("s", &c::ModelOf::<TrieSegment>::NEW, &self.s, inner)?,
             c::field("v", &c::Bytes, &self.v, inner)?,
         ])
@@ -114,9 +114,9 @@ pub struct TrieNode {
 }
 
 impl c::Model for TrieNode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("s", &c::ModelOf::<TrieSegment>::NEW, &self.s, inner)?,
             c::optional_field("v", &c::Bytes, self.v.as_ref(), inner)?,
             c::optional_field("l", &c::Bytes, self.l.as_ref(), inner)?,
@@ -152,11 +152,11 @@ pub enum TrieRecord {
 }
 
 impl c::Model for TrieRecord {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::TrieStub(a) => c::Model::to_value_at(a, depth),
-            Self::TrieLeaf(a) => c::Model::to_value_at(a, depth),
-            Self::TrieBranch(a) => c::Model::to_value_at(a, depth),
+            Self::TrieStub(a) => c::Model::to_value_at(a, at),
+            Self::TrieLeaf(a) => c::Model::to_value_at(a, at),
+            Self::TrieBranch(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -179,9 +179,9 @@ pub struct TrieSegment {
 }
 
 impl c::Model for TrieSegment {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("n", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, &self.n, inner)?,
             c::field("b", &c::Bytes, &self.b, inner)?,
         ])
@@ -203,9 +203,9 @@ pub struct TrieStub {
 }
 
 impl c::Model for TrieStub {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("h", &c::Bytes, &self.h, inner)?,
         ])
     }

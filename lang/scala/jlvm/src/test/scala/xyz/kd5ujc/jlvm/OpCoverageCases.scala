@@ -35,7 +35,7 @@ import ProofFixtures._
  * the order in which `sigma_verify` refuses an oversized proposition, reads that search callback frames with long
  * keys, how program text is read (repeated names, numbers as paths and literals, null fields, depth), and each outcome
  * an operation gives at a program's root that no other row gives. Every signature here is deterministic, so the file
- * regenerates identically:
+ * regenerates identically (`GeneratedInputsSuite` checks it):
  * `tools/sbt "jlvm/Test/runMain xyz.kd5ujc.jlvm.OpCoverageCases"`, then `JlvmVectorGen`.
  */
 object OpCoverageCases extends IOApp {
@@ -44,16 +44,18 @@ object OpCoverageCases extends IOApp {
 
   /**
    * `gasLimit` replaces the default limit, for a case whose work the default does not cover; `built` binds host names to
-   * values too heavy to write out (`BuiltValues` recipes); `env` binds host names to values as JSON surface text.
+   * values too heavy to write out (`BuiltValues` recipes); `env` binds host names to values as JSON surface text;
+   * `programCbor`, the bytes the evaluation is given instead of the program's text, which they misencode.
    */
   final case class Case(
-    name:     String,
-    program:  String,
-    data:     CanonicalValue,
-    gasLimit: Option[Long] = scala.None,
-    built:    Map[String, BuiltValues.Built] = Map.empty,
-    env:      Map[String, String] = Map.empty,
-    sweep:    Option[JlvmSweep] = scala.None
+    name:        String,
+    program:     String,
+    data:        CanonicalValue,
+    gasLimit:    Option[Long] = scala.None,
+    built:       Map[String, BuiltValues.Built] = Map.empty,
+    env:         Map[String, String] = Map.empty,
+    sweep:       Option[JlvmSweep] = scala.None,
+    programCbor: Option[ByteVector] = scala.None
   )
 
   /** The kind of value a sweep row repeats, by the word its name spells and the value kind its row records. */
@@ -165,7 +167,7 @@ object OpCoverageCases extends IOApp {
   }
 
   /**
-   * ZIP-215's non-canonical encodings (`y` at or above `p`, reduced mod `p`), from `signing_v2.json`'s small-order
+   * ZIP-215's non-canonical encodings (`y` at or above `p`, reduced mod `p`), from `signing_v3.json`'s small-order
    * rows: a key and an `R` with one, and `x = 0` with the sign bit set. Each verifies; the challenge hashes the
    * encodings as given. SP1's curve25519-dalek patch refuses a non-canonical `y` unless it is reduced first. Each is
    * also run under `ed25519_verify_strict`, which refuses non-canonical and small-order points: false.
@@ -479,7 +481,7 @@ object OpCoverageCases extends IOApp {
     )
   }
 
-  /** A trie lookup's result in `trie_v2.json` (`trie-lookup-result`): `{"present": ...}`, `"absent"` or `"notCovered"`. */
+  /** A trie lookup's result in `trie_v3.json` (`trie-lookup-result`): `{"present": ...}`, `"absent"` or `"notCovered"`. */
   enum LookupResult(val wire: String) {
     case Present extends LookupResult("present")
     case Absent extends LookupResult("absent")
@@ -653,10 +655,11 @@ object OpCoverageCases extends IOApp {
   }
 
   /**
-   * The charges of schedule v1 that grow with more than one argument, or with a number's limbs, pinned across languages
+   * The charges of schedule v2 that grow with more than one argument, or with a number's limbs, pinned across languages
    * (docs/specs/jlvm.md §7): map searches over maps of 0 to 1000 entries with keys sharing a 300-unit prefix, merging maps,
    * rational arithmetic and comparison (the gcd's fixed cost), a substring search at KMP's worst, and a verified
-   * `ecvrf_verify`.
+   * `ecvrf_verify`. `set` and `unset` of the 1000-entry map return it, and its data and result charges are past the
+   * default limit, so those two rows run at 2^27.
    */
   val gasShapes: List[Case] = {
     def keyed(n: Int, prefix: Int): CanonicalValue = m((0 until n).map(i => ("k" * prefix + f"$i%04d") -> int(i))*)
@@ -667,6 +670,7 @@ object OpCoverageCases extends IOApp {
     } yield {
       val args = Vector(keyed(n, 300), text(long + "0007")) ++ Option.when(op == Op.Set)(int(1)).toVector
       probe(s"$n entries with a 300-unit common prefix", op, args*)
+        .copy(gasLimit = Option.when(n == 1000 && (op == Op.Set || op == Op.Unset))(1L << 27))
     }
     val merges = List(
       probe("three maps of 40, 10 and 3 entries", Op.Merge, keyed(40, 1), keyed(10, 200), keyed(3, 1)),
@@ -798,7 +802,9 @@ object OpCoverageCases extends IOApp {
   /**
    * Error rows the sweep does not reach (jlvm.md §3): each refusal a computed `var` path gives, whose site is `var`
    * rather than an operation; a nested refusal, whose `op` is the inner operation's; and a spread that runs out of gas
-   * while its elements are sized, where `OutOfGas` is pinned by its kind and the gas used (the whole limit) alone.
+   * while its elements are sized, where `OutOfGas` is pinned by its kind and the gas used (the whole limit) alone: its
+   * limit is 210 gas past its input charges ([[InputChargesOf]]), so it runs out where it did before inputs were
+   * charged.
    */
   val errorSites: List[Case] = {
     def computed(name: String, path: Json): Case =
@@ -808,33 +814,84 @@ object OpCoverageCases extends IOApp {
       computed("a computed path that is neither text nor an array is Type", true.asJson),
       computed("a computed integer segment past 64 bits is Domain", Json.arr(Json.fromBigInt(BigInt(1) << 64))),
       computed("a computed segment that is neither text nor an integer is Type", Json.arr(true.asJson)),
-      Case("dilf4s op: the innermost operation that refuses is the op", """{"+": [1, {"abs": "x"}]}""", CNull),
-      Case(
-        "dilf4s spread: out of gas while its elements are sized, at 210",
-        """{"+": {"var": "xs"}}""",
-        m("xs" -> a((1 to 8).map(i => int(i))*)),
-        gasLimit = Some(210L)
+      Case("dilf4s op: the innermost operation that refuses is the op", """{"+": [1, {"abs": "x"}]}""", CNull), {
+        val (program, data) = ("""{"+": {"var": "xs"}}""", m("xs" -> a((1 to 8).map(i => int(i))*)))
+        Case(
+          "dilf4s spread: out of gas while its elements are sized, 210 gas into its run",
+          program,
+          data,
+          gasLimit = Some(210L + InputChargesOf.text(program, JsonSurface.render(data).fixture).value)
+        )
+      }
+    )
+  }
+
+  /**
+   * Which refusal comes first when an operation's arguments fail more than one check (jlvm.md §3, "Which refusal comes
+   * first"): `+`, `-` and `*` check each operand's kind and width left to right before any arithmetic, and `-` its arity
+   * after; `unique` its arity before its array's length; `intersect` both arguments' kinds, first then second, before
+   * either length. `!`, `!!` and the equality operations check only their arity: the sweep's rows of two and of one
+   * argument of each kind pin that.
+   */
+  val refusalOrder: List[Case] = {
+    val over = BuiltValues.of(int(0)).copies(Values.MaxDedupElements + 1)
+    val limit = Option(1L << 40)
+    def order(name: String, program: String): Case = Case(s"dilf4s refusal order: $name", program, CNull)
+    def dedup(name: String, program: String, built: (String, BuiltValues.Built)*): Case =
+      Case(s"dilf4s refusal order: $name", program, CNull, limit, built.toMap)
+    List(
+      order("+ of a too-wide integer, then text, is Limit: the first operand's width", """{"+": [8e9999, "a"]}"""),
+      order("+ of two 4096-bit integers, then text, is Type: before the too-wide sum", """{"+": [1e1233, 1e1233, "a"]}"""),
+      order("* of a too-wide integer, then text, is Limit: the first operand's width", """{"*": [8e9999, "a"]}"""),
+      order("- of a too-wide integer and two more operands is Limit, before its arity", """{"-": [8e9999, 1, 2]}"""),
+      dedup(
+        "unique of an array past 2^22 elements and a second argument is Arity, before the length",
+        """{"unique": [{"var": "$xs"}, 1]}""",
+        "xs" -> over
+      ),
+      dedup(
+        "intersect of an array past 2^22 elements and text is Type, before the length",
+        """{"intersect": [{"var": "$xs"}, "x"]}""",
+        "xs" -> over
+      ),
+      dedup(
+        "intersect of text and an array past 2^22 elements is Type, before the length",
+        """{"intersect": ["x", {"var": "$ys"}]}""",
+        "ys" -> over
+      ),
+      dedup(
+        "intersect of two arrays past 2^22 elements is Limit, at the first",
+        """{"intersect": [{"var": "$xs"}, {"var": "$ys"}]}""",
+        "xs" -> over,
+        "ys" -> over
       )
     )
   }
 
   /**
    * The gas limit's range (jlvm.md §7): 2^53 - 1, the largest, is metered like any other, and 2^53 is `Limit` with no
-   * gas used, checked before the program is compiled (a program that binds a name twice would be `Malformed`).
+   * gas used, checked before the program is read (an encoding cut short would be `Malformed`) or compiled (a program
+   * that binds a name twice would be `Malformed`). A binding's text is read by the harness, before the evaluation.
    */
   val gasLimits: List[Case] = {
     val max = GasLimit.Max.amount.value
+    val sum = """{"+": [1, 2]}"""
     List(
-      Case("dilf4s gas limit: 2^53 - 1, the largest, is metered like any other", """{"+": [1, 2]}""", CNull, Some(max)),
-      Case("dilf4s gas limit: 2^53 is Limit, with no gas used", """{"+": [1, 2]}""", CNull, Some(max + 1)),
+      Case("dilf4s gas limit: 2^53 - 1, the largest, is metered like any other", sum, CNull, Some(max)),
+      Case("dilf4s gas limit: 2^53 is Limit, with no gas used", sum, CNull, Some(max + 1)),
       Case(
         "dilf4s gas limit: 2^53 is Limit before the program is compiled",
         """{"let": [[["x", 1], ["x", 2]], 1]}""",
         CNull,
         Some(max + 1)
       ),
-      // the program and bindings are read before the limit is checked
-      Case("dilf4s gas limit: a program that is not JSON is Malformed, even at 2^53", "{", CNull, Some(max + 1)),
+      Case(
+        "dilf4s gas limit: 2^53 is Limit before the program is read: an encoding cut short",
+        sum,
+        CNull,
+        Some(max + 1),
+        programCbor = Some(Parser.parse(sum).flatMap(Parser.encode).fixture.dropRight(1))
+      ),
       Case(
         "dilf4s gas limit: a binding that is not JSON is Malformed, even at 2^53",
         """{"var": "$x"}""",
@@ -847,12 +904,13 @@ object OpCoverageCases extends IOApp {
 
   /**
    * A program or a binding read from JSON text whose numbers' exponents pass the budget (canonical-encoding.md §3):
-   * the text is refused before the number that passes it is converted, as every reader of JSON text refuses it.
+   * the text is refused before the number that passes it is converted, as every reader of JSON text refuses it. The
+   * program's literals before it are charged their exponents (jlvm.md §7), about 10^8 gas, so its limit is 2^27.
    */
   val exponentBudget: List[Case] = {
     val over = List.fill(1678)("8e9999").mkString("[", ",", "]")
     List(
-      Case("dilf4s JSON exponent budget: a program past it is refused", over, CNull),
+      Case("dilf4s JSON exponent budget: a program past it is refused", over, CNull, Some(1L << 27)),
       Case("dilf4s JSON exponent budget: a binding past it is refused", """{"var": "$x"}""", CNull, env = Map("x" -> over))
     )
   }
@@ -990,21 +1048,25 @@ object OpCoverageCases extends IOApp {
             })) ++
             Option.when(c.env.nonEmpty)("env" -> Json.fromFields(c.env.toList.sortBy(_._1).map { case (k, v) => k -> v.asJson })) ++
             c.gasLimit.map(l => "gasLimit" -> l.asJson) ++
-            c.sweep.map(w => "sweep" -> JlvmSweep.codec.encode(w).flatMap(CanonicalCirce.toCirce).fixture)
+            c.sweep.map(w => "sweep" -> JlvmSweep.codec.encode(w).flatMap(CanonicalCirce.toCirce).fixture) ++
+            c.programCbor.map(b => "programCbor" -> b.toHex.asJson)
           )
         }.asJson
       )
       .spaces2 + "\n"
 
-  def run(args: List[String]): IO[ExitCode] =
-    (Secp256k1.load[IO], vector("merkle_v2.json"), vector("trie_v2.json"), vector("sigma_v1.json"))
+  /** The file's exact bytes, as this generator writes them. */
+  def rendered: IO[String] =
+    (Secp256k1.load[IO], vector("merkle_v3.json"), vector("trie_v3.json"), vector("sigma_v1.json"))
       .mapN((secp, mk, tr, sg) =>
         sweep ++ bytesAndHashing ++ casing ++ signatures(secp) ++ merkle(mk) ++ poseidonMerkle ++ proofWeight(mk) ++ tries(
           tr
         ) ++ sigmaBounds ++
         frameLookups ++ nonCanonicalEd25519 ++ surfaceReading ++ gasShapes ++ errorSites ++ gasLimits ++ exponentBudget ++ sortKeyCeiling ++ hostBindings ++ lookupBounds ++ resultBounds ++ unboundedWork ++
-        verdicts(sg) ++ rootVerifiers(sg) ++ dedupBound
+        verdicts(sg) ++ rootVerifiers(sg) ++ dedupBound ++ refusalOrder
       )
-      .flatMap(cases => IO.blocking(Files.write(path, render(cases).getBytes(UTF_8))))
-      .as(ExitCode.Success)
+      .map(render)
+
+  def run(args: List[String]): IO[ExitCode] =
+    rendered.flatMap(text => IO.blocking(Files.write(path, text.getBytes(UTF_8)))).as(ExitCode.Success)
 }

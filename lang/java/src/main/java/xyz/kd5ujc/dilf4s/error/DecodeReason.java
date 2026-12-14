@@ -74,10 +74,10 @@ public sealed interface DecodeReason
    * @param lower the least length accepted
    * @param upper the greatest length accepted, if there is one
    */
-  record ByteLength(long actual, long lower, java.util.OptionalLong upper) implements DecodeReason {
+  record ByteLength(long actual, int lower, java.util.OptionalInt upper) implements DecodeReason {
     @Override
     public String message() {
-      return "byte string of " + actual + " bytes, expected " + lower + ".." + (upper.isPresent() ? String.valueOf(upper.getAsLong()) : "");
+      return "byte string of " + actual + " bytes, expected " + lower + ".." + (upper.isPresent() ? String.valueOf(upper.getAsInt()) : "");
     }
   }
 

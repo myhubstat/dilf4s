@@ -165,6 +165,22 @@ object CanonicalJsonSuite extends SimpleIOSuite with Checkers {
       .and(expect(parse("{\"\\udc00\":1}").isLeft, "a lone surrogate in a key is rejected"))
   }
 
+  pureTest("a raw lone surrogate is refused as its escape is, in the same order, and so is a host string's") {
+    // a JVM string is UTF-16, so JSON text can hold a lone surrogate unescaped (canonical-encoding.md §1)
+    val raw = List("\"\ud800\"", "{\"\udc00\":1}", "{\"\ud800\":1,\"\ud800\":2}", "{\"a\":{\"\udc00\":1},\"a\":2}")
+    val escaped = List("\"\\ud800\"", "{\"\\udc00\":1}", "{\"\\ud800\":1,\"\\ud800\":2}", "{\"a\":{\"\\udc00\":1},\"a\":2}")
+    val refusals = raw.map(parse)
+    expect
+      .same(escaped.map(parse), refusals)
+      .and(expect.same(Left(UnpairedSurrogate), refusals.head))
+      .and(expect.same(Left(UnpairedSurrogate), refusals(1)))
+      // a repeated name first, previewed as its UTF-8 would be: the lone surrogate as U+FFFD, the name's 3 bytes
+      .and(expect.same(Some(("\ufffd", 3L)), refusals(2).swap.toOption.collect { case DuplicateKey(p) => (p.head, p.length) }))
+      .and(expect.same(Left(UnpairedSurrogate), refusals(3)))
+      .and(expect.same(Left(UnpairedSurrogate), CanonicalValue.text("\udc00")))
+      .and(expect.same(Left(UnpairedSurrogate), CanonicalValue.text("a").flatMap(v => CanonicalValue.map(List("\ud800" -> v)))))
+  }
+
   pureTest("strict RFC 8259 syntax") {
     List("", " ", "[1,]", "{\"a\":1,}", "[1 2]", "{\"a\" 1}", "{a:1}", "'x'", "\"\u0001\"", "[1]]", "tru", "nul").map { s =>
       expect(parse(s).isLeft, s"'${s.replace("\u0001", "\\u0001")}' should be rejected")

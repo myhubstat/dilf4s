@@ -1,3 +1,4 @@
+import Jlvm.Cbor
 import Jlvm.Program
 
 /-
@@ -12,7 +13,7 @@ and `warn` build one, and each is proved sound once. So every evaluation is soun
 
 namespace Jlvm
 
-/-! ### Gas schedule v1, for the slice -/
+/-! ### Gas schedule v2, for the slice -/
 
 def literalGas : Nat := 10
 def elementGas : Nat := 11
@@ -73,7 +74,7 @@ def units : SizeUnit → Value → Nat
 /-- The rates charged on every argument of a strict operation. -/
 def rates : StrictOp → List (Nat × SizeUnit)
   | .not | .truthy => []
-  | .eq | .ne | .strictEq | .strictNe => [(1, .weight)]
+  | .eq | .ne | .strictEq | .strictNe => [(12, .weight)]
   | .lt | .le | .gt | .ge => [(1, .weight), (14, .rationalWeight)]
   | .add => [(4, .weight), (7, .rationalLimbs2), (40, .elements)]
   | .sub => [(3, .weight), (7, .rationalLimbs2), (60, .elements)]
@@ -667,6 +668,48 @@ def maxGasLimit : Nat := 2 ^ 53 - 1
 def evaluate (root : Node) (data : Value) (env : List (String × Value)) (limit : Nat) : Outcome :=
   if limit ≤ maxGasLimit then
     match (eval root ⟨data, env, []⟩).run (initial limit) with
+    | .ok v m => ⟨m.used, .ok v, m.warnings, m.steps⟩
+    | .fail f m => ⟨m.used, .error f, m.warnings, m.steps⟩
+  else ⟨0, .error (.err .limit), [], 0⟩
+
+/-! ### Inputs and results (jlvm.md section 7) -/
+
+/-- Schedule v2's rates for what an evaluation of text reads and returns. A rational in text pays no rational charge,
+so `inputRationalLimbs2` is not modelled, nor is an input given as canonical CBOR (README). -/
+def programByte : Nat := 208
+def dataByte : Nat := 49
+def literalExponent : Nat := 6
+def resultByte : Nat := 27
+
+/-- A read with the exponent units its parse spent: their charge, then the read's value or its refusal. One charge of
+the units together, where the parser charges each literal as it reaches it, has the same outcome and gas: the charges
+only add up, so the sum is over the limit exactly when one of them crosses it, and `OutOfGas` uses the whole limit. -/
+def readCharged {α : Type} (r : Except (Err × Nat) (α × Nat)) : Ev α :=
+  match r with
+  | .ok (a, units) => do charge (gasMul literalExponent units); Ev.pure a
+  | .error (e, units) => do charge (gasMul literalExponent units); fail e
+
+/-- An evaluation of a program and data given as text, the bindings read, after the limit's range: in jlvm.md section
+7's order ("The order of an evaluation"), `programByte` per UTF-8 byte of the program, then `dataByte` per byte of the
+data, from the lengths alone; the program read, then the data, each with its exponents' charges; compilation; the
+run; `resultByte` per byte of the result's canonical CBOR. -/
+def textEv (program data : String) (env : List (String × Value)) : Ev Value := do
+  charge (gasMul programByte program.utf8ByteSize)
+  charge (gasMul dataByte data.utf8ByteSize)
+  let e ← readCharged (readProgramSpent program)
+  let d ← readCharged (readDataSpent data)
+  let root ← match compile e with
+    | .ok r => Ev.pure r
+    | .error err => fail err
+  let v ← eval root ⟨d, env, []⟩
+  charge (gasMul resultByte (Cbor.encode v).length)
+  Ev.pure v
+
+/-- Evaluates a program and data given as text against the host bindings, with a gas limit: a limit over
+`maxGasLimit` is `Limit`, with no gas used, before anything is read (jlvm.md section 7); then `textEv`. -/
+def evaluateText (program data : String) (env : List (String × Value)) (limit : Nat) : Outcome :=
+  if limit ≤ maxGasLimit then
+    match (textEv program data env).run (initial limit) with
     | .ok v m => ⟨m.used, .ok v, m.warnings, m.steps⟩
     | .fail f m => ⟨m.used, .error f, m.warnings, m.steps⟩
   else ⟨0, .error (.err .limit), [], 0⟩

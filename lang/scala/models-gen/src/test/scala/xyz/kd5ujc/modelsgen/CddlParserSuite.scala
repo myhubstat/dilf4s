@@ -35,7 +35,10 @@ object CddlParserSuite extends FunSuite {
   test("arrays with named entries, occurrence indicators and nested choices") {
     val es = firstGroup(body("x = [ a : uint, ? b : bytes, * c, 2* d, +e, 1*3 f ]"))
     expect
-      .same(Some(Vector(Occ.Once, Occ.Optional, Occ.Star, Occ(2, None), Occ.Plus, Occ(1, Some(3)))), es.map(_.map(_.occ)))
+      .same(
+        Some(Vector(Occ.Once, Occ.Optional, Occ.Star, Occ(BigInt(2), None), Occ.Plus, Occ(BigInt(1), Some(BigInt(3))))),
+        es.map(_.map(_.occ))
+      )
       .and(expect.same(Some(Some(Key.Bare("a"))), es.flatMap(_.headOption).map(_.key)))
   }
 

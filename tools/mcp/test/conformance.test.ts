@@ -1,5 +1,5 @@
 /**
- * Every textual conformance vector in `shared/vectors/jlvm_v2.json`, called through `jlvm_evaluate` by an MCP client,
+ * Every textual conformance vector in `shared/vectors/jlvm_v3.json`, called through `jlvm_evaluate` by an MCP client,
  * each giving the vector's value (canonical CBOR, and its surface JSON exactly when the vector records one) or its
  * error's record (kind, `op`, cause's family and kind, as a statement commits to it), its gas and its warnings. A text
  * that does not parse is a refusal, which the vectors record as that error with no gas. Each error, and each refusal
@@ -7,10 +7,11 @@
  * with the file's own JSON, never with what an implementation gives. The rows the server refuses before the JLVM reads
  * them are pinned by name with their whole refusals. Each case's gas limit is sent exactly: as a number when a
  * JavaScript number holds it, else as its digits on the stdio transport. Every proved call of
- * `shared/vectors/zk_jlvm_v2.json` gives the file's statement, whose canonical CBOR is the proof's public values.
+ * `shared/vectors/zk_jlvm_v3.json` gives the file's statement, whose canonical CBOR is the proof's public values.
  *
  * The cases whose bindings are built with shared parts (`built`) are heavier than any text the server accepts: each is
- * checked to be so.
+ * checked to be so. The cases that give their program or data as canonical CBOR, which the server takes only as text,
+ * are not called: they are counted, and named by their group.
  */
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -23,8 +24,8 @@ import { built, connected, loadVectors, repoDir, serve, settle, type Called } fr
 
 type Case = models.jlvmVectors.JlvmCase;
 
-const vectors = loadVectors("jlvm_v2.json", models.jlvmVectors.JlvmVectors);
-const zk = loadVectors("zk_jlvm_v2.json", models.zkJlvmVectors.ZkJlvmVectors);
+const vectors = loadVectors("jlvm_v3.json", models.jlvmVectors.JlvmVectors);
+const zk = loadVectors("zk_jlvm_v3.json", models.zkJlvmVectors.ZkJlvmVectors);
 
 /**
  * Each row's committed error, by name, as the file's JSON holds it: the typed reason a result must hold, read apart
@@ -32,12 +33,15 @@ const zk = loadVectors("zk_jlvm_v2.json", models.zkJlvmVectors.ZkJlvmVectors);
  * requires of an error's.
  */
 const committed: ReadonlyMap<string, unknown> = new Map(
-  (JSON.parse(readFileSync(`${repoDir}shared/vectors/jlvm_v2.json`, "utf8")) as { readonly cases: readonly { readonly name: string; readonly outcome: { readonly error?: unknown } }[] }).cases.map(
+  (JSON.parse(readFileSync(`${repoDir}shared/vectors/jlvm_v3.json`, "utf8")) as { readonly cases: readonly { readonly name: string; readonly outcome: { readonly error?: unknown } }[] }).cases.map(
     (c) => [c.name, c.outcome.error],
   ),
 );
 
-const textual = vectors.cases.filter((c) => c.built === undefined);
+/** The cases whose program or data the vectors give as canonical CBOR (`programCbor`, `dataCbor`), which no text argument carries. */
+const encoded = vectors.cases.filter((c) => c.programCbor !== undefined || c.dataCbor !== undefined);
+
+const textual = vectors.cases.filter((c) => c.built === undefined && c.programCbor === undefined && c.dataCbor === undefined);
 
 /**
  * The key a statement gives each cause's family (`zk-jlvm.cddl` `zk-jlvm-cause`), written out here apart from every
@@ -150,7 +154,6 @@ const ADMITTED: ReadonlyMap<string, Admission> = new Map<string, Admission>([
   ["dilf4s gas limit: 2^53 - 1, the largest, is metered like any other", { kind: "GasLimitOutOfRange", where: { argument: "gasLimit" } }],
   ["dilf4s gas limit: 2^53 is Limit, with no gas used", { kind: "InvalidArguments", where: { argument: "gasLimit" } }],
   ["dilf4s gas limit: 2^53 is Limit before the program is compiled", { kind: "InvalidArguments", where: { argument: "gasLimit" } }],
-  ["dilf4s gas limit: a program that is not JSON is Malformed, even at 2^53", { kind: "InvalidArguments", where: { argument: "gasLimit" } }],
   ["dilf4s gas limit: a binding that is not JSON is Malformed, even at 2^53", { kind: "InvalidArguments", where: { argument: "gasLimit" } }],
   ["reason: a gas limit of 2^54 - 1 is Limit GasRange by its exact 54 bits", { kind: "InvalidArguments", where: { argument: "gasLimit" } }],
   ["reason: a gas limit of 2^63 - 1 is Limit GasRange by its exact 63 bits", { kind: "InvalidArguments", where: { argument: "gasLimit" } }],
@@ -177,12 +180,18 @@ async function calledOverStdio(c: Case, limit: bigint): Promise<Called> {
   return { structured: result.structuredContent, isError: result.isError === true, text: result.content[0]?.text ?? "" };
 }
 
-describe("jlvm_v2.json through jlvm_evaluate", { timeout: 600_000 }, () => {
+describe("jlvm_v3.json through jlvm_evaluate", { timeout: 600_000 }, () => {
   it("the file holds exactly the textual and built cases this test covers", () => {
-    expect(vectors.cases.length, "cases").toBe(3490);
-    expect(textual.length, "textual cases").toBe(3463);
-    expect(vectors.cases.filter((c) => c.built !== undefined).length, "built cases").toBe(27);
-    expect(committed.size, "the file's rows, each named once").toBe(3490);
+    expect(vectors.cases.length, "cases").toBe(3563);
+    expect(textual.length, "textual cases").toBe(3510);
+    expect(vectors.cases.filter((c) => c.built !== undefined).length, "built cases").toBe(31);
+    expect(encoded.length, "cases given as canonical CBOR").toBe(22);
+    expect(encoded.filter((c) => c.built !== undefined).length, "of them built").toBe(0);
+    expect(
+      encoded.map((c) => c.name.slice(0, c.name.indexOf(":"))).reduce((n, g) => n.set(g, (n.get(g) ?? 0) + 1), new Map<string, number>()),
+      "their groups",
+    ).toEqual(new Map([["contract erc721", 1], ["dilf4s input charges", 20], ["dilf4s gas limit", 1]]));
+    expect(committed.size, "the file's rows, each named once").toBe(3563);
   });
 
   it("every text of every case a text carries is within the server's caps, but the rows past the exponent budget", () => {
@@ -222,16 +231,16 @@ describe("jlvm_v2.json through jlvm_evaluate", { timeout: 600_000 }, () => {
       "reason: a gas limit of 2^54 - 1 is Limit GasRange by its exact 54 bits",
       "reason: a gas limit of 2^63 - 1 is Limit GasRange by its exact 63 bits",
     ]);
-    // every textual case the vectors record as an error holds the row's error as its reason, but the eight of those
+    // every textual case the vectors record as an error holds the row's error as its reason, but the seven of those
     // the server refuses before the JLVM reads them
-    expect(textual.filter((c) => "error" in c.outcome).length, "the textual error cases").toBe(2314);
-    expect([...ADMITTED.keys()].filter((name) => committed.get(name) !== undefined).length, "the error rows refused before the JLVM").toBe(8);
-    expect(reasoned, "the cases whose result holds the row's error as its typed reason").toBe(2306);
+    expect(textual.filter((c) => "error" in c.outcome).length, "the textual error cases").toBe(2338);
+    expect([...ADMITTED.keys()].filter((name) => committed.get(name) !== undefined).length, "the error rows refused before the JLVM").toBe(7);
+    expect(reasoned, "the cases whose result holds the row's error as its typed reason").toBe(2331);
   });
 
   it("each case whose bindings are built with shared parts has a binding no text within the cap can carry", () => {
     const heavy = vectors.cases.filter((c) => c.built !== undefined);
-    expect(heavy.length, "the built cases this test checks").toBe(27);
+    expect(heavy.length, "the built cases this test checks").toBe(31);
     for (const c of heavy) {
       const renderings = [...(c.built ?? new Map<string, models.jlvmVectors.BuiltValue>()).values()].map((b) => json.renderWithin(built(b), MAX_TEXT_BYTES));
       expect(
@@ -242,7 +251,7 @@ describe("jlvm_v2.json through jlvm_evaluate", { timeout: 600_000 }, () => {
   });
 });
 
-describe("zk_jlvm_v2.json through jlvm_evaluate", { timeout: 120_000 }, () => {
+describe("zk_jlvm_v3.json through jlvm_evaluate", { timeout: 120_000 }, () => {
   it("each call's statement is the file's, and its canonical CBOR is the proof's public values", async () => {
     const { call, close } = await connected();
     expect(zk.calls.length).toBe(8);

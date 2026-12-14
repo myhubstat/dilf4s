@@ -171,6 +171,9 @@ object JlvmError {
 
   enum MalformedReason {
     case Canonical(cause: CanonicalError)
+
+    /** The data's text or encoding, refused by the strict parser or the decoder (jlvm.md §7, "Inputs and results"). */
+    case Data(cause: CanonicalError)
     case Render(cause: CanonicalJson.RenderError)
     case Decode(cause: DecodeFailure)
     case NotJson, HexTextSurface, MissingSubexpression, ObjectShape, VarPathShape, VarArguments, UnquotedDefault
@@ -193,6 +196,7 @@ object JlvmError {
 
     def message: String = this match {
       case Canonical(e)           => e.toString
+      case Data(e)                => s"the data: $e"
       case Render(e)              => e.toString
       case Decode(e)              => e.message
       case NotJson                => "not JSON"
@@ -454,6 +458,7 @@ object JlvmError {
 
   given WireProjection[MalformedReason, views.JlvmMalformedReason] = {
     case MalformedReason.Canonical(e) => views.JlvmMalformedReason.Canonical(canonical(e))
+    case MalformedReason.Data(e)      => views.JlvmMalformedReason.Data(canonical(e))
     case MalformedReason.Render(e) =>
       views.JlvmMalformedReason.Render(WireProjection[CanonicalJson.RenderError, codecViews.RenderError].wire(e))
     case MalformedReason.Decode(f)                      => decoded(f)

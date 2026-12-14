@@ -9,17 +9,36 @@ import (
 )
 
 // StateKey is `state-key` (shared/schemas/versioned-trie.cddl).
+//
+// A state key: its length, 1 to 256 UTF-8 bytes, then the grammar of versioned-trie.md section 2 without its segment
+// limits, which the domain checks. The length is checked first, so no pattern reads an over-long key.
 type StateKey = string
 
 // EncodeStateKey is the canonical value of x, encoded at at.
 func EncodeStateKey(x StateKey, at core.Encoding) (core.Value, error) {
-	return core.Matching{Pattern: core.PatternStateKey}.Encode(x, at)
+	return core.SizedMatching{Pattern: core.PatternStateKey, Lo: 1, Hi: core.Some(256)}.Encode(x, at)
 }
 
 // DecodeStateKey is the StateKey of v.
 func DecodeStateKey(v core.Value) (StateKey, error) {
-	return core.Matching{Pattern: core.PatternStateKey}.Decode(v)
+	return core.SizedMatching{Pattern: core.PatternStateKey, Lo: 1, Hi: core.Some(256)}.Decode(v)
 }
+
+// StateKeyCodec is StateKey's codec (EncodeStateKey, DecodeStateKey), as composites and entry points take it.
+type StateKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeStateKey.
+func (StateKeyCodec) Encode(x StateKey, at core.Encoding) (core.Value, error) {
+	return EncodeStateKey(x, at)
+}
+
+// Decode is DecodeStateKey.
+func (StateKeyCodec) Decode(v core.Value) (StateKey, error) {
+	return DecodeStateKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *StateKeyCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieAt is `versioned-trie-at` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieAt struct {
@@ -40,7 +59,7 @@ func EncodeVersionedTrieAt(x VersionedTrieAt, at core.Encoding) (core.Value, err
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.S, inner, core.EncodeBytes)
+	f1, err := core.EncodeOptional(x.S, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -53,16 +72,32 @@ func DecodeVersionedTrieAt(v core.Value) (VersionedTrieAt, error) {
 	if err != nil {
 		return VersionedTrieAt{}, err
 	}
-	f0, err := core.Required(f, "v", core.DecodeBytes)
+	f0, err := core.Required(f, "v", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieAt{}, err
 	}
-	f1, err := core.OptionalField(f, "s", core.DecodeBytes)
+	f1, err := core.OptionalField(f, "s", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieAt{}, err
 	}
 	return VersionedTrieAt{V: f0, S: f1}, nil
 }
+
+// VersionedTrieAtCodec is VersionedTrieAt's codec (EncodeVersionedTrieAt, DecodeVersionedTrieAt), as composites and entry points take it.
+type VersionedTrieAtCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieAt.
+func (VersionedTrieAtCodec) Encode(x VersionedTrieAt, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieAt(x, at)
+}
+
+// Decode is DecodeVersionedTrieAt.
+func (VersionedTrieAtCodec) Decode(v core.Value) (VersionedTrieAt, error) {
+	return DecodeVersionedTrieAt(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieAtCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieDelta is `versioned-trie-delta` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieDelta struct {
@@ -85,7 +120,7 @@ func EncodeVersionedTrieDelta(x VersionedTrieDelta, at core.Encoding) (core.Valu
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.EncodeOptional(x.Parent, inner, EncodeVersionedTrieHead)
+	f0, err := core.EncodeOptional(x.Parent, inner, VersionedTrieHeadCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -93,11 +128,11 @@ func EncodeVersionedTrieDelta(x VersionedTrieDelta, at core.Encoding) (core.Valu
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[VersionedTrieUpsert]{Lo: 0, Hi: -1, Enc: EncodeVersionedTrieUpsert, Dec: DecodeVersionedTrieUpsert}.Encode(x.Upserts, inner)
+	f2, err := core.VecOf[VersionedTrieUpsert]{Lo: 0, Hi: core.None[int](), Elem: VersionedTrieUpsertCodec{}}.Encode(x.Upserts, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[StateKey]{Lo: 0, Hi: -1, Enc: EncodeStateKey, Dec: DecodeStateKey}.Encode(x.Removes, inner)
+	f3, err := core.VecOf[StateKey]{Lo: 0, Hi: core.None[int](), Elem: StateKeyCodec{}}.Encode(x.Removes, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -110,24 +145,40 @@ func DecodeVersionedTrieDelta(v core.Value) (VersionedTrieDelta, error) {
 	if err != nil {
 		return VersionedTrieDelta{}, err
 	}
-	f0, err := core.OptionalField(f, "parent", DecodeVersionedTrieHead)
+	f0, err := core.OptionalField(f, "parent", VersionedTrieHeadCodec{})
 	if err != nil {
 		return VersionedTrieDelta{}, err
 	}
-	f1, err := core.Required(f, "head", DecodeVersionedTrieHead)
+	f1, err := core.Required(f, "head", VersionedTrieHeadCodec{})
 	if err != nil {
 		return VersionedTrieDelta{}, err
 	}
-	f2, err := core.Required(f, "upserts", core.VecOf[VersionedTrieUpsert]{Lo: 0, Hi: -1, Enc: EncodeVersionedTrieUpsert, Dec: DecodeVersionedTrieUpsert}.Decode)
+	f2, err := core.Required(f, "upserts", core.VecOf[VersionedTrieUpsert]{Lo: 0, Hi: core.None[int](), Elem: VersionedTrieUpsertCodec{}})
 	if err != nil {
 		return VersionedTrieDelta{}, err
 	}
-	f3, err := core.Required(f, "removes", core.VecOf[StateKey]{Lo: 0, Hi: -1, Enc: EncodeStateKey, Dec: DecodeStateKey}.Decode)
+	f3, err := core.Required(f, "removes", core.VecOf[StateKey]{Lo: 0, Hi: core.None[int](), Elem: StateKeyCodec{}})
 	if err != nil {
 		return VersionedTrieDelta{}, err
 	}
 	return VersionedTrieDelta{Parent: f0, Head: f1, Upserts: f2, Removes: f3}, nil
 }
+
+// VersionedTrieDeltaCodec is VersionedTrieDelta's codec (EncodeVersionedTrieDelta, DecodeVersionedTrieDelta), as composites and entry points take it.
+type VersionedTrieDeltaCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieDelta.
+func (VersionedTrieDeltaCodec) Encode(x VersionedTrieDelta, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieDelta(x, at)
+}
+
+// Decode is DecodeVersionedTrieDelta.
+func (VersionedTrieDeltaCodec) Decode(v core.Value) (VersionedTrieDelta, error) {
+	return DecodeVersionedTrieDelta(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieDeltaCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieHead is `versioned-trie-head` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieHead struct {
@@ -168,20 +219,36 @@ func DecodeVersionedTrieHead(v core.Value) (VersionedTrieHead, error) {
 	if err != nil {
 		return VersionedTrieHead{}, err
 	}
-	f0, err := core.Required(f, "v", core.DecodeBytes)
+	f0, err := core.Required(f, "v", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieHead{}, err
 	}
-	f1, err := core.Required(f, "s", core.DecodeBytes)
+	f1, err := core.Required(f, "s", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieHead{}, err
 	}
-	f2, err := core.Required(f, "h", core.DecodeBytes)
+	f2, err := core.Required(f, "h", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieHead{}, err
 	}
 	return VersionedTrieHead{V: f0, S: f1, H: f2}, nil
 }
+
+// VersionedTrieHeadCodec is VersionedTrieHead's codec (EncodeVersionedTrieHead, DecodeVersionedTrieHead), as composites and entry points take it.
+type VersionedTrieHeadCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieHead.
+func (VersionedTrieHeadCodec) Encode(x VersionedTrieHead, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieHead(x, at)
+}
+
+// Decode is DecodeVersionedTrieHead.
+func (VersionedTrieHeadCodec) Decode(v core.Value) (VersionedTrieHead, error) {
+	return DecodeVersionedTrieHead(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieHeadCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieProof is `versioned-trie-proof` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieProof struct {
@@ -215,15 +282,15 @@ func EncodeVersionedTrieProof(x VersionedTrieProof, at core.Encoding) (core.Valu
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.EncodeOptional(x.At, inner, EncodeVersionedTrieAt)
+	f2, err := core.EncodeOptional(x.At, inner, VersionedTrieAtCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.EncodeOptional(x.History, inner, trie.EncodeTrieProof)
+	f3, err := core.EncodeOptional(x.History, inner, trie.TrieProofCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := core.EncodeOptional(x.State, inner, trie.EncodeTrieProof)
+	f4, err := core.EncodeOptional(x.State, inner, trie.TrieProofCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -236,28 +303,44 @@ func DecodeVersionedTrieProof(v core.Value) (VersionedTrieProof, error) {
 	if err != nil {
 		return VersionedTrieProof{}, err
 	}
-	f0, err := core.Required(f, "head", DecodeVersionedTrieHead)
+	f0, err := core.Required(f, "head", VersionedTrieHeadCodec{})
 	if err != nil {
 		return VersionedTrieProof{}, err
 	}
-	f1, err := core.Required(f, "top", trie.DecodeTrieProof)
+	f1, err := core.Required(f, "top", trie.TrieProofCodec{})
 	if err != nil {
 		return VersionedTrieProof{}, err
 	}
-	f2, err := core.OptionalField(f, "at", DecodeVersionedTrieAt)
+	f2, err := core.OptionalField(f, "at", VersionedTrieAtCodec{})
 	if err != nil {
 		return VersionedTrieProof{}, err
 	}
-	f3, err := core.OptionalField(f, "history", trie.DecodeTrieProof)
+	f3, err := core.OptionalField(f, "history", trie.TrieProofCodec{})
 	if err != nil {
 		return VersionedTrieProof{}, err
 	}
-	f4, err := core.OptionalField(f, "state", trie.DecodeTrieProof)
+	f4, err := core.OptionalField(f, "state", trie.TrieProofCodec{})
 	if err != nil {
 		return VersionedTrieProof{}, err
 	}
 	return VersionedTrieProof{Head: f0, Top: f1, At: f2, History: f3, State: f4}, nil
 }
+
+// VersionedTrieProofCodec is VersionedTrieProof's codec (EncodeVersionedTrieProof, DecodeVersionedTrieProof), as composites and entry points take it.
+type VersionedTrieProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieProof.
+func (VersionedTrieProofCodec) Encode(x VersionedTrieProof, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieProof(x, at)
+}
+
+// Decode is DecodeVersionedTrieProof.
+func (VersionedTrieProofCodec) Decode(v core.Value) (VersionedTrieProof, error) {
+	return DecodeVersionedTrieProof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieProofCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieSnapshotChunk is `versioned-trie-snapshot-chunk` (shared/schemas/versioned-trie.cddl): a choice of VersionedTrieSnapshotHead, VersionedTrieSnapshotState and VersionedTrieSnapshotHistory, each held by value (a pointer to one is no alternative).
 //
@@ -318,6 +401,22 @@ func DecodeVersionedTrieSnapshotChunk(v core.Value) (VersionedTrieSnapshotChunk,
 	}
 }
 
+// VersionedTrieSnapshotChunkCodec is VersionedTrieSnapshotChunk's codec (EncodeVersionedTrieSnapshotChunk, DecodeVersionedTrieSnapshotChunk), as composites and entry points take it.
+type VersionedTrieSnapshotChunkCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieSnapshotChunk.
+func (VersionedTrieSnapshotChunkCodec) Encode(x VersionedTrieSnapshotChunk, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieSnapshotChunk(x, at)
+}
+
+// Decode is DecodeVersionedTrieSnapshotChunk.
+func (VersionedTrieSnapshotChunkCodec) Decode(v core.Value) (VersionedTrieSnapshotChunk, error) {
+	return DecodeVersionedTrieSnapshotChunk(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieSnapshotChunkCodec) IsNil() bool { return c == nil }
+
 // VersionedTrieSnapshotHead is `versioned-trie-snapshot-head` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieSnapshotHead struct {
 	// Head is the `head` entry.
@@ -343,12 +442,28 @@ func DecodeVersionedTrieSnapshotHead(v core.Value) (VersionedTrieSnapshotHead, e
 	if err != nil {
 		return VersionedTrieSnapshotHead{}, err
 	}
-	f0, err := core.Required(f, "head", DecodeVersionedTrieHead)
+	f0, err := core.Required(f, "head", VersionedTrieHeadCodec{})
 	if err != nil {
 		return VersionedTrieSnapshotHead{}, err
 	}
 	return VersionedTrieSnapshotHead{Head: f0}, nil
 }
+
+// VersionedTrieSnapshotHeadCodec is VersionedTrieSnapshotHead's codec (EncodeVersionedTrieSnapshotHead, DecodeVersionedTrieSnapshotHead), as composites and entry points take it.
+type VersionedTrieSnapshotHeadCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieSnapshotHead.
+func (VersionedTrieSnapshotHeadCodec) Encode(x VersionedTrieSnapshotHead, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieSnapshotHead(x, at)
+}
+
+// Decode is DecodeVersionedTrieSnapshotHead.
+func (VersionedTrieSnapshotHeadCodec) Decode(v core.Value) (VersionedTrieSnapshotHead, error) {
+	return DecodeVersionedTrieSnapshotHead(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieSnapshotHeadCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieSnapshotHistory is `versioned-trie-snapshot-history` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieSnapshotHistory struct {
@@ -362,7 +477,7 @@ func EncodeVersionedTrieSnapshotHistory(x VersionedTrieSnapshotHistory, at core.
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.VecOf[VersionedTrieVersion]{Lo: 1, Hi: 1024, Enc: EncodeVersionedTrieVersion, Dec: DecodeVersionedTrieVersion}.Encode(x.History, inner)
+	f0, err := core.VecOf[VersionedTrieVersion]{Lo: 1, Hi: core.Some(1024), Elem: VersionedTrieVersionCodec{}}.Encode(x.History, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -375,12 +490,28 @@ func DecodeVersionedTrieSnapshotHistory(v core.Value) (VersionedTrieSnapshotHist
 	if err != nil {
 		return VersionedTrieSnapshotHistory{}, err
 	}
-	f0, err := core.Required(f, "history", core.VecOf[VersionedTrieVersion]{Lo: 1, Hi: 1024, Enc: EncodeVersionedTrieVersion, Dec: DecodeVersionedTrieVersion}.Decode)
+	f0, err := core.Required(f, "history", core.VecOf[VersionedTrieVersion]{Lo: 1, Hi: core.Some(1024), Elem: VersionedTrieVersionCodec{}})
 	if err != nil {
 		return VersionedTrieSnapshotHistory{}, err
 	}
 	return VersionedTrieSnapshotHistory{History: f0}, nil
 }
+
+// VersionedTrieSnapshotHistoryCodec is VersionedTrieSnapshotHistory's codec (EncodeVersionedTrieSnapshotHistory, DecodeVersionedTrieSnapshotHistory), as composites and entry points take it.
+type VersionedTrieSnapshotHistoryCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieSnapshotHistory.
+func (VersionedTrieSnapshotHistoryCodec) Encode(x VersionedTrieSnapshotHistory, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieSnapshotHistory(x, at)
+}
+
+// Decode is DecodeVersionedTrieSnapshotHistory.
+func (VersionedTrieSnapshotHistoryCodec) Decode(v core.Value) (VersionedTrieSnapshotHistory, error) {
+	return DecodeVersionedTrieSnapshotHistory(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieSnapshotHistoryCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieSnapshotState is `versioned-trie-snapshot-state` (shared/schemas/versioned-trie.cddl).
 type VersionedTrieSnapshotState struct {
@@ -394,7 +525,7 @@ func EncodeVersionedTrieSnapshotState(x VersionedTrieSnapshotState, at core.Enco
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.VecOf[VersionedTrieUpsert]{Lo: 1, Hi: 1024, Enc: EncodeVersionedTrieUpsert, Dec: DecodeVersionedTrieUpsert}.Encode(x.State, inner)
+	f0, err := core.VecOf[VersionedTrieUpsert]{Lo: 1, Hi: core.Some(1024), Elem: VersionedTrieUpsertCodec{}}.Encode(x.State, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -407,12 +538,28 @@ func DecodeVersionedTrieSnapshotState(v core.Value) (VersionedTrieSnapshotState,
 	if err != nil {
 		return VersionedTrieSnapshotState{}, err
 	}
-	f0, err := core.Required(f, "state", core.VecOf[VersionedTrieUpsert]{Lo: 1, Hi: 1024, Enc: EncodeVersionedTrieUpsert, Dec: DecodeVersionedTrieUpsert}.Decode)
+	f0, err := core.Required(f, "state", core.VecOf[VersionedTrieUpsert]{Lo: 1, Hi: core.Some(1024), Elem: VersionedTrieUpsertCodec{}})
 	if err != nil {
 		return VersionedTrieSnapshotState{}, err
 	}
 	return VersionedTrieSnapshotState{State: f0}, nil
 }
+
+// VersionedTrieSnapshotStateCodec is VersionedTrieSnapshotState's codec (EncodeVersionedTrieSnapshotState, DecodeVersionedTrieSnapshotState), as composites and entry points take it.
+type VersionedTrieSnapshotStateCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieSnapshotState.
+func (VersionedTrieSnapshotStateCodec) Encode(x VersionedTrieSnapshotState, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieSnapshotState(x, at)
+}
+
+// Decode is DecodeVersionedTrieSnapshotState.
+func (VersionedTrieSnapshotStateCodec) Decode(v core.Value) (VersionedTrieSnapshotState, error) {
+	return DecodeVersionedTrieSnapshotState(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieSnapshotStateCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieUpsert is `versioned-trie-upsert` (shared/schemas/versioned-trie.cddl).
 //
@@ -449,16 +596,32 @@ func DecodeVersionedTrieUpsert(v core.Value) (VersionedTrieUpsert, error) {
 	if err != nil {
 		return VersionedTrieUpsert{}, err
 	}
-	f0, err := core.Required(f, "k", DecodeStateKey)
+	f0, err := core.Required(f, "k", StateKeyCodec{})
 	if err != nil {
 		return VersionedTrieUpsert{}, err
 	}
-	f1, err := core.Required(f, "v", core.DecodeAny)
+	f1, err := core.Required(f, "v", core.AnyCodec{})
 	if err != nil {
 		return VersionedTrieUpsert{}, err
 	}
 	return VersionedTrieUpsert{K: f0, V: f1}, nil
 }
+
+// VersionedTrieUpsertCodec is VersionedTrieUpsert's codec (EncodeVersionedTrieUpsert, DecodeVersionedTrieUpsert), as composites and entry points take it.
+type VersionedTrieUpsertCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieUpsert.
+func (VersionedTrieUpsertCodec) Encode(x VersionedTrieUpsert, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieUpsert(x, at)
+}
+
+// Decode is DecodeVersionedTrieUpsert.
+func (VersionedTrieUpsertCodec) Decode(v core.Value) (VersionedTrieUpsert, error) {
+	return DecodeVersionedTrieUpsert(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieUpsertCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieVersion is `versioned-trie-version` (shared/schemas/versioned-trie.cddl).
 //
@@ -494,13 +657,29 @@ func DecodeVersionedTrieVersion(v core.Value) (VersionedTrieVersion, error) {
 	if err != nil {
 		return VersionedTrieVersion{}, err
 	}
-	f0, err := core.Required(f, "v", core.DecodeBytes)
+	f0, err := core.Required(f, "v", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieVersion{}, err
 	}
-	f1, err := core.Required(f, "s", core.DecodeBytes)
+	f1, err := core.Required(f, "s", core.BytesCodec{})
 	if err != nil {
 		return VersionedTrieVersion{}, err
 	}
 	return VersionedTrieVersion{V: f0, S: f1}, nil
 }
+
+// VersionedTrieVersionCodec is VersionedTrieVersion's codec (EncodeVersionedTrieVersion, DecodeVersionedTrieVersion), as composites and entry points take it.
+type VersionedTrieVersionCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieVersion.
+func (VersionedTrieVersionCodec) Encode(x VersionedTrieVersion, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieVersion(x, at)
+}
+
+// Decode is DecodeVersionedTrieVersion.
+func (VersionedTrieVersionCodec) Decode(v core.Value) (VersionedTrieVersion, error) {
+	return DecodeVersionedTrieVersion(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieVersionCodec) IsNil() bool { return c == nil }

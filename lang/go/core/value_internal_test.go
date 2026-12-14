@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -129,26 +130,7 @@ func TestZeroValuesAreRefusedNotPanickedOn(t *testing.T) {
 	if o.IsSome() || o.String() != "none" {
 		t.Error("the zero Optional is absent")
 	}
-	noEncoder := mismatchOf(SchemaReasonMisuse{Misuse: CodecMisuseNoEncoder})
-	if _, err := (VecOf[uint64]{}).Encode(nil, Encoding{}); err != noEncoder {
-		t.Errorf("a codec without functions: %#v", err)
-	}
-	if _, err := (TextMapCodec[uint64]{}).Encode(TextMap[uint64]{}, Encoding{}); err != noEncoder {
-		t.Errorf("a map codec without functions: %#v", err)
-	}
-	if _, err := (Pointer[uint64]{}).Encode(nil, Encoding{}); err != noEncoder {
-		t.Errorf("a pointer codec without functions: %#v", err)
-	}
-	if _, err := EncodeOptional(Some(uint64(1)), Encoding{}, nil); err != noEncoder {
-		t.Errorf("an optional without an encoder: %#v", err)
-	}
-	if _, err := ToCBOR[uint64](1, nil); err != noEncoder {
-		t.Errorf("ToCBOR without an encoder: %#v", err)
-	}
-	if _, err := ToCBORWithin[uint64](1, nil, 10); err != noEncoder {
-		t.Errorf("ToCBORWithin without an encoder: %#v", err)
-	}
-	if _, err := (Pointer[uint64]{Enc: EncodeUint}).Encode(nil, Encoding{}); err != mismatchOf(SchemaReasonValueType{Expected: HostTypeRecord}) {
+	if _, err := (Pointer[uint64]{Elem: UintCodec{}}).Encode(nil, Encoding{}); err != mismatchOf(SchemaReasonValueType{Expected: HostTypeRecord}) {
 		t.Errorf("a nil pointer: %#v", err)
 	}
 	if _, ok := RationalOf(nil, big.NewInt(3)); ok {
@@ -355,7 +337,7 @@ func TestStreamingMatchesTheBuiltEncoding(t *testing.T) {
 // any length in no memory, and its slots are never made past the budget.
 func TestAnArrayIsRefusedByItsLengthBeforeItsSlots(t *testing.T) {
 	empty := func(struct{}, Encoding) (Value, error) { return Bool(true), nil }
-	vec := VecOf[struct{}]{Lo: 0, Hi: -1, Enc: empty}
+	vec := VecOf[struct{}]{Lo: 0, Hi: None[int](), Elem: encodingBy(empty)}
 	for _, at := range []Encoding{EncodingWithin(1), EncodingWithin(1000), {}} {
 		var tooLarge TooLarge
 		if _, err := vec.Encode(make([]struct{}, math.MaxInt), at); !errors.As(err, &tooLarge) {
@@ -367,6 +349,86 @@ func TestAnArrayIsRefusedByItsLengthBeforeItsSlots(t *testing.T) {
 	}
 	if _, err := vec.Encode(make([]struct{}, 1000), EncodingWithin(1000)); !errors.As(err, new(TooLarge)) {
 		t.Errorf("one element past its budget: %v", err)
+	}
+}
+
+// A budget past the encoding ceiling is applied as the ceiling, as no value is heavier than its encoding is long: a
+// value whose weight saturates is refused under every budget, and an array the ceiling holds by weight but no encoding
+// within it does (its five-byte head, then a byte for each element at least) is refused by the ceiling before any
+// element is encoded.
+func TestABudgetPastTheCeilingIsTheCeiling(t *testing.T) {
+	all := EncodingWithin(math.MaxUint64)
+	ceiling := TooLarge{Limit: MaxEncodedBytes}
+	if got := all.budget(); got != uint64(MaxEncodedBytes) {
+		t.Errorf("the budget as applied: %d", got)
+	}
+	// 64 levels of pairs over one byte string weigh past 2^63 - 1, saturating there
+	shared := Bytes([]byte{0})
+	for range 64 {
+		shared = must(t)(Array(shared, shared))
+	}
+	if shared.Weight() != MaxWeight {
+		t.Fatalf("saturated: %d", shared.Weight())
+	}
+	if _, err := EncodeAny(shared, all); err != error(ceiling) {
+		t.Errorf("a saturated value alone: %#v", err)
+	}
+	if _, err := (VecOf[Value]{Lo: 0, Hi: None[int](), Elem: AnyCodec{}}).Encode([]Value{shared}, all); err != error(ceiling) {
+		t.Errorf("a saturated value in an array: %#v", err)
+	}
+	refused := TooLarge{Limit: 7}
+	vec := VecOf[struct{}]{Lo: 0, Hi: None[int](), Elem: encodingBy(func(struct{}, Encoding) (Value, error) { return Value{}, refused })}
+	for _, c := range []struct {
+		name string
+		n    int
+		want error
+	}{
+		{"one more than an encoding within the ceiling holds", MaxEncodedBytes - 4, ceiling},
+		{"the most the ceiling holds by weight", MaxEncodedBytes - 1, ceiling},
+		{"past it by weight", MaxEncodedBytes, ceiling},
+		{"the most an encoding within the ceiling holds, its first element refused", MaxEncodedBytes - 5, refused},
+	} {
+		if _, err := vec.Encode(make([]struct{}, c.n), all); err != c.want {
+			t.Errorf("%s: %#v, want %#v", c.name, err, c.want)
+		}
+	}
+}
+
+// A budget of 0 is 0, as in Rust and TypeScript: no value fits it, a null at the root (which a container would charge)
+// included. The default is the zero Encoding, or EncodingWithin(DefaultEncodingWeight).
+func TestABudgetOf0Is0(t *testing.T) {
+	none, one, zero := EncodingWithin(0), EncodingWithin(1), TooLarge{Limit: 0}
+	if got := none.budget(); got != 0 {
+		t.Errorf("the budget as applied: %d", got)
+	}
+	if _, err := EncodeUint(1, none); err != error(zero) {
+		t.Errorf("an integer: %#v", err)
+	}
+	if _, err := EncodeAny(Null(), none); err != error(zero) {
+		t.Errorf("a null at the root: %#v", err)
+	}
+	if v, err := EncodeAny(Null(), one); err != nil || !v.IsNull() {
+		t.Errorf("a null at the root within its weight: %v, %v", v, err)
+	}
+	empty := VecOf[uint64]{Lo: 0, Hi: None[int](), Elem: UintCodec{}}
+	if _, err := empty.Encode(nil, none); err != error(zero) {
+		t.Errorf("an empty array: %#v", err)
+	}
+	// a null in an array is charged by the array, once
+	nulls := VecOf[Value]{Lo: 0, Hi: None[int](), Elem: AnyCodec{}}
+	if v, err := nulls.Encode([]Value{Null()}, EncodingWithin(2)); err != nil || v.Weight() != 2 {
+		t.Errorf("an array of a null within its weight: %v, %v", v, err)
+	}
+	if _, err := nulls.Encode([]Value{Null()}, one); err != error(TooLarge{Limit: 1}) {
+		t.Errorf("an array of a null past it: %#v", err)
+	}
+	for name, at := range map[string]Encoding{"the zero Encoding": {}, "EncodingWithin(DefaultEncodingWeight)": EncodingWithin(DefaultEncodingWeight)} {
+		if got := at.budget(); got != DefaultEncodingWeight {
+			t.Errorf("%s: %d", name, got)
+		}
+		if v, err := EncodeBytes(make([]byte, DefaultEncodingWeight-1), at); err != nil || v.Weight() != DefaultEncodingWeight {
+			t.Errorf("%s, a value at the default: %v", name, err)
+		}
 	}
 }
 
@@ -394,10 +456,10 @@ func refusedAtTheFirst[T any](t *testing.T, n int, bound uint64) {
 	}
 	nullMap := must(t)(mapOfSorted(keys, make([]Value, n)))
 	var vecErr, mapErr error
-	if used := allocatedBy(func() { _, vecErr = (VecOf[T]{Lo: 0, Hi: -1, Dec: refuse}).Decode(nulls) }); used > bound {
+	if used := allocatedBy(func() { _, vecErr = (VecOf[T]{Lo: 0, Hi: None[int](), Elem: decodingBy(refuse)}).Decode(nulls) }); used > bound {
 		t.Errorf("an array refused at its first element allocated %d bytes", used)
 	}
-	if used := allocatedBy(func() { _, mapErr = (TextMapCodec[T]{Dec: refuse}).Decode(nullMap) }); used > bound {
+	if used := allocatedBy(func() { _, mapErr = (TextMapCodec[T]{Value: decodingBy(refuse)}).Decode(nullMap) }); used > bound {
 		t.Errorf("a map refused at its first value allocated %d bytes", used)
 	}
 	var failure DecodeFailure
@@ -428,10 +490,10 @@ func TestADecodedContainerGrowsAsItsElementsDecode(t *testing.T) {
 	}
 	// what does decode is all there
 	two := must(t)(Array(Bytes(make([]byte, 1<<16)), Bytes(append(make([]byte, 1<<16-1), 7))))
-	if got, err := (VecOf[wide]{Lo: 0, Hi: -1, Dec: dec}).Decode(two); err != nil || len(got) != 2 || got[1][1<<16-1] != 7 {
+	if got, err := (VecOf[wide]{Lo: 0, Hi: None[int](), Elem: decodingBy(dec)}).Decode(two); err != nil || len(got) != 2 || got[1][1<<16-1] != 7 {
 		t.Errorf("decoded: %d elements, %v", len(got), err)
 	}
-	if got, err := (VecOf[wide]{Lo: 0, Hi: -1, Dec: dec}).Decode(must(t)(Array())); err != nil || got == nil || len(got) != 0 {
+	if got, err := (VecOf[wide]{Lo: 0, Hi: None[int](), Elem: decodingBy(dec)}).Decode(must(t)(Array())); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("an empty array: %v, %v", got == nil, err)
 	}
 }
@@ -482,9 +544,10 @@ func TestAStateKeyIsMatchedInOnePass(t *testing.T) {
 func TestATextIsRefusedByItsLengthBeforeItIsChecked(t *testing.T) {
 	key := strings.Repeat("a/", 8<<20) + "a"
 	encoders := map[string]func(string, Encoding) (Value, error){
-		"text":      EncodeText,
-		"sized":     SizedText{Lo: 0, Hi: -1}.Encode,
-		"state key": Matching{Pattern: PatternStateKey}.Encode,
+		"text":            EncodeText,
+		"sized":           SizedText{Lo: 0, Hi: None[int]()}.Encode,
+		"state key":       Matching{Pattern: PatternStateKey}.Encode,
+		"sized state key": SizedMatching{Pattern: PatternStateKey, Lo: 0, Hi: None[int]()}.Encode,
 	}
 	for name, enc := range encoders {
 		var err error
@@ -494,6 +557,7 @@ func TestATextIsRefusedByItsLengthBeforeItIsChecked(t *testing.T) {
 		if !errors.As(err, new(TooLarge)) {
 			t.Errorf("%s: %v", name, err)
 		}
+		// charged once, so a text exactly its budget fits (a sized pattern is one text, not a sized text and a match)
 		if v, err := enc(key, EncodingWithin(uint64(len(key))+1)); err != nil || v.Weight() != uint64(len(key))+1 {
 			t.Errorf("%s within its budget: %v", name, err)
 		}
@@ -504,8 +568,8 @@ func TestATextIsRefusedByItsLengthBeforeItIsChecked(t *testing.T) {
 // its key, so a model spelling a null is refused at a limit exactly when one leaving it out is. An array keeps its null
 // elements, and is charged for them.
 func TestAnEncodingIsChargedWhatItsValueWeighs(t *testing.T) {
-	record := func(withNull bool) func(struct{}, Encoding) (Value, error) {
-		return func(_ struct{}, at Encoding) (Value, error) {
+	record := func(withNull bool) Codec[struct{}] {
+		return encodingBy(func(_ struct{}, at Encoding) (Value, error) {
 			inner, err := at.Nested()
 			if err != nil {
 				return Value{}, err
@@ -519,7 +583,7 @@ func TestAnEncodingIsChargedWhatItsValueWeighs(t *testing.T) {
 				return Value{}, err
 			}
 			return inner.Record(Req("var", x), Opt("default", Optional[Value]{value: null, ok: withNull}))
-		}
+		})
 	}
 	for _, withNull := range []bool{false, true} {
 		got, err := ToCBORWithin(struct{}{}, record(withNull), 7)
@@ -534,14 +598,14 @@ func TestAnEncodingIsChargedWhatItsValueWeighs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	maps := TextMapCodec[Value]{Enc: EncodeAny}
+	maps := TextMapCodec[Value]{Value: AnyCodec{}}
 	if v, err := maps.Encode(m, EncodingWithin(5)); err != nil || v.Weight() != 5 {
 		t.Errorf("a map dropping a null, within its weight: %v", err)
 	}
 	if _, err := maps.Encode(m, EncodingWithin(4)); !errors.As(err, new(TooLarge)) {
 		t.Errorf("a map dropping a null, past its weight: %v", err)
 	}
-	nulls := VecOf[Value]{Lo: 0, Hi: -1, Enc: EncodeAny}
+	nulls := VecOf[Value]{Lo: 0, Hi: None[int](), Elem: AnyCodec{}}
 	if v, err := nulls.Encode([]Value{Null(), Null()}, EncodingWithin(3)); err != nil || v.Weight() != 3 {
 		t.Errorf("an array keeping two nulls, within its weight: %v", err)
 	}
@@ -570,7 +634,7 @@ func TestWhatAMapDropsIsBoundedApart(t *testing.T) {
 		}
 		return out
 	}
-	vec := VecOf[TextMap[Value]]{Lo: 0, Hi: -1, Enc: TextMapCodec[Value]{Enc: EncodeAny}.Encode}
+	vec := VecOf[TextMap[Value]]{Lo: 0, Hi: None[int](), Elem: TextMapCodec[Value]{Value: AnyCodec{}}}
 	if v, err := vec.Encode(shared(2730), Encoding{}); err != nil || v.Weight() != 1+2730 {
 		t.Errorf("2730 maps of nulls: %v", err)
 	}
@@ -582,10 +646,10 @@ func TestWhatAMapDropsIsBoundedApart(t *testing.T) {
 		t.Errorf("2731 maps of nulls, within a larger budget: %v", err)
 	}
 	// ToCBORWithin refuses with the allowance as the limit, not the byte limit the value is well within
-	if b, err := ToCBORWithin(shared(2730), vec.Encode, 4000); err != nil || len(b) != 3+2730 {
+	if b, err := ToCBORWithin(shared(2730), vec, 4000); err != nil || len(b) != 3+2730 {
 		t.Errorf("2730 maps of nulls within 4000 bytes: %d bytes, %v", len(b), err)
 	}
-	if _, err := ToCBORWithin(shared(2731), vec.Encode, 4000); !errors.As(err, &tooLarge) || tooLarge.Limit != DefaultEncodingWeight {
+	if _, err := ToCBORWithin(shared(2731), vec, 4000); !errors.As(err, &tooLarge) || tooLarge.Limit != DefaultEncodingWeight {
 		t.Errorf("2731 maps of nulls within 4000 bytes: %v", err)
 	}
 }
@@ -601,7 +665,7 @@ func TestAKeyIsRefusedByItsLengthBeforeItIsChecked(t *testing.T) {
 		}
 		return m
 	}
-	maps := TextMapCodec[Value]{Enc: EncodeAny}
+	maps := TextMapCodec[Value]{Value: AnyCodec{}}
 	kept := keyed(strings.Repeat("a", 1<<20)+"\xff", must(t)(Text("v")))
 	if _, err := maps.Encode(kept, EncodingWithin(1)); !errors.As(err, new(TooLarge)) {
 		t.Errorf("a kept key past the budget: %v", err)
@@ -630,5 +694,169 @@ func TestACanonicalTextsPreviewIsPreviewOfs(t *testing.T) {
 		if got, want := previewOfText(s), PreviewOf(s); got != want {
 			t.Errorf("%.40q: %#v, want %#v", s, got, want)
 		}
+	}
+}
+
+// decodingBy is the codec decoding by dec, for a test that only decodes: its encoder refuses every value.
+func decodingBy[T any](dec func(Value) (T, error)) Codec[T] {
+	return Funcs[T]{Enc: func(T, Encoding) (Value, error) {
+		return Value{}, typeMismatch(SchemaReasonValueType{Expected: HostTypeRecord})
+	}, Dec: dec}
+}
+
+// encodingBy is the codec encoding by enc, for a test that only encodes: its decoder refuses every value.
+func encodingBy[T any](enc func(T, Encoding) (Value, error)) Codec[T] {
+	return Funcs[T]{Enc: enc, Dec: func(v Value) (T, error) {
+		var zero T
+		return zero, expected(v)
+	}}
+}
+
+// A codec's misuse is known from how it was built, so each composite carries its part's and every entry point refuses
+// it first, both ways, before it reads its input or checks a budget or a limit: a composite or an entry point given no
+// codec is NotACodec, a function pair without one of its functions is its misuse (the encoder's first), and an empty
+// array, an empty map or an absent value never hides a part's.
+// callersCodec is a codec type of the caller's own passed by pointer, which implements NilCodec as Codec asks of one.
+type callersCodec struct{ NoMisuse }
+
+func (*callersCodec) Encode(x uint64, at Encoding) (Value, error) { return EncodeUint(x, at) }
+func (*callersCodec) Decode(v Value) (uint64, error)              { return DecodeUint(v) }
+func (c *callersCodec) IsNil() bool                               { return c == nil }
+
+func TestAMisusedCodecIsRefusedFirstEverywhere(t *testing.T) {
+	type misused struct {
+		name   string
+		misuse CodecMisuse
+		encode func() error
+		decode func() error
+	}
+	noDecoder := Funcs[uint64]{Enc: EncodeUint}
+	noEncoder := Funcs[uint64]{Dec: DecodeUint}
+	empty := must(t)(Array())
+	emptyMap := must(t)(Map())
+	cases := []misused{
+		{"a function pair without its decoder", CodecMisuseNoDecoder,
+			func() error { _, err := noDecoder.Encode(1, Encoding{}); return err },
+			func() error { _, err := noDecoder.Decode(Uint64(1)); return err }},
+		{"a function pair without either function", CodecMisuseNoEncoder,
+			func() error { _, err := (Funcs[uint64]{}).Encode(1, Encoding{}); return err },
+			func() error { _, err := (Funcs[uint64]{}).Decode(Uint64(1)); return err }},
+		{"an empty array of a misused element", CodecMisuseNoDecoder,
+			func() error {
+				_, err := (VecOf[uint64]{Lo: 0, Hi: None[int](), Elem: noDecoder}).Encode(nil, Encoding{})
+				return err
+			},
+			func() error {
+				_, err := (VecOf[uint64]{Lo: 0, Hi: None[int](), Elem: noDecoder}).Decode(empty)
+				return err
+			}},
+		{"an array's bounds before its element", CodecMisuseSchemaSizeBounds,
+			func() error {
+				_, err := (VecOf[uint64]{Lo: 2, Hi: Some(1), Elem: noDecoder}).Encode(nil, Encoding{})
+				return err
+			},
+			func() error { _, err := (VecOf[uint64]{Lo: 2, Hi: Some(1), Elem: noDecoder}).Decode(empty); return err }},
+		{"an array without an element codec", CodecMisuseNotACodec,
+			func() error { _, err := (VecOf[uint64]{}).Encode(nil, Encoding{}); return err },
+			func() error { _, err := (VecOf[uint64]{}).Decode(empty); return err }},
+		{"an empty map of a misused value", CodecMisuseNoEncoder,
+			func() error {
+				_, err := (TextMapCodec[uint64]{Value: noEncoder}).Encode(TextMap[uint64]{}, Encoding{})
+				return err
+			},
+			func() error { _, err := (TextMapCodec[uint64]{Value: noEncoder}).Decode(emptyMap); return err }},
+		{"a pointer to a misused value", CodecMisuseNotACodec,
+			func() error { _, err := (Pointer[uint64]{}).Encode(nil, Encoding{}); return err },
+			func() error { _, err := (Pointer[uint64]{}).Decode(Uint64(1)); return err }},
+		{"a nested part", CodecMisuseSchemaPattern,
+			func() error {
+				_, err := (VecOf[[]string]{Lo: 0, Hi: None[int](), Elem: VecOf[string]{Lo: 0, Hi: None[int](), Elem: Matching{Pattern: TextPattern(0)}}}).Encode(nil, Encoding{})
+				return err
+			},
+			func() error {
+				_, err := (VecOf[[]string]{Lo: 0, Hi: None[int](), Elem: VecOf[string]{Lo: 0, Hi: None[int](), Elem: Matching{Pattern: TextPattern(0)}}}).Decode(empty)
+				return err
+			}},
+		{"a sized pattern's bounds before its pattern", CodecMisuseSchemaSizeBounds,
+			func() error {
+				_, err := (SizedMatching{Pattern: TextPattern(0), Lo: -1}).Encode("", Encoding{})
+				return err
+			},
+			func() error {
+				_, err := (SizedMatching{Pattern: TextPattern(0), Lo: -1}).Decode(must(t)(Text("")))
+				return err
+			}},
+		// a nil pointer to a codec is no codec, never dereferenced: at an entry point, in an empty array, a generated
+		// codec's, and beside an array's misused bounds (which come first, the element not asked)
+		{"a nil pointer to a codec at an entry point", CodecMisuseNotACodec,
+			func() error { _, err := ToCBOR[[]byte](nil, (*SizedBytes)(nil)); return err },
+			func() error { _, err := FromCBOR[[]byte]([]byte{0xff}, (*SizedBytes)(nil)); return err }},
+		{"an empty array of a nil pointer to a codec", CodecMisuseNotACodec,
+			func() error {
+				_, err := (VecOf[[]byte]{Lo: 0, Hi: None[int](), Elem: (*SizedBytes)(nil)}).Encode(nil, Encoding{})
+				return err
+			},
+			func() error {
+				_, err := (VecOf[[]byte]{Lo: 0, Hi: None[int](), Elem: (*SizedBytes)(nil)}).Decode(empty)
+				return err
+			}},
+		{"a nil pointer to a generated codec", CodecMisuseNotACodec,
+			func() error {
+				_, err := ToCBORWithin[HashAlgorithm](HashAlgorithmSha256, (*HashAlgorithmCodec)(nil), 0)
+				return err
+			},
+			func() error { _, err := DecodeWithin[HashAlgorithm](empty, 0, (*HashAlgorithmCodec)(nil)); return err }},
+		{"a nil pointer to a caller's codec that implements NilCodec", CodecMisuseNotACodec,
+			func() error { _, err := ToCBORWithin[uint64](1, (*callersCodec)(nil), 0); return err },
+			func() error {
+				_, err := (VecOf[uint64]{Lo: 0, Hi: None[int](), Elem: (*callersCodec)(nil)}).Decode(empty)
+				return err
+			}},
+		{"an array's bounds beside a nil pointer to its element", CodecMisuseSchemaSizeBounds,
+			func() error {
+				_, err := (VecOf[[]byte]{Lo: 2, Hi: Some(1), Elem: (*SizedBytes)(nil)}).Encode(nil, Encoding{})
+				return err
+			},
+			func() error {
+				_, err := (VecOf[[]byte]{Lo: 2, Hi: Some(1), Elem: (*SizedBytes)(nil)}).Decode(empty)
+				return err
+			}},
+		// the entry points, each given an input or a limit it would refuse on its own
+		{"ToCBOR and FromCBOR", CodecMisuseNotACodec,
+			func() error { _, err := ToCBOR[uint64](1, nil); return err },
+			func() error { _, err := FromCBOR[uint64]([]byte{0xff}, nil); return err }},
+		{"ToCBORWithin a limit of 0 and FromJSON", CodecMisuseNoDecoder,
+			func() error { _, err := ToCBORWithin[uint64](1, noDecoder, 0); return err },
+			func() error { _, err := FromJSON[uint64]("{", noDecoder); return err }},
+		{"ToCBORWithin a negative limit and DecodeWithin a weight of 0", CodecMisuseSchemaSizeBounds,
+			func() error {
+				_, err := ToCBORWithin[[]uint64](nil, VecOf[uint64]{Lo: 1, Hi: Some(0), Elem: UintCodec{}}, -1)
+				return err
+			},
+			func() error {
+				_, err := DecodeWithin[[]uint64](empty, 0, VecOf[uint64]{Lo: 1, Hi: Some(0), Elem: UintCodec{}})
+				return err
+			}},
+	}
+	for _, c := range cases {
+		if got, want := c.encode(), mismatchOf(SchemaReasonMisuse{Misuse: c.misuse}); got != want {
+			t.Errorf("%s, encoding: %#v, want %#v", c.name, got, want)
+		}
+		if got, want := c.decode(), error(Failure(DecodeReasonMisuse{Misuse: c.misuse})); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s, decoding: %#v, want %#v", c.name, got, want)
+		}
+	}
+	// an absent field or value: a field's misuse is refused at its key
+	if _, err := EncodeOptional(None[uint64](), Encoding{}, nil); err != mismatchOf(SchemaReasonMisuse{Misuse: CodecMisuseNotACodec}) {
+		t.Errorf("an absent optional value: %#v", err)
+	}
+	if _, err := EncodeOptional(None[uint64](), Encoding{}, noEncoder); err != mismatchOf(SchemaReasonMisuse{Misuse: CodecMisuseNoEncoder}) {
+		t.Errorf("an absent optional value, without an encoder: %#v", err)
+	}
+	if _, err := OptionalField[uint64](Fields{}, "k", nil); !reflect.DeepEqual(err, error(Failure(DecodeReasonMisuse{Misuse: CodecMisuseNotACodec}).AtKey("k"))) {
+		t.Errorf("an absent optional field: %#v", err)
+	}
+	if _, err := Required[uint64](Fields{}, "k", noEncoder); !reflect.DeepEqual(err, error(Failure(DecodeReasonMisuse{Misuse: CodecMisuseNoEncoder}).AtKey("k"))) {
+		t.Errorf("an absent required field: %#v", err)
 	}
 }

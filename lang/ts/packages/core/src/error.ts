@@ -1,4 +1,5 @@
 import { bitLengthOf } from "./bigint.js";
+import { CANONICAL_MAX_ENCODED_BYTES } from "./generated/limits.js";
 import { isReadableArray, isRevokedProxy, readGuarded } from "./guard.js";
 import { isArrayLength } from "./iterator.js";
 import { isPreview, MAX_DECODED_PREVIEW_LENGTH, Preview, previewRefusal } from "./preview.js";
@@ -204,8 +205,18 @@ export function snapshotRefusal(given: unknown): CanonicalError | undefined {
   return snapshot === undefined || typeof given !== "object" || given === null ? undefined : keeping(given, deepFrozen(snapshot));
 }
 
+/**
+ * {@link snapshotRefusal} for what a typed encoder may refuse: a canonical refusal, or a value past the encode's weight
+ * budget, `TooLarge`, its limit a size bound (0 to the encoding ceiling). The kind is read once, then that kind's
+ * fields.
+ */
+export function snapshotEncodeRefusal(given: unknown): CanonicalError | TooLarge | undefined {
+  const snapshot = readFamily(given, ENCODE_REFUSAL);
+  return snapshot === undefined || typeof given !== "object" || given === null ? undefined : keeping(given, deepFrozen(snapshot));
+}
+
 /** `snapshot`, with `given` kept beside it: the refusal `given` kept, when it is a snapshot of this package's. */
-function keeping<E extends CanonicalError>(given: object, snapshot: E): E {
+function keeping<E extends CanonicalError | TooLarge>(given: object, snapshot: E): E {
   givenRefusals.set(snapshot, givenRefusals.get(given) ?? given);
   return snapshot;
 }
@@ -226,7 +237,7 @@ export function keepGiven<E extends CanonicalError>(from: CanonicalError, to: E)
  * for every other refusal (anything else, a JavaScript caller's primitive included). Found by `e`'s identity: no
  * property of it is read. Nothing reads it but the caller.
  */
-export const givenRefusal = (e: CanonicalError): object | undefined => givenRefusals.get(e);
+export const givenRefusal = (e: CanonicalError | TooLarge): object | undefined => givenRefusals.get(e);
 
 /** `failure` at `path`: its reason, and its retained cause when this package retained one. Internal to this package. */
 export function placed(failure: DecodeFailure, path: readonly PathSegment[]): DecodeFailure {
@@ -292,7 +303,7 @@ const MISUSE: Readonly<Record<CodecMisuse, string>> = {
 const bound = (b: IntegerBound | undefined): string =>
   b === undefined ? "" : b.kind === "Exact" ? b.value.toString() : `${b.negative ? "-" : ""}<${b.bits.toString()}-bit integer>`;
 
-const upTo = (n: bigint | undefined): string => (n === undefined ? "" : n.toString());
+const upTo = (n: number | undefined): string => (n === undefined ? "" : n.toString());
 
 /** A refused integer as a message names it: by its sign and its magnitude's bit length, never its digits. */
 const integer = (negative: boolean, bits: number): string => `${negative ? "a negative" : "an"} integer of ${bits.toString()} bits`;
@@ -435,6 +446,7 @@ const HOST_TYPES: Readonly<Record<HostType, string>> = Object.freeze({
   buildStep: "a built-value step",
   callerResult: "a result of the type the function must give",
   backends: "the native backends the SDK loaded (Java's Backends)",
+  bloomFilter: "a BloomFilter",
   signatureScheme: "a signature scheme's name",
   signingScheme: "a signing scheme's name",
   vrfSuite: "a VRF suite's name",
@@ -492,10 +504,13 @@ const HOST_TYPES: Readonly<Record<HostType, string>> = Object.freeze({
   delta: "a delta",
   replica: "a replica",
   program: "a Program",
-  programOrCompiled: "a Program or a Compiled program",
   compiledProgram: "a Compiled program",
   bindings: "host Bindings",
   gasSchedule: "a published gas schedule",
+  programSource: "a Program or an Input",
+  givenProgram: "a Program, a Compiled program or an Input",
+  givenData: "a canonical value or an Input",
+  input: "a program's or data's text or canonical CBOR (Java's Jlvm.Input)",
 } satisfies Record<HostType, string>);
 
 // ------------------------------------------------------------------------------------------------ reading a reason
@@ -542,10 +557,12 @@ const JSON_KINDS = membersOf({ null: true, boolean: true, number: true, string: 
 /** A size: a safe integer from 0. */
 const isSize = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 /**
- * A 64-bit size: a bigint from 0 to 2^63 - 1, a field a caller's own 64-bit value can reach (a size bound, a byte limit,
- * a length or offset in bytes; conformance.md section 6, "The integer rule").
+ * A 64-bit size: a bigint from 0 to 2^63 - 1, a field a caller's own 64-bit value can reach (a length or offset in
+ * bytes; conformance.md section 6, "The integer rule").
  */
 const isWideSize = (x: unknown): x is bigint => typeof x === "bigint" && x >= 0n && x <= 9223372036854775807n;
+/** A size bound: a whole number from 0 to the encoding ceiling, the most any size bound is (conformance.md section 6). */
+const isSizeBound = (x: unknown): x is number => isSize(x) && x <= CANONICAL_MAX_ENCODED_BYTES;
 const member = (x: unknown, of: readonly string[]): x is string => typeof x === "string" && of.includes(x);
 
 /** `x`'s field `k`, read once, guarded: a getter or Proxy trap run by an earlier read may have revoked `x`. */
@@ -572,8 +589,8 @@ const isInt32 = (x: unknown): x is number => typeof x === "number" && Number.isS
 /** A field that is a size, or `undefined`. */
 const sizeOf = (x: unknown): number | undefined => (isSize(x) ? x : undefined);
 
-/** A field that is a 64-bit size, or `undefined`. */
-const wideSizeOf = (x: unknown): bigint | undefined => (isWideSize(x) ? x : undefined);
+/** A field that is a size bound, or `undefined`. */
+const sizeBoundOf = (x: unknown): number | undefined => (isSizeBound(x) ? x : undefined);
 
 /**
  * An integer bound, as a fresh copy, or `undefined` for anything else: an `Exact` end from -2^128 to 2^128 - 1, or a
@@ -743,17 +760,17 @@ const JSON_DECODER_PATH: Readonly<Record<JsonDecoderPathKind, (x: object) => Jso
 
 /**
  * The size fields of a length reason: `actual` (a byte string's, a 64-bit size; a text's or an array's, a size), then
- * the bounds `lower` and an optional `upper` (64-bit sizes), each read before the next.
+ * the bounds `lower` and an optional `upper` (size bounds, never past the encoding ceiling), each read before the next.
  */
 function lengthFields<A extends number | bigint>(
   x: object,
   isActual: (v: unknown) => v is A,
-): { readonly actual: A; readonly lower: bigint; readonly upper?: bigint } | undefined {
+): { readonly actual: A; readonly lower: number; readonly upper?: number } | undefined {
   const actual = field(x, "actual");
   if (!isActual(actual)) return undefined;
   const lower = field(x, "lower");
-  if (!isWideSize(lower)) return undefined;
-  const upper = optionalField(x, "upper", wideSizeOf);
+  if (!isSizeBound(lower)) return undefined;
+  const upper = optionalField(x, "upper", sizeBoundOf);
   if (upper === null) return undefined;
   return { actual, lower, ...(upper === undefined ? {} : { upper }) };
 }
@@ -878,6 +895,7 @@ export const readSchemaReason = (x: unknown): SchemaReason | undefined => readFa
  */
 export const readCanonicalError = (x: unknown): CanonicalError | undefined => readFamily(x, CANONICAL_ERROR);
 
+
 /**
  * A canonical refusal (`canonical-error`): each kind with its fields, read into a snapshot in the schema's order and
  * each of its type before the next is read (closed choices from their lists, previews as a codec writes them, nested
@@ -938,6 +956,20 @@ const CANONICAL_ERROR: Readonly<Record<CanonicalErrorKind, (x: object) => Canoni
     return item === undefined ? undefined : { kind: "Unsupported", offset, item };
   },
   InvalidUtf8: withOffset("InvalidUtf8"),
+});
+
+/**
+ * A typed encoder's refusal: a canonical refusal's kinds, and `TooLarge` with a size bound as its limit (`0` to the
+ * encoding ceiling, which no budget as applied passes).
+ */
+const ENCODE_REFUSAL: Readonly<Record<CanonicalErrorKind | "TooLarge", (x: object) => CanonicalError | TooLarge | undefined>> = Object.freeze<
+  Record<CanonicalErrorKind | "TooLarge", (x: object) => CanonicalError | TooLarge | undefined>
+>({
+  ...CANONICAL_ERROR,
+  TooLarge: (x: object) => {
+    const limit = field(x, "limit");
+    return isSizeBound(limit) ? { kind: "TooLarge", limit } : undefined;
+  },
 });
 
 /** A value-kind array of 1 to 8 members, read by index (its length once), as a fresh copy. */

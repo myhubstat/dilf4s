@@ -8,6 +8,7 @@ import cats.effect.{ExitCode, IO, IOApp}
 import xyz.kd5ujc.accumulators.{ProofFixture, ValueCommitment}
 import xyz.kd5ujc.core.canonical.{CanonicalJson, CanonicalValue, DecodeFailure, DecodeReason, IntegerBound, Preview}
 import xyz.kd5ujc.core.hash.{HashError, Sha256}
+import xyz.kd5ujc.core.vectors.CanonicalVectors
 import xyz.kd5ujc.models.codec_errors.PathSegment
 import xyz.kd5ujc.models.merkle_vectors.MerkleProofKind
 
@@ -19,7 +20,7 @@ import weaver.SimpleIOSuite
 /** Conformance vectors for docs/specs/merkle.md, over the Certificate Transparency test leaves. */
 object MerkleVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "merkle_v2.json")
+  val path: Path = Paths.get("shared", "vectors", "merkle_v3.json")
 
   val leaves: Vector[ByteVector] = Vector(
     hex"",
@@ -46,6 +47,51 @@ object MerkleVectors {
       "cbor"       -> xyz.kd5ujc.core.canonical.CanonicalGens.encoded(v).toHex.asJson,
       "commitment" -> c.toHex.asJson,
       "leafHash"   -> m.leaf(c).hex.asJson
+    )
+  }
+
+  /**
+   * The value commitment within a limit (merkle.md §2; canonical-encoding.md §4), by `ValueCommitment.bytesWithin`: a
+   * nested value one byte under its commitment's length (tag and encoding), at it and one over; a byte string, whose
+   * commitment is its tag and raw bytes (25 for 24 bytes), never its encoding (26); and a limit past the ceiling,
+   * applied as it, for a value within it and one past it, built with shared parts (CanonicalVectors.Shared).
+   */
+  val commitmentLimits: List[(String, CanonicalVectors.Shared, List[Long])] = {
+    val nested = CanonicalJson
+      .parse("""{"b":[1,0.5,true,null,"é"],"a":{"k":-18446744073709551617}}""")
+      .fold(e => throw ProofFixture.Failure(e), identity)
+    val n = 1L + xyz.kd5ujc.core.canonical.CanonicalGens.encoded(nested).size
+    val beyond = CanonicalVectors.beyondCeiling
+    List(
+      (
+        "a nested value: one byte under its tag and encoding, at them and one over",
+        CanonicalVectors.Shared.of(nested),
+        List(n - 1, n, n + 1)
+      ),
+      (
+        "24 bytes: committed as the tag and the raw bytes, 25, not the tag and their encoding, 26",
+        CanonicalVectors.Shared.of(CanonicalValue.bytes(ByteVector.fill(24)(0xab))),
+        List(24L, 25L, 26L)
+      ),
+      ("a value within a limit past the ceiling, which is applied as the ceiling", CanonicalVectors.Shared.of(nested), List(beyond)),
+      (
+        "a value past the ceiling, built with shared parts: TooLarge at the ceiling, from its weight",
+        CanonicalVectors.Shared.pastCeiling,
+        List(beyond)
+      )
+    )
+  }
+
+  private def commitmentLimit(name: String, v: CanonicalVectors.Shared, maxBytes: Long): Json = {
+    import xyz.kd5ujc.core.canonical.CanonicalWire.given
+    val result = ValueCommitment.bytesWithin(v.value, maxBytes)
+    Json.fromFields(
+      List("name" -> name.asJson, "value" -> v.leafHex.asJson) ++ Option
+        .when(v.wraps.nonEmpty)("steps" -> v.wrapsHex.map { case (t, n) => Json.obj("template" -> t.asJson, "times" -> n.asJson) }.asJson)
+        .toList ++ List(
+        "maxBytes" -> maxBytes.asJson,
+        "outcome"  -> result.fold(e => Json.obj("encodeError" -> ProofFixture.wireJson(e)), _ => "accepted".asJson)
+      ) ++ result.toOption.map(c => "commitment" -> c.toHex.asJson).toList
     )
   }
 
@@ -160,7 +206,7 @@ object MerkleVectors {
     val trees = (0 to leaves.size).map(n => MerkleTree.fromLeafHashes[Sha256](leaves.take(n).map(m.leaf)))
     Json.obj(
       "spec"       -> "docs/specs/merkle.md".asJson,
-      "version"    -> 2.asJson,
+      "version"    -> 3.asJson,
       "hash"       -> "SHA-256".asJson,
       "leaves"     -> leaves.map(_.toHex).asJson,
       "leafHashes" -> leaves.map(l => m.leaf(l).hex).asJson,
@@ -178,7 +224,8 @@ object MerkleVectors {
       }.asJson,
       "valueCommitments" -> (committedBytes.map(CanonicalValue.bytes) ++
       committedJson.map(j => CanonicalJson.parse(j).fold(e => throw ProofFixture.Failure(e), identity))).map(commitment(_, m)).asJson,
-      "malformed" -> malformed.map { case (name, kind, proof, error) => malformedRow(name, kind, proof, error) }.asJson
+      "commitmentLimits" -> commitmentLimits.flatMap { case (name, v, limits) => limits.map(commitmentLimit(name, v, _)) }.asJson,
+      "malformed"        -> malformed.map { case (name, kind, proof, error) => malformedRow(name, kind, proof, error) }.asJson
     )
   }
 
@@ -198,6 +245,30 @@ object MerkleVectorsSuite extends SimpleIOSuite {
         committed == MerkleVectors.render,
         s"${MerkleVectors.path} is stale; regenerate with: tools/sbt \"accumulators/Test/runMain xyz.kd5ujc.accumulators.merkle.MerkleVectorGen\""
       )
+    }
+  }
+
+  test("each commitment limit row is the outcome of bytesWithin, and of bytes where the limit is past the ceiling") {
+    import xyz.kd5ujc.core.canonical.{BuiltValues, Cbor, CanonicalWire}
+    import xyz.kd5ujc.models.merkle_vectors.{MerkleCommitmentOutcome, MerkleCommitmentRefusal, MerkleVectors => Wire}
+    IO(new String(Files.readAllBytes(MerkleVectors.path), UTF_8)).map { text =>
+      val rows =
+        CanonicalJson.parse(text).flatMap(Wire.codec.decoder.decode(_)).fold(e => throw ProofFixture.Failure(e), _.commitmentLimits)
+      def outcome(r: Either[Cbor.TooLarge, ByteVector]): (MerkleCommitmentOutcome, Option[String]) =
+        r.fold(e => MerkleCommitmentRefusal(CanonicalWire.tooLarge.wire(e)) -> None, c => MerkleCommitmentOutcome.Accepted -> Some(c.toHex))
+      rows.foldLeft(expect.same(8, rows.size)) { (acc, r) =>
+        val v = ProofFixture.get(BuiltValues.limitValue(r.value, r.steps.getOrElse(Vector.empty).map(w => w.template -> w.times)))
+        // a limit past a Long is past the ceiling: saturated, never wrapped, so the SDK applies its own ceiling
+        val max = r.maxBytes.min(BigInt(Long.MaxValue)).toLong
+        acc
+          .and(expect.same(r.name -> (r.outcome, r.commitment), r.name -> outcome(ValueCommitment.bytesWithin(v, max))))
+          .and(
+            expect.same(
+              Option.when(max >= Cbor.MaxEncodedBytes)(r.name -> (r.outcome, r.commitment)),
+              Option.when(max >= Cbor.MaxEncodedBytes)(r.name -> outcome(ValueCommitment.bytes(v)))
+            )
+          )
+      }
     }
   }
 

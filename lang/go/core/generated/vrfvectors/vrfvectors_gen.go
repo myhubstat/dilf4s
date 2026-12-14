@@ -21,6 +21,22 @@ func DecodeHex(v core.Value) (Hex, error) {
 	return core.Matching{Pattern: core.PatternHex}.Decode(v)
 }
 
+// HexCodec is Hex's codec (EncodeHex, DecodeHex), as composites and entry points take it.
+type HexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeHex.
+func (HexCodec) Encode(x Hex, at core.Encoding) (core.Value, error) {
+	return EncodeHex(x, at)
+}
+
+// Decode is DecodeHex.
+func (HexCodec) Decode(v core.Value) (Hex, error) {
+	return DecodeHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *HexCodec) IsNil() bool { return c == nil }
+
 // VrfKey is `vrf-key` (shared/schemas/vrf-vectors.cddl).
 type VrfKey struct {
 	// Seed is the `seed` entry.
@@ -54,7 +70,7 @@ func EncodeVrfKey(x VrfKey, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[VrfProof]{Lo: 0, Hi: -1, Enc: EncodeVrfProof, Dec: DecodeVrfProof}.Encode(x.Proofs, inner)
+	f3, err := core.VecOf[VrfProof]{Lo: 0, Hi: core.None[int](), Elem: VrfProofCodec{}}.Encode(x.Proofs, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -67,24 +83,40 @@ func DecodeVrfKey(v core.Value) (VrfKey, error) {
 	if err != nil {
 		return VrfKey{}, err
 	}
-	f0, err := core.Required(f, "seed", DecodeHex)
+	f0, err := core.Required(f, "seed", HexCodec{})
 	if err != nil {
 		return VrfKey{}, err
 	}
-	f1, err := core.Required(f, "signingKey", DecodeHex)
+	f1, err := core.Required(f, "signingKey", HexCodec{})
 	if err != nil {
 		return VrfKey{}, err
 	}
-	f2, err := core.Required(f, "verifyingKey", DecodeHex)
+	f2, err := core.Required(f, "verifyingKey", HexCodec{})
 	if err != nil {
 		return VrfKey{}, err
 	}
-	f3, err := core.Required(f, "proofs", core.VecOf[VrfProof]{Lo: 0, Hi: -1, Enc: EncodeVrfProof, Dec: DecodeVrfProof}.Decode)
+	f3, err := core.Required(f, "proofs", core.VecOf[VrfProof]{Lo: 0, Hi: core.None[int](), Elem: VrfProofCodec{}})
 	if err != nil {
 		return VrfKey{}, err
 	}
 	return VrfKey{Seed: f0, SigningKey: f1, VerifyingKey: f2, Proofs: f3}, nil
 }
+
+// VrfKeyCodec is VrfKey's codec (EncodeVrfKey, DecodeVrfKey), as composites and entry points take it.
+type VrfKeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfKey.
+func (VrfKeyCodec) Encode(x VrfKey, at core.Encoding) (core.Value, error) {
+	return EncodeVrfKey(x, at)
+}
+
+// Decode is DecodeVrfKey.
+func (VrfKeyCodec) Decode(v core.Value) (VrfKey, error) {
+	return DecodeVrfKey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfKeyCodec) IsNil() bool { return c == nil }
 
 // VrfKeyCase is `vrf-key-case` (shared/schemas/vrf-vectors.cddl).
 //
@@ -136,24 +168,40 @@ func DecodeVrfKeyCase(v core.Value) (VrfKeyCase, error) {
 	if err != nil {
 		return VrfKeyCase{}, err
 	}
-	f0, err := core.Required(f, "suite", core.DecodeText)
+	f0, err := core.Required(f, "suite", core.TextCodec{})
 	if err != nil {
 		return VrfKeyCase{}, err
 	}
-	f1, err := core.Required(f, "name", core.DecodeText)
+	f1, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return VrfKeyCase{}, err
 	}
-	f2, err := core.Required(f, "bytes", DecodeHex)
+	f2, err := core.Required(f, "bytes", HexCodec{})
 	if err != nil {
 		return VrfKeyCase{}, err
 	}
-	f3, err := core.Required(f, "result", DecodeVrfKeyResult)
+	f3, err := core.Required(f, "result", VrfKeyResultCodec{})
 	if err != nil {
 		return VrfKeyCase{}, err
 	}
 	return VrfKeyCase{Suite: f0, Name: f1, Bytes: f2, Result: f3}, nil
 }
+
+// VrfKeyCaseCodec is VrfKeyCase's codec (EncodeVrfKeyCase, DecodeVrfKeyCase), as composites and entry points take it.
+type VrfKeyCaseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfKeyCase.
+func (VrfKeyCaseCodec) Encode(x VrfKeyCase, at core.Encoding) (core.Value, error) {
+	return EncodeVrfKeyCase(x, at)
+}
+
+// Decode is DecodeVrfKeyCase.
+func (VrfKeyCaseCodec) Decode(v core.Value) (VrfKeyCase, error) {
+	return DecodeVrfKeyCase(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfKeyCaseCodec) IsNil() bool { return c == nil }
 
 // VrfKeyResult is `vrf-key-result` (shared/schemas/vrf-vectors.cddl): a choice of VrfRefusal and VrfKeyResultAccepted, each held by value (a pointer to one is no alternative).
 type VrfKeyResult interface {
@@ -197,6 +245,22 @@ func DecodeVrfKeyResult(v core.Value) (VrfKeyResult, error) {
 	}
 }
 
+// VrfKeyResultCodec is VrfKeyResult's codec (EncodeVrfKeyResult, DecodeVrfKeyResult), as composites and entry points take it.
+type VrfKeyResultCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfKeyResult.
+func (VrfKeyResultCodec) Encode(x VrfKeyResult, at core.Encoding) (core.Value, error) {
+	return EncodeVrfKeyResult(x, at)
+}
+
+// Decode is DecodeVrfKeyResult.
+func (VrfKeyResultCodec) Decode(v core.Value) (VrfKeyResult, error) {
+	return DecodeVrfKeyResult(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfKeyResultCodec) IsNil() bool { return c == nil }
+
 // VrfProof is `vrf-proof` (shared/schemas/vrf-vectors.cddl).
 type VrfProof struct {
 	// Alpha is the `alpha` entry.
@@ -236,20 +300,36 @@ func DecodeVrfProof(v core.Value) (VrfProof, error) {
 	if err != nil {
 		return VrfProof{}, err
 	}
-	f0, err := core.Required(f, "alpha", DecodeHex)
+	f0, err := core.Required(f, "alpha", HexCodec{})
 	if err != nil {
 		return VrfProof{}, err
 	}
-	f1, err := core.Required(f, "pi", DecodeHex)
+	f1, err := core.Required(f, "pi", HexCodec{})
 	if err != nil {
 		return VrfProof{}, err
 	}
-	f2, err := core.Required(f, "beta", DecodeHex)
+	f2, err := core.Required(f, "beta", HexCodec{})
 	if err != nil {
 		return VrfProof{}, err
 	}
 	return VrfProof{Alpha: f0, Pi: f1, Beta: f2}, nil
 }
+
+// VrfProofCodec is VrfProof's codec (EncodeVrfProof, DecodeVrfProof), as composites and entry points take it.
+type VrfProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfProof.
+func (VrfProofCodec) Encode(x VrfProof, at core.Encoding) (core.Value, error) {
+	return EncodeVrfProof(x, at)
+}
+
+// Decode is DecodeVrfProof.
+func (VrfProofCodec) Decode(v core.Value) (VrfProof, error) {
+	return DecodeVrfProof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfProofCodec) IsNil() bool { return c == nil }
 
 // VrfRefusal is `vrf-refusal` (shared/schemas/vrf-vectors.cddl).
 //
@@ -278,12 +358,28 @@ func DecodeVrfRefusal(v core.Value) (VrfRefusal, error) {
 	if err != nil {
 		return VrfRefusal{}, err
 	}
-	f0, err := core.Required(f, "error", cryptoerrors.DecodeVrfError)
+	f0, err := core.Required(f, "error", cryptoerrors.VrfErrorCodec{})
 	if err != nil {
 		return VrfRefusal{}, err
 	}
 	return VrfRefusal{Error: f0}, nil
 }
+
+// VrfRefusalCodec is VrfRefusal's codec (EncodeVrfRefusal, DecodeVrfRefusal), as composites and entry points take it.
+type VrfRefusalCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfRefusal.
+func (VrfRefusalCodec) Encode(x VrfRefusal, at core.Encoding) (core.Value, error) {
+	return EncodeVrfRefusal(x, at)
+}
+
+// Decode is DecodeVrfRefusal.
+func (VrfRefusalCodec) Decode(v core.Value) (VrfRefusal, error) {
+	return DecodeVrfRefusal(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfRefusalCodec) IsNil() bool { return c == nil }
 
 // VrfRejection is `vrf-rejection` (shared/schemas/vrf-vectors.cddl).
 //
@@ -348,32 +444,48 @@ func DecodeVrfRejection(v core.Value) (VrfRejection, error) {
 	if err != nil {
 		return VrfRejection{}, err
 	}
-	f0, err := core.Required(f, "suite", core.DecodeText)
+	f0, err := core.Required(f, "suite", core.TextCodec{})
 	if err != nil {
 		return VrfRejection{}, err
 	}
-	f1, err := core.Required(f, "name", core.DecodeText)
+	f1, err := core.Required(f, "name", core.TextCodec{})
 	if err != nil {
 		return VrfRejection{}, err
 	}
-	f2, err := core.Required(f, "verifyingKey", DecodeHex)
+	f2, err := core.Required(f, "verifyingKey", HexCodec{})
 	if err != nil {
 		return VrfRejection{}, err
 	}
-	f3, err := core.Required(f, "alpha", DecodeHex)
+	f3, err := core.Required(f, "alpha", HexCodec{})
 	if err != nil {
 		return VrfRejection{}, err
 	}
-	f4, err := core.Required(f, "pi", DecodeHex)
+	f4, err := core.Required(f, "pi", HexCodec{})
 	if err != nil {
 		return VrfRejection{}, err
 	}
-	f5, err := core.Required(f, "result", DecodeVrfResult)
+	f5, err := core.Required(f, "result", VrfResultCodec{})
 	if err != nil {
 		return VrfRejection{}, err
 	}
 	return VrfRejection{Suite: f0, Name: f1, VerifyingKey: f2, Alpha: f3, Pi: f4, Result: f5}, nil
 }
+
+// VrfRejectionCodec is VrfRejection's codec (EncodeVrfRejection, DecodeVrfRejection), as composites and entry points take it.
+type VrfRejectionCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfRejection.
+func (VrfRejectionCodec) Encode(x VrfRejection, at core.Encoding) (core.Value, error) {
+	return EncodeVrfRejection(x, at)
+}
+
+// Decode is DecodeVrfRejection.
+func (VrfRejectionCodec) Decode(v core.Value) (VrfRejection, error) {
+	return DecodeVrfRejection(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfRejectionCodec) IsNil() bool { return c == nil }
 
 // VrfResult is `vrf-result` (shared/schemas/vrf-vectors.cddl): a choice of VrfRefusal and VrfResultValid, each held by value (a pointer to one is no alternative).
 type VrfResult interface {
@@ -417,6 +529,22 @@ func DecodeVrfResult(v core.Value) (VrfResult, error) {
 	}
 }
 
+// VrfResultCodec is VrfResult's codec (EncodeVrfResult, DecodeVrfResult), as composites and entry points take it.
+type VrfResultCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfResult.
+func (VrfResultCodec) Encode(x VrfResult, at core.Encoding) (core.Value, error) {
+	return EncodeVrfResult(x, at)
+}
+
+// Decode is DecodeVrfResult.
+func (VrfResultCodec) Decode(v core.Value) (VrfResult, error) {
+	return DecodeVrfResult(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfResultCodec) IsNil() bool { return c == nil }
+
 // VrfSuite is `vrf-suite` (shared/schemas/vrf-vectors.cddl).
 type VrfSuite struct {
 	// Suite is the `suite` entry.
@@ -436,7 +564,7 @@ func EncodeVrfSuite(x VrfSuite, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.VecOf[VrfKey]{Lo: 0, Hi: -1, Enc: EncodeVrfKey, Dec: DecodeVrfKey}.Encode(x.Keys, inner)
+	f1, err := core.VecOf[VrfKey]{Lo: 0, Hi: core.None[int](), Elem: VrfKeyCodec{}}.Encode(x.Keys, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -449,16 +577,32 @@ func DecodeVrfSuite(v core.Value) (VrfSuite, error) {
 	if err != nil {
 		return VrfSuite{}, err
 	}
-	f0, err := core.Required(f, "suite", core.DecodeText)
+	f0, err := core.Required(f, "suite", core.TextCodec{})
 	if err != nil {
 		return VrfSuite{}, err
 	}
-	f1, err := core.Required(f, "keys", core.VecOf[VrfKey]{Lo: 0, Hi: -1, Enc: EncodeVrfKey, Dec: DecodeVrfKey}.Decode)
+	f1, err := core.Required(f, "keys", core.VecOf[VrfKey]{Lo: 0, Hi: core.None[int](), Elem: VrfKeyCodec{}})
 	if err != nil {
 		return VrfSuite{}, err
 	}
 	return VrfSuite{Suite: f0, Keys: f1}, nil
 }
+
+// VrfSuiteCodec is VrfSuite's codec (EncodeVrfSuite, DecodeVrfSuite), as composites and entry points take it.
+type VrfSuiteCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfSuite.
+func (VrfSuiteCodec) Encode(x VrfSuite, at core.Encoding) (core.Value, error) {
+	return EncodeVrfSuite(x, at)
+}
+
+// Decode is DecodeVrfSuite.
+func (VrfSuiteCodec) Decode(v core.Value) (VrfSuite, error) {
+	return DecodeVrfSuite(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfSuiteCodec) IsNil() bool { return c == nil }
 
 // VrfVectors is `vrf-vectors` (shared/schemas/vrf-vectors.cddl).
 type VrfVectors struct {
@@ -486,15 +630,15 @@ func EncodeVrfVectors(x VrfVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[VrfSuite]{Lo: 0, Hi: -1, Enc: EncodeVrfSuite, Dec: DecodeVrfSuite}.Encode(x.Suites, inner)
+	f2, err := core.VecOf[VrfSuite]{Lo: 0, Hi: core.None[int](), Elem: VrfSuiteCodec{}}.Encode(x.Suites, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[VrfRejection]{Lo: 0, Hi: -1, Enc: EncodeVrfRejection, Dec: DecodeVrfRejection}.Encode(x.Rejections, inner)
+	f3, err := core.VecOf[VrfRejection]{Lo: 0, Hi: core.None[int](), Elem: VrfRejectionCodec{}}.Encode(x.Rejections, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := core.VecOf[VrfKeyCase]{Lo: 0, Hi: -1, Enc: EncodeVrfKeyCase, Dec: DecodeVrfKeyCase}.Encode(x.KeyDecoding, inner)
+	f4, err := core.VecOf[VrfKeyCase]{Lo: 0, Hi: core.None[int](), Elem: VrfKeyCaseCodec{}}.Encode(x.KeyDecoding, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -507,23 +651,39 @@ func DecodeVrfVectors(v core.Value) (VrfVectors, error) {
 	if err != nil {
 		return VrfVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/vrf.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/vrf.md"}); err != nil {
 		return VrfVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(2)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 2}); err != nil {
 		return VrfVectors{}, err
 	}
-	f2, err := core.Required(f, "suites", core.VecOf[VrfSuite]{Lo: 0, Hi: -1, Enc: EncodeVrfSuite, Dec: DecodeVrfSuite}.Decode)
+	f2, err := core.Required(f, "suites", core.VecOf[VrfSuite]{Lo: 0, Hi: core.None[int](), Elem: VrfSuiteCodec{}})
 	if err != nil {
 		return VrfVectors{}, err
 	}
-	f3, err := core.Required(f, "rejections", core.VecOf[VrfRejection]{Lo: 0, Hi: -1, Enc: EncodeVrfRejection, Dec: DecodeVrfRejection}.Decode)
+	f3, err := core.Required(f, "rejections", core.VecOf[VrfRejection]{Lo: 0, Hi: core.None[int](), Elem: VrfRejectionCodec{}})
 	if err != nil {
 		return VrfVectors{}, err
 	}
-	f4, err := core.Required(f, "keyDecoding", core.VecOf[VrfKeyCase]{Lo: 0, Hi: -1, Enc: EncodeVrfKeyCase, Dec: DecodeVrfKeyCase}.Decode)
+	f4, err := core.Required(f, "keyDecoding", core.VecOf[VrfKeyCase]{Lo: 0, Hi: core.None[int](), Elem: VrfKeyCaseCodec{}})
 	if err != nil {
 		return VrfVectors{}, err
 	}
 	return VrfVectors{Suites: f2, Rejections: f3, KeyDecoding: f4}, nil
 }
+
+// VrfVectorsCodec is VrfVectors's codec (EncodeVrfVectors, DecodeVrfVectors), as composites and entry points take it.
+type VrfVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVrfVectors.
+func (VrfVectorsCodec) Encode(x VrfVectors, at core.Encoding) (core.Value, error) {
+	return EncodeVrfVectors(x, at)
+}
+
+// Decode is DecodeVrfVectors.
+func (VrfVectorsCodec) Decode(v core.Value) (VrfVectors, error) {
+	return DecodeVrfVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VrfVectorsCodec) IsNil() bool { return c == nil }

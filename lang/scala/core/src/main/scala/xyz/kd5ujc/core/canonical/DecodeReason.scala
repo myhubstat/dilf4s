@@ -31,7 +31,7 @@ enum DecodeReason {
 
   /** An integer outside the range, by its sign and [[MagnitudeBits]]. */
   case IntegerRange(negative: Boolean, bits: Int, lower: Option[IntegerBound], upper: Option[IntegerBound])
-  case ByteLength(actual: Long, lower: Long, upper: Option[Long])
+  case ByteLength(actual: Long, lower: Int, upper: Option[Int])
   case TextLength(actual: Long, lower: Int, upper: Option[Int])
   case ArrayLength(actual: Int, lower: Int, upper: Option[Int])
   case MissingKey(key: Preview)
@@ -64,7 +64,7 @@ enum DecodeReason {
     case UnknownKeys(count, first)       => s"$count unknown ${if (count == 1) "key" else "keys"}, the first $first"
     case IntegerLiteral(expected, neg, bits) => s"expected $expected, got ${DecodeReason.integer(neg, bits)}"
     case TextLiteral(expected, actual)       => s"expected $expected, got $actual"
-    case PatternMismatch(pattern, actual)    => s"$actual does not match ${pattern.regex.regex}"
+    case PatternMismatch(pattern, actual)    => s"$actual does not match ${pattern.source}"
     case UnknownTextAlternative(actual)      => s"$actual is not an alternative"
     case NoMapAlternative(keys)              => s"no alternative fits a map of $keys keys"
     case UnknownEnumInteger(name, neg, bits) => s"${DecodeReason.integer(neg, bits)} is not a ${name.short}"

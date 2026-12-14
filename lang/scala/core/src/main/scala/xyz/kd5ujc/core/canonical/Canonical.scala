@@ -7,16 +7,20 @@ import xyz.kd5ujc.numerics.Ratio
 
 import scodec.bits.ByteVector
 
-/** How a type maps into the canonical data model. A circe `Encoder` gives one through `CanonicalCirce.fromEncoder`. */
+/**
+ * How a type maps into the canonical data model: its value, or why it has none (outside the data model or its schema,
+ * or, for a generated model, past the default encoding weight budget, [[Codec.Refusal]]). A circe `Encoder` gives one
+ * through `CanonicalCirce.fromEncoder`.
+ */
 trait Canonical[A] {
-  def canonical(a: A): Either[CanonicalError, CanonicalValue]
+  def canonical(a: A): Either[Codec.Refusal, CanonicalValue]
 }
 
 object Canonical {
 
   def apply[A](implicit C: Canonical[A]): Canonical[A] = C
 
-  def instance[A](f: A => Either[CanonicalError, CanonicalValue]): Canonical[A] = (a: A) => f(a)
+  def instance[A](f: A => Either[Codec.Refusal, CanonicalValue]): Canonical[A] = (a: A) => f(a)
 
   def total[A](f: A => CanonicalValue): Canonical[A] = (a: A) => f(a).asRight
 

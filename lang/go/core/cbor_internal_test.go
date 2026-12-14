@@ -302,7 +302,7 @@ func TestABudgetRefusesAHeavyValueFromItsWeight(t *testing.T) {
 		if !errors.As(err, &tooLarge) || tooLarge.Limit != byteLimit(limit, MaxEncodedBytes) {
 			t.Errorf("within %d: %v", limit, err)
 		}
-		if got := tooLarge.EncodeError(); got != EncodeError(EncodeErrorTooLarge{Limit: uint64(byteLimit(limit, MaxEncodedBytes))}) {
+		if got := tooLarge.EncodeError(); got != EncodeError(EncodeErrorTooLarge{Limit: uint32(byteLimit(limit, MaxEncodedBytes))}) {
 			t.Errorf("within %d, on the wire: %#v", limit, got)
 		}
 	}

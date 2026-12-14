@@ -1,4 +1,4 @@
-"""`vrf_v2.json`, `kes_v2.json`, `sigma_v1.json`, `sigma_dilf4s_v1.json` and `sigma_refusals_v2.json` through the
+"""`vrf_v2.json`, `kes_v2.json`, `sigma_v1.json`, `sigma_dilf4s_v2.json` and `sigma_refusals_v3.json` through the
 Python API."""
 
 from enum import Enum
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 VRF: Final = load("vrf_v2.json")
 KES: Final = load("kes_v2.json")
-SIGMA_REFUSALS: Final = load("sigma_refusals_v2.json")
+SIGMA_REFUSALS: Final = load("sigma_refusals_v3.json")
 
 
 # ------------------------------------------------------------------------------------------------ VRF
@@ -280,7 +280,7 @@ def test_ergo_proofs() -> None:
 
 
 def test_dilf4s_proofs() -> None:
-    run_sigma("sigma_dilf4s_v1.json", SIGMA_REFUSALS["dilf4sCases"])
+    run_sigma("sigma_dilf4s_v2.json", SIGMA_REFUSALS["dilf4sCases"])
 
 
 def test_sigma_refusals_whole() -> None:
@@ -330,10 +330,10 @@ VALID_NAMES: Final = frozenset(
 
 
 def test_every_valid_dilf4s_proof_is_proved_again_from_its_seed() -> None:
-    """Each valid proof of sigma_dilf4s_v1.json, byte for byte, from the proposition and from its form. Each of the
+    """Each valid proof of sigma_dilf4s_v2.json, byte for byte, from the proposition and from its form. Each of the
     other 100 cases tampers with a valid one once in each way, holding its proposition and secrets: `other-message` is
     proved for its own message, and the 80 others keep their valid case's message."""
-    cases = [(SigmaKind(c["kind"]), c) for c in load("sigma_dilf4s_v1.json")["cases"]]
+    cases = [(SigmaKind(c["kind"]), c) for c in load("sigma_dilf4s_v2.json")["cases"]]
     assert len(cases) == 120
     valid = {c["name"]: c for kind, c in cases if kind is SigmaKind.VALID}
     assert set(valid) == VALID_NAMES, "the valid cases, by name"

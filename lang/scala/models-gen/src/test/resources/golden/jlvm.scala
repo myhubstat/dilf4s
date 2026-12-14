@@ -3,19 +3,35 @@ package xyz.kd5ujc.models.jlvm
 
 import xyz.kd5ujc.core.canonical.{Canonical, CanonicalDecoder, CanonicalEntries, CanonicalValue, Codec}
 
-final case class JlvmApply(op: JlvmOp, args: Vector[JlvmExpr])
+final case class JlvmApply(op: JlvmOp, args: Vector[JlvmExpr]) {
+
+  /** The derived equality, compared from a worklist: a `JlvmExpr` holds itself as deep as a caller builds it. */
+  override def equals(that: _root_.scala.Any): Boolean =
+    that match {
+      case b: JlvmApply => _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.same(this, b)
+      case _ => false
+    }
+
+  /** The derived hash, computed on a stack of its own. */
+  override def hashCode: Int = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.hashed(this)
+
+  /** The derived rendering to `Walks.Depth` levels of `JlvmExpr`, each deeper one `…`. */
+  override def toString: String = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.rendered(this)
+}
 
 object JlvmApply {
-  lazy val codec: Codec[JlvmApply] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("op", Codec.defer(JlvmOp.codec), a.op),
-        Codec.field("args", Codec.vector(Codec.defer(JlvmExpr.codec), 0, None), a.args)
+  private lazy val field_op: Codec[JlvmOp] = Codec.defer(JlvmOp.codec)
+  private lazy val field_args: Codec[Vector[JlvmExpr]] = Codec.vector(Codec.defer(JlvmExpr.codec), 0, None)
+  lazy val codec: Codec[JlvmApply] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("op", field_op, a.op, inner),
+        Codec.field("args", field_args, a.args, inner)
       )),
     CanonicalDecoder.record(Set("op", "args")) { fields$ =>
       for {
-        op <- fields$.required("op")(using Codec.defer(JlvmOp.codec).decoder)
-        args <- fields$.required("args")(using Codec.vector(Codec.defer(JlvmExpr.codec), 0, None).decoder)
+        op <- fields$.required("op")(using field_op.decoder)
+        args <- fields$.required("args")(using field_args.decoder)
       } yield JlvmApply(op, args)
     }
   )
@@ -23,17 +39,32 @@ object JlvmApply {
   given CanonicalDecoder[JlvmApply] = codec.decoder
 }
 
-final case class JlvmArray(arr: Vector[JlvmExpr])
+final case class JlvmArray(arr: Vector[JlvmExpr]) {
+
+  /** The derived equality, compared from a worklist: a `JlvmExpr` holds itself as deep as a caller builds it. */
+  override def equals(that: _root_.scala.Any): Boolean =
+    that match {
+      case b: JlvmArray => _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.same(this, b)
+      case _ => false
+    }
+
+  /** The derived hash, computed on a stack of its own. */
+  override def hashCode: Int = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.hashed(this)
+
+  /** The derived rendering to `Walks.Depth` levels of `JlvmExpr`, each deeper one `…`. */
+  override def toString: String = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.rendered(this)
+}
 
 object JlvmArray {
-  lazy val codec: Codec[JlvmArray] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("arr", Codec.vector(Codec.defer(JlvmExpr.codec), 0, None), a.arr)
+  private lazy val field_arr: Codec[Vector[JlvmExpr]] = Codec.vector(Codec.defer(JlvmExpr.codec), 0, None)
+  lazy val codec: Codec[JlvmArray] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("arr", field_arr, a.arr, inner)
       )),
     CanonicalDecoder.record(Set("arr")) { fields$ =>
       for {
-        arr <- fields$.required("arr")(using Codec.vector(Codec.defer(JlvmExpr.codec), 0, None).decoder)
+        arr <- fields$.required("arr")(using field_arr.decoder)
       } yield JlvmArray(arr)
     }
   )
@@ -44,19 +75,19 @@ object JlvmArray {
 type JlvmExpr = xyz.kd5ujc.models.jlvm.JlvmNull | xyz.kd5ujc.models.jlvm.JlvmLit | xyz.kd5ujc.models.jlvm.JlvmVar | xyz.kd5ujc.models.jlvm.JlvmVarAt | xyz.kd5ujc.models.jlvm.JlvmApply | xyz.kd5ujc.models.jlvm.JlvmSpread | xyz.kd5ujc.models.jlvm.JlvmArray | xyz.kd5ujc.models.jlvm.JlvmMap
 
 object JlvmExpr {
-  lazy val codec: Codec[JlvmExpr] = Codec(
-    {
-      case a: xyz.kd5ujc.models.jlvm.JlvmNull => xyz.kd5ujc.models.jlvm.JlvmNull.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmLit => xyz.kd5ujc.models.jlvm.JlvmLit.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmVar => xyz.kd5ujc.models.jlvm.JlvmVar.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmVarAt => xyz.kd5ujc.models.jlvm.JlvmVarAt.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmApply => xyz.kd5ujc.models.jlvm.JlvmApply.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmSpread => xyz.kd5ujc.models.jlvm.JlvmSpread.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmArray => xyz.kd5ujc.models.jlvm.JlvmArray.codec.encode(a)
-      case a: xyz.kd5ujc.models.jlvm.JlvmMap => xyz.kd5ujc.models.jlvm.JlvmMap.codec.encode(a)
-    },
-    (v: CanonicalValue) =>
-      Codec.selectAlternative[JlvmExpr](v, List(
+  lazy val codec: Codec[JlvmExpr] = Codec.leveled(
+    (value, level) =>
+      value match {
+        case a: xyz.kd5ujc.models.jlvm.JlvmNull => xyz.kd5ujc.models.jlvm.JlvmNull.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmLit => xyz.kd5ujc.models.jlvm.JlvmLit.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmVar => xyz.kd5ujc.models.jlvm.JlvmVar.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmVarAt => xyz.kd5ujc.models.jlvm.JlvmVarAt.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmApply => xyz.kd5ujc.models.jlvm.JlvmApply.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmSpread => xyz.kd5ujc.models.jlvm.JlvmSpread.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmArray => xyz.kd5ujc.models.jlvm.JlvmArray.codec.encodeAt(a, level)
+        case a: xyz.kd5ujc.models.jlvm.JlvmMap => xyz.kd5ujc.models.jlvm.JlvmMap.codec.encodeAt(a, level)
+      },
+    Codec.choice[JlvmExpr](List(
         (Set(), Set(), xyz.kd5ujc.models.jlvm.JlvmNull.codec.decoder.map(x => x: JlvmExpr)),
         (Set("lit"), Set("lit"), xyz.kd5ujc.models.jlvm.JlvmLit.codec.decoder.map(x => x: JlvmExpr)),
         (Set("var"), Set("default", "var"), xyz.kd5ujc.models.jlvm.JlvmVar.codec.decoder.map(x => x: JlvmExpr)),
@@ -67,6 +98,112 @@ object JlvmExpr {
         (Set("map"), Set("map"), xyz.kd5ujc.models.jlvm.JlvmMap.codec.decoder.map(x => x: JlvmExpr))
       ), List())
   )
+
+  /** Whether `a` and `b` are the same `JlvmExpr`, compared from a worklist: the derived equality, on a stack of its own. */
+  private[models] def same(a: JlvmExpr, b: JlvmExpr): Boolean = xyz.kd5ujc.core.canonical.Walks.same[JlvmExpr](a, b)(matched)
+
+  /** `a`'s hash, the derived one, computed on a stack of its own. */
+  private[models] def hashed(a: JlvmExpr): Int = hashing(a).value
+
+  /** `a`'s rendering, the derived one to `Walks.Depth` levels of `JlvmExpr`, each deeper one `…`, built on a stack of its own. */
+  private[models] def rendered(a: JlvmExpr): String = shown(a, 0).value
+
+  /** The pairs of `JlvmExpr`s that `a` and `b` hold, if they agree but for those: cheap checks first. */
+  private def matched(a: JlvmExpr, b: JlvmExpr): scala.Option[scala.collection.Iterator[(JlvmExpr, JlvmExpr)]] =
+    (a, b) match {
+      case (a: _root_.xyz.kd5ujc.models.jlvm.JlvmVarAt, b: _root_.xyz.kd5ujc.models.jlvm.JlvmVarAt) =>
+        scala.Option.when(
+          xyz.kd5ujc.core.canonical.Walks.presence(a.default) == xyz.kd5ujc.core.canonical.Walks.presence(b.default) &&
+            a.default == b.default
+        )(
+          scala.Iterator.single(a.path -> b.path)
+        )
+      case (a: _root_.xyz.kd5ujc.models.jlvm.JlvmApply, b: _root_.xyz.kd5ujc.models.jlvm.JlvmApply) =>
+        scala.Option.when(
+          a.op == b.op &&
+            xyz.kd5ujc.core.canonical.Walks.size(a.args) == xyz.kd5ujc.core.canonical.Walks.size(b.args)
+        )(
+          xyz.kd5ujc.core.canonical.Walks.zipped(a.args, b.args)
+        )
+      case (a: _root_.xyz.kd5ujc.models.jlvm.JlvmSpread, b: _root_.xyz.kd5ujc.models.jlvm.JlvmSpread) =>
+        scala.Option.when(
+          a.spread == b.spread
+        )(
+          scala.Iterator.single(a.arg -> b.arg)
+        )
+      case (a: _root_.xyz.kd5ujc.models.jlvm.JlvmArray, b: _root_.xyz.kd5ujc.models.jlvm.JlvmArray) =>
+        scala.Option.when(
+          xyz.kd5ujc.core.canonical.Walks.size(a.arr) == xyz.kd5ujc.core.canonical.Walks.size(b.arr)
+        )(
+          xyz.kd5ujc.core.canonical.Walks.zipped(a.arr, b.arr)
+        )
+      case (a: _root_.xyz.kd5ujc.models.jlvm.JlvmMap, b: _root_.xyz.kd5ujc.models.jlvm.JlvmMap) =>
+        scala.Option.when(
+          xyz.kd5ujc.core.canonical.Walks.size(a.map) == xyz.kd5ujc.core.canonical.Walks.size(b.map) &&
+            xyz.kd5ujc.core.canonical.Walks.keysIn(a.map, b.map)
+        )(
+          xyz.kd5ujc.core.canonical.Walks.pairs(a.map, b.map)
+        )
+      case (_: (_root_.xyz.kd5ujc.models.jlvm.JlvmVarAt | _root_.xyz.kd5ujc.models.jlvm.JlvmApply | _root_.xyz.kd5ujc.models.jlvm.JlvmSpread | _root_.xyz.kd5ujc.models.jlvm.JlvmArray | _root_.xyz.kd5ujc.models.jlvm.JlvmMap), _) => scala.None
+      case _ => scala.Option.when(a == b)(scala.Iterator.empty)
+    }
+
+  /** `e`'s derived hash, from those of the `JlvmExpr`s it holds, each a step of the walk's own stack; a null's is 0. */
+  private def hashing(e: JlvmExpr): xyz.kd5ujc.core.canonical.Walks.Step[Int] =
+    if (xyz.kd5ujc.core.canonical.Walks.isNull(e)) xyz.kd5ujc.core.canonical.Walks.nullHash
+    else
+      e match {
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmVarAt =>
+          for {
+            s0 <- xyz.kd5ujc.core.canonical.Walks.defer(hashing(a.path))
+          } yield xyz.kd5ujc.core.canonical.Walks.productHash("JlvmVarAt", s0, a.default)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmApply =>
+          for {
+            s1 <- xyz.kd5ujc.core.canonical.Walks.hashOf(a.args)(v0 => hashing(v0))
+          } yield xyz.kd5ujc.core.canonical.Walks.productHash("JlvmApply", a.op, s1)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmSpread =>
+          for {
+            s1 <- xyz.kd5ujc.core.canonical.Walks.defer(hashing(a.arg))
+          } yield xyz.kd5ujc.core.canonical.Walks.productHash("JlvmSpread", a.spread, s1)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmArray =>
+          for {
+            s0 <- xyz.kd5ujc.core.canonical.Walks.hashOf(a.arr)(v0 => hashing(v0))
+          } yield xyz.kd5ujc.core.canonical.Walks.productHash("JlvmArray", s0)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmMap =>
+          for {
+            s0 <- xyz.kd5ujc.core.canonical.Walks.hashOf(a.map)(v0 => hashing(v0))
+          } yield xyz.kd5ujc.core.canonical.Walks.productHash("JlvmMap", s0)
+        case other => xyz.kd5ujc.core.canonical.Walks.now(other.##)
+      }
+
+  /** `e` as the derived rendering shows it, `depth` levels of `JlvmExpr` in: `…` past `Walks.Depth`, as a step of its own stack. */
+  private def shown(e: JlvmExpr, depth: Int): xyz.kd5ujc.core.canonical.Walks.Step[String] =
+    if (xyz.kd5ujc.core.canonical.Walks.isNull(e)) xyz.kd5ujc.core.canonical.Walks.nullShown
+    else if (depth >= xyz.kd5ujc.core.canonical.Walks.Depth) xyz.kd5ujc.core.canonical.Walks.now(xyz.kd5ujc.core.canonical.Walks.Elided)
+    else
+      e match {
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmVarAt =>
+          for {
+            s0 <- xyz.kd5ujc.core.canonical.Walks.defer(shown(a.path, depth + 1))
+          } yield xyz.kd5ujc.core.canonical.Walks.rendered("JlvmVarAt", s0, a.default)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmApply =>
+          for {
+            s1 <- xyz.kd5ujc.core.canonical.Walks.showOf(a.args)(v0 => shown(v0, depth + 1))
+          } yield xyz.kd5ujc.core.canonical.Walks.rendered("JlvmApply", a.op, s1)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmSpread =>
+          for {
+            s1 <- xyz.kd5ujc.core.canonical.Walks.defer(shown(a.arg, depth + 1))
+          } yield xyz.kd5ujc.core.canonical.Walks.rendered("JlvmSpread", a.spread, s1)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmArray =>
+          for {
+            s0 <- xyz.kd5ujc.core.canonical.Walks.showOf(a.arr)(v0 => shown(v0, depth + 1))
+          } yield xyz.kd5ujc.core.canonical.Walks.rendered("JlvmArray", s0)
+        case a: _root_.xyz.kd5ujc.models.jlvm.JlvmMap =>
+          for {
+            s0 <- xyz.kd5ujc.core.canonical.Walks.showOf(a.map)(v0 => shown(v0, depth + 1))
+          } yield xyz.kd5ujc.core.canonical.Walks.rendered("JlvmMap", s0)
+        case other => xyz.kd5ujc.core.canonical.Walks.now(other.toString)
+      }
 }
 
 type JlvmFields = CanonicalEntries[JlvmExpr]
@@ -78,10 +215,10 @@ object JlvmFields {
 final case class JlvmLit(lit: CanonicalValue)
 
 object JlvmLit {
-  lazy val codec: Codec[JlvmLit] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("lit", Codec.any, a.lit)
+  lazy val codec: Codec[JlvmLit] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("lit", Codec.any, a.lit, inner)
       )),
     CanonicalDecoder.record(Set("lit")) { fields$ =>
       for {
@@ -93,17 +230,32 @@ object JlvmLit {
   given CanonicalDecoder[JlvmLit] = codec.decoder
 }
 
-final case class JlvmMap(map: JlvmFields)
+final case class JlvmMap(map: JlvmFields) {
+
+  /** The derived equality, compared from a worklist: a `JlvmExpr` holds itself as deep as a caller builds it. */
+  override def equals(that: _root_.scala.Any): Boolean =
+    that match {
+      case b: JlvmMap => _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.same(this, b)
+      case _ => false
+    }
+
+  /** The derived hash, computed on a stack of its own. */
+  override def hashCode: Int = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.hashed(this)
+
+  /** The derived rendering to `Walks.Depth` levels of `JlvmExpr`, each deeper one `…`. */
+  override def toString: String = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.rendered(this)
+}
 
 object JlvmMap {
-  lazy val codec: Codec[JlvmMap] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("map", Codec.defer(JlvmFields.codec), a.map)
+  private lazy val field_map: Codec[JlvmFields] = Codec.defer(JlvmFields.codec)
+  lazy val codec: Codec[JlvmMap] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("map", field_map, a.map, inner)
       )),
     CanonicalDecoder.record(Set("map")) { fields$ =>
       for {
-        map <- fields$.required("map")(using Codec.defer(JlvmFields.codec).decoder)
+        map <- fields$.required("map")(using field_map.decoder)
       } yield JlvmMap(map)
     }
   )
@@ -115,13 +267,13 @@ object JlvmMap {
 final case class JlvmNull()
 
 object JlvmNull {
-  lazy val codec: Codec[JlvmNull] = Codec(
-    _ =>
-      Codec.record(List(
+  lazy val codec: Codec[JlvmNull] = Codec.leveled(
+    (_, level) =>
+      Codec.record(level)(_ => List(
 
       )),
     CanonicalDecoder.record(Set()) { _ =>
-      scala.util.Right(JlvmNull())
+      CanonicalDecoder.decoded(JlvmNull())
     }
   )
   given Canonical[JlvmNull] = codec.canonical
@@ -334,25 +486,27 @@ object JlvmOp {
   /** The member written as `wire`, if any. */
   def fromWire(wire: String): Option[JlvmOp] = byWire.get(wire)
 
-  lazy val codec: Codec[JlvmOp] = Codec(
-    m => Codec.text.encode(m.wire),
-    (v: CanonicalValue) => Codec.selectAlternative[JlvmOp](v, List(), List(("if", JlvmOp.If), ("and", JlvmOp.And), ("or", JlvmOp.Or), ("!", JlvmOp.Not), ("!!", JlvmOp.Truthy), ("default", JlvmOp.Default), ("let", JlvmOp.Let), ("==", JlvmOp.Eq), ("!=", JlvmOp.Ne), ("===", JlvmOp.StrictEq), ("!==", JlvmOp.StrictNe), ("<", JlvmOp.Lt), ("<=", JlvmOp.Le), (">", JlvmOp.Gt), (">=", JlvmOp.Ge), ("+", JlvmOp.Add), ("-", JlvmOp.Sub), ("*", JlvmOp.Mul), ("/", JlvmOp.Div), ("%", JlvmOp.Mod), ("min", JlvmOp.Min), ("max", JlvmOp.Max), ("abs", JlvmOp.Abs), ("round", JlvmOp.Round), ("round_half_up", JlvmOp.RoundHalfUp), ("floor", JlvmOp.Floor), ("ceil", JlvmOp.Ceil), ("pow", JlvmOp.Pow), ("map", JlvmOp.Map), ("filter", JlvmOp.Filter), ("reduce", JlvmOp.Reduce), ("all", JlvmOp.All), ("some", JlvmOp.Some), ("none", JlvmOp.None), ("find", JlvmOp.Find), ("count", JlvmOp.Count), ("merge", JlvmOp.Merge), ("in", JlvmOp.In), ("intersect", JlvmOp.Intersect), ("unique", JlvmOp.Unique), ("slice", JlvmOp.Slice), ("reverse", JlvmOp.Reverse), ("flatten", JlvmOp.Flatten), ("length", JlvmOp.Length), ("cat", JlvmOp.Cat), ("substr", JlvmOp.Substr), ("lower", JlvmOp.Lower), ("upper", JlvmOp.Upper), ("join", JlvmOp.Join), ("split", JlvmOp.Split), ("trim", JlvmOp.Trim), ("startsWith", JlvmOp.StartsWith), ("endsWith", JlvmOp.EndsWith), ("keys", JlvmOp.Keys), ("values", JlvmOp.Values), ("entries", JlvmOp.Entries), ("get", JlvmOp.Get), ("has", JlvmOp.Has), ("set", JlvmOp.Set), ("unset", JlvmOp.Unset), ("exists", JlvmOp.Exists), ("missing", JlvmOp.Missing), ("missing_some", JlvmOp.MissingSome), ("typeof", JlvmOp.TypeOf), ("hex", JlvmOp.Hex), ("unhex", JlvmOp.Unhex), ("hex_to_int", JlvmOp.HexToInt), ("bytes_to_int", JlvmOp.BytesToInt), ("int_to_bytes", JlvmOp.IntToBytes), ("sha256", JlvmOp.Sha256), ("sha3_256", JlvmOp.Sha3_256), ("keccak256", JlvmOp.Keccak256), ("blake2b256", JlvmOp.Blake2b256), ("ed25519_verify", JlvmOp.Ed25519Verify), ("ed25519_verify_strict", JlvmOp.Ed25519VerifyStrict), ("secp256k1_verify", JlvmOp.Secp256k1Verify), ("bip340_verify", JlvmOp.Bip340Verify), ("ecrecover", JlvmOp.Ecrecover), ("bls_verify", JlvmOp.BlsVerify), ("bls_aggregate_verify", JlvmOp.BlsAggregateVerify), ("poseidon", JlvmOp.Poseidon), ("pmt_verify", JlvmOp.PmtVerify), ("groth16_verify", JlvmOp.Groth16Verify), ("ecvrf_verify", JlvmOp.EcvrfVerify), ("bn254_add", JlvmOp.Bn254Add), ("bn254_mul", JlvmOp.Bn254Mul), ("bn254_pairing", JlvmOp.Bn254Pairing), ("schnorr_verify", JlvmOp.SchnorrVerify), ("sigma_verify", JlvmOp.SigmaVerify), ("merkle_verify", JlvmOp.MerkleVerify), ("merkle_consistency_verify", JlvmOp.MerkleConsistencyVerify), ("trie_verify", JlvmOp.TrieVerify), ("trie_prefix_verify", JlvmOp.TriePrefixVerify), ("trie_range_verify", JlvmOp.TrieRangeVerify)))
+  lazy val codec: Codec[JlvmOp] = Codec.leveled(
+    (m, level) => Codec.text.encodeAt(m.wire, level),
+    Codec.choice[JlvmOp](List(), List(("if", JlvmOp.If), ("and", JlvmOp.And), ("or", JlvmOp.Or), ("!", JlvmOp.Not), ("!!", JlvmOp.Truthy), ("default", JlvmOp.Default), ("let", JlvmOp.Let), ("==", JlvmOp.Eq), ("!=", JlvmOp.Ne), ("===", JlvmOp.StrictEq), ("!==", JlvmOp.StrictNe), ("<", JlvmOp.Lt), ("<=", JlvmOp.Le), (">", JlvmOp.Gt), (">=", JlvmOp.Ge), ("+", JlvmOp.Add), ("-", JlvmOp.Sub), ("*", JlvmOp.Mul), ("/", JlvmOp.Div), ("%", JlvmOp.Mod), ("min", JlvmOp.Min), ("max", JlvmOp.Max), ("abs", JlvmOp.Abs), ("round", JlvmOp.Round), ("round_half_up", JlvmOp.RoundHalfUp), ("floor", JlvmOp.Floor), ("ceil", JlvmOp.Ceil), ("pow", JlvmOp.Pow), ("map", JlvmOp.Map), ("filter", JlvmOp.Filter), ("reduce", JlvmOp.Reduce), ("all", JlvmOp.All), ("some", JlvmOp.Some), ("none", JlvmOp.None), ("find", JlvmOp.Find), ("count", JlvmOp.Count), ("merge", JlvmOp.Merge), ("in", JlvmOp.In), ("intersect", JlvmOp.Intersect), ("unique", JlvmOp.Unique), ("slice", JlvmOp.Slice), ("reverse", JlvmOp.Reverse), ("flatten", JlvmOp.Flatten), ("length", JlvmOp.Length), ("cat", JlvmOp.Cat), ("substr", JlvmOp.Substr), ("lower", JlvmOp.Lower), ("upper", JlvmOp.Upper), ("join", JlvmOp.Join), ("split", JlvmOp.Split), ("trim", JlvmOp.Trim), ("startsWith", JlvmOp.StartsWith), ("endsWith", JlvmOp.EndsWith), ("keys", JlvmOp.Keys), ("values", JlvmOp.Values), ("entries", JlvmOp.Entries), ("get", JlvmOp.Get), ("has", JlvmOp.Has), ("set", JlvmOp.Set), ("unset", JlvmOp.Unset), ("exists", JlvmOp.Exists), ("missing", JlvmOp.Missing), ("missing_some", JlvmOp.MissingSome), ("typeof", JlvmOp.TypeOf), ("hex", JlvmOp.Hex), ("unhex", JlvmOp.Unhex), ("hex_to_int", JlvmOp.HexToInt), ("bytes_to_int", JlvmOp.BytesToInt), ("int_to_bytes", JlvmOp.IntToBytes), ("sha256", JlvmOp.Sha256), ("sha3_256", JlvmOp.Sha3_256), ("keccak256", JlvmOp.Keccak256), ("blake2b256", JlvmOp.Blake2b256), ("ed25519_verify", JlvmOp.Ed25519Verify), ("ed25519_verify_strict", JlvmOp.Ed25519VerifyStrict), ("secp256k1_verify", JlvmOp.Secp256k1Verify), ("bip340_verify", JlvmOp.Bip340Verify), ("ecrecover", JlvmOp.Ecrecover), ("bls_verify", JlvmOp.BlsVerify), ("bls_aggregate_verify", JlvmOp.BlsAggregateVerify), ("poseidon", JlvmOp.Poseidon), ("pmt_verify", JlvmOp.PmtVerify), ("groth16_verify", JlvmOp.Groth16Verify), ("ecvrf_verify", JlvmOp.EcvrfVerify), ("bn254_add", JlvmOp.Bn254Add), ("bn254_mul", JlvmOp.Bn254Mul), ("bn254_pairing", JlvmOp.Bn254Pairing), ("schnorr_verify", JlvmOp.SchnorrVerify), ("sigma_verify", JlvmOp.SigmaVerify), ("merkle_verify", JlvmOp.MerkleVerify), ("merkle_consistency_verify", JlvmOp.MerkleConsistencyVerify), ("trie_verify", JlvmOp.TrieVerify), ("trie_prefix_verify", JlvmOp.TriePrefixVerify), ("trie_range_verify", JlvmOp.TrieRangeVerify)))
   )
 }
 
 final case class JlvmProgram(jlvm: 1, expr: JlvmExpr)
 
 object JlvmProgram {
-  lazy val codec: Codec[JlvmProgram] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("jlvm", Codec.literalInt[1](1), a.jlvm),
-        Codec.field("expr", Codec.defer(JlvmExpr.codec), a.expr)
+  private lazy val field_jlvm: Codec[1] = Codec.literalInt[1](1)
+  private lazy val field_expr: Codec[JlvmExpr] = Codec.defer(JlvmExpr.codec)
+  lazy val codec: Codec[JlvmProgram] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("jlvm", field_jlvm, a.jlvm, inner),
+        Codec.field("expr", field_expr, a.expr, inner)
       )),
     CanonicalDecoder.record(Set("jlvm", "expr")) { fields$ =>
       for {
-        jlvm <- fields$.required("jlvm")(using Codec.literalInt[1](1).decoder)
-        expr <- fields$.required("expr")(using Codec.defer(JlvmExpr.codec).decoder)
+        jlvm <- fields$.required("jlvm")(using field_jlvm.decoder)
+        expr <- fields$.required("expr")(using field_expr.decoder)
       } yield JlvmProgram(jlvm, expr)
     }
   )
@@ -365,19 +519,35 @@ object JlvmProgram {
  * argument is never a jlvm-array. That the operation is variadic is the domain decoder's check (jlvm.md section 1), as
  * the argument's shape is: the schema types it as any operation.
  */
-final case class JlvmSpread(spread: JlvmOp, arg: JlvmExpr)
+final case class JlvmSpread(spread: JlvmOp, arg: JlvmExpr) {
+
+  /** The derived equality, compared from a worklist: a `JlvmExpr` holds itself as deep as a caller builds it. */
+  override def equals(that: _root_.scala.Any): Boolean =
+    that match {
+      case b: JlvmSpread => _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.same(this, b)
+      case _ => false
+    }
+
+  /** The derived hash, computed on a stack of its own. */
+  override def hashCode: Int = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.hashed(this)
+
+  /** The derived rendering to `Walks.Depth` levels of `JlvmExpr`, each deeper one `…`. */
+  override def toString: String = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.rendered(this)
+}
 
 object JlvmSpread {
-  lazy val codec: Codec[JlvmSpread] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("spread", Codec.defer(JlvmOp.codec), a.spread),
-        Codec.field("arg", Codec.defer(JlvmExpr.codec), a.arg)
+  private lazy val field_spread: Codec[JlvmOp] = Codec.defer(JlvmOp.codec)
+  private lazy val field_arg: Codec[JlvmExpr] = Codec.defer(JlvmExpr.codec)
+  lazy val codec: Codec[JlvmSpread] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("spread", field_spread, a.spread, inner),
+        Codec.field("arg", field_arg, a.arg, inner)
       )),
     CanonicalDecoder.record(Set("spread", "arg")) { fields$ =>
       for {
-        spread <- fields$.required("spread")(using Codec.defer(JlvmOp.codec).decoder)
-        arg <- fields$.required("arg")(using Codec.defer(JlvmExpr.codec).decoder)
+        spread <- fields$.required("spread")(using field_spread.decoder)
+        arg <- fields$.required("arg")(using field_arg.decoder)
       } yield JlvmSpread(spread, arg)
     }
   )
@@ -389,11 +559,11 @@ object JlvmSpread {
 final case class JlvmVar(`var`: String, default: Option[CanonicalValue])
 
 object JlvmVar {
-  lazy val codec: Codec[JlvmVar] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("var", Codec.text, a.`var`),
-        Codec.optionalField("default", Codec.any, a.default)
+  lazy val codec: Codec[JlvmVar] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("var", Codec.text, a.`var`, inner),
+        Codec.optionalField("default", Codec.any, a.default, inner)
       )),
     CanonicalDecoder.record(Set("var", "default")) { fields$ =>
       for {
@@ -407,18 +577,33 @@ object JlvmVar {
 }
 
 /** A path computed at run time: text is read as a var path, an array as the exact segments of a data path. */
-final case class JlvmVarAt(path: JlvmExpr, default: Option[CanonicalValue])
+final case class JlvmVarAt(path: JlvmExpr, default: Option[CanonicalValue]) {
+
+  /** The derived equality, compared from a worklist: a `JlvmExpr` holds itself as deep as a caller builds it. */
+  override def equals(that: _root_.scala.Any): Boolean =
+    that match {
+      case b: JlvmVarAt => _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.same(this, b)
+      case _ => false
+    }
+
+  /** The derived hash, computed on a stack of its own. */
+  override def hashCode: Int = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.hashed(this)
+
+  /** The derived rendering to `Walks.Depth` levels of `JlvmExpr`, each deeper one `…`. */
+  override def toString: String = _root_.xyz.kd5ujc.models.jlvm.JlvmExpr.rendered(this)
+}
 
 object JlvmVarAt {
-  lazy val codec: Codec[JlvmVarAt] = Codec(
-    a =>
-      Codec.record(List(
-        Codec.field("path", Codec.defer(JlvmExpr.codec), a.path),
-        Codec.optionalField("default", Codec.any, a.default)
+  private lazy val field_path: Codec[JlvmExpr] = Codec.defer(JlvmExpr.codec)
+  lazy val codec: Codec[JlvmVarAt] = Codec.leveled(
+    (a, level) =>
+      Codec.record(level)(inner => List(
+        Codec.field("path", field_path, a.path, inner),
+        Codec.optionalField("default", Codec.any, a.default, inner)
       )),
     CanonicalDecoder.record(Set("path", "default")) { fields$ =>
       for {
-        path <- fields$.required("path")(using Codec.defer(JlvmExpr.codec).decoder)
+        path <- fields$.required("path")(using field_path.decoder)
         default <- fields$.optional("default")(using Codec.any.decoder)
       } yield JlvmVarAt(path, default)
     }

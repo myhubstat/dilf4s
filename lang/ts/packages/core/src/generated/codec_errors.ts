@@ -167,9 +167,10 @@ export const CanonicalErrorKind: c.Codec<CanonicalErrorKind> = c.union<Canonical
  * `codec-misuse` (`shared/schemas/codec-errors.cddl`).
  *
  * A codec used against its own contract: never an input's fault, so no vector records one. A choice of no alternatives
- * ("schemaNames") and a family or an enumeration of no cases ("schemaCases") are one in every SDK that can be given
- * them, refused before the value is read; the rest only TypeScript's and Go's callers can do, as their types do not
- * rule out every argument. A schema's functions, integer bounds, size bounds, pattern, text literal, integer literal, name, enumeration
+ * ("schemaNames"), a family or an enumeration of no cases ("schemaCases"), and size bounds other than 0 <= lo <= hi <=
+ * limits.canonical-max-encoded-bytes ("schemaSizeBounds", conformance.md section 6) are one in every SDK that can be
+ * given them, refused before the value is read; the rest only TypeScript's and Go's callers can do, as their types do
+ * not rule out every argument. A schema's functions, integer bounds, size bounds, pattern, text literal, integer literal, name, enumeration
  * or family cases, record fields or names that are not of their types; a hand-made codec's function since revoked; a
  * decoded argument that is not a canonical value; a weight budget that is not an integer; a hand-made codec giving what
  * is not a result; a codec that is not one; a codec referring to itself without reading or writing a container; a codec
@@ -210,12 +211,15 @@ export type DecodeReason =
   /** A byte string outside the schema's size. */
   | {
       readonly kind: "ByteLength";
-      /** Its length in bytes. */
+      /**
+       * Its length in bytes: 64-bit, past the ceiling the bounds are held to, as the reference measures a caller's bytes,
+       * which it may hold as a lazy view as long as 2^63 - 1, against the bounds before reading them.
+       */
       readonly actual: bigint;
       /** The least length. */
-      readonly lower: bigint;
+      readonly lower: number;
       /** The greatest length, if bounded. */
-      readonly upper?: bigint;
+      readonly upper?: number;
     }
   /** A text outside the schema's size. */
   | {
@@ -223,9 +227,9 @@ export type DecodeReason =
       /** Its length in UTF-8 bytes. */
       readonly actual: number;
       /** The least length. */
-      readonly lower: bigint;
+      readonly lower: number;
       /** The greatest length, if bounded. */
-      readonly upper?: bigint;
+      readonly upper?: number;
     }
   /** An array outside the schema's size. */
   | {
@@ -233,9 +237,9 @@ export type DecodeReason =
       /** Its number of elements. */
       readonly actual: number;
       /** The least number. */
-      readonly lower: bigint;
+      readonly lower: number;
       /** The greatest number, if bounded. */
-      readonly upper?: bigint;
+      readonly upper?: number;
     }
   /** A map without a key the schema requires. */
   | {
@@ -327,9 +331,9 @@ export type DecodeReason =
 export const DecodeReason: c.Codec<DecodeReason> = c.family<DecodeReason>("DecodeReason", {
   ExpectedType: c.record<Extract<DecodeReason, { readonly kind: "ExpectedType" }>>({ kind: c.required("kind", c.literalText("ExpectedType")), expected: c.required("expected", c.vector(c.defer(() => ValueKind), 1, 8)), actual: c.required("actual", c.defer(() => ValueKind)) }),
   IntegerRange: c.record<Extract<DecodeReason, { readonly kind: "IntegerRange" }>>({ kind: c.required("kind", c.literalText("IntegerRange")), negative: c.required("negative", c.bool), bits: c.required("bits", c.safeInteger(0n, 9007199254740991n)), lower: c.optional("lower", c.defer(() => IntegerBound)), upper: c.optional("upper", c.defer(() => IntegerBound)) }),
-  ByteLength: c.record<Extract<DecodeReason, { readonly kind: "ByteLength" }>>({ kind: c.required("kind", c.literalText("ByteLength")), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)), lower: c.required("lower", c.intRange(0n, 9223372036854775807n)), upper: c.optional("upper", c.intRange(0n, 9223372036854775807n)) }),
-  TextLength: c.record<Extract<DecodeReason, { readonly kind: "TextLength" }>>({ kind: c.required("kind", c.literalText("TextLength")), actual: c.required("actual", c.safeInteger(0n, 9007199254740991n)), lower: c.required("lower", c.intRange(0n, 9223372036854775807n)), upper: c.optional("upper", c.intRange(0n, 9223372036854775807n)) }),
-  ArrayLength: c.record<Extract<DecodeReason, { readonly kind: "ArrayLength" }>>({ kind: c.required("kind", c.literalText("ArrayLength")), actual: c.required("actual", c.safeInteger(0n, 9007199254740991n)), lower: c.required("lower", c.intRange(0n, 9223372036854775807n)), upper: c.optional("upper", c.intRange(0n, 9223372036854775807n)) }),
+  ByteLength: c.record<Extract<DecodeReason, { readonly kind: "ByteLength" }>>({ kind: c.required("kind", c.literalText("ByteLength")), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)), lower: c.required("lower", c.safeInteger(0n, 2147483639n)), upper: c.optional("upper", c.safeInteger(0n, 2147483639n)) }),
+  TextLength: c.record<Extract<DecodeReason, { readonly kind: "TextLength" }>>({ kind: c.required("kind", c.literalText("TextLength")), actual: c.required("actual", c.safeInteger(0n, 9007199254740991n)), lower: c.required("lower", c.safeInteger(0n, 2147483639n)), upper: c.optional("upper", c.safeInteger(0n, 2147483639n)) }),
+  ArrayLength: c.record<Extract<DecodeReason, { readonly kind: "ArrayLength" }>>({ kind: c.required("kind", c.literalText("ArrayLength")), actual: c.required("actual", c.safeInteger(0n, 9007199254740991n)), lower: c.required("lower", c.safeInteger(0n, 2147483639n)), upper: c.optional("upper", c.safeInteger(0n, 2147483639n)) }),
   MissingKey: c.record<Extract<DecodeReason, { readonly kind: "MissingKey" }>>({ kind: c.required("kind", c.literalText("MissingKey")), key: c.required("key", c.preview) }),
   UnknownKeys: c.record<Extract<DecodeReason, { readonly kind: "UnknownKeys" }>>({ kind: c.required("kind", c.literalText("UnknownKeys")), count: c.required("count", c.safeInteger(0n, 9007199254740991n)), first: c.required("first", c.preview) }),
   IntegerLiteral: c.record<Extract<DecodeReason, { readonly kind: "IntegerLiteral" }>>({ kind: c.required("kind", c.literalText("IntegerLiteral")), expected: c.required("expected", c.defer(() => IntegerBound)), negative: c.required("negative", c.bool), actualBits: c.required("actualBits", c.safeInteger(0n, 9007199254740991n)) }),
@@ -393,8 +397,8 @@ export type EncodeError =
   /** The encoding is longer than the limit (conformance.md section 4: the limit as applied, nothing measured). */
   | {
       readonly kind: "TooLarge";
-      /** The limit, in bytes. */
-      readonly limit: bigint;
+      /** The limit, in bytes: never past the encoding ceiling, which a caller's larger limit is applied as. */
+      readonly limit: number;
     }
   /** An argument not of its type: a value that is not a canonical value, or a limit that is not a number. */
   | {
@@ -404,7 +408,7 @@ export type EncodeError =
     };
 
 export const EncodeError: c.Codec<EncodeError> = c.family<EncodeError>("EncodeError", {
-  TooLarge: c.record<Extract<EncodeError, { readonly kind: "TooLarge" }>>({ kind: c.required("kind", c.literalText("TooLarge")), limit: c.required("limit", c.intRange(0n, 9223372036854775807n)) }),
+  TooLarge: c.record<Extract<EncodeError, { readonly kind: "TooLarge" }>>({ kind: c.required("kind", c.literalText("TooLarge")), limit: c.required("limit", c.safeInteger(0n, 2147483639n)) }),
   TypeMismatch: c.record<Extract<EncodeError, { readonly kind: "TypeMismatch" }>>({ kind: c.required("kind", c.literalText("TypeMismatch")), reason: c.required("reason", c.defer(() => SchemaReason)) }),
 });
 
@@ -426,23 +430,26 @@ export const EncodeErrorKind: c.Codec<EncodeErrorKind> = c.union<EncodeErrorKind
  * a `dict`); a `[key, value]` pair; an options object; an optional value (Java `Optional` and `OptionalLong`). The
  * core's types: a canonical value; a rational value; a map shape; a preview; a hash algorithm's name; a domain tag; a
  * hash state (Go `hash.Hash`); an incremental hash the SDK started; a tagged hash; a built-value step; a result of the
- * type a caller's function must give; the native backends the SDK loaded (Java `Backends`). Signing: a signature
- * scheme's name; a signing scheme's name; a VRF suite's name; a signing key; a BLS12-381-PoP signing key; a verifying
- * key; a signature; a VRF proof; an extended key; a child index; a secret (bytes, or a secret the SDK made); a source of
- * randomness and the randomness it gives; no randomness (a deterministic scheme); a mnemonic; a word list; a word list's
- * language (Java `Bip39.Language`); a 32-byte message; a sum KES construction, a product KES construction, a Cardano sum
- * KES construction, any of the three (Java `Kes.Construction`), a KES key of its construction; a sigma proposition; a
- * Groth16 verifying key; a BN254 scalar field element; a pair of curve points' bytes. Proofs: a Merkle tree's hashing; a
- * Merkle head; an inclusion proof; a consistency proof; a proof of the hashing's algorithm; a Poseidon Merkle proof; a
- * `[position, leaf]` pair; a trie's key mode; a trie's hashing; a trie key segment; a trie proof; a verified trie proof;
- * a trie record; a trie entry; a `[key, value]` trie pair; a `[key, valueHash]` pair; a state key; a state namespace; a
- * version key; a versioned trie; a versioned head; a versioned-trie proof; a `[version, root]` pair; a `[stateKey,
- * value]` pair; a verified state; a snapshot chunk; a snapshot reader; a snapshot; a delta; a replica. JLVM: a program;
- * a program or a compiled program; a compiled program; host bindings; a published gas schedule.
+ * type a caller's function must give; the native backends the SDK loaded (Java `Backends`); a Bloom filter. Signing: a
+ * signature scheme's name; a signing scheme's name; a VRF suite's name; a signing key; a BLS12-381-PoP signing key; a
+ * verifying key; a signature; a VRF proof; an extended key; a child index; a secret (bytes, or a secret the SDK made); a
+ * source of randomness and the randomness it gives; no randomness (a deterministic scheme); a mnemonic; a word list; a
+ * word list's language (Java `Bip39.Language`); a 32-byte message; a sum KES construction, a product KES construction, a
+ * Cardano sum KES construction, any of the three (Java `Kes.Construction`), a KES key of its construction; a sigma
+ * proposition; a Groth16 verifying key; a BN254 scalar field element; a pair of curve points' bytes. Proofs: a Merkle
+ * tree's hashing; a Merkle head; an inclusion proof; a consistency proof; a proof of the hashing's algorithm; a Poseidon
+ * Merkle proof; a `[position, leaf]` pair; a trie's key mode; a trie's hashing; a trie key segment; a trie proof; a
+ * verified trie proof; a trie record; a trie entry; a `[key, value]` trie pair; a `[key, valueHash]` pair; a state key;
+ * a state namespace; a version key; a versioned trie; a versioned head; a versioned-trie proof; a `[version, root]`
+ * pair; a `[stateKey, value]` pair; a verified state; a snapshot chunk; a snapshot reader; a snapshot; a delta; a
+ * replica. JLVM: a program; a compiled program; host bindings; a published gas schedule; a program or a program's
+ * text or canonical CBOR (TypeScript `Program | Input`); a program, a compiled program, or a program's text or
+ * canonical CBOR; a value, or data's text or canonical CBOR; a program's or data's text or canonical CBOR (Java
+ * `Jlvm.Input`).
  */
-export type HostType = "boolean" | "integer" | "natural" | "number" | "wholeNumber" | "int64" | "safeSize" | "uint32" | "uint64" | "text" | "scalarText" | "character" | "bytes" | "function" | "array" | "iterable" | "iteratorResult" | "record" | "map" | "mapEntry" | "options" | "optional" | "value" | "rational" | "mapShape" | "preview" | "hashAlgorithm" | "domainTag" | "hashState" | "hashing" | "taggedHash" | "buildStep" | "callerResult" | "backends" | "signatureScheme" | "signingScheme" | "vrfSuite" | "signingKey" | "blsSigningKey" | "verifyingKey" | "signature" | "vrfProof" | "extendedKey" | "childIndex" | "secret" | "randomness" | "noRandomness" | "mnemonic" | "wordList" | "wordListLanguage" | "message32" | "kesSum" | "kesProduct" | "cardanoSumKes" | "kesConstruction" | "kesKey" | "sigmaProposition" | "groth16VerifyingKey" | "fr" | "pointPair" | "merkleHashing" | "merkleHead" | "inclusionProof" | "consistencyProof" | "proofOfAlgorithm" | "poseidonMerkleProof" | "positionedLeaf" | "keyMode" | "trieHashing" | "segment" | "trieProof" | "verifiedTrieProof" | "trieRecord" | "trieEntry" | "keyValue" | "keyValueHash" | "stateKey" | "stateNamespace" | "versionKey" | "versionedTrie" | "versionedHead" | "versionedTrieProof" | "versionRoot" | "stateEntry" | "verifiedState" | "snapshotChunk" | "snapshotReader" | "snapshot" | "delta" | "replica" | "program" | "programOrCompiled" | "compiledProgram" | "bindings" | "gasSchedule";
+export type HostType = "boolean" | "integer" | "natural" | "number" | "wholeNumber" | "int64" | "safeSize" | "uint32" | "uint64" | "text" | "scalarText" | "character" | "bytes" | "function" | "array" | "iterable" | "iteratorResult" | "record" | "map" | "mapEntry" | "options" | "optional" | "value" | "rational" | "mapShape" | "preview" | "hashAlgorithm" | "domainTag" | "hashState" | "hashing" | "taggedHash" | "buildStep" | "callerResult" | "backends" | "bloomFilter" | "signatureScheme" | "signingScheme" | "vrfSuite" | "signingKey" | "blsSigningKey" | "verifyingKey" | "signature" | "vrfProof" | "extendedKey" | "childIndex" | "secret" | "randomness" | "noRandomness" | "mnemonic" | "wordList" | "wordListLanguage" | "message32" | "kesSum" | "kesProduct" | "cardanoSumKes" | "kesConstruction" | "kesKey" | "sigmaProposition" | "groth16VerifyingKey" | "fr" | "pointPair" | "merkleHashing" | "merkleHead" | "inclusionProof" | "consistencyProof" | "proofOfAlgorithm" | "poseidonMerkleProof" | "positionedLeaf" | "keyMode" | "trieHashing" | "segment" | "trieProof" | "verifiedTrieProof" | "trieRecord" | "trieEntry" | "keyValue" | "keyValueHash" | "stateKey" | "stateNamespace" | "versionKey" | "versionedTrie" | "versionedHead" | "versionedTrieProof" | "versionRoot" | "stateEntry" | "verifiedState" | "snapshotChunk" | "snapshotReader" | "snapshot" | "delta" | "replica" | "program" | "compiledProgram" | "bindings" | "gasSchedule" | "programSource" | "givenProgram" | "givenData" | "input";
 
-export const HostType: c.Codec<HostType> = c.union<HostType>("HostType", [], ["boolean", "integer", "natural", "number", "wholeNumber", "int64", "safeSize", "uint32", "uint64", "text", "scalarText", "character", "bytes", "function", "array", "iterable", "iteratorResult", "record", "map", "mapEntry", "options", "optional", "value", "rational", "mapShape", "preview", "hashAlgorithm", "domainTag", "hashState", "hashing", "taggedHash", "buildStep", "callerResult", "backends", "signatureScheme", "signingScheme", "vrfSuite", "signingKey", "blsSigningKey", "verifyingKey", "signature", "vrfProof", "extendedKey", "childIndex", "secret", "randomness", "noRandomness", "mnemonic", "wordList", "wordListLanguage", "message32", "kesSum", "kesProduct", "cardanoSumKes", "kesConstruction", "kesKey", "sigmaProposition", "groth16VerifyingKey", "fr", "pointPair", "merkleHashing", "merkleHead", "inclusionProof", "consistencyProof", "proofOfAlgorithm", "poseidonMerkleProof", "positionedLeaf", "keyMode", "trieHashing", "segment", "trieProof", "verifiedTrieProof", "trieRecord", "trieEntry", "keyValue", "keyValueHash", "stateKey", "stateNamespace", "versionKey", "versionedTrie", "versionedHead", "versionedTrieProof", "versionRoot", "stateEntry", "verifiedState", "snapshotChunk", "snapshotReader", "snapshot", "delta", "replica", "program", "programOrCompiled", "compiledProgram", "bindings", "gasSchedule"]);
+export const HostType: c.Codec<HostType> = c.union<HostType>("HostType", [], ["boolean", "integer", "natural", "number", "wholeNumber", "int64", "safeSize", "uint32", "uint64", "text", "scalarText", "character", "bytes", "function", "array", "iterable", "iteratorResult", "record", "map", "mapEntry", "options", "optional", "value", "rational", "mapShape", "preview", "hashAlgorithm", "domainTag", "hashState", "hashing", "taggedHash", "buildStep", "callerResult", "backends", "bloomFilter", "signatureScheme", "signingScheme", "vrfSuite", "signingKey", "blsSigningKey", "verifyingKey", "signature", "vrfProof", "extendedKey", "childIndex", "secret", "randomness", "noRandomness", "mnemonic", "wordList", "wordListLanguage", "message32", "kesSum", "kesProduct", "cardanoSumKes", "kesConstruction", "kesKey", "sigmaProposition", "groth16VerifyingKey", "fr", "pointPair", "merkleHashing", "merkleHead", "inclusionProof", "consistencyProof", "proofOfAlgorithm", "poseidonMerkleProof", "positionedLeaf", "keyMode", "trieHashing", "segment", "trieProof", "verifiedTrieProof", "trieRecord", "trieEntry", "keyValue", "keyValueHash", "stateKey", "stateNamespace", "versionKey", "versionedTrie", "versionedHead", "versionedTrieProof", "versionRoot", "stateEntry", "verifiedState", "snapshotChunk", "snapshotReader", "snapshot", "delta", "replica", "program", "compiledProgram", "bindings", "gasSchedule", "programSource", "givenProgram", "givenData", "input"]);
 
 /**
  * `integer-bound` (`shared/schemas/codec-errors.cddl`): an error family, by `kind` (`IntegerBoundKind`).
@@ -743,13 +750,13 @@ export type RenderError =
   /** The JSON is longer than the limit (conformance.md section 4: the limit as applied, nothing measured). */
   | {
       readonly kind: "TooLarge";
-      /** The limit, in UTF-8 bytes. */
-      readonly limit: bigint;
+      /** The limit, in UTF-8 bytes: never past the rendering ceiling, which a caller's larger limit is applied as. */
+      readonly limit: number;
     };
 
 export const RenderError: c.Codec<RenderError> = c.family<RenderError>("RenderError", {
   Canonical: c.record<Extract<RenderError, { readonly kind: "Canonical" }>>({ kind: c.required("kind", c.literalText("Canonical")), cause: c.required("cause", c.defer(() => CanonicalError)) }),
-  TooLarge: c.record<Extract<RenderError, { readonly kind: "TooLarge" }>>({ kind: c.required("kind", c.literalText("TooLarge")), limit: c.required("limit", c.intRange(0n, 9223372036854775807n)) }),
+  TooLarge: c.record<Extract<RenderError, { readonly kind: "TooLarge" }>>({ kind: c.required("kind", c.literalText("TooLarge")), limit: c.required("limit", c.safeInteger(0n, 536870888n)) }),
 });
 
 /** `render-error-kind` (`shared/schemas/codec-errors.cddl`). */
@@ -798,12 +805,15 @@ export type SchemaReason =
   /** A byte string outside the schema's size. */
   | {
       readonly kind: "ByteLength";
-      /** Its length in bytes. */
+      /**
+       * Its length in bytes: 64-bit, past the ceiling the bounds are held to, as the reference measures a caller's bytes,
+       * which it may hold as a lazy view as long as 2^63 - 1, against the bounds before reading them.
+       */
       readonly actual: bigint;
       /** The least length. */
-      readonly lower: bigint;
+      readonly lower: number;
       /** The greatest length, if bounded. */
-      readonly upper?: bigint;
+      readonly upper?: number;
     }
   /** A text outside the schema's size. */
   | {
@@ -811,22 +821,23 @@ export type SchemaReason =
       /** Its length in UTF-8 bytes. */
       readonly actual: number;
       /** The least length. */
-      readonly lower: bigint;
+      readonly lower: number;
       /** The greatest length, if bounded. */
-      readonly upper?: bigint;
+      readonly upper?: number;
     }
   /** An array outside the schema's size. */
   | {
       readonly kind: "ArrayLength";
       /**
-       * Its number of elements: 64-bit, since an array of a zero-sized type (Rust `Vec<()>`, Go `[]struct{}`) may have
-       * any length in no memory.
+       * Its number of elements: 64-bit, past the ceiling the bounds are held to, since an array of a zero-sized type (Rust
+       * `Vec<()>`, Go `[]struct{}`) may have any length in no memory, and its length is checked against the bounds before
+       * any element is encoded.
        */
       readonly actual: bigint;
       /** The least number. */
-      readonly lower: bigint;
+      readonly lower: number;
       /** The greatest number, if bounded. */
-      readonly upper?: bigint;
+      readonly upper?: number;
     }
   /** A text that does not match the schema's pattern. */
   | {
@@ -911,9 +922,9 @@ export const SchemaReason: c.Codec<SchemaReason> = c.family<SchemaReason>("Schem
   ScaleBound: c.record<Extract<SchemaReason, { readonly kind: "ScaleBound" }>>({ kind: c.required("kind", c.literalText("ScaleBound")), actual: c.required("actual", c.safeInteger(-2147483648n, 2147483647n)), maximum: c.required("maximum", c.safeInteger(-2147483648n, 2147483647n)) }),
   JsonDecoderRefusal: c.record<Extract<SchemaReason, { readonly kind: "JsonDecoderRefusal" }>>({ kind: c.required("kind", c.literalText("JsonDecoderRefusal")), reason: c.required("reason", c.defer(() => JsonDecoderReason)), path: c.required("path", c.defer(() => JsonDecoderPath)) }),
   IntegerRange: c.record<Extract<SchemaReason, { readonly kind: "IntegerRange" }>>({ kind: c.required("kind", c.literalText("IntegerRange")), negative: c.required("negative", c.bool), bits: c.required("bits", c.safeInteger(0n, 9007199254740991n)), lower: c.optional("lower", c.defer(() => IntegerBound)), upper: c.optional("upper", c.defer(() => IntegerBound)) }),
-  ByteLength: c.record<Extract<SchemaReason, { readonly kind: "ByteLength" }>>({ kind: c.required("kind", c.literalText("ByteLength")), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)), lower: c.required("lower", c.intRange(0n, 9223372036854775807n)), upper: c.optional("upper", c.intRange(0n, 9223372036854775807n)) }),
-  TextLength: c.record<Extract<SchemaReason, { readonly kind: "TextLength" }>>({ kind: c.required("kind", c.literalText("TextLength")), actual: c.required("actual", c.safeInteger(0n, 9007199254740991n)), lower: c.required("lower", c.intRange(0n, 9223372036854775807n)), upper: c.optional("upper", c.intRange(0n, 9223372036854775807n)) }),
-  ArrayLength: c.record<Extract<SchemaReason, { readonly kind: "ArrayLength" }>>({ kind: c.required("kind", c.literalText("ArrayLength")), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)), lower: c.required("lower", c.intRange(0n, 9223372036854775807n)), upper: c.optional("upper", c.intRange(0n, 9223372036854775807n)) }),
+  ByteLength: c.record<Extract<SchemaReason, { readonly kind: "ByteLength" }>>({ kind: c.required("kind", c.literalText("ByteLength")), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)), lower: c.required("lower", c.safeInteger(0n, 2147483639n)), upper: c.optional("upper", c.safeInteger(0n, 2147483639n)) }),
+  TextLength: c.record<Extract<SchemaReason, { readonly kind: "TextLength" }>>({ kind: c.required("kind", c.literalText("TextLength")), actual: c.required("actual", c.safeInteger(0n, 9007199254740991n)), lower: c.required("lower", c.safeInteger(0n, 2147483639n)), upper: c.optional("upper", c.safeInteger(0n, 2147483639n)) }),
+  ArrayLength: c.record<Extract<SchemaReason, { readonly kind: "ArrayLength" }>>({ kind: c.required("kind", c.literalText("ArrayLength")), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)), lower: c.required("lower", c.safeInteger(0n, 2147483639n)), upper: c.optional("upper", c.safeInteger(0n, 2147483639n)) }),
   PatternMismatch: c.record<Extract<SchemaReason, { readonly kind: "PatternMismatch" }>>({ kind: c.required("kind", c.literalText("PatternMismatch")), pattern: c.required("pattern", c.defer(() => ProfilePattern)), actual: c.required("actual", c.preview) }),
   IntegerLiteral: c.record<Extract<SchemaReason, { readonly kind: "IntegerLiteral" }>>({ kind: c.required("kind", c.literalText("IntegerLiteral")), expected: c.required("expected", c.defer(() => IntegerBound)), negative: c.required("negative", c.bool), actualBits: c.required("actualBits", c.safeInteger(0n, 9007199254740991n)) }),
   TextLiteral: c.record<Extract<SchemaReason, { readonly kind: "TextLiteral" }>>({ kind: c.required("kind", c.literalText("TextLiteral")), expected: c.required("expected", c.preview), actual: c.required("actual", c.preview) }),

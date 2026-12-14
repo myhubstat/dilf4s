@@ -21,11 +21,51 @@ These are deliberately above the default evaluation gas budget: measurement uses
 
 A calibration job times one shape, written as a token (`shape.py`): `dedup:<kind>:<count>:<order>:<op>` is one such
 input, and `suite:<name>` a fixed list of named cases of the export, timed one after another in each process: the
-shapes behind schedule v2's provisional prices (docs/specs/jlvm.md §7). `io-decode`, `io-parse`, `io-rational`,
+shapes behind schedule v2's campaign prices and its input and result rates (docs/specs/jlvm.md §7). `io-decode`, `io-parse`, `io-rational`,
 `io-exponent` and `io-result` time a node's work on an evaluation's inputs and result (`IoCases`); `extrema`, `frames`
 and `map-bound` the `min`/`max` accumulator, the frame search of a plain path inside callbacks and `map`'s running
-weight; `ed25519` strict and ZIP-215 verification. `shape.py --verify` checks that every suite's names are in an export,
-each once.
+weight; `ed25519` strict and ZIP-215 verification; `equality`, `membership` and `dedup-nested` `==`/`!=`/`===`, `in`,
+`unique` and `intersect` on nested values (`EqualityCases`: shared DAGs a program builds, unshared values decoded from
+the data, near-copies differing only in their last leaf, and the ownership patterns Rust's equality memo meets), each
+after two flat calibration rows that settle the process, and `walk-order` equal trees laid out in a walk's order or out
+of it. Rust's walk-order jobs are its evidence; the JVM's are indicative only: its trees must be built fresh in every
+evaluation (the copying collector re-lays whatever survives in its own order), so its baselines allocate what its
+programs do, and their young collections reject a share of rounds that more rounds do not lower (locally all 16 of 16
+at the reference heap, 10 or 11 of 16 at 12 GiB): `ratios.py` flags the rows unconverged at any heap a runner has. A
+collection inside a program batch also re-lays the trees it copies, so the JVM's shuffled ratio may read low.
+`held-repeated` times two of the equality suite's held rows alone, whose one comparison was too little to time against
+building their arguments (the baseline builds them too): the brooms over a 65,535-byte text, compared 64 times, and the
+spine a list holds, 4096 times. `layout` applies walk-order's construction at depths 14 to 16 and to `in` (a needle
+against near-copies, its walk again for every copy), `unique` and `intersect` (which encode every element), each laid
+out in order and shuffled. Each operation is evaluated as often as puts its net in order at 7 to 10 times its
+baseline's building of the trees on Rust locally (`==` 512 times at depths 14 and 15, 384 at 16; `in` 512, 256 and
+192 times against 1, 4 and 16 copies; `unique` and `intersect` 192), keeping the last value, so the `in` rows print
+`false`. Its JVM jobs are indicative only, as walk-order's are (locally, at 64 evaluations each, in 4 rounds at the
+reference heap, every round of 6 of its 16 rows was rejected, nearly all for collections, and at 12 GiB of 1).
+`layout-result` encodes a binary tree of depth 17 built that way, in order and shuffled, as a result, beside the nested
+arrays `resultByte` was priced on. Neither backend gives converged evidence for it under the current protocol. On
+Rust, the reference's baseline after a nested row's batches rises above its clean level, so 5 to 28 of 48 processes
+accept no round of a nested row, more than half of them for the two chains rows `resultByte` was priced on (hosted run
+49000598006: 13 of 16 jobs refused, each row priced in 20 to 43 of 48 processes). The JVM prices every process but
+flags every row unconverged (most because their baselines disagree or their clean level is above them, the in-order
+tree for its spread between processes), and its copying collector re-lays the tree,
+which survives from its one evaluation to its encodings, so it never encodes a shuffled layout. In that run, the
+highest reading of any process stayed under the charge on both backends: on Rust 0.83 of it for the level-built
+chains and 0.61 for the shuffled tree, on the JVM 0.96 for the chains and 0.20 for the tree.
+`layout-proofs` times `merkle_verify`, `trie_verify`, `trie_prefix_verify` and `trie_range_verify` committing a
+binary tree of depth 16 built a level at a time, shuffled and in order, under proofs of it that verify (`true`), 192
+times each after the two flat rows: each streams the claim's encoding into its hash, the walk the result encoding
+takes, which `proofs`' byte-string claims never time. Its JVM jobs are indicative, as `layout`'s are.
+`proofs` times every `merkle_verify`, `merkle_consistency_verify`, `trie_verify`, `trie_prefix_verify` and
+`trie_range_verify` case of the export but `layout-proofs`' eight, in its order, after the two flat rows: Merkle
+inclusion and consistency in trees of 16 and 65,536 leaves, a present key and a 16-entry prefix and range under keys of
+32 to 65,535 bytes, the whole trie and its middle half under 32-byte keys at 64, 512 and 2048 entries, and chains of
+branches along one key.
+`shape.py --verify` checks that every suite's names are in an export, each once, that every line after the anchor and
+the reference is a case, and that `proofs` or `layout-proofs` names every case of those operations the export holds
+(`pmt_verify`, the Poseidon Merkle tree's, is not one of them). Each suite case names the outcome its check must print
+(`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by design, as a needle's against its
+near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
 
 A case's seventh field names the work it times (`GasCases.Work`): an evaluation (`evaluate`), or a node's work on an
 input or a result: a program's text parsed and compiled (`parse-program`), its canonical form decoded and compiled
@@ -34,8 +74,10 @@ program's value (evaluated once, before anything is timed) measured as the resul
 (`encode-result`). The program and baseline fields hold that input, in hex for an encoding. An evaluation is charged its
 gas; any other work is charged its adjustment, schedule v2's charge for the difference between program and baseline at
 the one rate the case's group names, so a case's measured gas over its charge is that rate's multiple. Every case's work
-is run once before anything is timed, and refused with its typed cause if it does not complete. Each run returns a
-number read from what it built (an evaluation's gas plus a digest of its value or its error's kind, a decoded value's
+is run once before anything is timed, and refused with its typed cause if it does not complete. An evaluation whose
+baseline fails is refused too, with the baseline's error, by `check` and before `measure` times anything: its gas and
+time would be a partial evaluation's, netting out less than the program's work. Each run returns a number read from
+what it built (an evaluation's gas plus a digest of its value or its error's kind, a decoded value's
 digest, an encoding's length and last byte, a compiled program's digest), and consumes the artifact whole (the JVM reads
 its identity hash, which needs the object itself; Rust passes it through `black_box`). On the JVM a value's or program's
 digest reads one path down it that the run's number chooses in mixed radix (an array's element at the number modulo
@@ -113,10 +155,14 @@ reversed and permuted inputs, and separately assess duplicate-heavy inputs befor
 `.github/workflows/gas-calibration.yml` runs a campaign when a branch named `calibration/<name>` is pushed, and never
 otherwise. `plan.py` expands that branch's `campaign.json` into independent jobs: `measure` groups (backends × kinds ×
 counts × orders × operations, `jobs` runner VMs each, `processes` processes of `rounds` rounds, JVM `heap` GiB),
-`suites` groups (backends × suites, with the same fields) and `capacity` groups (one JVM check per operation and heap). One job builds the bundle (`bundle.sh`: classpath, Rust
-harness, exported cases, commit), so every job times the same binaries; each measuring job runs `job.sh` and uploads
-its directory (a measuring job fails when its check, every process, its analysis or `campaign.py --confirm` fails; a
-capacity job's failed check is its result); the summary job runs `campaign.py` over all of them and the plan, so a job without an artifact is
+`suites` groups (backends × suites, with the same fields) and `capacity` groups (one JVM check per operation and heap).
+A measuring group's `pricing` is `required` (the default: confirmation needs a price for every case in every planned
+process) or `indicative`, for runs outside the reference configuration such as the JVM's layout cases at 12 GiB: there
+a case with no accepted round in a process is listed in `confirm.tsv` as excused, and the job still confirms; a missing
+or refused process file never is. One job builds the bundle (`bundle.sh`: classpath, Rust harness, exported cases,
+commit), so every job times the same binaries; each measuring job runs `job.sh` and uploads its directory (a measuring
+job fails when its check, every process, its analysis or `campaign.py --confirm` fails; a capacity job's failed check
+is its result); the summary job runs `campaign.py` over all of them and the plan, so a job without an artifact is
 listed as missing rather than left out. `campaign.py` prices a process only when its job vouches for it: a planned
 process that exited 0 after an exact check, with the job's backend, rounds, case and checked charges, the full JVM
 configuration for its heap, and protocol `gross 3` (`--gross-2` and `--gross-1` admit files of the earlier

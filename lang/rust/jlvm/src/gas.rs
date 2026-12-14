@@ -212,8 +212,8 @@ impl OpCost {
     }
 }
 
-/// A gas schedule: versioned data. A result is a function of the program, the input, the language version and the
-/// schedule version, so every evaluation names its schedule.
+/// A gas schedule: versioned data. A result is a function of the program, the input, the gas limit, the language
+/// version and the schedule version, so every evaluation names its schedule.
 #[derive(Clone, Copy, Debug)]
 pub struct GasSchedule {
     /// The schedule version.
@@ -236,21 +236,21 @@ pub struct GasSchedule {
 }
 
 impl GasSchedule {
-    /// Version 1 (`GasSchedule.V1`).
-    pub const V1: Self = Self {
-        version: 1,
-        costs: v1,
+    /// Version 2 (`GasSchedule.V2`): the operations' costs, and the charges for what an evaluation reads and returns.
+    pub const V2: Self = Self {
+        version: 2,
+        costs: v2,
         literal: Gas::new(10),
         element: Gas::new(11),
         var_access: Gas::new(70),
         per_path_segment: Gas::new(4),
         callback_run: Gas::new(18),
         rendering: Gas::new(2),
-        io: None,
+        io: Some(IoCharges::V2),
     };
 
     /// The latest schedule.
-    pub const LATEST: Self = Self::V1;
+    pub const LATEST: Self = Self::V2;
 
     /// What `op` costs.
     pub fn cost(&self, op: Op) -> OpCost {
@@ -360,11 +360,11 @@ impl<'v> Sizing<'v> {
     }
 }
 
-/// Schedule version 1, operation by operation (`Gas.scala` `GasSchedule.V1`). An exhaustive match: every operation
+/// Schedule version 2, operation by operation (`Gas.scala` `GasSchedule.V2`). An exhaustive match: every operation
 /// has a cost, so the reference's fallback (`OpCost(1, 0, None)` for an operation missing from the table) is never
 /// used.
 #[allow(clippy::match_same_arms, reason = "one row per operation, as in the reference table")]
-const fn v1(op: Op) -> OpCost {
+const fn v2(op: Op) -> OpCost {
     use SizeUnit::{Arguments, Elements, Limbs2, None, RationalLimbs2, RationalWeight, Weight};
     let c = OpCost::new;
     match op {
@@ -375,10 +375,11 @@ const fn v1(op: Op) -> OpCost {
         Op::Truthy => c(25, 0, None),
         Op::Default => c(15, 0, None),
         Op::Let => c(30, 0, None),
-        Op::Eq => c(50, 1, Weight),
-        Op::Ne => c(50, 1, Weight),
-        Op::StrictEq => c(50, 1, Weight),
-        Op::StrictNe => c(50, 1, Weight),
+        // a structural walk, priced at its slowest memory layout: a tree whose nodes lie scattered (jlvm.md §7, "Walks")
+        Op::Eq => c(50, 12, Weight),
+        Op::Ne => c(50, 12, Weight),
+        Op::StrictEq => c(50, 12, Weight),
+        Op::StrictNe => c(50, 12, Weight),
         Op::Lt => c(65, 1, Weight).plus(14, RationalWeight),
         Op::Le => c(65, 1, Weight).plus(14, RationalWeight),
         Op::Gt => c(65, 1, Weight).plus(14, RationalWeight),
@@ -407,11 +408,13 @@ const fn v1(op: Op) -> OpCost {
         Op::Find => c(40, 8, Elements),
         Op::Count => c(45, 2, Elements),
         Op::Merge => c(210, 8, Weight).merging_maps(12, 2),
-        Op::In => c(70, 1, Weight).plus(1, Elements),
+        // the needle walked against each element, at the slowest layout (jlvm.md §7, "Walks")
+        Op::In => c(70, 18, Weight).plus(1, Elements),
         // a typed equality key per element, built and indexed: per element, and per unit of weight (which bounds the
-        // keys' bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an array may hold
-        Op::Intersect => c(50, 462, Elements).plus(2, Weight),
-        Op::Unique => c(60, 711, Elements).plus(2, Weight),
+        // keys' bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an array may hold, and
+        // the weight rate covers trees at their slowest layout (jlvm.md §7, "Walks")
+        Op::Intersect => c(50, 462, Elements).plus(24, Weight),
+        Op::Unique => c(60, 711, Elements).plus(24, Weight),
         Op::Slice => c(120, 7, Elements),
         Op::Reverse => c(55, 12, Elements),
         Op::Flatten => c(70, 7, Weight),
@@ -464,7 +467,8 @@ const fn v1(op: Op) -> OpCost {
         // the message is only hashed: it pays the hashing rate, not the curve rate
         Op::SchnorrVerify => c(5000, 450, Weight).at(1, 1, Weight),
         Op::SigmaVerify => c(5000, 450, Weight).at(2, 1, Weight),
-        Op::MerkleVerify => c(1000, 8, Weight),
+        // a tagged leaf's commitment walks the claim's encoding, priced at its slowest layout (jlvm.md §7, "Walks")
+        Op::MerkleVerify => c(1000, 13, Weight),
         Op::MerkleConsistencyVerify => c(500, 8, Weight),
         Op::TrieVerify => c(500, 15, Weight),
         Op::TriePrefixVerify => c(20000, 17, Weight),
@@ -473,7 +477,7 @@ const fn v1(op: Op) -> OpCost {
 }
 
 /// A gas limit for one evaluation: an amount from 0 to [`GasLimit::MAX`]. Evaluation refuses a larger one as `Limit`,
-/// with no gas used, before it compiles the program (jlvm.md section 7).
+/// with no gas used, before it charges or reads the program or the data (jlvm.md section 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GasLimit(pub Gas);
 

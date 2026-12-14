@@ -179,16 +179,35 @@ func TestTextThatIsNotUTF8IsRefused(t *testing.T) {
 			t.Errorf("JSON %q: %v", c.text, err)
 		}
 	}
-	if _, err := Text("ok\xe2\x82"); !errors.As(err, &bad) || bad.Offset != 2 {
-		t.Errorf("text: %v", err)
+	// a surrogate's three-byte form (CESU-8, WTF-8), a lone continuation byte, an overlong form and a truncated one,
+	// each at the offset of its first byte; JSON text holding one in a string or a member name is refused before it is
+	// parsed, where an escape of the same surrogate is UnpairedSurrogate (canonical-encoding.md section 1)
+	for _, c := range []struct {
+		text   string
+		offset uint64
+	}{{"ok\xe2\x82", 2}, {"a\xed\xa0\x80", 1}, {"\xed\xbf\xbf", 0}, {"ab\x80", 2}, {"\xc0\x80", 0}} {
+		if _, err := Text(c.text); !errors.As(err, &bad) || bad.Offset != c.offset {
+			t.Errorf("text %q: %v", c.text, err)
+		}
+		if _, err := Map(Entry{Key: c.text, Value: Int64(1)}); !errors.As(err, &bad) || bad.Offset != c.offset {
+			t.Errorf("a key %q: %v", c.text, err)
+		}
 	}
-	if _, err := Map(Entry{Key: "\xff", Value: Int64(1)}); !errors.As(err, &bad) {
-		t.Errorf("a key: %v", err)
+	for _, c := range []struct {
+		text   string
+		offset uint64
+	}{{"\"\xed\xa0\x80\"", 1}, {`{"a":1,"` + "\xed\xbf\xbf" + `":2}`, 8}, {`{"a":1,"a":` + "\xff}", 11}} {
+		if _, err := ParseJSON(c.text); !errors.As(err, &bad) || bad.Offset != c.offset {
+			t.Errorf("JSON %q: %v", c.text, err)
+		}
 	}
-	if _, err := EncodeText("\xfe", Encoding{}); !errors.As(err, &bad) {
+	if _, err := ParseJSON(`"\ud800"`); !isKind(err, CanonicalErrorKindUnpairedSurrogate) {
+		t.Errorf("an escaped surrogate: %v", err)
+	}
+	if _, err := EncodeText("ab\xfe", Encoding{}); !errors.As(err, &bad) || bad.Offset != 2 {
 		t.Errorf("a model's text: %v", err)
 	}
-	if _, err := (TextMapCodec[uint64]{Enc: EncodeUint, Dec: DecodeUint}).Encode(TextMapFrom(map[string]uint64{"\xff": 1}), Encoding{}); !errors.As(err, &bad) {
+	if _, err := (TextMapCodec[uint64]{Value: UintCodec{}}).Encode(TextMapFrom(map[string]uint64{"a\xed\xa0\x80": 1}), Encoding{}); !errors.As(err, &bad) || bad.Offset != 1 {
 		t.Errorf("a text map's key: %v", err)
 	}
 }

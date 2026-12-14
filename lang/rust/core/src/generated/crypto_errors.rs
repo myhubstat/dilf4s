@@ -52,28 +52,28 @@ pub enum CryptoBackendOperation {
 }
 
 impl c::Model for CryptoBackendOperation {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Secp256k1SecKeyVerify => Ok(c::Value::text("secp256k1SecKeyVerify")),
-            Self::Secp256k1PubkeyParse => Ok(c::Value::text("secp256k1PubkeyParse")),
-            Self::Secp256k1Verify => Ok(c::Value::text("secp256k1Verify")),
-            Self::Secp256k1PrivKeyTweakAdd => Ok(c::Value::text("secp256k1PrivKeyTweakAdd")),
-            Self::Secp256k1PubKeyTweakAdd => Ok(c::Value::text("secp256k1PubKeyTweakAdd")),
-            Self::Secp256k1SignSchnorr => Ok(c::Value::text("secp256k1SignSchnorr")),
-            Self::Secp256k1VerifySchnorr => Ok(c::Value::text("secp256k1VerifySchnorr")),
-            Self::BlsSecretKey => Ok(c::Value::text("blsSecretKey")),
-            Self::BlsG1Decode => Ok(c::Value::text("blsG1Decode")),
-            Self::BlsG2Decode => Ok(c::Value::text("blsG2Decode")),
-            Self::BlsPublicKey => Ok(c::Value::text("blsPublicKey")),
-            Self::BlsSign => Ok(c::Value::text("blsSign")),
-            Self::BlsVerify => Ok(c::Value::text("blsVerify")),
-            Self::BlsAggregate => Ok(c::Value::text("blsAggregate")),
-            Self::BlsPairing => Ok(c::Value::text("blsPairing")),
-            Self::BlsHashToCurve => Ok(c::Value::text("blsHashToCurve")),
-            Self::BlsMasterKey => Ok(c::Value::text("blsMasterKey")),
-            Self::BlsChildKey => Ok(c::Value::text("blsChildKey")),
-            Self::HkdfExpand => Ok(c::Value::text("hkdfExpand")),
-            Self::EcdsaSign => Ok(c::Value::text("ecdsaSign")),
+            Self::Secp256k1SecKeyVerify => at.leaf(c::Value::text("secp256k1SecKeyVerify")),
+            Self::Secp256k1PubkeyParse => at.leaf(c::Value::text("secp256k1PubkeyParse")),
+            Self::Secp256k1Verify => at.leaf(c::Value::text("secp256k1Verify")),
+            Self::Secp256k1PrivKeyTweakAdd => at.leaf(c::Value::text("secp256k1PrivKeyTweakAdd")),
+            Self::Secp256k1PubKeyTweakAdd => at.leaf(c::Value::text("secp256k1PubKeyTweakAdd")),
+            Self::Secp256k1SignSchnorr => at.leaf(c::Value::text("secp256k1SignSchnorr")),
+            Self::Secp256k1VerifySchnorr => at.leaf(c::Value::text("secp256k1VerifySchnorr")),
+            Self::BlsSecretKey => at.leaf(c::Value::text("blsSecretKey")),
+            Self::BlsG1Decode => at.leaf(c::Value::text("blsG1Decode")),
+            Self::BlsG2Decode => at.leaf(c::Value::text("blsG2Decode")),
+            Self::BlsPublicKey => at.leaf(c::Value::text("blsPublicKey")),
+            Self::BlsSign => at.leaf(c::Value::text("blsSign")),
+            Self::BlsVerify => at.leaf(c::Value::text("blsVerify")),
+            Self::BlsAggregate => at.leaf(c::Value::text("blsAggregate")),
+            Self::BlsPairing => at.leaf(c::Value::text("blsPairing")),
+            Self::BlsHashToCurve => at.leaf(c::Value::text("blsHashToCurve")),
+            Self::BlsMasterKey => at.leaf(c::Value::text("blsMasterKey")),
+            Self::BlsChildKey => at.leaf(c::Value::text("blsChildKey")),
+            Self::HkdfExpand => at.leaf(c::Value::text("hkdfExpand")),
+            Self::EcdsaSign => at.leaf(c::Value::text("ecdsaSign")),
         }
     }
 
@@ -233,36 +233,36 @@ impl core::fmt::Display for CryptoEncodingReason {
 impl core::error::Error for CryptoEncodingReason {}
 
 impl c::Model for CryptoEncodingReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Width { expected: a0, actual: a1 } => c::record([
+            Self::Width { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Width"), &(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::ScalarRange => c::record([
+            Self::ScalarRange => inner.record([
                 c::field("kind", &c::LiteralText("ScalarRange"), &(), inner)?,
             ]),
-            Self::HighS => c::record([
+            Self::HighS => inner.record([
                 c::field("kind", &c::LiteralText("HighS"), &(), inner)?,
             ]),
-            Self::NotAPoint => c::record([
+            Self::NotAPoint => inner.record([
                 c::field("kind", &c::LiteralText("NotAPoint"), &(), inner)?,
             ]),
-            Self::Identity => c::record([
+            Self::Identity => inner.record([
                 c::field("kind", &c::LiteralText("Identity"), &(), inner)?,
             ]),
-            Self::NotInGroup => c::record([
+            Self::NotInGroup => inner.record([
                 c::field("kind", &c::LiteralText("NotInGroup"), &(), inner)?,
             ]),
-            Self::EmptyAggregate => c::record([
+            Self::EmptyAggregate => inner.record([
                 c::field("kind", &c::LiteralText("EmptyAggregate"), &(), inner)?,
             ]),
-            Self::InvalidDst => c::record([
+            Self::InvalidDst => inner.record([
                 c::field("kind", &c::LiteralText("InvalidDst"), &(), inner)?,
             ]),
-            Self::Recovery { error: a0 } => c::record([
+            Self::Recovery { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Recovery"), &(), inner)?,
                 c::field("error", &c::ModelOf::<EcrecoverError>::NEW, a0, inner)?,
             ]),
@@ -323,17 +323,17 @@ pub enum CryptoEncodingReasonKind {
 }
 
 impl c::Model for CryptoEncodingReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Width => Ok(c::Value::text("Width")),
-            Self::ScalarRange => Ok(c::Value::text("ScalarRange")),
-            Self::HighS => Ok(c::Value::text("HighS")),
-            Self::NotAPoint => Ok(c::Value::text("NotAPoint")),
-            Self::Identity => Ok(c::Value::text("Identity")),
-            Self::NotInGroup => Ok(c::Value::text("NotInGroup")),
-            Self::EmptyAggregate => Ok(c::Value::text("EmptyAggregate")),
-            Self::InvalidDst => Ok(c::Value::text("InvalidDst")),
-            Self::Recovery => Ok(c::Value::text("Recovery")),
+            Self::Width => at.leaf(c::Value::text("Width")),
+            Self::ScalarRange => at.leaf(c::Value::text("ScalarRange")),
+            Self::HighS => at.leaf(c::Value::text("HighS")),
+            Self::NotAPoint => at.leaf(c::Value::text("NotAPoint")),
+            Self::Identity => at.leaf(c::Value::text("Identity")),
+            Self::NotInGroup => at.leaf(c::Value::text("NotInGroup")),
+            Self::EmptyAggregate => at.leaf(c::Value::text("EmptyAggregate")),
+            Self::InvalidDst => at.leaf(c::Value::text("InvalidDst")),
+            Self::Recovery => at.leaf(c::Value::text("Recovery")),
         }
     }
 
@@ -440,19 +440,19 @@ impl core::fmt::Display for CryptoError {
 impl core::error::Error for CryptoError {}
 
 impl c::Model for CryptoError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::InvalidEncoding { subject: a0, reason: a1 } => c::record([
+            Self::InvalidEncoding { subject: a0, reason: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidEncoding"), &(), inner)?,
                 c::field("subject", &c::ModelOf::<CryptoSubject>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<CryptoEncodingReason>::NEW, a1, inner)?,
             ]),
-            Self::InvalidKey { reason: a0 } => c::record([
+            Self::InvalidKey { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidKey"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<CryptoKeyReason>::NEW, a0, inner)?,
             ]),
-            Self::BackendFailure { operation: a0 } => c::record([
+            Self::BackendFailure { operation: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("BackendFailure"), &(), inner)?,
                 c::field("operation", &c::ModelOf::<CryptoBackendOperation>::NEW, a0, inner)?,
             ]),
@@ -499,11 +499,11 @@ pub enum CryptoErrorKind {
 }
 
 impl c::Model for CryptoErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::InvalidEncoding => Ok(c::Value::text("InvalidEncoding")),
-            Self::InvalidKey => Ok(c::Value::text("InvalidKey")),
-            Self::BackendFailure => Ok(c::Value::text("BackendFailure")),
+            Self::InvalidEncoding => at.leaf(c::Value::text("InvalidEncoding")),
+            Self::InvalidKey => at.leaf(c::Value::text("InvalidKey")),
+            Self::BackendFailure => at.leaf(c::Value::text("BackendFailure")),
         }
     }
 
@@ -631,43 +631,43 @@ impl core::fmt::Display for CryptoKeyReason {
 impl core::error::Error for CryptoKeyReason {}
 
 impl c::Model for CryptoKeyReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::ScalarRange { scheme: a0 } => c::record([
+            Self::ScalarRange { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ScalarRange"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::Ed25519Bip32Scalar => c::record([
+            Self::Ed25519Bip32Scalar => inner.record([
                 c::field("kind", &c::LiteralText("Ed25519Bip32Scalar"), &(), inner)?,
             ]),
-            Self::NotCompressed { scheme: a0 } => c::record([
+            Self::NotCompressed { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("NotCompressed"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::NotAPoint { scheme: a0 } => c::record([
+            Self::NotAPoint { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("NotAPoint"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::NotInGroup { scheme: a0 } => c::record([
+            Self::NotInGroup { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("NotInGroup"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::Identity { scheme: a0 } => c::record([
+            Self::Identity { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Identity"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::Eip2333SeedLength { actual: a0 } => c::record([
+            Self::Eip2333SeedLength { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Eip2333SeedLength"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::Eip2333Index => c::record([
+            Self::Eip2333Index => inner.record([
                 c::field("kind", &c::LiteralText("Eip2333Index"), &(), inner)?,
             ]),
-            Self::ZeroNonce => c::record([
+            Self::ZeroNonce => inner.record([
                 c::field("kind", &c::LiteralText("ZeroNonce"), &(), inner)?,
             ]),
-            Self::Recovery { error: a0 } => c::record([
+            Self::Recovery { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Recovery"), &(), inner)?,
                 c::field("error", &c::ModelOf::<EcrecoverError>::NEW, a0, inner)?,
             ]),
@@ -750,18 +750,18 @@ pub enum CryptoKeyReasonKind {
 }
 
 impl c::Model for CryptoKeyReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ScalarRange => Ok(c::Value::text("ScalarRange")),
-            Self::Ed25519Bip32Scalar => Ok(c::Value::text("Ed25519Bip32Scalar")),
-            Self::NotCompressed => Ok(c::Value::text("NotCompressed")),
-            Self::NotAPoint => Ok(c::Value::text("NotAPoint")),
-            Self::NotInGroup => Ok(c::Value::text("NotInGroup")),
-            Self::Identity => Ok(c::Value::text("Identity")),
-            Self::Eip2333SeedLength => Ok(c::Value::text("Eip2333SeedLength")),
-            Self::Eip2333Index => Ok(c::Value::text("Eip2333Index")),
-            Self::ZeroNonce => Ok(c::Value::text("ZeroNonce")),
-            Self::Recovery => Ok(c::Value::text("Recovery")),
+            Self::ScalarRange => at.leaf(c::Value::text("ScalarRange")),
+            Self::Ed25519Bip32Scalar => at.leaf(c::Value::text("Ed25519Bip32Scalar")),
+            Self::NotCompressed => at.leaf(c::Value::text("NotCompressed")),
+            Self::NotAPoint => at.leaf(c::Value::text("NotAPoint")),
+            Self::NotInGroup => at.leaf(c::Value::text("NotInGroup")),
+            Self::Identity => at.leaf(c::Value::text("Identity")),
+            Self::Eip2333SeedLength => at.leaf(c::Value::text("Eip2333SeedLength")),
+            Self::Eip2333Index => at.leaf(c::Value::text("Eip2333Index")),
+            Self::ZeroNonce => at.leaf(c::Value::text("ZeroNonce")),
+            Self::Recovery => at.leaf(c::Value::text("Recovery")),
         }
     }
 
@@ -897,43 +897,43 @@ impl core::fmt::Display for CryptoSubject {
 impl core::error::Error for CryptoSubject {}
 
 impl c::Model for CryptoSubject {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::SigningKey { scheme: a0 } => c::record([
+            Self::SigningKey { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("SigningKey"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::VerifyingKey { scheme: a0 } => c::record([
+            Self::VerifyingKey { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("VerifyingKey"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::Signature { scheme: a0 } => c::record([
+            Self::Signature { scheme: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Signature"), &(), inner)?,
                 c::field("scheme", &c::ModelOf::<SigningScheme>::NEW, a0, inner)?,
             ]),
-            Self::Bip340Message => c::record([
+            Self::Bip340Message => inner.record([
                 c::field("kind", &c::LiteralText("Bip340Message"), &(), inner)?,
             ]),
-            Self::Bip340AuxiliaryRandomness => c::record([
+            Self::Bip340AuxiliaryRandomness => inner.record([
                 c::field("kind", &c::LiteralText("Bip340AuxiliaryRandomness"), &(), inner)?,
             ]),
-            Self::NonceRandomness => c::record([
+            Self::NonceRandomness => inner.record([
                 c::field("kind", &c::LiteralText("NonceRandomness"), &(), inner)?,
             ]),
-            Self::RistrettoSeed => c::record([
+            Self::RistrettoSeed => inner.record([
                 c::field("kind", &c::LiteralText("RistrettoSeed"), &(), inner)?,
             ]),
-            Self::BlsAggregate => c::record([
+            Self::BlsAggregate => inner.record([
                 c::field("kind", &c::LiteralText("BlsAggregate"), &(), inner)?,
             ]),
-            Self::HashToCurveDst => c::record([
+            Self::HashToCurveDst => inner.record([
                 c::field("kind", &c::LiteralText("HashToCurveDst"), &(), inner)?,
             ]),
-            Self::EcrecoverDigest => c::record([
+            Self::EcrecoverDigest => inner.record([
                 c::field("kind", &c::LiteralText("EcrecoverDigest"), &(), inner)?,
             ]),
-            Self::EcrecoverSignature => c::record([
+            Self::EcrecoverSignature => inner.record([
                 c::field("kind", &c::LiteralText("EcrecoverSignature"), &(), inner)?,
             ]),
         }
@@ -996,19 +996,19 @@ pub enum CryptoSubjectKind {
 }
 
 impl c::Model for CryptoSubjectKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::SigningKey => Ok(c::Value::text("SigningKey")),
-            Self::VerifyingKey => Ok(c::Value::text("VerifyingKey")),
-            Self::Signature => Ok(c::Value::text("Signature")),
-            Self::Bip340Message => Ok(c::Value::text("Bip340Message")),
-            Self::Bip340AuxiliaryRandomness => Ok(c::Value::text("Bip340AuxiliaryRandomness")),
-            Self::NonceRandomness => Ok(c::Value::text("NonceRandomness")),
-            Self::RistrettoSeed => Ok(c::Value::text("RistrettoSeed")),
-            Self::BlsAggregate => Ok(c::Value::text("BlsAggregate")),
-            Self::HashToCurveDst => Ok(c::Value::text("HashToCurveDst")),
-            Self::EcrecoverDigest => Ok(c::Value::text("EcrecoverDigest")),
-            Self::EcrecoverSignature => Ok(c::Value::text("EcrecoverSignature")),
+            Self::SigningKey => at.leaf(c::Value::text("SigningKey")),
+            Self::VerifyingKey => at.leaf(c::Value::text("VerifyingKey")),
+            Self::Signature => at.leaf(c::Value::text("Signature")),
+            Self::Bip340Message => at.leaf(c::Value::text("Bip340Message")),
+            Self::Bip340AuxiliaryRandomness => at.leaf(c::Value::text("Bip340AuxiliaryRandomness")),
+            Self::NonceRandomness => at.leaf(c::Value::text("NonceRandomness")),
+            Self::RistrettoSeed => at.leaf(c::Value::text("RistrettoSeed")),
+            Self::BlsAggregate => at.leaf(c::Value::text("BlsAggregate")),
+            Self::HashToCurveDst => at.leaf(c::Value::text("HashToCurveDst")),
+            Self::EcrecoverDigest => at.leaf(c::Value::text("EcrecoverDigest")),
+            Self::EcrecoverSignature => at.leaf(c::Value::text("EcrecoverSignature")),
         }
     }
 
@@ -1150,40 +1150,40 @@ impl core::fmt::Display for DerivationReason {
 impl core::error::Error for DerivationReason {}
 
 impl c::Model for DerivationReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::IndexRange => c::record([
+            Self::IndexRange => inner.record([
                 c::field("kind", &c::LiteralText("IndexRange"), &(), inner)?,
             ]),
-            Self::SeedLength { actual: a0 } => c::record([
+            Self::SeedLength { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("SeedLength"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::RootLength { actual: a0 } => c::record([
+            Self::RootLength { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("RootLength"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::ChainCodeLength { actual: a0 } => c::record([
+            Self::ChainCodeLength { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ChainCodeLength"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::HardenedOnly => c::record([
+            Self::HardenedOnly => inner.record([
                 c::field("kind", &c::LiteralText("HardenedOnly"), &(), inner)?,
             ]),
-            Self::PrivateKeyRequired => c::record([
+            Self::PrivateKeyRequired => inner.record([
                 c::field("kind", &c::LiteralText("PrivateKeyRequired"), &(), inner)?,
             ]),
-            Self::NonCanonicalPoint => c::record([
+            Self::NonCanonicalPoint => inner.record([
                 c::field("kind", &c::LiteralText("NonCanonicalPoint"), &(), inner)?,
             ]),
-            Self::TweakRange => c::record([
+            Self::TweakRange => inner.record([
                 c::field("kind", &c::LiteralText("TweakRange"), &(), inner)?,
             ]),
-            Self::ZeroKey => c::record([
+            Self::ZeroKey => inner.record([
                 c::field("kind", &c::LiteralText("ZeroKey"), &(), inner)?,
             ]),
-            Self::Crypto { error: a0 } => c::record([
+            Self::Crypto { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Crypto"), &(), inner)?,
                 c::field("error", &c::ModelOf::<CryptoError>::NEW, a0, inner)?,
             ]),
@@ -1254,18 +1254,18 @@ pub enum DerivationReasonKind {
 }
 
 impl c::Model for DerivationReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::IndexRange => Ok(c::Value::text("IndexRange")),
-            Self::SeedLength => Ok(c::Value::text("SeedLength")),
-            Self::RootLength => Ok(c::Value::text("RootLength")),
-            Self::ChainCodeLength => Ok(c::Value::text("ChainCodeLength")),
-            Self::HardenedOnly => Ok(c::Value::text("HardenedOnly")),
-            Self::PrivateKeyRequired => Ok(c::Value::text("PrivateKeyRequired")),
-            Self::NonCanonicalPoint => Ok(c::Value::text("NonCanonicalPoint")),
-            Self::TweakRange => Ok(c::Value::text("TweakRange")),
-            Self::ZeroKey => Ok(c::Value::text("ZeroKey")),
-            Self::Crypto => Ok(c::Value::text("Crypto")),
+            Self::IndexRange => at.leaf(c::Value::text("IndexRange")),
+            Self::SeedLength => at.leaf(c::Value::text("SeedLength")),
+            Self::RootLength => at.leaf(c::Value::text("RootLength")),
+            Self::ChainCodeLength => at.leaf(c::Value::text("ChainCodeLength")),
+            Self::HardenedOnly => at.leaf(c::Value::text("HardenedOnly")),
+            Self::PrivateKeyRequired => at.leaf(c::Value::text("PrivateKeyRequired")),
+            Self::NonCanonicalPoint => at.leaf(c::Value::text("NonCanonicalPoint")),
+            Self::TweakRange => at.leaf(c::Value::text("TweakRange")),
+            Self::ZeroKey => at.leaf(c::Value::text("ZeroKey")),
+            Self::Crypto => at.leaf(c::Value::text("Crypto")),
         }
     }
 
@@ -1377,22 +1377,22 @@ impl core::fmt::Display for EcrecoverError {
 impl core::error::Error for EcrecoverError {}
 
 impl c::Model for EcrecoverError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::DigestLength { actual: a0 } => c::record([
+            Self::DigestLength { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("DigestLength"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::SignatureLength { actual: a0 } => c::record([
+            Self::SignatureLength { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("SignatureLength"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::InvalidRecoveryId { actual: a0 } => c::record([
+            Self::InvalidRecoveryId { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidRecoveryId"), &(), inner)?,
                 c::field("actual", &c::U32In { lo: 0, hi: 255 }, a0, inner)?,
             ]),
-            Self::InvalidPublicKey { fault: a0 } => c::record([
+            Self::InvalidPublicKey { fault: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPublicKey"), &(), inner)?,
                 c::field("fault", &c::ModelOf::<EcrecoverKeyFault>::NEW, a0, inner)?,
             ]),
@@ -1445,12 +1445,12 @@ pub enum EcrecoverErrorKind {
 }
 
 impl c::Model for EcrecoverErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::DigestLength => Ok(c::Value::text("DigestLength")),
-            Self::SignatureLength => Ok(c::Value::text("SignatureLength")),
-            Self::InvalidRecoveryId => Ok(c::Value::text("InvalidRecoveryId")),
-            Self::InvalidPublicKey => Ok(c::Value::text("InvalidPublicKey")),
+            Self::DigestLength => at.leaf(c::Value::text("DigestLength")),
+            Self::SignatureLength => at.leaf(c::Value::text("SignatureLength")),
+            Self::InvalidRecoveryId => at.leaf(c::Value::text("InvalidRecoveryId")),
+            Self::InvalidPublicKey => at.leaf(c::Value::text("InvalidPublicKey")),
         }
     }
 
@@ -1536,19 +1536,19 @@ impl core::fmt::Display for EcrecoverKeyFault {
 impl core::error::Error for EcrecoverKeyFault {}
 
 impl c::Model for EcrecoverKeyFault {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Length { actual: a0 } => c::record([
+            Self::Length { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Length"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::Prefix { actual: a0, length: a1 } => c::record([
+            Self::Prefix { actual: a0, length: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Prefix"), &(), inner)?,
                 c::field("actual", &c::U32In { lo: 0, hi: 255 }, a0, inner)?,
                 c::field("length", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::NotOnCurve => c::record([
+            Self::NotOnCurve => inner.record([
                 c::field("kind", &c::LiteralText("NotOnCurve"), &(), inner)?,
             ]),
         }
@@ -1584,11 +1584,11 @@ pub enum EcrecoverKeyFaultKind {
 }
 
 impl c::Model for EcrecoverKeyFaultKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Length => Ok(c::Value::text("Length")),
-            Self::Prefix => Ok(c::Value::text("Prefix")),
-            Self::NotOnCurve => Ok(c::Value::text("NotOnCurve")),
+            Self::Length => at.leaf(c::Value::text("Length")),
+            Self::Prefix => at.leaf(c::Value::text("Prefix")),
+            Self::NotOnCurve => at.leaf(c::Value::text("NotOnCurve")),
         }
     }
 
@@ -1637,10 +1637,10 @@ pub enum Groth16Coordinate {
 }
 
 impl c::Model for Groth16Coordinate {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::AX => Ok(c::Value::text("aX")),
-            Self::AY => Ok(c::Value::text("aY")),
+            Self::AX => at.leaf(c::Value::text("aX")),
+            Self::AY => at.leaf(c::Value::text("aY")),
         }
     }
 
@@ -1725,21 +1725,21 @@ impl core::fmt::Display for Groth16Error {
 impl core::error::Error for Groth16Error {}
 
 impl c::Model for Groth16Error {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Malformed { reason: a0 } => c::record([
+            Self::Malformed { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Malformed"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<Groth16MalformedReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidProof { reason: a0 } => c::record([
+            Self::InvalidProof { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidProof"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<Groth16InvalidReason>::NEW, a0, inner)?,
             ]),
-            Self::PairingCheckFailed => c::record([
+            Self::PairingCheckFailed => inner.record([
                 c::field("kind", &c::LiteralText("PairingCheckFailed"), &(), inner)?,
             ]),
-            Self::Rejected { framing: a0 } => c::record([
+            Self::Rejected { framing: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Rejected"), &(), inner)?,
                 c::field("framing", &c::ModelOf::<Groth16Framing>::NEW, a0, inner)?,
             ]),
@@ -1794,12 +1794,12 @@ pub enum Groth16ErrorKind {
 }
 
 impl c::Model for Groth16ErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Malformed => Ok(c::Value::text("Malformed")),
-            Self::InvalidProof => Ok(c::Value::text("InvalidProof")),
-            Self::PairingCheckFailed => Ok(c::Value::text("PairingCheckFailed")),
-            Self::Rejected => Ok(c::Value::text("Rejected")),
+            Self::Malformed => at.leaf(c::Value::text("Malformed")),
+            Self::InvalidProof => at.leaf(c::Value::text("InvalidProof")),
+            Self::PairingCheckFailed => at.leaf(c::Value::text("PairingCheckFailed")),
+            Self::Rejected => at.leaf(c::Value::text("Rejected")),
         }
     }
 
@@ -1853,11 +1853,11 @@ pub enum Groth16Framing {
 }
 
 impl c::Model for Groth16Framing {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Selector => Ok(c::Value::text("selector")),
-            Self::ExitCode => Ok(c::Value::text("exitCode")),
-            Self::VkRoot => Ok(c::Value::text("vkRoot")),
+            Self::Selector => at.leaf(c::Value::text("selector")),
+            Self::ExitCode => at.leaf(c::Value::text("exitCode")),
+            Self::VkRoot => at.leaf(c::Value::text("vkRoot")),
         }
     }
 
@@ -1940,18 +1940,18 @@ impl core::fmt::Display for Groth16InvalidReason {
 impl core::error::Error for Groth16InvalidReason {}
 
 impl c::Model for Groth16InvalidReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Identity { point: a0 } => c::record([
+            Self::Identity { point: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Identity"), &(), inner)?,
                 c::field("point", &c::ModelOf::<Groth16ProofPoint>::NEW, a0, inner)?,
             ]),
-            Self::InputNotInField { index: a0 } => c::record([
+            Self::InputNotInField { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InputNotInField"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Curve { reason: a0 } => c::record([
+            Self::Curve { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Curve"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<ZkPointReason>::NEW, a0, inner)?,
             ]),
@@ -1997,11 +1997,11 @@ pub enum Groth16InvalidReasonKind {
 }
 
 impl c::Model for Groth16InvalidReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Identity => Ok(c::Value::text("Identity")),
-            Self::InputNotInField => Ok(c::Value::text("InputNotInField")),
-            Self::Curve => Ok(c::Value::text("Curve")),
+            Self::Identity => at.leaf(c::Value::text("Identity")),
+            Self::InputNotInField => at.leaf(c::Value::text("InputNotInField")),
+            Self::Curve => at.leaf(c::Value::text("Curve")),
         }
     }
 
@@ -2056,13 +2056,13 @@ pub enum Groth16KeyPoint {
 }
 
 impl c::Model for Groth16KeyPoint {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Alpha => Ok(c::Value::text("alpha")),
-            Self::Beta => Ok(c::Value::text("beta")),
-            Self::Gamma => Ok(c::Value::text("gamma")),
-            Self::Delta => Ok(c::Value::text("delta")),
-            Self::Ic => Ok(c::Value::text("ic")),
+            Self::Alpha => at.leaf(c::Value::text("alpha")),
+            Self::Beta => at.leaf(c::Value::text("beta")),
+            Self::Gamma => at.leaf(c::Value::text("gamma")),
+            Self::Delta => at.leaf(c::Value::text("delta")),
+            Self::Ic => at.leaf(c::Value::text("ic")),
         }
     }
 
@@ -2179,34 +2179,34 @@ impl core::fmt::Display for Groth16MalformedReason {
 impl core::error::Error for Groth16MalformedReason {}
 
 impl c::Model for Groth16MalformedReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Width { subject: a0, index: a1, expected: a2, actual: a3 } => c::record([
+            Self::Width { subject: a0, index: a1, expected: a2, actual: a3 } => inner.record([
                 c::field("kind", &c::LiteralText("Width"), &(), inner)?,
                 c::field("subject", &c::ModelOf::<Groth16Subject>::NEW, a0, inner)?,
                 c::optional_field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1.as_ref(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a3, inner)?,
             ]),
-            Self::EmptyIc => c::record([
+            Self::EmptyIc => inner.record([
                 c::field("kind", &c::LiteralText("EmptyIc"), &(), inner)?,
             ]),
-            Self::KeyIdentity { point: a0, index: a1 } => c::record([
+            Self::KeyIdentity { point: a0, index: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("KeyIdentity"), &(), inner)?,
                 c::field("point", &c::ModelOf::<Groth16KeyPoint>::NEW, a0, inner)?,
                 c::optional_field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1.as_ref(), inner)?,
             ]),
-            Self::NonCanonical { coordinate: a0 } => c::record([
+            Self::NonCanonical { coordinate: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("NonCanonical"), &(), inner)?,
                 c::field("coordinate", &c::ModelOf::<Groth16Coordinate>::NEW, a0, inner)?,
             ]),
-            Self::InputCount { expected: a0, actual: a1 } => c::record([
+            Self::InputCount { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InputCount"), &(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::Curve { reason: a0 } => c::record([
+            Self::Curve { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Curve"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<ZkMalformedReason>::NEW, a0, inner)?,
             ]),
@@ -2274,14 +2274,14 @@ pub enum Groth16MalformedReasonKind {
 }
 
 impl c::Model for Groth16MalformedReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Width => Ok(c::Value::text("Width")),
-            Self::EmptyIc => Ok(c::Value::text("EmptyIc")),
-            Self::KeyIdentity => Ok(c::Value::text("KeyIdentity")),
-            Self::NonCanonical => Ok(c::Value::text("NonCanonical")),
-            Self::InputCount => Ok(c::Value::text("InputCount")),
-            Self::Curve => Ok(c::Value::text("Curve")),
+            Self::Width => at.leaf(c::Value::text("Width")),
+            Self::EmptyIc => at.leaf(c::Value::text("EmptyIc")),
+            Self::KeyIdentity => at.leaf(c::Value::text("KeyIdentity")),
+            Self::NonCanonical => at.leaf(c::Value::text("NonCanonical")),
+            Self::InputCount => at.leaf(c::Value::text("InputCount")),
+            Self::Curve => at.leaf(c::Value::text("Curve")),
         }
     }
 
@@ -2341,11 +2341,11 @@ pub enum Groth16ProofPoint {
 }
 
 impl c::Model for Groth16ProofPoint {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::A => Ok(c::Value::text("a")),
-            Self::B => Ok(c::Value::text("b")),
-            Self::C => Ok(c::Value::text("c")),
+            Self::A => at.leaf(c::Value::text("a")),
+            Self::B => at.leaf(c::Value::text("b")),
+            Self::C => at.leaf(c::Value::text("c")),
         }
     }
 
@@ -2409,17 +2409,17 @@ pub enum Groth16Subject {
 }
 
 impl c::Model for Groth16Subject {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Proof => Ok(c::Value::text("proof")),
-            Self::ProgramVKey => Ok(c::Value::text("programVKey")),
-            Self::ProofBytes => Ok(c::Value::text("proofBytes")),
-            Self::Alpha => Ok(c::Value::text("alpha")),
-            Self::Beta => Ok(c::Value::text("beta")),
-            Self::Gamma => Ok(c::Value::text("gamma")),
-            Self::Delta => Ok(c::Value::text("delta")),
-            Self::Ic => Ok(c::Value::text("ic")),
-            Self::Input => Ok(c::Value::text("input")),
+            Self::Proof => at.leaf(c::Value::text("proof")),
+            Self::ProgramVKey => at.leaf(c::Value::text("programVKey")),
+            Self::ProofBytes => at.leaf(c::Value::text("proofBytes")),
+            Self::Alpha => at.leaf(c::Value::text("alpha")),
+            Self::Beta => at.leaf(c::Value::text("beta")),
+            Self::Gamma => at.leaf(c::Value::text("gamma")),
+            Self::Delta => at.leaf(c::Value::text("delta")),
+            Self::Ic => at.leaf(c::Value::text("ic")),
+            Self::Input => at.leaf(c::Value::text("input")),
         }
     }
 
@@ -2529,25 +2529,25 @@ impl core::fmt::Display for GroupDecodeReason {
 impl core::error::Error for GroupDecodeReason {}
 
 impl c::Model for GroupDecodeReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Width { expected: a0, actual: a1 } => c::record([
+            Self::Width { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Width"), &(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::InvalidPrefix { actual: a0 } => c::record([
+            Self::InvalidPrefix { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPrefix"), &(), inner)?,
                 c::field("actual", &c::U32In { lo: 0, hi: 255 }, a0, inner)?,
             ]),
-            Self::CoordinateRange => c::record([
+            Self::CoordinateRange => inner.record([
                 c::field("kind", &c::LiteralText("CoordinateRange"), &(), inner)?,
             ]),
-            Self::NotOnCurve => c::record([
+            Self::NotOnCurve => inner.record([
                 c::field("kind", &c::LiteralText("NotOnCurve"), &(), inner)?,
             ]),
-            Self::NonCanonicalEncoding => c::record([
+            Self::NonCanonicalEncoding => inner.record([
                 c::field("kind", &c::LiteralText("NonCanonicalEncoding"), &(), inner)?,
             ]),
         }
@@ -2589,13 +2589,13 @@ pub enum GroupDecodeReasonKind {
 }
 
 impl c::Model for GroupDecodeReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Width => Ok(c::Value::text("Width")),
-            Self::InvalidPrefix => Ok(c::Value::text("InvalidPrefix")),
-            Self::CoordinateRange => Ok(c::Value::text("CoordinateRange")),
-            Self::NotOnCurve => Ok(c::Value::text("NotOnCurve")),
-            Self::NonCanonicalEncoding => Ok(c::Value::text("NonCanonicalEncoding")),
+            Self::Width => at.leaf(c::Value::text("Width")),
+            Self::InvalidPrefix => at.leaf(c::Value::text("InvalidPrefix")),
+            Self::CoordinateRange => at.leaf(c::Value::text("CoordinateRange")),
+            Self::NotOnCurve => at.leaf(c::Value::text("NotOnCurve")),
+            Self::NonCanonicalEncoding => at.leaf(c::Value::text("NonCanonicalEncoding")),
         }
     }
 
@@ -2696,24 +2696,24 @@ impl core::fmt::Display for KesError {
 impl core::error::Error for KesError {}
 
 impl c::Model for KesError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Malformed { reason: a0 } => c::record([
+            Self::Malformed { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Malformed"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<KesMalformedReason>::NEW, a0, inner)?,
             ]),
-            Self::PeriodOutOfRange { period: a0, first: a1, total: a2 } => c::record([
+            Self::PeriodOutOfRange { period: a0, first: a1, total: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("PeriodOutOfRange"), &(), inner)?,
                 c::field("period", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("first", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
                 c::field("total", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a2, inner)?,
             ]),
-            Self::Exhausted { period: a0 } => c::record([
+            Self::Exhausted { period: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Exhausted"), &(), inner)?,
                 c::field("period", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::InconsistentKey { reason: a0 } => c::record([
+            Self::InconsistentKey { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InconsistentKey"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<KesInconsistency>::NEW, a0, inner)?,
             ]),
@@ -2774,12 +2774,12 @@ pub enum KesErrorKind {
 }
 
 impl c::Model for KesErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Malformed => Ok(c::Value::text("Malformed")),
-            Self::PeriodOutOfRange => Ok(c::Value::text("PeriodOutOfRange")),
-            Self::Exhausted => Ok(c::Value::text("Exhausted")),
-            Self::InconsistentKey => Ok(c::Value::text("InconsistentKey")),
+            Self::Malformed => at.leaf(c::Value::text("Malformed")),
+            Self::PeriodOutOfRange => at.leaf(c::Value::text("PeriodOutOfRange")),
+            Self::Exhausted => at.leaf(c::Value::text("Exhausted")),
+            Self::InconsistentKey => at.leaf(c::Value::text("InconsistentKey")),
         }
     }
 
@@ -2897,37 +2897,37 @@ impl core::fmt::Display for KesInconsistency {
 impl core::error::Error for KesInconsistency {}
 
 impl c::Model for KesInconsistency {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::RightSeed { height: a0 } => c::record([
+            Self::RightSeed { height: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("RightSeed"), &(), inner)?,
                 c::field("height", &c::U32In { lo: 0, hi: 255 }, a0, inner)?,
             ]),
-            Self::RightSeedState { period: a0, height: a1 } => c::record([
+            Self::RightSeedState { period: a0, height: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("RightSeedState"), &(), inner)?,
                 c::field("period", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("height", &c::U32In { lo: 0, hi: 255 }, a1, inner)?,
             ]),
-            Self::ActiveSubtree { height: a0 } => c::record([
+            Self::ActiveSubtree { height: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ActiveSubtree"), &(), inner)?,
                 c::field("height", &c::U32In { lo: 0, hi: 255 }, a0, inner)?,
             ]),
-            Self::LeafKey => c::record([
+            Self::LeafKey => inner.record([
                 c::field("kind", &c::LiteralText("LeafKey"), &(), inner)?,
             ]),
-            Self::LeafNotErased { tree: a0 } => c::record([
+            Self::LeafNotErased { tree: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("LeafNotErased"), &(), inner)?,
                 c::field("tree", &c::ModelOf::<KesTree>::NEW, a0, inner)?,
             ]),
-            Self::ErasedLeaf { tree: a0 } => c::record([
+            Self::ErasedLeaf { tree: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ErasedLeaf"), &(), inner)?,
                 c::field("tree", &c::ModelOf::<KesTree>::NEW, a0, inner)?,
             ]),
-            Self::UncertifiedSubtree => c::record([
+            Self::UncertifiedSubtree => inner.record([
                 c::field("kind", &c::LiteralText("UncertifiedSubtree"), &(), inner)?,
             ]),
-            Self::Truncated { part: a0 } => c::record([
+            Self::Truncated { part: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Truncated"), &(), inner)?,
                 c::field("part", &c::ModelOf::<KesKeyPart>::NEW, a0, inner)?,
             ]),
@@ -2995,16 +2995,16 @@ pub enum KesInconsistencyKind {
 }
 
 impl c::Model for KesInconsistencyKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::RightSeed => Ok(c::Value::text("RightSeed")),
-            Self::RightSeedState => Ok(c::Value::text("RightSeedState")),
-            Self::ActiveSubtree => Ok(c::Value::text("ActiveSubtree")),
-            Self::LeafKey => Ok(c::Value::text("LeafKey")),
-            Self::LeafNotErased => Ok(c::Value::text("LeafNotErased")),
-            Self::ErasedLeaf => Ok(c::Value::text("ErasedLeaf")),
-            Self::UncertifiedSubtree => Ok(c::Value::text("UncertifiedSubtree")),
-            Self::Truncated => Ok(c::Value::text("Truncated")),
+            Self::RightSeed => at.leaf(c::Value::text("RightSeed")),
+            Self::RightSeedState => at.leaf(c::Value::text("RightSeedState")),
+            Self::ActiveSubtree => at.leaf(c::Value::text("ActiveSubtree")),
+            Self::LeafKey => at.leaf(c::Value::text("LeafKey")),
+            Self::LeafNotErased => at.leaf(c::Value::text("LeafNotErased")),
+            Self::ErasedLeaf => at.leaf(c::Value::text("ErasedLeaf")),
+            Self::UncertifiedSubtree => at.leaf(c::Value::text("UncertifiedSubtree")),
+            Self::Truncated => at.leaf(c::Value::text("Truncated")),
         }
     }
 
@@ -3071,11 +3071,11 @@ pub enum KesKeyPart {
 }
 
 impl c::Model for KesKeyPart {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Leaf => Ok(c::Value::text("leaf")),
-            Self::Node => Ok(c::Value::text("node")),
-            Self::ChainSeed => Ok(c::Value::text("chainSeed")),
+            Self::Leaf => at.leaf(c::Value::text("leaf")),
+            Self::Node => at.leaf(c::Value::text("node")),
+            Self::ChainSeed => at.leaf(c::Value::text("chainSeed")),
         }
     }
 
@@ -3186,32 +3186,32 @@ impl core::fmt::Display for KesMalformedReason {
 impl core::error::Error for KesMalformedReason {}
 
 impl c::Model for KesMalformedReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Width { subject: a0, expected: a1, actual: a2 } => c::record([
+            Self::Width { subject: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Width"), &(), inner)?,
                 c::field("subject", &c::ModelOf::<KesSubject>::NEW, a0, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::Depth { actual: a0, max: a1 } => c::record([
+            Self::Depth { actual: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Depth"), &(), inner)?,
                 c::field("actual", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("max", &c::U32In { lo: 0, hi: 255 }, a1, inner)?,
             ]),
-            Self::Height { actual: a0, max: a1 } => c::record([
+            Self::Height { actual: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Height"), &(), inner)?,
                 c::field("actual", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("max", &c::U32In { lo: 0, hi: 255 }, a1, inner)?,
             ]),
-            Self::Heights { super_height: a0, sub_height: a1, max: a2 } => c::record([
+            Self::Heights { super_height: a0, sub_height: a1, max: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Heights"), &(), inner)?,
                 c::field("superHeight", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("subHeight", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
                 c::field("max", &c::U32In { lo: 0, hi: 255 }, a2, inner)?,
             ]),
-            Self::HashOutput { output_size: a0, minimum: a1 } => c::record([
+            Self::HashOutput { output_size: a0, minimum: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("HashOutput"), &(), inner)?,
                 c::field("outputSize", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("minimum", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
@@ -3273,13 +3273,13 @@ pub enum KesMalformedReasonKind {
 }
 
 impl c::Model for KesMalformedReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Width => Ok(c::Value::text("Width")),
-            Self::Depth => Ok(c::Value::text("Depth")),
-            Self::Height => Ok(c::Value::text("Height")),
-            Self::Heights => Ok(c::Value::text("Heights")),
-            Self::HashOutput => Ok(c::Value::text("HashOutput")),
+            Self::Width => at.leaf(c::Value::text("Width")),
+            Self::Depth => at.leaf(c::Value::text("Depth")),
+            Self::Height => at.leaf(c::Value::text("Height")),
+            Self::Heights => at.leaf(c::Value::text("Heights")),
+            Self::HashOutput => at.leaf(c::Value::text("HashOutput")),
         }
     }
 
@@ -3338,12 +3338,12 @@ pub enum KesSubject {
 }
 
 impl c::Model for KesSubject {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Seed => Ok(c::Value::text("seed")),
-            Self::SigningKey => Ok(c::Value::text("signingKey")),
-            Self::VerifyingKey => Ok(c::Value::text("verifyingKey")),
-            Self::Signature => Ok(c::Value::text("signature")),
+            Self::Seed => at.leaf(c::Value::text("seed")),
+            Self::SigningKey => at.leaf(c::Value::text("signingKey")),
+            Self::VerifyingKey => at.leaf(c::Value::text("verifyingKey")),
+            Self::Signature => at.leaf(c::Value::text("signature")),
         }
     }
 
@@ -3397,11 +3397,11 @@ pub enum KesTree {
 }
 
 impl c::Model for KesTree {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Sum => Ok(c::Value::text("sum")),
-            Self::Super => Ok(c::Value::text("super")),
-            Self::Sub => Ok(c::Value::text("sub")),
+            Self::Sum => at.leaf(c::Value::text("sum")),
+            Self::Super => at.leaf(c::Value::text("super")),
+            Self::Sub => at.leaf(c::Value::text("sub")),
         }
     }
 
@@ -3512,31 +3512,31 @@ impl core::fmt::Display for KeyError {
 impl core::error::Error for KeyError {}
 
 impl c::Model for KeyError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::InvalidEntropy { actual: a0 } => c::record([
+            Self::InvalidEntropy { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidEntropy"), &(), inner)?,
                 c::optional_field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0.as_ref(), inner)?,
             ]),
-            Self::InvalidMnemonic { reason: a0 } => c::record([
+            Self::InvalidMnemonic { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidMnemonic"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<MnemonicReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidWordList { reason: a0, separator: a1 } => c::record([
+            Self::InvalidWordList { reason: a0, separator: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidWordList"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<WordListReason>::NEW, a0, inner)?,
                 c::optional_field("separator", &c::Previewed, a1.as_ref(), inner)?,
             ]),
-            Self::InvalidPassphrase { reason: a0 } => c::record([
+            Self::InvalidPassphrase { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPassphrase"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<PassphraseReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidDerivation { reason: a0 } => c::record([
+            Self::InvalidDerivation { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidDerivation"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<DerivationReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidPath { refusal: a0, segment: a1, digits: a2 } => c::record([
+            Self::InvalidPath { refusal: a0, segment: a1, digits: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPath"), &(), inner)?,
                 c::field("refusal", &c::ModelOf::<PathRefusal>::NEW, a0, inner)?,
                 c::optional_field("segment", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1.as_ref(), inner)?,
@@ -3614,14 +3614,14 @@ pub enum KeyErrorKind {
 }
 
 impl c::Model for KeyErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::InvalidEntropy => Ok(c::Value::text("InvalidEntropy")),
-            Self::InvalidMnemonic => Ok(c::Value::text("InvalidMnemonic")),
-            Self::InvalidWordList => Ok(c::Value::text("InvalidWordList")),
-            Self::InvalidPassphrase => Ok(c::Value::text("InvalidPassphrase")),
-            Self::InvalidDerivation => Ok(c::Value::text("InvalidDerivation")),
-            Self::InvalidPath => Ok(c::Value::text("InvalidPath")),
+            Self::InvalidEntropy => at.leaf(c::Value::text("InvalidEntropy")),
+            Self::InvalidMnemonic => at.leaf(c::Value::text("InvalidMnemonic")),
+            Self::InvalidWordList => at.leaf(c::Value::text("InvalidWordList")),
+            Self::InvalidPassphrase => at.leaf(c::Value::text("InvalidPassphrase")),
+            Self::InvalidDerivation => at.leaf(c::Value::text("InvalidDerivation")),
+            Self::InvalidPath => at.leaf(c::Value::text("InvalidPath")),
         }
     }
 
@@ -3720,24 +3720,24 @@ impl core::fmt::Display for MnemonicReason {
 impl core::error::Error for MnemonicReason {}
 
 impl c::Model for MnemonicReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::UnassignedCodePoint => c::record([
+            Self::UnassignedCodePoint => inner.record([
                 c::field("kind", &c::LiteralText("UnassignedCodePoint"), &(), inner)?,
             ]),
-            Self::RuntimeUnicode => c::record([
+            Self::RuntimeUnicode => inner.record([
                 c::field("kind", &c::LiteralText("RuntimeUnicode"), &(), inner)?,
             ]),
-            Self::WordCount { actual: a0 } => c::record([
+            Self::WordCount { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("WordCount"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::UnknownWord { word: a0 } => c::record([
+            Self::UnknownWord { word: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnknownWord"), &(), inner)?,
                 c::field("word", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Checksum => c::record([
+            Self::Checksum => inner.record([
                 c::field("kind", &c::LiteralText("Checksum"), &(), inner)?,
             ]),
         }
@@ -3778,13 +3778,13 @@ pub enum MnemonicReasonKind {
 }
 
 impl c::Model for MnemonicReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::UnassignedCodePoint => Ok(c::Value::text("UnassignedCodePoint")),
-            Self::RuntimeUnicode => Ok(c::Value::text("RuntimeUnicode")),
-            Self::WordCount => Ok(c::Value::text("WordCount")),
-            Self::UnknownWord => Ok(c::Value::text("UnknownWord")),
-            Self::Checksum => Ok(c::Value::text("Checksum")),
+            Self::UnassignedCodePoint => at.leaf(c::Value::text("UnassignedCodePoint")),
+            Self::RuntimeUnicode => at.leaf(c::Value::text("RuntimeUnicode")),
+            Self::WordCount => at.leaf(c::Value::text("WordCount")),
+            Self::UnknownWord => at.leaf(c::Value::text("UnknownWord")),
+            Self::Checksum => at.leaf(c::Value::text("Checksum")),
         }
     }
 
@@ -3844,11 +3844,11 @@ pub enum PassphraseReason {
 }
 
 impl c::Model for PassphraseReason {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::UnassignedCodePoint => Ok(c::Value::text("unassignedCodePoint")),
-            Self::RuntimeUnicode => Ok(c::Value::text("runtimeUnicode")),
-            Self::LoneSurrogate => Ok(c::Value::text("loneSurrogate")),
+            Self::UnassignedCodePoint => at.leaf(c::Value::text("unassignedCodePoint")),
+            Self::RuntimeUnicode => at.leaf(c::Value::text("runtimeUnicode")),
+            Self::LoneSurrogate => at.leaf(c::Value::text("loneSurrogate")),
         }
     }
 
@@ -3907,14 +3907,14 @@ pub enum PathRefusal {
 }
 
 impl c::Model for PathRefusal {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::MissingMaster => Ok(c::Value::text("missingMaster")),
-            Self::Malformed => Ok(c::Value::text("malformed")),
-            Self::LeadingZero => Ok(c::Value::text("leadingZero")),
-            Self::TooManyDigits => Ok(c::Value::text("tooManyDigits")),
-            Self::OutOfRange => Ok(c::Value::text("outOfRange")),
-            Self::TooDeep => Ok(c::Value::text("tooDeep")),
+            Self::MissingMaster => at.leaf(c::Value::text("missingMaster")),
+            Self::Malformed => at.leaf(c::Value::text("malformed")),
+            Self::LeadingZero => at.leaf(c::Value::text("leadingZero")),
+            Self::TooManyDigits => at.leaf(c::Value::text("tooManyDigits")),
+            Self::OutOfRange => at.leaf(c::Value::text("outOfRange")),
+            Self::TooDeep => at.leaf(c::Value::text("tooDeep")),
         }
     }
 
@@ -4015,24 +4015,24 @@ impl core::fmt::Display for SigmaError {
 impl core::error::Error for SigmaError {}
 
 impl c::Model for SigmaError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::InvalidProposition { reason: a0 } => c::record([
+            Self::InvalidProposition { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidProposition"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<SigmaPropositionReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidPoint { role: a0, reason: a1 } => c::record([
+            Self::InvalidPoint { role: a0, reason: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPoint"), &(), inner)?,
                 c::field("role", &c::ModelOf::<SigmaPointRole>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<GroupDecodeReason>::NEW, a1, inner)?,
             ]),
-            Self::ProofLength { expected: a0, actual: a1 } => c::record([
+            Self::ProofLength { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("ProofLength"), &(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::ResponseOutOfRange => c::record([
+            Self::ResponseOutOfRange => inner.record([
                 c::field("kind", &c::LiteralText("ResponseOutOfRange"), &(), inner)?,
             ]),
         }
@@ -4082,12 +4082,12 @@ pub enum SigmaErrorKind {
 }
 
 impl c::Model for SigmaErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::InvalidProposition => Ok(c::Value::text("InvalidProposition")),
-            Self::InvalidPoint => Ok(c::Value::text("InvalidPoint")),
-            Self::ProofLength => Ok(c::Value::text("ProofLength")),
-            Self::ResponseOutOfRange => Ok(c::Value::text("ResponseOutOfRange")),
+            Self::InvalidProposition => at.leaf(c::Value::text("InvalidProposition")),
+            Self::InvalidPoint => at.leaf(c::Value::text("InvalidPoint")),
+            Self::ProofLength => at.leaf(c::Value::text("ProofLength")),
+            Self::ResponseOutOfRange => at.leaf(c::Value::text("ResponseOutOfRange")),
         }
     }
 
@@ -4145,13 +4145,13 @@ pub enum SigmaPointRole {
 }
 
 impl c::Model for SigmaPointRole {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Pk => Ok(c::Value::text("pk")),
-            Self::G => Ok(c::Value::text("g")),
-            Self::H => Ok(c::Value::text("h")),
-            Self::U => Ok(c::Value::text("u")),
-            Self::V => Ok(c::Value::text("v")),
+            Self::Pk => at.leaf(c::Value::text("pk")),
+            Self::G => at.leaf(c::Value::text("g")),
+            Self::H => at.leaf(c::Value::text("h")),
+            Self::U => at.leaf(c::Value::text("u")),
+            Self::V => at.leaf(c::Value::text("v")),
         }
     }
 
@@ -4304,55 +4304,55 @@ impl core::fmt::Display for SigmaPropositionReason {
 impl core::error::Error for SigmaPropositionReason {}
 
 impl c::Model for SigmaPropositionReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Identity { role: a0 } => c::record([
+            Self::Identity { role: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Identity"), &(), inner)?,
                 c::field("role", &c::ModelOf::<SigmaPointRole>::NEW, a0, inner)?,
             ]),
-            Self::Depth { max: a0 } => c::record([
+            Self::Depth { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Depth"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Leaves { max: a0 } => c::record([
+            Self::Leaves { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Leaves"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Threshold { k: a0, children: a1 } => c::record([
+            Self::Threshold { k: a0, children: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Threshold"), &(), inner)?,
                 c::field("k", &c::I64In { lo: -9_223_372_036_854_775_808, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
                 c::field("children", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::EmptyChildren => c::record([
+            Self::EmptyChildren => inner.record([
                 c::field("kind", &c::LiteralText("EmptyChildren"), &(), inner)?,
             ]),
-            Self::Children { max: a0 } => c::record([
+            Self::Children { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Children"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Weight { max: a0 } => c::record([
+            Self::Weight { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Weight"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::PointBytes { role: a0, actual: a1 } => c::record([
+            Self::PointBytes { role: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("PointBytes"), &(), inner)?,
                 c::field("role", &c::ModelOf::<SigmaPointRole>::NEW, a0, inner)?,
                 c::optional_field("actual", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a1.as_ref(), inner)?,
             ]),
-            Self::ChildrenArray => c::record([
+            Self::ChildrenArray => inner.record([
                 c::field("kind", &c::LiteralText("ChildrenArray"), &(), inner)?,
             ]),
-            Self::ThresholdInteger => c::record([
+            Self::ThresholdInteger => inner.record([
                 c::field("kind", &c::LiteralText("ThresholdInteger"), &(), inner)?,
             ]),
-            Self::UnknownType => c::record([
+            Self::UnknownType => inner.record([
                 c::field("kind", &c::LiteralText("UnknownType"), &(), inner)?,
             ]),
-            Self::ExpectedObject => c::record([
+            Self::ExpectedObject => inner.record([
                 c::field("kind", &c::LiteralText("ExpectedObject"), &(), inner)?,
             ]),
-            Self::Fields { proposition: a0, count: a1 } => c::record([
+            Self::Fields { proposition: a0, count: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Fields"), &(), inner)?,
                 c::field("proposition", &c::ModelOf::<SigmaPropositionType>::NEW, a0, inner)?,
                 c::field("count", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
@@ -4446,21 +4446,21 @@ pub enum SigmaPropositionReasonKind {
 }
 
 impl c::Model for SigmaPropositionReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Identity => Ok(c::Value::text("Identity")),
-            Self::Depth => Ok(c::Value::text("Depth")),
-            Self::Leaves => Ok(c::Value::text("Leaves")),
-            Self::Threshold => Ok(c::Value::text("Threshold")),
-            Self::EmptyChildren => Ok(c::Value::text("EmptyChildren")),
-            Self::Children => Ok(c::Value::text("Children")),
-            Self::Weight => Ok(c::Value::text("Weight")),
-            Self::PointBytes => Ok(c::Value::text("PointBytes")),
-            Self::ChildrenArray => Ok(c::Value::text("ChildrenArray")),
-            Self::ThresholdInteger => Ok(c::Value::text("ThresholdInteger")),
-            Self::UnknownType => Ok(c::Value::text("UnknownType")),
-            Self::ExpectedObject => Ok(c::Value::text("ExpectedObject")),
-            Self::Fields => Ok(c::Value::text("Fields")),
+            Self::Identity => at.leaf(c::Value::text("Identity")),
+            Self::Depth => at.leaf(c::Value::text("Depth")),
+            Self::Leaves => at.leaf(c::Value::text("Leaves")),
+            Self::Threshold => at.leaf(c::Value::text("Threshold")),
+            Self::EmptyChildren => at.leaf(c::Value::text("EmptyChildren")),
+            Self::Children => at.leaf(c::Value::text("Children")),
+            Self::Weight => at.leaf(c::Value::text("Weight")),
+            Self::PointBytes => at.leaf(c::Value::text("PointBytes")),
+            Self::ChildrenArray => at.leaf(c::Value::text("ChildrenArray")),
+            Self::ThresholdInteger => at.leaf(c::Value::text("ThresholdInteger")),
+            Self::UnknownType => at.leaf(c::Value::text("UnknownType")),
+            Self::ExpectedObject => at.leaf(c::Value::text("ExpectedObject")),
+            Self::Fields => at.leaf(c::Value::text("Fields")),
         }
     }
 
@@ -4545,13 +4545,13 @@ pub enum SigmaPropositionType {
 }
 
 impl c::Model for SigmaPropositionType {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Dlog => Ok(c::Value::text("dlog")),
-            Self::Dhtuple => Ok(c::Value::text("dhtuple")),
-            Self::And => Ok(c::Value::text("and")),
-            Self::Or => Ok(c::Value::text("or")),
-            Self::Threshold => Ok(c::Value::text("threshold")),
+            Self::Dlog => at.leaf(c::Value::text("dlog")),
+            Self::Dhtuple => at.leaf(c::Value::text("dhtuple")),
+            Self::And => at.leaf(c::Value::text("and")),
+            Self::Or => at.leaf(c::Value::text("or")),
+            Self::Threshold => at.leaf(c::Value::text("threshold")),
         }
     }
 
@@ -4681,39 +4681,39 @@ impl core::fmt::Display for SigmaProverError {
 impl core::error::Error for SigmaProverError {}
 
 impl c::Model for SigmaProverError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::InvalidProposition { error: a0 } => c::record([
+            Self::InvalidProposition { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidProposition"), &(), inner)?,
                 c::field("error", &c::ModelOf::<SigmaError>::NEW, a0, inner)?,
             ]),
-            Self::InvalidChildren { actual: a0, limit: a1 } => c::record([
+            Self::InvalidChildren { actual: a0, limit: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidChildren"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("limit", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::UnsatisfiedProposition => c::record([
+            Self::UnsatisfiedProposition => inner.record([
                 c::field("kind", &c::LiteralText("UnsatisfiedProposition"), &(), inner)?,
             ]),
-            Self::InvalidChallengeLength { expected: a0, actual: a1 } => c::record([
+            Self::InvalidChallengeLength { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidChallengeLength"), &(), inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::MissingWitness { path: a0 } => c::record([
+            Self::MissingWitness { path: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("MissingWitness"), &(), inner)?,
                 c::field("path", &c::VecOf { element: c::U32In { lo: 0, hi: 254 }, min: 0, max: Some(63) }, a0, inner)?,
             ]),
-            Self::ExpectedRealNode { path: a0 } => c::record([
+            Self::ExpectedRealNode { path: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ExpectedRealNode"), &(), inner)?,
                 c::field("path", &c::VecOf { element: c::U32In { lo: 0, hi: 254 }, min: 0, max: Some(63) }, a0, inner)?,
             ]),
-            Self::UnexpectedRealChild { index: a0 } => c::record([
+            Self::UnexpectedRealChild { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnexpectedRealChild"), &(), inner)?,
                 c::field("index", &c::U32In { lo: 0, hi: 254 }, a0, inner)?,
             ]),
-            Self::InvalidRealChildCount { path: a0, expected: a1, actual: a2 } => c::record([
+            Self::InvalidRealChildCount { path: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidRealChildCount"), &(), inner)?,
                 c::field("path", &c::VecOf { element: c::U32In { lo: 0, hi: 254 }, min: 0, max: Some(63) }, a0, inner)?,
                 c::field("expected", &c::U32In { lo: 0, hi: 255 }, a1, inner)?,
@@ -4796,16 +4796,16 @@ pub enum SigmaProverErrorKind {
 }
 
 impl c::Model for SigmaProverErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::InvalidProposition => Ok(c::Value::text("InvalidProposition")),
-            Self::InvalidChildren => Ok(c::Value::text("InvalidChildren")),
-            Self::UnsatisfiedProposition => Ok(c::Value::text("UnsatisfiedProposition")),
-            Self::InvalidChallengeLength => Ok(c::Value::text("InvalidChallengeLength")),
-            Self::MissingWitness => Ok(c::Value::text("MissingWitness")),
-            Self::ExpectedRealNode => Ok(c::Value::text("ExpectedRealNode")),
-            Self::UnexpectedRealChild => Ok(c::Value::text("UnexpectedRealChild")),
-            Self::InvalidRealChildCount => Ok(c::Value::text("InvalidRealChildCount")),
+            Self::InvalidProposition => at.leaf(c::Value::text("InvalidProposition")),
+            Self::InvalidChildren => at.leaf(c::Value::text("InvalidChildren")),
+            Self::UnsatisfiedProposition => at.leaf(c::Value::text("UnsatisfiedProposition")),
+            Self::InvalidChallengeLength => at.leaf(c::Value::text("InvalidChallengeLength")),
+            Self::MissingWitness => at.leaf(c::Value::text("MissingWitness")),
+            Self::ExpectedRealNode => at.leaf(c::Value::text("ExpectedRealNode")),
+            Self::UnexpectedRealChild => at.leaf(c::Value::text("UnexpectedRealChild")),
+            Self::InvalidRealChildCount => at.leaf(c::Value::text("InvalidRealChildCount")),
         }
     }
 
@@ -4935,8 +4935,8 @@ impl core::fmt::Display for SigningScheme {
 }
 
 impl c::Model for SigningScheme {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
-        Ok(c::Value::text(self.wire()))
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        at.leaf(c::Value::text(self.wire()))
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
@@ -5022,34 +5022,34 @@ impl core::fmt::Display for VrfError {
 impl core::error::Error for VrfError {}
 
 impl c::Model for VrfError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Malformed { subject: a0, expected: a1, actual: a2 } => c::record([
+            Self::Malformed { subject: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Malformed"), &(), inner)?,
                 c::field("subject", &c::ModelOf::<VrfSubject>::NEW, a0, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::InvalidPublicKey => c::record([
+            Self::InvalidPublicKey => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPublicKey"), &(), inner)?,
             ]),
-            Self::SmallOrderPublicKey => c::record([
+            Self::SmallOrderPublicKey => inner.record([
                 c::field("kind", &c::LiteralText("SmallOrderPublicKey"), &(), inner)?,
             ]),
-            Self::InvalidGamma => c::record([
+            Self::InvalidGamma => inner.record([
                 c::field("kind", &c::LiteralText("InvalidGamma"), &(), inner)?,
             ]),
-            Self::NonCanonicalScalar => c::record([
+            Self::NonCanonicalScalar => inner.record([
                 c::field("kind", &c::LiteralText("NonCanonicalScalar"), &(), inner)?,
             ]),
-            Self::ChallengeMismatch => c::record([
+            Self::ChallengeMismatch => inner.record([
                 c::field("kind", &c::LiteralText("ChallengeMismatch"), &(), inner)?,
             ]),
-            Self::KeyMismatch => c::record([
+            Self::KeyMismatch => inner.record([
                 c::field("kind", &c::LiteralText("KeyMismatch"), &(), inner)?,
             ]),
-            Self::HashToCurveFailed { reason: a0 } => c::record([
+            Self::HashToCurveFailed { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("HashToCurveFailed"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<VrfHashToCurveReason>::NEW, a0, inner)?,
             ]),
@@ -5102,16 +5102,16 @@ pub enum VrfErrorKind {
 }
 
 impl c::Model for VrfErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Malformed => Ok(c::Value::text("Malformed")),
-            Self::InvalidPublicKey => Ok(c::Value::text("InvalidPublicKey")),
-            Self::SmallOrderPublicKey => Ok(c::Value::text("SmallOrderPublicKey")),
-            Self::InvalidGamma => Ok(c::Value::text("InvalidGamma")),
-            Self::NonCanonicalScalar => Ok(c::Value::text("NonCanonicalScalar")),
-            Self::ChallengeMismatch => Ok(c::Value::text("ChallengeMismatch")),
-            Self::KeyMismatch => Ok(c::Value::text("KeyMismatch")),
-            Self::HashToCurveFailed => Ok(c::Value::text("HashToCurveFailed")),
+            Self::Malformed => at.leaf(c::Value::text("Malformed")),
+            Self::InvalidPublicKey => at.leaf(c::Value::text("InvalidPublicKey")),
+            Self::SmallOrderPublicKey => at.leaf(c::Value::text("SmallOrderPublicKey")),
+            Self::InvalidGamma => at.leaf(c::Value::text("InvalidGamma")),
+            Self::NonCanonicalScalar => at.leaf(c::Value::text("NonCanonicalScalar")),
+            Self::ChallengeMismatch => at.leaf(c::Value::text("ChallengeMismatch")),
+            Self::KeyMismatch => at.leaf(c::Value::text("KeyMismatch")),
+            Self::HashToCurveFailed => at.leaf(c::Value::text("HashToCurveFailed")),
         }
     }
 
@@ -5179,11 +5179,11 @@ pub enum VrfHashToCurveReason {
 }
 
 impl c::Model for VrfHashToCurveReason {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::CountersExhausted => Ok(c::Value::text("countersExhausted")),
-            Self::Elligator2NoPoint => Ok(c::Value::text("elligator2NoPoint")),
-            Self::PointDecode => Ok(c::Value::text("pointDecode")),
+            Self::CountersExhausted => at.leaf(c::Value::text("countersExhausted")),
+            Self::Elligator2NoPoint => at.leaf(c::Value::text("elligator2NoPoint")),
+            Self::PointDecode => at.leaf(c::Value::text("pointDecode")),
         }
     }
 
@@ -5237,12 +5237,12 @@ pub enum VrfSubject {
 }
 
 impl c::Model for VrfSubject {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::SigningKey => Ok(c::Value::text("signingKey")),
-            Self::PublicKey => Ok(c::Value::text("publicKey")),
-            Self::Proof => Ok(c::Value::text("proof")),
-            Self::Seed => Ok(c::Value::text("seed")),
+            Self::SigningKey => at.leaf(c::Value::text("signingKey")),
+            Self::PublicKey => at.leaf(c::Value::text("publicKey")),
+            Self::Proof => at.leaf(c::Value::text("proof")),
+            Self::Seed => at.leaf(c::Value::text("seed")),
         }
     }
 
@@ -5344,28 +5344,28 @@ impl core::fmt::Display for WordListReason {
 impl core::error::Error for WordListReason {}
 
 impl c::Model for WordListReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Separator => c::record([
+            Self::Separator => inner.record([
                 c::field("kind", &c::LiteralText("Separator"), &(), inner)?,
             ]),
-            Self::Count { actual: a0 } => c::record([
+            Self::Count { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Count"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::UnassignedCodePoint { word: a0 } => c::record([
+            Self::UnassignedCodePoint { word: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnassignedCodePoint"), &(), inner)?,
                 c::field("word", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::RuntimeUnicode { word: a0 } => c::record([
+            Self::RuntimeUnicode { word: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("RuntimeUnicode"), &(), inner)?,
                 c::field("word", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::InvalidWords => c::record([
+            Self::InvalidWords => inner.record([
                 c::field("kind", &c::LiteralText("InvalidWords"), &(), inner)?,
             ]),
-            Self::MissingResource => c::record([
+            Self::MissingResource => inner.record([
                 c::field("kind", &c::LiteralText("MissingResource"), &(), inner)?,
             ]),
         }
@@ -5413,14 +5413,14 @@ pub enum WordListReasonKind {
 }
 
 impl c::Model for WordListReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Separator => Ok(c::Value::text("Separator")),
-            Self::Count => Ok(c::Value::text("Count")),
-            Self::UnassignedCodePoint => Ok(c::Value::text("UnassignedCodePoint")),
-            Self::RuntimeUnicode => Ok(c::Value::text("RuntimeUnicode")),
-            Self::InvalidWords => Ok(c::Value::text("InvalidWords")),
-            Self::MissingResource => Ok(c::Value::text("MissingResource")),
+            Self::Separator => at.leaf(c::Value::text("Separator")),
+            Self::Count => at.leaf(c::Value::text("Count")),
+            Self::UnassignedCodePoint => at.leaf(c::Value::text("UnassignedCodePoint")),
+            Self::RuntimeUnicode => at.leaf(c::Value::text("RuntimeUnicode")),
+            Self::InvalidWords => at.leaf(c::Value::text("InvalidWords")),
+            Self::MissingResource => at.leaf(c::Value::text("MissingResource")),
         }
     }
 
@@ -5491,16 +5491,16 @@ pub enum ZkCoordinate {
 }
 
 impl c::Model for ZkCoordinate {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::G1X => Ok(c::Value::text("g1X")),
-            Self::G1Y => Ok(c::Value::text("g1Y")),
-            Self::G2XImag => Ok(c::Value::text("g2XImag")),
-            Self::G2XReal => Ok(c::Value::text("g2XReal")),
-            Self::G2YImag => Ok(c::Value::text("g2YImag")),
-            Self::G2YReal => Ok(c::Value::text("g2YReal")),
-            Self::Fp2Real => Ok(c::Value::text("fp2Real")),
-            Self::Fp2Imag => Ok(c::Value::text("fp2Imag")),
+            Self::G1X => at.leaf(c::Value::text("g1X")),
+            Self::G1Y => at.leaf(c::Value::text("g1Y")),
+            Self::G2XImag => at.leaf(c::Value::text("g2XImag")),
+            Self::G2XReal => at.leaf(c::Value::text("g2XReal")),
+            Self::G2YImag => at.leaf(c::Value::text("g2YImag")),
+            Self::G2YReal => at.leaf(c::Value::text("g2YReal")),
+            Self::Fp2Real => at.leaf(c::Value::text("fp2Real")),
+            Self::Fp2Imag => at.leaf(c::Value::text("fp2Imag")),
         }
     }
 
@@ -5566,11 +5566,11 @@ pub enum ZkEncoding {
 }
 
 impl c::Model for ZkEncoding {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::G1Point => Ok(c::Value::text("g1Point")),
-            Self::G2Point => Ok(c::Value::text("g2Point")),
-            Self::Scalar => Ok(c::Value::text("scalar")),
+            Self::G1Point => at.leaf(c::Value::text("g1Point")),
+            Self::G2Point => at.leaf(c::Value::text("g2Point")),
+            Self::Scalar => at.leaf(c::Value::text("scalar")),
         }
     }
 
@@ -5646,14 +5646,14 @@ impl core::fmt::Display for ZkError {
 impl core::error::Error for ZkError {}
 
 impl c::Model for ZkError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Malformed { reason: a0 } => c::record([
+            Self::Malformed { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Malformed"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<ZkMalformedReason>::NEW, a0, inner)?,
             ]),
-            Self::InvalidPoint { reason: a0 } => c::record([
+            Self::InvalidPoint { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidPoint"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<ZkPointReason>::NEW, a0, inner)?,
             ]),
@@ -5698,10 +5698,10 @@ pub enum ZkErrorKind {
 }
 
 impl c::Model for ZkErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Malformed => Ok(c::Value::text("Malformed")),
-            Self::InvalidPoint => Ok(c::Value::text("InvalidPoint")),
+            Self::Malformed => at.leaf(c::Value::text("Malformed")),
+            Self::InvalidPoint => at.leaf(c::Value::text("InvalidPoint")),
         }
     }
 
@@ -5747,10 +5747,10 @@ pub enum ZkGroup {
 }
 
 impl c::Model for ZkGroup {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::G1 => Ok(c::Value::text("g1")),
-            Self::G2 => Ok(c::Value::text("g2")),
+            Self::G1 => at.leaf(c::Value::text("g1")),
+            Self::G2 => at.leaf(c::Value::text("g2")),
         }
     }
 
@@ -5856,30 +5856,30 @@ impl core::fmt::Display for ZkMalformedReason {
 impl core::error::Error for ZkMalformedReason {}
 
 impl c::Model for ZkMalformedReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Width { encoding: a0, expected: a1, actual: a2 } => c::record([
+            Self::Width { encoding: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Width"), &(), inner)?,
                 c::field("encoding", &c::ModelOf::<ZkEncoding>::NEW, a0, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::PairingInputWidth { actual: a0 } => c::record([
+            Self::PairingInputWidth { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("PairingInputWidth"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a0, inner)?,
             ]),
-            Self::NonCanonical { coordinate: a0 } => c::record([
+            Self::NonCanonical { coordinate: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("NonCanonical"), &(), inner)?,
                 c::field("coordinate", &c::ModelOf::<ZkCoordinate>::NEW, a0, inner)?,
             ]),
-            Self::Backend { operation: a0, status: a1, input_width: a2 } => c::record([
+            Self::Backend { operation: a0, status: a1, input_width: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Backend"), &(), inner)?,
                 c::field("operation", &c::ModelOf::<ZkOperation>::NEW, a0, inner)?,
                 c::field("status", &c::I32In { lo: -2_147_483_648, hi: 2_147_483_647 }, a1, inner)?,
                 c::field("inputWidth", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::BackendFailure { operation: a0, input_width: a1 } => c::record([
+            Self::BackendFailure { operation: a0, input_width: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("BackendFailure"), &(), inner)?,
                 c::field("operation", &c::ModelOf::<ZkOperation>::NEW, a0, inner)?,
                 c::field("inputWidth", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
@@ -5939,13 +5939,13 @@ pub enum ZkMalformedReasonKind {
 }
 
 impl c::Model for ZkMalformedReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Width => Ok(c::Value::text("Width")),
-            Self::PairingInputWidth => Ok(c::Value::text("PairingInputWidth")),
-            Self::NonCanonical => Ok(c::Value::text("NonCanonical")),
-            Self::Backend => Ok(c::Value::text("Backend")),
-            Self::BackendFailure => Ok(c::Value::text("BackendFailure")),
+            Self::Width => at.leaf(c::Value::text("Width")),
+            Self::PairingInputWidth => at.leaf(c::Value::text("PairingInputWidth")),
+            Self::NonCanonical => at.leaf(c::Value::text("NonCanonical")),
+            Self::Backend => at.leaf(c::Value::text("Backend")),
+            Self::BackendFailure => at.leaf(c::Value::text("BackendFailure")),
         }
     }
 
@@ -6002,11 +6002,11 @@ pub enum ZkOperation {
 }
 
 impl c::Model for ZkOperation {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Add => Ok(c::Value::text("add")),
-            Self::Mul => Ok(c::Value::text("mul")),
-            Self::Pairing => Ok(c::Value::text("pairing")),
+            Self::Add => at.leaf(c::Value::text("add")),
+            Self::Mul => at.leaf(c::Value::text("mul")),
+            Self::Pairing => at.leaf(c::Value::text("pairing")),
         }
     }
 
@@ -6092,17 +6092,17 @@ impl core::fmt::Display for ZkPointReason {
 impl core::error::Error for ZkPointReason {}
 
 impl c::Model for ZkPointReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::NotOnCurve { group: a0 } => c::record([
+            Self::NotOnCurve { group: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("NotOnCurve"), &(), inner)?,
                 c::field("group", &c::ModelOf::<ZkGroup>::NEW, a0, inner)?,
             ]),
-            Self::NotInSubgroup => c::record([
+            Self::NotInSubgroup => inner.record([
                 c::field("kind", &c::LiteralText("NotInSubgroup"), &(), inner)?,
             ]),
-            Self::Backend { operation: a0, status: a1, input_width: a2 } => c::record([
+            Self::Backend { operation: a0, status: a1, input_width: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Backend"), &(), inner)?,
                 c::field("operation", &c::ModelOf::<ZkOperation>::NEW, a0, inner)?,
                 c::field("status", &c::I32In { lo: -2_147_483_648, hi: 2_147_483_647 }, a1, inner)?,
@@ -6142,11 +6142,11 @@ pub enum ZkPointReasonKind {
 }
 
 impl c::Model for ZkPointReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::NotOnCurve => Ok(c::Value::text("NotOnCurve")),
-            Self::NotInSubgroup => Ok(c::Value::text("NotInSubgroup")),
-            Self::Backend => Ok(c::Value::text("Backend")),
+            Self::NotOnCurve => at.leaf(c::Value::text("NotOnCurve")),
+            Self::NotInSubgroup => at.leaf(c::Value::text("NotInSubgroup")),
+            Self::Backend => at.leaf(c::Value::text("Backend")),
         }
     }
 

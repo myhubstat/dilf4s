@@ -1,6 +1,6 @@
 # dilf4s canonical encoding and tagged hashing (v1)
 
-Status: normative. Every dilf4s implementation (Scala reference, TS, Rust, Go, Java, Python) MUST produce identical bytes for identical values. The conformance vectors in `shared/vectors/canonical_encoding_v2.json` are part of this specification.
+Status: normative. Every dilf4s implementation (Scala reference, TS, Rust, Go, Java, Python) MUST produce identical bytes for identical values. The conformance vectors in `shared/vectors/canonical_encoding_v3.json` are part of this specification.
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
 
 ## 1. Data model
@@ -23,6 +23,21 @@ The data model has no floating-point numbers, no NaN or infinity, no negative ze
 **Absent equals null.** A map never contains a null value. Constructing a map drops entries whose value is null, so adding an optional field whose value is "none" leaves the encoding, and therefore every hash, unchanged. Nulls inside arrays are kept, because position is meaningful there.
 
 **Integers and rationals are one numeric domain.** A number whose value is an integer is always the integer kind. The rational kind only ever holds non-integers.
+
+**Host strings.** Text is Unicode scalar values, and a host's own string type may hold something else. What it can
+hold sets the refusal a text value, a map key, a model's text or JSON text given as that string gets:
+- A string of UTF-16 units or of code points (Scala, Java and TypeScript; Python's `str`) can hold a lone surrogate.
+  It is `UnpairedSurrogate`, with no fields. JSON text holding one unescaped gets the kind its escape would get, at the
+  same point of the parser's order (§3), so a repeated member name is `DuplicateKey` first. A later refusal's
+  offset then follows a character that is not ASCII, so it is not normative (`conformance.md` §3).
+- A Go string is bytes and can hold any sequence of them. One that is not well-formed UTF-8 is `InvalidUtf8`, with the
+  `offset` of its first ill-formed byte; that includes a surrogate's three-byte form (`ED A0 80` to `ED BF BF`), which
+  UTF-8 excludes. JSON text is checked whole before it is parsed, so an ill-formed byte anywhere in it is
+  `InvalidUtf8`, whatever other fault the text has. An escape `\ud800` is still `UnpairedSurrogate` (§3).
+- A Rust `&str` is well-formed UTF-8 and holds neither. In Rust a lone surrogate reaches the data model only as a JSON
+  escape (`UnpairedSurrogate`), and ill-formed UTF-8 only as CBOR text (`InvalidUtf8`, §2).
+
+No shared vector carries a host's string, so each implementation's own tests pin these refusals.
 
 **Number width.** Every integer, and a rational's numerator and its denominator, has a `bitLength` of at most
 33219: **`MaxIntegerBits` = 33219** (`canonical-max-integer-bits` in `shared/schemas/limits.cddl`) and
@@ -126,7 +141,7 @@ through core's one boundary (`ownCopy` and its forms, in `lang/ts/packages/core/
 through one fixed-length view (never its own `length`, so a subclass is not believed) against its bound: a fixed
 field's width, a key's bound, or none for a message or data to hash. Past the bound nothing is copied, and the boundary
 refuses nothing: the length flows on to the check that refused such bytes before (a digest's size, a key's mode, a
-leaf's weight), at the stage the specs and `refusals_v2.json` pin, so an oversized argument is refused exactly where a
+leaf's weight), at the stage the specs and `refusals_v3.json` pin, so an oversized argument is refused exactly where a
 shorter wrong-sized one is. It flows as an `Oversized` value, a type of its own that the compiler keeps apart from
 bytes: nothing hashes, compares, encodes or returns one, and only a size check narrows a measured value to bytes. The
 boundary refuses only what is not bytes, as a `TypeMismatch`. Within the bound, every input
@@ -169,7 +184,7 @@ throw an error of its own, hang, do unbounded work, read caller data twice where
 wrong verdict or value. A revoked Proxy is data of the wrong shape (the engine refuses it at the first check, before
 any caller code runs), so it is refused as a `TypeMismatch`, as above.
 
-**Immutable models.** The TypeScript models generated from `shared/schemas` (`lang/scala/core/src/generated`) and every codec
+**Immutable models.** The TypeScript models generated from `shared/schemas` (`lang/ts/packages/core/src/generated`) and every codec
 core's combinators build (`codec.ts`: `leaf`, `record`, `required`, `optional`, `alternative`, `union`, `vector`,
 `textMap`, `defer`, `intEnum`, the literals and the rest) are immutable at run time, as their `readonly` types say. Each
 combinator copies the arrays and objects it is given (field lists, alternatives, key names, texts, enumeration cases),
@@ -189,7 +204,8 @@ code stays the caller's own (a hand-made leaf's functions, a codec made otherwis
 each time it is called as every caller function is above: one revoked since is refused, never called. What such code
 gives is checked as a `Result` before anything of it is read, in O(1): an object (not a revoked Proxy) whose `ok`, read
 once, is `true` or `false`, then its `value` or `error`, read once (an encode refusal must be a canonical error, its
-`TypeMismatch` holding a schema reason, and a decode refusal a decode failure, its `reason` a decode reason and its
+`TypeMismatch` holding a schema reason, or `TooLarge` with a limit from 0 to the encoding ceiling, the budget's
+refusal passed on, and a decode refusal a decode failure, its `reason` a decode reason and its
 `path` an array of path segments, read by index). Anything else (`undefined`, a number, `{ ok: "yes" }`) is a `TypeMismatch` when encoding, and a decode failure
 when decoding, never a throw; `toCbor`, `fromCbor`, `fromJson` and `decodeWithin` check a hand-made codec they are
 given in the same way. A codec built from core's combinators alone, as every generated one is, does none of these
@@ -300,17 +316,84 @@ Further rules:
   3. in a map, each key once it is read whole: text (`Unsupported`), after the previous key in encoded order
      (`NonCanonical`); then each value once it is read whole: not null (`NonCanonical`).
 
-  After the top-level item, any byte left is `TrailingBytes`. `canonical_encoding_v2.json`'s `cborRejections` pin
+  After the top-level item, any byte left is `TrailingBytes`. `canonical_encoding_v3.json`'s `cborRejections` pin
   each kind and each pair of faults that an order could otherwise answer differently.
 - **Encoding within a limit.** `encodeWithin(v, maxBytes)` is the encoding when it is at most `maxBytes` bytes long,
   and otherwise refuses with `TooLarge` and the limit as applied (`conformance.md` §3, §4): a negative limit is 0, and
-  a limit past an implementation ceiling is that ceiling. Nothing past the limit is written first. No encoding is
-  shorter than its value's weight (`jlvm.md` §2), so a weight over the limit is refused at once, in O(1); otherwise the
-  work is O(min(weight, limit)). `encodedLengthWithin` measures the same length, with the same refusal, without
-  encoding. An SDK that builds an encoding in one array encodes within its ceiling, and its `encode` is
-  `encodeWithin` at it: 2^31 - 9 bytes (`MaxEncodedBytes`, the JVM's largest array) in the reference and the
-  TypeScript SDK (`conformance.md` §4). `canonical_encoding_v2.json`'s `limits` pin an encoding at its length and one
-  byte under it, refused from the weight and refused as measured.
+  a limit past the encoding ceiling is the ceiling. Nothing past the limit is written first. No encoding is shorter
+  than its value's weight (`jlvm.md` §2), so a weight over the limit is refused at once, in O(1); otherwise the work is
+  O(min(weight, limit)). `encodedLengthWithin` measures the same length, with the same refusal, without encoding.
+- **The encoding ceiling.** No encoding is longer than 2^31 - 9 bytes (`MaxEncodedBytes`,
+  `limits.canonical-max-encoded-bytes`; the JVM's largest array, `Int.MaxValue - 8`), in every SDK: `encode` is
+  `encodeWithin` at it, and so is every form without a caller's limit (the content hash, §4; a value commitment,
+  `merkle.md` §2; a statement's digests, `zk-jlvm.md`), which refuses past it as `TooLarge` with the ceiling as its
+  limit, never a digest. `canonical_encoding_v3.json`'s `limits` pin an encoding at its length and one byte under it,
+  refused from the weight and refused as measured; a limit past the ceiling (2^40), applied as it; and a value past it,
+  built with shared parts (2^31 nulls), refused at the ceiling from its weight, as `encode` refuses it.
+- **A typed encoder's weight budget.** A model's typed encoder (the generated codecs and the codecs they are built from)
+  charges each node its value keeps against a weight budget as the node is built, before it is allocated, and refuses a
+  value heavier than the budget with `TooLarge` and the limit as applied (the budget, at most the encoding ceiling),
+  before more than the budget is built: a model that shares its parts (a caller's `any` value held many times, an array
+  of a zero-sized element) costs no more than its budget. The weight charged is the value's weight (`jlvm.md` §2), so
+  whether a model fits depends on its value alone. The default budget is 2^24 (`limits.max-proof-weight`) in every SDK,
+  the budget of Go's zero `Encoding` and of each SDK's encoder without a budget; a caller gives another to Go's
+  `EncodingWithin`, Rust's `Codec::encode_within` and `Model::to_value_within`, TypeScript's `encodeWithin` and Scala's
+  `Codec.encodeWithin` (Java's entry points, which bind Scala's encoders, take the default or their family's limit), and
+  the default as `DEFAULT_ENCODING_WEIGHT` (`DefaultEncodingWeight`, Scala's `Codec.DefaultEncodingWeight`). A budget of
+  0 is 0 in every SDK, never the default: every value weighs at least 1, so none fits it. A budget past the encoding
+  ceiling is applied as the ceiling, as no value is heavier than its encoding is long, so none heavier encodes (a value
+  whose weight saturates is refused under every budget), and TypeScript's and Scala's negative budget is 0. A model's
+  CBOR within a byte limit (`ToCBORWithin`, `to_cbor_within`, `toCborWithin`) is encoded within a weight budget of the
+  limit, as no encoding is shorter than its weight, a limit of 0 refused first. The charges, in order: an array's own
+  node, then its length against the budget left (each element weighs at least 1), and then, past the ceiling's reach
+  (its head and a byte for each element longer than the ceiling), `TooLarge` with the ceiling as its limit, before any
+  element is built; then each element as it is built, a null by its array (a null at the root, which has no container,
+  by the root); a text by its length before its content is checked (its UTF-8, size and pattern), once; a byte string
+  after its size bound, before it is copied; a map's own node as it opens, then its count, and each key once its value
+  is built, the values in the order below (Scala and TypeScript scan every key for its UTF-8 length before the first
+  value, so a map key, unlike any other text, is scanned before it is charged); a record's own node and the keys it
+  keeps once its fields are built. The null members a map or record drops are charged with their keys apart, against an
+  allowance of the budget or the default, whichever is larger, and refused past it as `TooLarge` with the allowance as
+  its limit.
+- **A typed encoder's text-keyed map** (CDDL `{ * text => T }`) takes its values one at a time in the canonical order of
+  their encoded keys, the order the encoding writes them in and every decoder reads them in: the shorter UTF-8 first,
+  then code-point order. It does so whatever order the caller's map keeps or gives them in (Rust's `BTreeMap` keeps
+  code-point order, Scala's map UTF-16 order, and a TypeScript `Map` its insertion order). Its own node is charged as it
+  opens, and then its count, before any key is measured, ordered or read past that count: a map of more entries than
+  ⌊b/2⌋ + ⌊a/2⌋ is `TooLarge` with the budget as its limit, for the budget b left (the budget as applied, less the
+  weight kept) and the allowance a left (the budget as applied or the default, whichever is larger, less the weight
+  dropped). Each entry weighs at least 2, a kept one against the budget (its value and its key) and a dropped one
+  against the allowance (its key and its null), so the count refuses no map that fits, and a map past it would be
+  refused at one of its entries: the count changes which refusal, never whether. An earlier map's dropped keys can leave
+  the allowance small, so the count can be small too. Then each value is built and its key charged, or the value dropped
+  as a null with its key, before the next value is taken. The refusal is the first in that order. Of two values outside
+  their schema, the one under the shorter key is refused, and of two keys of one UTF-8 length, the first in code-point
+  order. When one value is outside its schema and the budget is passed at another value or key, whichever comes first is
+  the refusal. No value after the refusal is built.
+
+  Each key's UTF-8 length is measured before the first value, and the order costs no weight. Where a map does not keep
+  this order, taking it costs at most O(n log n) comparisons of n keys before the first value, never more, and the count
+  bounds n by the budget and allowance left. Go, Rust and Scala know a map's count before they read it, so theirs is
+  checked in O(1). A UTF-16 string (Scala, Java, TypeScript) can hold an unpaired surrogate, and its key is ordered as
+  if the surrogate were its own code point of three bytes (WTF-8). The map is still `UnpairedSurrogate` (§1) once its
+  values are built, at its close, so a value that comes before the close in this order is refused first. A Go string can
+  hold ill-formed UTF-8, ordered by its bytes, and its key is `InvalidUtf8` once its value is built and the key charged,
+  in this order.
+
+  A TypeScript map is a caller's iterable, which has no count until it is read. It is read whole, as `for...of` reads
+  it, before its first value is built, and its count checked as it is read: the entry past the count is refused,
+  `TooLarge` with the budget, before its key and value are read (its iterator result's `value` is read, as `for...of`
+  reads it), and the iterator is closed, so an iterable that never ends is refused, not read forever. An entry before it
+  that is not a pair of a text key and a value is refused first (`TypeMismatch`), and the iterator closed as `for...of`
+  closes it, so every map whose entries are pairs of text keys and values gets every SDK's refusal. A key given twice is
+  `DuplicateKey` at the close. At the close, the first repeated key or unpaired surrogate in this order is the refusal.
+
+  `canonical_encoding_v3.json`'s `typedMaps` pin the order and the count. Their `entries` are each SDK's text map of
+  integers in 0..0, the caller's entries given in either order, with two refused values, a refused value and the budget
+  passed at another value or key, either way round, one UTF-8 length, UTF-8 length against UTF-16 length, and code-point
+  order against UTF-16 order. Their `maps` are each SDK's text map of text maps of `any` whose values are null, where an
+  earlier map's dropped key of 2^24 − 12 bytes leaves a later map a count of 12 within a budget of 20: 13 entries are
+  refused by their count, 12 at the allowance, and 2 spend the allowance exactly.
 
 ## 3. JSON mapping
 
@@ -366,7 +449,7 @@ one exception, a member name's surrogates (the last item):
    read: `{"a":{"\udc00":1},"a":2}` is `UnpairedSurrogate`.
 
 So `{"\ud800":1,"\ud800":2}` is `DuplicateKey`, `{"\udc00":01}` `InvalidNumber`, `{"\udc00":1` `JsonSyntax`, and
-`{"\udc00":` then 300 nested arrays `DepthExceeded`. `canonical_encoding_v2.json` pins each of them, and each pair of
+`{"\udc00":` then 300 nested arrays `DepthExceeded`. `canonical_encoding_v3.json` pins each of them, and each pair of
 faults that an order could otherwise answer differently.
 
 Converting back to JSON (for display only) works as follows:
@@ -385,13 +468,15 @@ Converting back to JSON (for display only) works as follows:
 - Bytes can't be written as JSON, and conversion fails.
 - **Rendering within a limit.** `renderWithin(v, maxBytes)` is the rendering when it is at most `maxBytes` UTF-8 bytes
   long. It writes once, in order, and refuses at the first fault it meets: a part that would pass the limit is
-  `TooLarge` with the limit as applied (a negative limit is 0, and none is above `MaxRenderBytes`), and what JSON cannot
-  write is its `CanonicalError` kind (`NotJsonRepresentable`), so `[1, h'01']` is `TooLarge` within 4 bytes and
-  `NotJsonRepresentable` within 5. A rendering is never shorter than its value's weight, so a part whose weight is over
-  what is left is refused at once. `MaxRenderBytes` is 2^29 - 24 bytes: V8's longest string is 2^29 - 24 UTF-16
-  units, and a rendering has no more units than UTF-8 bytes. The reference's `render` is `renderWithin` at it
-  (`conformance.md` §4). `canonical_encoding_v2.json`'s `limits` pin a rendering at its length and one byte under it,
-  an escaped text, and both orders of the first fault.
+  `TooLarge` with the limit as applied (a negative limit is 0, and a limit past the rendering ceiling is the ceiling),
+  and what JSON cannot write is its `CanonicalError` kind (`NotJsonRepresentable`), so `[1, h'01']` is `TooLarge`
+  within 4 bytes and `NotJsonRepresentable` within 5. A rendering is never shorter than its value's weight, so a part
+  whose weight is over what is left is refused at once.
+- **The rendering ceiling.** No rendering is longer than 2^29 - 24 UTF-8 bytes (`MaxRenderBytes`,
+  `limits.canonical-max-render-bytes`), in every SDK: V8's longest string is 2^29 - 24 UTF-16 units, and a rendering
+  has no more units than UTF-8 bytes. A `render` without a caller's limit is `renderWithin` at it.
+  `canonical_encoding_v3.json`'s `limits` pin a rendering at its length and one byte under it, an escaped text, both
+  orders of the first fault, a limit past the ceiling applied as it, and a value past it refused at the ceiling.
 
 ## 4. Tagged hashing
 
@@ -406,8 +491,10 @@ contentHash_H(tag, value) = taggedHash_H(tag, encode(value))
   plain digest and tagged hashes for each.
 - `tag` is a domain tag matching `^[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)*/v[0-9]+$`, for example `dilf4s/mpt/leaf/v1`.
 - `encode(value)` is streamed into the hash as it is written, never built whole, and it is bounded as a built
-  encoding is: an SDK with an encoding ceiling refuses a content hash past it as `TooLarge` (§2, `conformance.md` §4),
-  before the hash absorbs a byte.
+  encoding is: a content hash past the encoding ceiling is `TooLarge` (§2), before the hash absorbs a byte. Within a
+  caller's limit (`contentWithin`), the limit is applied as an encoding's is (§2), and a refused value is never hashed,
+  not even in part. `canonical_encoding_v3.json`'s `limits` (encoding `contentHash`) pin it one byte under an
+  encoding's length, at it and one over, a limit past the ceiling and a value past it.
 
 Every structure and message type has its own tag, so a digest produced in one context can never be valid in another. The tag ends with a version, so a format change takes a new tag rather than silently changing bytes.
 

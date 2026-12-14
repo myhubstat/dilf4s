@@ -182,8 +182,9 @@ public final class Secp256k1 {
    * @return the key, or the refusal
    */
   public static Result<Signing.ExtendedKey, KeyError> bip32(Backends backends, byte[] seed, List<Signing.ChildIndex> path) {
-    return Args.of(0, BACKENDS, backends).and(1, BYTES, seed).and(2, ARRAY, path).each(2, CHILD_INDEX, path)
-      .then(KeyError.TypeMismatch::new, () -> Signatures.bip32Derive(backends.secp256k1, seed, List.copyOf(path)));
+    // the list read once, by the bridge: each index as it is taken, then the derivation
+    return Args.of(0, BACKENDS, backends).and(1, BYTES, seed).and(2, ARRAY, path)
+      .then(KeyError.TypeMismatch::new, () -> Signatures.bip32Derive(backends.secp256k1, seed, path));
   }
 
   /**

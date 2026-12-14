@@ -77,12 +77,12 @@ object CddlParser:
     intLit.map(Lit.IntL(_))
 
   // Types and groups ---------------------------------------------------------------------------
-  private val bound: Parser[Int] = uintBig.map(_.toInt)
+  private val bound: Parser[BigInt] = uintBig
   private val occ: Parser[Occ] =
     tok("?").as(Occ.Optional) |
     tok("+").as(Occ.Plus) |
     (((bound.?.with1 <* Parser.char('*')) ~ bound.?) <* sp)
-      .map((lo, hi) => Occ(lo.getOrElse(0), hi))
+      .map((lo, hi) => Occ(lo.getOrElse(BigInt(0)), hi))
       .backtrack
 
   private val slashChoice: Parser[Unit] =

@@ -20,9 +20,9 @@ pub struct TrieBits {
 }
 
 impl c::Model for TrieBits {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("bits", &c::UINT, &self.bits, inner)?,
             c::field("bytes", &HEX, &self.bytes, inner)?,
         ])
@@ -50,9 +50,9 @@ pub struct TrieBranchHash {
 }
 
 impl c::Model for TrieBranchHash {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("segment", &c::ModelOf::<TrieBits>::NEW, &self.segment, inner)?,
             c::field("valueHash", &HEX, &self.value_hash, inner)?,
             c::field("left", &HEX, &self.left, inner)?,
@@ -82,9 +82,9 @@ pub struct TrieEntry {
 }
 
 impl c::Model for TrieEntry {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("key", &HEX, &self.key, inner)?,
             c::field("value", &HEX, &self.value, inner)?,
             c::field("valueHash", &HEX, &self.value_hash, inner)?,
@@ -108,9 +108,9 @@ pub struct TrieFixedMode {
 }
 
 impl c::Model for TrieFixedMode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("fixed", &c::UINT, &self.fixed, inner)?,
         ])
     }
@@ -138,9 +138,9 @@ pub struct TrieFixture {
 }
 
 impl c::Model for TrieFixture {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("mode", &c::ModelOf::<TrieMode>::NEW, &self.mode, inner)?,
             c::field("entries", &c::VecOf { element: c::ModelOf::<TrieEntry>::NEW, min: 0, max: None }, &self.entries, inner)?,
@@ -172,9 +172,9 @@ pub struct TrieLeafHash {
 }
 
 impl c::Model for TrieLeafHash {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("segment", &c::ModelOf::<TrieBits>::NEW, &self.segment, inner)?,
             c::field("valueHash", &HEX, &self.value_hash, inner)?,
             c::field("hash", &HEX, &self.hash, inner)?,
@@ -200,9 +200,9 @@ pub struct TrieListed {
 }
 
 impl c::Model for TrieListed {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("key", &HEX, &self.key, inner)?,
             c::field("valueHash", &HEX, &self.value_hash, inner)?,
         ])
@@ -226,9 +226,9 @@ pub struct TrieLookup {
 }
 
 impl c::Model for TrieLookup {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("key", &HEX, &self.key, inner)?,
             c::field("result", &c::ModelOf::<TrieLookupResult>::NEW, &self.result, inner)?,
         ])
@@ -254,11 +254,11 @@ pub enum TrieLookupResult {
 }
 
 impl c::Model for TrieLookupResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::TriePresent(a) => c::Model::to_value_at(a, depth),
-            Self::Absent => Ok(c::Value::text("absent")),
-            Self::NotCovered => Ok(c::Value::text("notCovered")),
+            Self::TriePresent(a) => c::Model::to_value_at(a, at),
+            Self::Absent => at.leaf(c::Value::text("absent")),
+            Self::NotCovered => at.leaf(c::Value::text("notCovered")),
         }
     }
 
@@ -299,9 +299,9 @@ pub struct TrieMalformed {
 }
 
 impl c::Model for TrieMalformed {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("mode", &c::ModelOf::<TrieMode>::NEW, &self.mode, inner)?,
             c::field("root", &HEX, &self.root, inner)?,
@@ -331,10 +331,10 @@ pub enum TrieMode {
 }
 
 impl c::Model for TrieMode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::TrieFixedMode(a) => c::Model::to_value_at(a, depth),
-            Self::TrieVariableMode(a) => c::Model::to_value_at(a, depth),
+            Self::TrieFixedMode(a) => c::Model::to_value_at(a, at),
+            Self::TrieVariableMode(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -356,9 +356,9 @@ pub struct TrieNodeHashes {
 }
 
 impl c::Model for TrieNodeHashes {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("leaf", &c::ModelOf::<TrieLeafHash>::NEW, &self.leaf, inner)?,
             c::field("branch", &c::ModelOf::<TrieBranchHash>::NEW, &self.branch, inner)?,
         ])
@@ -382,9 +382,9 @@ pub struct TriePrefixListing {
 }
 
 impl c::Model for TriePrefixListing {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("prefix", &HEX, &self.prefix, inner)?,
             c::field("entries", &c::VecOf { element: c::ModelOf::<TrieListed>::NEW, min: 0, max: None }, &self.entries, inner)?,
         ])
@@ -406,9 +406,9 @@ pub struct TriePresent {
 }
 
 impl c::Model for TriePresent {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("present", &HEX, &self.present, inner)?,
         ])
     }
@@ -443,9 +443,9 @@ pub struct TrieProofVector {
 }
 
 impl c::Model for TrieProofVector {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("keys", &c::VecOf { element: HEX, min: 0, max: None }, &self.keys, inner)?,
             c::field("prefixes", &c::VecOf { element: HEX, min: 0, max: None }, &self.prefixes, inner)?,
             c::field("ranges", &c::VecOf { element: c::ModelOf::<TrieRange>::NEW, min: 0, max: None }, &self.ranges, inner)?,
@@ -482,9 +482,9 @@ pub struct TrieRange {
 }
 
 impl c::Model for TrieRange {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("from", &HEX, &self.from, inner)?,
             c::optional_field("until", &HEX, self.until.as_ref(), inner)?,
         ])
@@ -506,9 +506,9 @@ pub struct TrieRangeEntries {
 }
 
 impl c::Model for TrieRangeEntries {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("entries", &c::VecOf { element: c::ModelOf::<TrieListed>::NEW, min: 0, max: None }, &self.entries, inner)?,
         ])
     }
@@ -532,9 +532,9 @@ pub struct TrieRangeListing {
 }
 
 impl c::Model for TrieRangeListing {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("from", &HEX, &self.from, inner)?,
             c::optional_field("until", &HEX, self.until.as_ref(), inner)?,
             c::field("result", &c::ModelOf::<TrieRangeResult>::NEW, &self.result, inner)?,
@@ -560,10 +560,10 @@ pub enum TrieRangeResult {
 }
 
 impl c::Model for TrieRangeResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::TrieRangeEntries(a) => c::Model::to_value_at(a, depth),
-            Self::NotCovered => Ok(c::Value::text("notCovered")),
+            Self::TrieRangeEntries(a) => c::Model::to_value_at(a, at),
+            Self::NotCovered => at.leaf(c::Value::text("notCovered")),
         }
     }
 
@@ -588,9 +588,9 @@ pub struct TrieVariableMode {
 }
 
 impl c::Model for TrieVariableMode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("variable", &c::UINT, &self.variable, inner)?,
         ])
     }
@@ -616,11 +616,11 @@ pub struct TrieVectors {
 }
 
 impl c::Model for TrieVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/trie.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("hash", &c::LiteralText("SHA-256"), &(), inner)?,
             c::field("emptyRoot", &HEX, &self.empty_root, inner)?,
             c::field("nodeHashes", &c::ModelOf::<TrieNodeHashes>::NEW, &self.node_hashes, inner)?,
@@ -632,7 +632,7 @@ impl c::Model for TrieVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "hash", "emptyRoot", "nodeHashes", "fixtures", "malformed"])?;
         fields.required("spec", &c::LiteralText("docs/specs/trie.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         fields.required("hash", &c::LiteralText("SHA-256"))?;
         let f3 = fields.required("emptyRoot", &HEX)?;
         let f4 = fields.required("nodeHashes", &c::ModelOf::<TrieNodeHashes>::NEW)?;

@@ -39,7 +39,8 @@ After changing a schema, regenerate them with
 
 Every vector file in `shared/vectors/` must have a schema here. `VectorSchemasSuite` checks this, and checks that each
 file round-trips through its schema without loss. A vector schema's `"version"` literal is its file's version, the
-number in the file's name (`jlvm_v2.json`, `"version": 2`); `docs/guides/vectors-v2.md` says what version 2 changes.
+number in the file's name (`jlvm_v3.json`, `"version": 3`); each file counts its own versions.
+`docs/guides/vectors-v2.md` and `docs/guides/vectors-v3.md` say what versions 2 and 3 change.
 
 ## The profile
 
@@ -63,9 +64,12 @@ number in the file's name (`jlvm_v2.json`, `"version": 2`); `docs/guides/vectors
   - `text .regexp` with one of the shared patterns `([0-9a-f]{2})*`, `0x([0-9a-f]{2})*`, `0|[1-9][0-9]*` and the
     versioned-trie state-key grammar `[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*`. Each SDK
     implements these as named validators rather than carrying a regular-expression engine, so a new pattern means a new
-    validator in every SDK core (`Profile.Patterns`). A **sized pattern**, `(text .size (lo..hi)) .regexp "…"`, bounds
-    the text's length too (UTF-8 bytes), checked before the pattern: a pattern bounds an alphabet, not a length, so an
-    error's hex that must stay bounded when decoded says so (`version-key-hex`, `digest-hex`);
+    validator in every SDK core (`Profile.Patterns`). A validator reads its text once, in constant stack, whatever its
+    length: a backtracking engine may recurse per repetition of a group (Java's overflowed a 1 MiB stack on a state key
+    of about 1,200 one-character segments, 2,400 characters, or a few thousand once JIT-compiled; JDK 21). A
+    **sized pattern**, `(text .size (lo..hi)) .regexp "…"`, bounds the text's length too (UTF-8 bytes), checked before
+    the pattern: a pattern bounds an alphabet, not a length, so a text that must stay bounded when decoded says so
+    (`state-key`, `version-key-hex`, `digest-hex`);
   - homogeneous arrays;
   - literal values;
   - choices of named map rules and text literals that can be told apart by their keys. A choice of text literals only

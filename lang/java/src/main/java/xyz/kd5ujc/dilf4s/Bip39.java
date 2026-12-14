@@ -73,8 +73,8 @@ public final class Bip39 {
   public static Result<WordList, KeyError> wordList(Language language, List<String> words) {
     return Args.of(0, WORD_LIST_LANGUAGE, language).and(1, ARRAY, words)
       .then(KeyError.TypeMismatch::new, () -> Signatures.wordListCountFits(language, words.size()))
-      .flatMap(fits -> Args.present().each(1, TEXT, words)
-        .then(KeyError.TypeMismatch::new, () -> Signatures.wordList(language, List.copyOf(words)).map(w -> new WordList(w, language))));
+      // the list read once, by the bridge: each word as it is taken, then the list's checks
+      .flatMap(fits -> Signatures.wordList(language, words).map(w -> new WordList(w, language)));
   }
 
   /** A mnemonic phrase. {@code toString} never shows its words; equality compares them. */

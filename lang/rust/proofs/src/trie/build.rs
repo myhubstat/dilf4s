@@ -1,4 +1,5 @@
-//! The root of a trie from its entries (Scala's `Trie.fromEntries`), built with an explicit work stack.
+//! A trie from its entries (Scala's `Trie.fromEntries`), built with an explicit work stack: its root, or its nodes for
+//! the prover ([`super::prove`]).
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -11,40 +12,37 @@ use crate::bits::Bits;
 enum Work<H: Hasher> {
     /// Build the subtree of `entries[lo..hi]`, whose keys share their first `offset` bits.
     Build { lo: usize, hi: usize, offset: u64 },
-    /// Hash a branch from the results its children left on the stack (right on top).
+    /// Make a branch from the results its children left on the stack (right on top).
     Combine { segment: Bits, value: Option<Digest<H>>, left: bool, right: bool },
 }
 
-/// The root of the trie holding `entries` (later duplicates win), each key checked against `mode`.
-pub fn root_from_entries<'a, H: Hasher + 'a>(
-    hashing: &TrieHashing<H>,
-    mode: KeyMode,
-    entries: impl IntoIterator<Item = (&'a [u8], Digest<H>)>,
-) -> Result<Digest<H>, TrieError> {
-    let mut sorted: BTreeMap<Vec<u8>, Digest<H>> = BTreeMap::new();
-    for (k, v) in entries {
-        mode.check_key(k)?;
-        sorted.insert(k.to_vec(), v);
-    }
-    root_from_sorted(hashing, mode, &sorted)
-}
-
-/// The root of the trie holding `entries`. For byte keys, `Vec<u8>` order is the trie's key order (a prefix before
-/// its extensions).
-pub fn root_from_sorted<H: Hasher>(
-    hashing: &TrieHashing<H>,
+/// The keys of `entries` as paths under `mode`, in key order, each checked against the mode in order.
+pub(crate) fn paths<H: Hasher>(
     mode: KeyMode,
     entries: &BTreeMap<Vec<u8>, Digest<H>>,
-) -> Result<Digest<H>, TrieError> {
-    let mut es: Vec<(Bits, &Digest<H>)> = Vec::with_capacity(entries.len());
-    for (k, v) in entries {
-        es.push((mode.path(k)?, v));
-    }
+) -> Result<Vec<(Bits, &Digest<H>)>, TrieError> {
+    entries.iter().map(|(k, v)| mode.path(k).map(|p| (p, v))).collect()
+}
+
+/// A node of the trie being built, its children already made into `T`s.
+pub(crate) enum Made<'e, H: Hasher, T> {
+    /// A leaf: the rest of its key, and its value hash.
+    Leaf(Bits, &'e Digest<H>),
+    /// A branch: its segment, the value of the key ending at it, and its children.
+    Branch(Bits, Option<Digest<H>>, Option<T>, Option<T>),
+}
+
+/// The trie of `es` (distinct paths in key order), folded bottom up by `make`: every node is made after its children,
+/// and the root last. `None` for no entries.
+pub(crate) fn fold<'e, H: Hasher, T>(
+    es: &[(Bits, &'e Digest<H>)],
+    mut make: impl FnMut(Made<'e, H, T>) -> T,
+) -> Result<Option<T>, TrieError> {
     if es.is_empty() {
-        return Ok(hashing.empty());
+        return Ok(None);
     }
     let mut work = alloc::vec![Work::Build { lo: 0, hi: es.len(), offset: 0 }];
-    let mut results: Vec<Digest<H>> = Vec::new();
+    let mut results: Vec<T> = Vec::new();
     let missing = || TrieError::InvalidNode { reason: TrieNodeReason::BuilderState };
     while let Some(w) = work.pop() {
         match w {
@@ -54,7 +52,7 @@ pub fn root_from_sorted<H: Hasher>(
                     return Err(missing());
                 };
                 if group.len() == 1 {
-                    results.push(hashing.leaf(&first.slice(offset, first.len()), first_value));
+                    results.push(make(Made::Leaf(first.slice(offset, first.len()), *first_value)));
                     continue;
                 }
                 let common = first.common_prefix_from(offset, last, offset);
@@ -78,9 +76,49 @@ pub fn root_from_sorted<H: Hasher>(
             Work::Combine { segment, value, left, right } => {
                 let r = if right { Some(results.pop().ok_or_else(missing)?) } else { None };
                 let l = if left { Some(results.pop().ok_or_else(missing)?) } else { None };
-                results.push(hashing.branch(&segment, value.as_ref(), l.as_ref(), r.as_ref()));
+                results.push(make(Made::Branch(segment, value, l, r)));
             }
         }
     }
-    results.pop().ok_or_else(missing)
+    results.pop().map(Some).ok_or_else(missing)
+}
+
+/// The root of the trie holding `entries` (later duplicates win), each key checked against `mode` in order before any is
+/// copied.
+pub fn root_from_entries<'a, H: Hasher + 'a>(
+    hashing: &TrieHashing<H>,
+    mode: KeyMode,
+    entries: impl IntoIterator<Item = (&'a [u8], Digest<H>)>,
+) -> Result<Digest<H>, TrieError> {
+    root_from_sorted(hashing, mode, &sorted(mode, entries)?)
+}
+
+/// `entries` by key (later duplicates win), each key checked against `mode` in order by its length, before any is
+/// copied or compared.
+pub(crate) fn sorted<'a, H: Hasher + 'a>(
+    mode: KeyMode,
+    entries: impl IntoIterator<Item = (&'a [u8], Digest<H>)>,
+) -> Result<BTreeMap<Vec<u8>, Digest<H>>, TrieError> {
+    let checked =
+        entries.into_iter().map(|(k, v)| mode.check_key(k).map(|()| (k, v))).collect::<Result<Vec<_>, _>>()?;
+    let mut sorted: BTreeMap<Vec<u8>, Digest<H>> = BTreeMap::new();
+    for (k, v) in checked {
+        sorted.insert(k.to_vec(), v);
+    }
+    Ok(sorted)
+}
+
+/// The root of the trie holding `entries`. For byte keys, `Vec<u8>` order is the trie's key order (a prefix before
+/// its extensions).
+pub fn root_from_sorted<H: Hasher>(
+    hashing: &TrieHashing<H>,
+    mode: KeyMode,
+    entries: &BTreeMap<Vec<u8>, Digest<H>>,
+) -> Result<Digest<H>, TrieError> {
+    let es = paths(mode, entries)?;
+    let root = fold(&es, |made| match made {
+        Made::Leaf(segment, value) => hashing.leaf(&segment, value),
+        Made::Branch(segment, value, l, r) => hashing.branch(&segment, value.as_ref(), l.as_ref(), r.as_ref()),
+    })?;
+    Ok(root.unwrap_or_else(|| hashing.empty()))
 }

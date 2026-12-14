@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { models, Value, type Result, type TypeMismatch } from "@kd5ujc/dilf4s-core";
+import { codec, models, Value, type Result, type TypeMismatch } from "@kd5ujc/dilf4s-core";
 
 import { MAX_PROOF_WEIGHT, trie } from "../src/index.js";
 import { TRIE } from "../src/trie-internal.js";
 import { boolValue, bytes, bytesValue, expectErr, expectOk, int, loadVectors, valueOf, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("trie_v2.json", models.trieVectors.TrieVectors);
+const vectors = loadVectors("trie_v3.json", models.trieVectors.TrieVectors);
 const T = expectOk(trie.TrieHashing.of("SHA-256"), "TrieHashing.of");
 
 const modeOf = (m: models.trieVectors.TrieMode): trie.KeyMode =>
@@ -37,7 +37,7 @@ const verifiedOf = (mode: trie.KeyMode, root: Uint8Array, proof: trie.TrieProof)
   return v;
 };
 
-describe("trie_v2.json", () => {
+describe("trie_v3.json", () => {
   it("the empty root", () => {
     expect(hexOf(T.empty)).toBe(vectors.emptyRoot);
   });
@@ -48,6 +48,19 @@ describe("trie_v2.json", () => {
     expect(hexOf(expectOk(T.leafHash(ls, bytes(leaf.valueHash)), "leafHash"))).toBe(leaf.hash);
     const bs = expectOk(trie.Segment.of(branch.segment.bits, bytes(branch.segment.bytes)), "segment");
     expect(hexOf(expectOk(T.branchHash(bs, bytes(branch.valueHash), bytes(branch.left), undefined), "branchHash"))).toBe(branch.hash);
+  });
+
+  it("the fixtures", () => {
+    expect(vectors.fixtures.map((f) => f.name)).toEqual([
+      "fixed-2",
+      "fixed-2-prefix",
+      "variable-3",
+      "variable-3-prefix",
+      "fixed-2-range",
+      "variable-3-range",
+      "variable-3-everything",
+      "fixed-2-twins",
+    ]);
   });
 
   describe.each(vectors.fixtures.map((f) => [f.name, f] as const))("%s", (_, f) => {
@@ -321,8 +334,8 @@ describe("JLVM trie operations", () => {
   });
 });
 
-describe("trie_v2.json malformed proofs", () => {
-  it("has 15 rows", () => {
+describe("trie_v3.json malformed proofs", () => {
+  it("has 18 rows", () => {
     expect(vectors.malformed.length, "the rows").toBe(18);
   });
 
@@ -385,7 +398,10 @@ describe("producing proofs", () => {
       const at = records(limit - base);
       const past = records(limit - base + 1);
       const atValue = expectOk(models.trie.TrieProof.encode(at), shape);
-      const pastValue = expectOk(models.trie.TrieProof.encode(past), shape);
+      // the encoder's default budget is the proof weight: it refuses the records past it before building more, so a
+      // value past it is built within a larger budget
+      expect(models.trie.TrieProof.encode(past), `${shape} past the limit, encoded`).toEqual({ ok: false, error: { kind: "TooLarge", limit } });
+      const pastValue = expectOk(codec.encodeWithin(models.trie.TrieProof, past, MAX_PROOF_WEIGHT + 1n), shape);
       expect([atValue.weight, pastValue.weight], shape).toEqual([MAX_PROOF_WEIGHT, MAX_PROOF_WEIGHT + 1n]);
       expect(expectErr(trie.TrieProof.fromRecords(T, at), shape), `${shape} at the limit`).toEqual(atLimit(limit - base));
       expect(expectErr(trie.TrieProof.decode(T, atValue), shape), `${shape} at the limit, as a value`).toEqual(atLimit(limit - base));

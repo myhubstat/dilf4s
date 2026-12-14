@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { ArrayValue, codec, hashCommitment, hashParts, MapValue, NullValue, thrownCause, type Thrown } from "../src/index.js";
+import { ArrayValue, BloomFilter, codec, hashCommitment, hashParts, MapValue, NullValue, thrownCause, type Thrown } from "../src/index.js";
 import { attempt, isArrayGuarded, isReadableArray, isRevokedProxy, keepThrown, MapShape, readGuarded, REVOKED } from "../src/internal.js";
 import { expectOk } from "./vectors.js";
 
@@ -74,6 +74,9 @@ describe("the guard, for an object whose prototypes reach a revoked Proxy", () =
     expect(ArrayValue.of(empty as never), "ArrayValue.of").toStrictEqual(notAnArray(0));
     expect(hashParts("SHA-256", empty as never), "hashParts").toStrictEqual(notAnArray(1));
     expect(hashCommitment("SHA-256", empty as never, NullValue.instance), "hashCommitment's prefix").toStrictEqual(notAnArray(1));
+    expect(hashCommitment("SHA-256", empty as never, 5 as never), "hashCommitment's prefix, before its value").toStrictEqual(notAnArray(1));
+    expect(BloomFilter.ledger().add(empty as never), "a Bloom filter's items").toStrictEqual(notAnArray(0));
+    expect(BloomFilter.ledger().addValues(empty as never), "a Bloom filter's values").toStrictEqual(notAnArray(0));
     expect(ArrayValue.of([]).ok, "an ordinary empty array, taken").toBe(true);
     expect(codec.oneOfText("a", empty as never), "codec.oneOfText's alternatives, never asked for a method").toStrictEqual(notAnArray(1));
     expect(codec.oneOfText("a", 5 as never), "alternatives that are not an array").toStrictEqual(notAnArray(1));

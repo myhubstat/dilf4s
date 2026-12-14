@@ -1,5 +1,6 @@
-//! `shared/vectors/zk_jlvm_v2.json` (docs/specs/zk-jlvm.md): each call's statement, computed here from its texts with
-//! this crate's JLVM, is the file's, and its public values are that statement's canonical CBOR; each real SP1 Groth16
+//! `shared/vectors/zk_jlvm_v3.json` (docs/specs/zk-jlvm.md): each call's statement, computed from its texts by this
+//! crate's `proved::statement`, is the file's, and its public values are that statement's canonical CBOR;
+//! `proved::check_statement` accepts each call's public values and refuses each field changed, naming it; each real SP1 Groth16
 //! proof the file pins verifies under the guest's key, by the Rust SDK's verifier and through the JLVM's
 //! `groth16_verify`, and a proof of other public values does not. The SP1 guest harness (`lang/rust/zk`) checks the guest
 //! commits these same bytes and has this key.
@@ -16,102 +17,41 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 
+use dilf4s_core::cbor::{MAX_ENCODED_BYTES, TooLarge};
 use dilf4s_core::codec::Model;
-use dilf4s_core::commitment::value_commitment_into;
-use dilf4s_core::generated::zk_jlvm::{ZkJlvmError as ErrorRecord, ZkJlvmStatement};
+use dilf4s_core::generated::codec_errors::{CanonicalError, DecodeReason, ValueKind};
+use dilf4s_core::generated::hash_errors::HashErrorKind;
+use dilf4s_core::generated::jlvm_errors::{JlvmErrorKind, JlvmSite};
+use dilf4s_core::generated::zk_jlvm::{
+    ZkJlvmCause, ZkJlvmError, ZkJlvmHashCause, ZkJlvmOutcome, ZkJlvmResult, ZkJlvmStatement,
+};
 use dilf4s_core::generated::zk_jlvm_vectors::{
     ZkJlvmCall, ZkJlvmOutcomeHex, ZkJlvmResultHex, ZkJlvmStatementHex, ZkJlvmVectors,
 };
-use dilf4s_core::hash::{DomainTag, HashAlgorithm, Sha256, TaggedHash};
-use dilf4s_core::{Value, cbor, hex, json};
-use dilf4s_jlvm::{
-    Config, CryptoCause, ErrorSite as _, Gas, GasLimit, GasSchedule, Jlvm, JlvmError, Native, VERSION, decode, parse,
-    parse_value,
-};
+use dilf4s_core::hash::HashAlgorithm;
+use dilf4s_core::{DecodeFailure, Preview, Value, hex, json};
+use dilf4s_jlvm::proved::{self, CheckRefusal, Mismatch, NoStatement, StatementField, Undecodable};
+use dilf4s_jlvm::{Config, Jlvm, JlvmError, Native, decode, parse, parse_value};
 use dilf4s_proofs::zk::groth16;
 
 fn load() -> ZkJlvmVectors {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/zk_jlvm_v2.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/zk_jlvm_v3.json");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     ZkJlvmVectors::from_value(&json::parse(&text).unwrap()).unwrap()
 }
 
-fn digest(tag: &str, parts: impl FnOnce(&mut dilf4s_core::hash::Hashing<Sha256>)) -> String {
-    let mut h = TaggedHash::<Sha256>::new(DomainTag::new(tag).unwrap()).start();
-    parts(&mut h);
-    hex::encode(h.finish().as_bytes())
-}
-
-fn commitment_digest(tag: &str, v: &Value) -> String {
-    digest(tag, |h| value_commitment_into(h, v))
-}
-
-/// The statement's error record (zk-jlvm.md): the kind, the `op` and a `Crypto` error's cause by its family and kind;
-/// never the reason, which is normative in vectors but not committed.
-fn record(e: &JlvmError) -> ErrorRecord {
-    use dilf4s_core::generated::zk_jlvm as zj;
-    let cause = e.cause().map(|c| match c {
-        CryptoCause::Signing { error } => {
-            zj::ZkJlvmCause::ZkJlvmSigningCause(zj::ZkJlvmSigningCause { signing: error.kind() })
-        }
-        CryptoCause::Sigma { error } => zj::ZkJlvmCause::ZkJlvmSigmaCause(zj::ZkJlvmSigmaCause { sigma: error.kind() }),
-        CryptoCause::Zk { error } => zj::ZkJlvmCause::ZkJlvmZkCause(zj::ZkJlvmZkCause { zk: error.kind() }),
-        CryptoCause::Groth16 { error } => {
-            zj::ZkJlvmCause::ZkJlvmGroth16Cause(zj::ZkJlvmGroth16Cause { groth16: error.kind() })
-        }
-        CryptoCause::Vrf { error } => zj::ZkJlvmCause::ZkJlvmVrfCause(zj::ZkJlvmVrfCause { vrf: error.kind() }),
-        CryptoCause::Hash { error } => zj::ZkJlvmCause::ZkJlvmHashCause(zj::ZkJlvmHashCause { hash: error.kind() }),
-        CryptoCause::Merkle { error } => {
-            zj::ZkJlvmCause::ZkJlvmMerkleCause(zj::ZkJlvmMerkleCause { merkle: error.kind() })
-        }
-        CryptoCause::Trie { error } => zj::ZkJlvmCause::ZkJlvmTrieCause(zj::ZkJlvmTrieCause { trie: error.kind() }),
-        CryptoCause::Poseidon { error } => {
-            zj::ZkJlvmCause::ZkJlvmPoseidonCause(zj::ZkJlvmPoseidonCause { poseidon: error.kind() })
-        }
-        CryptoCause::PoseidonMerkle { error } => {
-            zj::ZkJlvmCause::ZkJlvmPoseidonMerkleCause(zj::ZkJlvmPoseidonMerkleCause { poseidon_merkle: error.kind() })
-        }
-    });
-    ErrorRecord { error: e.kind(), op: e.site(), cause }
-}
-
-/// The statement of `call`, from the spec's definitions alone.
-fn statement(jlvm: &Jlvm<Native>, call: &ZkJlvmCall) -> ZkJlvmStatementHex {
-    let program = parse(&call.program).unwrap();
-    let data = parse_value(&call.data).unwrap();
-    let env: BTreeMap<String, Value> =
-        call.env.iter().flatten().map(|(k, v)| (k.clone(), parse_value(v).unwrap())).collect();
-    let config = Config { limit: GasLimit(Gas::new(call.gas_limit)), schedule: GasSchedule::LATEST };
-    let outcome = jlvm.evaluate(&program, &data, &env, &config);
-    let bindings = digest("dilf4s/zk/jlvm/bindings/v1", |all| {
-        for (name, value) in &env {
-            let e = digest("dilf4s/zk/jlvm/binding/v1", |h| {
-                h.update(&cbor::encode(&Value::text(name.as_str())));
-                value_commitment_into(h, value);
-            });
-            all.update(&hex::decode(&e).unwrap());
-        }
-    });
-    ZkJlvmStatementHex {
-        language: u64::from(VERSION),
-        schedule: u64::from(GasSchedule::LATEST.version),
-        program: hex::encode(&program.id(HashAlgorithm::Sha256).unwrap()),
-        input: commitment_digest("dilf4s/zk/jlvm/input/v1", &data),
-        bindings,
-        gas_limit: call.gas_limit,
-        gas_used: outcome.gas_used.value(),
-        outcome: match &outcome.result {
-            Ok(v) => ZkJlvmOutcomeHex::ZkJlvmResultHex(ZkJlvmResultHex {
-                result: commitment_digest("dilf4s/zk/jlvm/result/v1", v),
-            }),
-            Err(e) => ZkJlvmOutcomeHex::ZkJlvmError(record(e)),
-        },
+/// The call a row writes, read from its texts.
+fn call(c: &ZkJlvmCall) -> proved::Call {
+    proved::Call {
+        program: parse(&c.program).unwrap(),
+        data: parse_value(&c.data).unwrap(),
+        env: c.env.iter().flatten().map(|(k, v)| (k.clone(), parse_value(v).unwrap())).collect(),
+        gas_limit: c.gas_limit,
     }
 }
 
 /// The statement's hex form, as the file writes it.
 fn as_hex(s: &ZkJlvmStatement) -> ZkJlvmStatementHex {
-    use dilf4s_core::generated::zk_jlvm::ZkJlvmOutcome;
     ZkJlvmStatementHex {
         language: s.language,
         schedule: s.schedule,
@@ -129,18 +69,228 @@ fn as_hex(s: &ZkJlvmStatement) -> ZkJlvmStatementHex {
     }
 }
 
+/// The file's calls, by name, in its order.
+const CALLS: [&str; 8] = [
+    "contract multisig_wallet: 2 of 3 owners sign",
+    "contract multisig_wallet: an unrecoverable signature is an error",
+    "contract erc721: mint with too little gas",
+    "contract threshold_treasury: 2 of 3 sign",
+    "contract vesting: release at 1333",
+    "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
+    "metakit JsonLogicSpec: division by zero should throw error for integer division",
+    "metakit gas vector 203",
+];
+
 #[test]
 fn each_statement_is_its_calls_and_the_public_values_are_its_encoding() {
     let v = load();
     let jlvm = Jlvm::new(Native::new().unwrap());
-    assert_eq!(v.calls.len(), 8, "zk_jlvm_v2.json call coverage");
+    assert_eq!(v.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), CALLS, "zk_jlvm_v3.json's calls");
     for c in &v.calls {
-        assert_eq!(statement(&jlvm, c), c.statement, "{}: the statement", c.name);
+        let s = proved::statement(&jlvm, &call(c)).unwrap();
+        assert_eq!(as_hex(&s), c.statement, "{}: the statement", c.name);
         let public = hex::decode(&c.public_values).unwrap();
-        let decoded = ZkJlvmStatement::from_value(&cbor::decode(&public).unwrap()).unwrap();
-        assert_eq!(as_hex(&decoded), c.statement, "{}: the public values decode to the statement", c.name);
-        assert_eq!(cbor::encode(&decoded.to_value().unwrap()), public, "{}: canonical, once", c.name);
+        assert_eq!(proved::public_values(&s).unwrap(), public, "{}: the public values are its encoding", c.name);
+        assert_eq!(proved::decode_statement(&public), Ok(s), "{}: and decode to it", c.name);
     }
+}
+
+/// `field` of `s` changed: an integer's low bit flipped, a digest's first byte's, and an outcome made another (a
+/// result's digest with its first byte's low bit flipped; an error, the result of 32 zero bytes).
+fn mutated(mut s: ZkJlvmStatement, field: StatementField) -> ZkJlvmStatement {
+    match field {
+        StatementField::Language => s.language ^= 1,
+        StatementField::Schedule => s.schedule ^= 1,
+        StatementField::Program => s.program[0] ^= 1,
+        StatementField::Input => s.input[0] ^= 1,
+        StatementField::Bindings => s.bindings[0] ^= 1,
+        StatementField::GasLimit => s.gas_limit ^= 1,
+        StatementField::GasUsed => s.gas_used ^= 1,
+        StatementField::Outcome => {
+            s.outcome = match s.outcome {
+                ZkJlvmOutcome::ZkJlvmResult(mut r) => {
+                    r.result[0] ^= 1;
+                    ZkJlvmOutcome::ZkJlvmResult(r)
+                }
+                ZkJlvmOutcome::ZkJlvmError(_) => ZkJlvmOutcome::ZkJlvmResult(ZkJlvmResult { result: [0; 32] }),
+            }
+        }
+    }
+    s
+}
+
+/// The refusal of `committed` for a call whose statement is `s`, at `field`.
+fn mismatch(s: &ZkJlvmStatement, committed: &ZkJlvmStatement, field: StatementField) -> CheckRefusal {
+    let m = match field {
+        StatementField::Language => Mismatch::Language { expected: s.language, committed: committed.language },
+        StatementField::Schedule => Mismatch::Schedule { expected: s.schedule, committed: committed.schedule },
+        StatementField::Program => Mismatch::Program { expected: s.program, committed: committed.program },
+        StatementField::Input => Mismatch::Input { expected: s.input, committed: committed.input },
+        StatementField::Bindings => Mismatch::Bindings { expected: s.bindings, committed: committed.bindings },
+        StatementField::GasLimit => Mismatch::GasLimit { expected: s.gas_limit, committed: committed.gas_limit },
+        StatementField::GasUsed => Mismatch::GasUsed { expected: s.gas_used, committed: committed.gas_used },
+        StatementField::Outcome => {
+            Mismatch::Outcome { expected: s.outcome.clone(), committed: committed.outcome.clone() }
+        }
+    };
+    assert_eq!(m.field(), field, "the case names its field");
+    CheckRefusal::Mismatch(Box::new(m))
+}
+
+#[test]
+fn check_statement_accepts_each_calls_public_values_and_refuses_each_field_changed() {
+    let v = load();
+    let jlvm = Jlvm::new(Native::new().unwrap());
+    let mut refused = 0;
+    for c in &v.calls {
+        let call = call(c);
+        let public = hex::decode(&c.public_values).unwrap();
+        let s = proved::decode_statement(&public).unwrap();
+        assert_eq!(proved::check_statement(&jlvm, &call, &public), Ok(s.clone()), "{}: accepted", c.name);
+        for field in StatementField::ALL {
+            let changed = mutated(s.clone(), field);
+            let bytes = proved::public_values(&changed).unwrap();
+            assert_eq!(
+                proved::check_statement(&jlvm, &call, &bytes),
+                Err(mismatch(&s, &changed, field)),
+                "{}: {} changed",
+                c.name,
+                field.wire()
+            );
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 64, "8 calls, each with its 8 fields changed in turn");
+}
+
+/// The order `check_statement` compares the fields in: those the call alone gives, the cheapest first, then those its
+/// run gives.
+const CHECK_ORDER: [StatementField; 8] = [
+    StatementField::Language,
+    StatementField::Schedule,
+    StatementField::GasLimit,
+    StatementField::Program,
+    StatementField::Input,
+    StatementField::Bindings,
+    StatementField::GasUsed,
+    StatementField::Outcome,
+];
+
+#[test]
+fn check_statement_refuses_the_first_field_in_its_order_that_differs() {
+    let v = load();
+    let jlvm = Jlvm::new(Native::new().unwrap());
+    assert_eq!(CHECK_ORDER.len(), StatementField::ALL.len(), "every field, once");
+    for c in &v.calls {
+        let call = call(c);
+        let s = proved::decode_statement(&hex::decode(&c.public_values).unwrap()).unwrap();
+        // every field from the k-th in the check's order on changed: the k-th is refused
+        for (k, first) in CHECK_ORDER.iter().enumerate() {
+            let changed = CHECK_ORDER[k..].iter().fold(s.clone(), |acc, f| mutated(acc, *f));
+            let bytes = proved::public_values(&changed).unwrap();
+            assert_eq!(
+                proved::check_statement(&jlvm, &call, &bytes),
+                Err(mismatch(&s, &changed, *first)),
+                "{}: from {} on",
+                c.name,
+                first.wire()
+            );
+        }
+    }
+}
+
+#[test]
+fn check_statement_refuses_public_values_that_are_not_a_statement() {
+    let v = load();
+    let jlvm = Jlvm::new(Native::new().unwrap());
+    let c = &v.calls[0];
+    let mut trailing = hex::decode(&c.public_values).unwrap();
+    let at = u64::try_from(trailing.len()).unwrap();
+    trailing.push(0);
+    assert_eq!(
+        proved::check_statement(&jlvm, &call(c), &trailing),
+        Err(CheckRefusal::PublicValues(Undecodable::Cbor(CanonicalError::TrailingBytes { offset: at }))),
+        "trailing bytes"
+    );
+    assert_eq!(
+        proved::check_statement(&jlvm, &call(c), &[0xf6]),
+        Err(CheckRefusal::PublicValues(Undecodable::Statement(DecodeFailure {
+            path: vec![],
+            reason: DecodeReason::ExpectedType { expected: vec![ValueKind::Map], actual: ValueKind::Null },
+        }))),
+        "null"
+    );
+}
+
+/// An error's record holds `op` exactly for the kinds with a site, and `cause` for `Crypto` alone (zk-jlvm.md section
+/// 2): public values whose outcome is any other record are no statement, even in their canonical encoding.
+#[test]
+fn public_values_whose_outcome_is_no_errors_record_are_refused() {
+    let v = load();
+    let jlvm = Jlvm::new(Native::new().unwrap());
+    let c = &v.calls[0];
+    let s = proved::decode_statement(&hex::decode(&c.public_values).unwrap()).unwrap();
+    let hash = || Some(ZkJlvmCause::ZkJlvmHashCause(ZkJlvmHashCause { hash: HashErrorKind::InvalidLength }));
+    let records = [
+        ("Type without op", ZkJlvmError { error: JlvmErrorKind::Type, op: None, cause: None }),
+        ("Limit with op", ZkJlvmError { error: JlvmErrorKind::Limit, op: Some(JlvmSite::Var), cause: None }),
+        ("Arity with a cause", ZkJlvmError { error: JlvmErrorKind::Arity, op: Some(JlvmSite::Var), cause: hash() }),
+        ("OutOfGas with a cause", ZkJlvmError { error: JlvmErrorKind::OutOfGas, op: None, cause: hash() }),
+    ];
+    for (name, record) in records {
+        let bytes = proved::public_values(&ZkJlvmStatement {
+            outcome: ZkJlvmOutcome::ZkJlvmError(record.clone()),
+            ..s.clone()
+        })
+        .unwrap();
+        assert_eq!(proved::decode_statement(&bytes), Err(Undecodable::ErrorRecord(record.clone())), "{name}");
+        assert_eq!(
+            proved::check_statement(&jlvm, &call(c), &bytes),
+            Err(CheckRefusal::PublicValues(Undecodable::ErrorRecord(record))),
+            "{name}: checked"
+        );
+    }
+    // the records an error has decode
+    let crypto = ZkJlvmError { error: JlvmErrorKind::Crypto, op: Some(JlvmSite::Var), cause: hash() };
+    let limit = ZkJlvmError { error: JlvmErrorKind::Limit, op: None, cause: None };
+    for record in [crypto, limit] {
+        let changed = ZkJlvmStatement { outcome: ZkJlvmOutcome::ZkJlvmError(record), ..s.clone() };
+        assert_eq!(proved::decode_statement(&proved::public_values(&changed).unwrap()), Ok(changed.clone()));
+    }
+}
+
+/// `k` doublings of `leaf`: a value of `2^k` leaves held in `k` arrays, whose commitment passes the ceiling from 31 on.
+fn doubled(leaf: Value, k: usize) -> Value {
+    (0..k).fold(leaf, |v, _| Value::array(vec![v.clone(), v]).unwrap())
+}
+
+/// A call whose data or binding value commits past the ceiling has no statement, refused where its digest is computed:
+/// for `check_statement`, after the fields compared before it.
+#[test]
+fn a_call_whose_data_or_binding_commits_past_the_ceiling_has_no_statement() {
+    let v = load();
+    let jlvm = Jlvm::new(Native::new().unwrap());
+    let c = &v.calls[0];
+    let public = hex::decode(&c.public_values).unwrap();
+    let heavy = doubled(Value::Null, 40);
+    let ceiling = TooLarge { limit: MAX_ENCODED_BYTES };
+    let data = proved::Call { data: heavy.clone(), ..call(c) };
+    assert_eq!(proved::statement(&jlvm, &data), Err(NoStatement::Input(ceiling)), "data");
+    assert_eq!(
+        proved::check_statement(&jlvm, &data, &public),
+        Err(CheckRefusal::NoStatement(NoStatement::Input(ceiling))),
+        "data, checked"
+    );
+    let mut env = call(c).env;
+    env.insert(String::from("x"), heavy);
+    let bound = proved::Call { env, ..call(c) };
+    let binding = NoStatement::BindingValue { name: Preview::of("x"), cause: ceiling };
+    assert_eq!(proved::statement(&jlvm, &bound), Err(binding.clone()), "binding");
+    assert_eq!(
+        proved::check_statement(&jlvm, &bound, &public),
+        Err(CheckRefusal::NoStatement(binding)),
+        "binding, checked"
+    );
 }
 
 /// The guest reads each call's program in canonical form (zk-jlvm.md section 1): the form of the call's text decodes

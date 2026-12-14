@@ -107,8 +107,8 @@ enum SizeUnit {
 }
 
 /**
- * A gas schedule. Schedules are versioned data: a result is a function of the program, the input, the language
- * version and the schedule version, so every evaluation names its schedule (docs/specs/jlvm.md).
+ * A gas schedule. Schedules are versioned data: a result is a function of the program, the input, the gas limit, the
+ * language version and the schedule version, so every evaluation names its schedule (docs/specs/jlvm.md).
  */
 final case class GasSchedule(
   version:        Int,
@@ -132,7 +132,7 @@ final case class GasSchedule(
   /**
    * `min`'s or `max`'s charge on its accumulator before each comparison after the first: the operation's own rate on it
    * (1 per unit of weight), without the further rates its operands pay. Comparing the accumulator again reads it once
-   * more; `<`'s rates on it overcharged wide rationals (jlvm.md §7, "Provisional prices").
+   * more; `<`'s rates on it overcharged wide rationals (jlvm.md §7, "Campaign prices").
    */
   def compared(op: Op, accumulator: CanonicalValue): Gas = {
     val c = cost(op)
@@ -257,28 +257,29 @@ object GasSchedule {
   import SizeUnit.{Arguments, Elements, Limbs2, RationalLimbs2, RationalWeight, Weight}
 
   /**
-   * Version 1. Everything that reads content (comparison, arithmetic, text, bytes, hashing, signature messages) pays by
+   * Version 2. Everything that reads content (comparison, arithmetic, text, bytes, hashing, signature messages) pays by
    * weight, and everything that walks a collection pays per element.
    *
    * Priced against `secp256k1_verify`, the anchor (7,318 gas for an 18-byte message): each charge is at least the work's
-   * time as a ratio to the anchor's, times the anchor's charge, on the slower of the two node backends (the JVM and
-   * Rust), measured with `benchmarks` GasRatios (docs/specs/jlvm.md §7). A per-unit rate of 1 is the floor for work that
-   * grows with its input, even where the measured rate is lower.
+   * time as a ratio to the anchor's, times the anchor's charge, at the higher of the two node backends' ratios (the
+   * JVM's and Rust's), measured with `benchmarks` GasRatios (docs/specs/jlvm.md §7). A per-unit rate of 1 is the floor
+   * for work that grows with its input, even where the measured rate is lower.
    */
-  val V1: GasSchedule = GasSchedule(
-    version = 1,
+  val V2: GasSchedule = GasSchedule(
+    version = 2,
     ops = scala.collection.immutable.Map(
-      If       -> c(20),
-      And      -> c(15),
-      Or       -> c(15),
-      Not      -> c(25),
-      Truthy   -> c(25),
-      Default  -> c(15),
-      Let      -> c(30),
-      Eq       -> c(50, 1, Weight),
-      Ne       -> c(50, 1, Weight),
-      StrictEq -> c(50, 1, Weight),
-      StrictNe -> c(50, 1, Weight),
+      If      -> c(20),
+      And     -> c(15),
+      Or      -> c(15),
+      Not     -> c(25),
+      Truthy  -> c(25),
+      Default -> c(15),
+      Let     -> c(30),
+      // a structural walk, priced at its slowest memory layout: a tree whose nodes lie scattered (jlvm.md §7, "Walks")
+      Eq       -> c(50, 12, Weight),
+      Ne       -> c(50, 12, Weight),
+      StrictEq -> c(50, 12, Weight),
+      StrictNe -> c(50, 12, Weight),
       Lt       -> c(65, 1, Weight).plus(14, RationalWeight),
       Le       -> c(65, 1, Weight).plus(14, RationalWeight),
       Gt       -> c(65, 1, Weight).plus(14, RationalWeight),
@@ -307,14 +308,15 @@ object GasSchedule {
       Find   -> c(40, 8, Elements),
       Count  -> c(45, 2, Elements),
       Merge  -> c(210, 8, Weight).mergingMaps(12, 2),
-      In     -> c(70, 1, Weight).plus(1, Elements),
+      // the needle walked against each element, at the slowest layout (jlvm.md §7, "Walks")
+      In -> c(70, 18, Weight).plus(1, Elements),
       // a typed equality key per element, built and indexed: per element, and per unit of weight (which bounds the
       // keys' bytes); both arrays for intersect. The cost per element grows with the array's size, so each array holds
       // at most 2^22 elements (Values.MaxDedupElements) and the rate covers that bound: the highest JVM process at 2^22
       // permuted integers (the calibration's dedup follow-up, 2026-12-03), unique 710.1 and intersect 461.9 an element,
-      // rounded up
-      Intersect -> c(50, 462, Elements).plus(2, Weight),
-      Unique    -> c(60, 711, Elements).plus(2, Weight),
+      // rounded up; the weight rate covers the keys of trees at their slowest layout (jlvm.md §7, "Walks")
+      Intersect -> c(50, 462, Elements).plus(24, Weight),
+      Unique    -> c(60, 711, Elements).plus(24, Weight),
       Slice     -> c(120, 7, Elements),
       Reverse   -> c(55, 12, Elements),
       Flatten   -> c(70, 7, Weight),
@@ -380,7 +382,8 @@ object GasSchedule {
       SchnorrVerify -> c(5000, 450, Weight).at(1, 1, Weight),
       SigmaVerify   -> c(5000, 450, Weight).at(2, 1, Weight),
       // the listing checks are linear in the proof's weight and their bounds: priced from listings of 16 to 2048 entries
-      MerkleVerify            -> c(1000, 8, Weight),
+      // a tagged leaf's commitment walks the claim's encoding, priced at its slowest layout (jlvm.md §7, "Walks")
+      MerkleVerify            -> c(1000, 13, Weight),
       MerkleConsistencyVerify -> c(500, 8, Weight),
       TrieVerify              -> c(500, 15, Weight),
       TriePrefixVerify        -> c(20000, 17, Weight),
@@ -397,15 +400,17 @@ object GasSchedule {
     callbackRun = Gas(18),
     // per unit of (6 + bits/64)^2 of a decimal expansion: about 1 gas a unit for the widest numbers (Rust's 1/5^1700
     // the most), and the 6 limbs pay for a small integer's ~100
-    rendering = Gas(2)
+    rendering = Gas(2),
+    io = Some(IoCharges.V2)
   )
 
-  val Latest: GasSchedule = V1
+  val Latest: GasSchedule = V2
 }
 
 /**
  * A gas limit for one evaluation: an amount from 0 to [[GasLimit.Max]]. Evaluation refuses one outside that range (a
- * negative one, or a larger one) as `Limit`, with no gas used, before it compiles the program (jlvm.md §7).
+ * negative one, or a larger one) as `Limit`, with no gas used, before it charges or reads the program or the data
+ * (jlvm.md §7).
  */
 final case class GasLimit private (requested: Long) {
 

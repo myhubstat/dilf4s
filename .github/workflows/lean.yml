@@ -46,5 +46,5 @@ jobs:
       - name: Check axioms
         run: |
           ! grep -q "declaration uses 'sorry'" "$RUNNER_TEMP/build.log"
-          test "$(grep -c "depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$RUNNER_TEMP/build.log")" -eq 2
+          test "$(grep -c "depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$RUNNER_TEMP/build.log")" -eq 3
       - run: lake exe vectorcheck ../shared/vectors

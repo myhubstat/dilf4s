@@ -11,6 +11,7 @@ import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, JsonSynt
 import xyz.kd5ujc.jlvm.JlvmError.{ArithmeticReason, LimitReason, MalformedReason}
 import xyz.kd5ujc.jlvm.{IoCharges, Jlvm, JlvmError, JsonSurface, Op, Parser, Program}
 import xyz.kd5ujc.models.jlvm_errors.JlvmErrorKind
+import xyz.kd5ujc.numerics.Ratio
 
 import scodec.bits.ByteVector
 import weaver.SimpleIOSuite
@@ -34,17 +35,21 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       allowedCpus = Some(1)
     )
 
-  test("the export holds exactly 421 cases, and both nested results are 1024 chains of 250 arrays, 257,027 bytes") {
+  test("the export holds exactly 516 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)]") {
     // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads. A result
     // case is charged its bytes past its baseline's, `null`'s one
     val chains = (ByteVector(0x99, 0x04, 0x00) +: Vector.fill(1024)(ByteVector.fill(250)(0x81) :+ 0.toByte)).reduce(_ ++ _)
+    // a binary tree of depth 17 over ones in a one-element array: a pair's head before each pair's halves, 2^18 bytes
+    val tree = ByteVector(0x81) ++ (1 to 17).foldLeft(ByteVector(0x01))((t, _) => ByteVector(0x82) ++ t ++ t)
     val nested = List(
-      "encode result: 1024 chains of 250 nested arrays",
-      "encode result: 1024 chains of 250 nested arrays, built a level at a time"
+      "encode result: 1024 chains of 250 nested arrays"                                                      -> chains,
+      "encode result: 1024 chains of 250 nested arrays, built a level at a time"                             -> chains,
+      "encode result: a binary tree of depth 17 built a level at a time, children taken in a shuffled order" -> tree,
+      "encode result: a binary tree of depth 17 built a level at a time, children taken in order"            -> tree
     )
     GasRatios.load.map {
       case (jlvm, cases) =>
-        val encoded = nested.map { n =>
+        val encoded = nested.map { (n, _) =>
           n -> cases.find(_.name == n).map { c =>
             // the value the case encodes, as the measurement prepares it
             val encoding = GasRatios.prepare(jlvm)(c).map(p => Option(p.program).collect { case Task.Result(v) => Cbor.encode(v) })
@@ -52,18 +57,158 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           }
         }
         expect
-          .same(421, cases.size)
-          .and(expect.same(257027L, chains.size))
+          .same(516, cases.size)
+          .and(expect.same((257027L, 262144L), (chains.size, tree.size)))
           .and(
             expect.same(
-              nested.map(_ -> Some((IoCharges.V2.result(chains.size - 1L).value, Work.EncodeResult, Right(Some(Right(chains)))))),
+              nested
+                .map((n, bytes) => n -> Some((IoCharges.V2.result(bytes.size - 1L).value, Work.EncodeResult, Right(Some(Right(bytes)))))),
               encoded
             )
           )
     }
   }
 
-  test("the BN254, Poseidon and Merkle path cases take their fixtures from the committed jlvm_v2.json: exactly these") {
+  /**
+   * Where a rational case's parts sit among the widths charged alike: `8k + 1` to `8k + 8` bytes each, in whole limbs
+   * rounded up.
+   */
+  sealed private trait Step
+
+  private object Step {
+
+    /** The narrowest at its charge: a byte less in either part lowers it. */
+    case object Narrowest extends Step
+
+    /** The widest at its charge: a byte more in either part raises it. */
+    case object Widest extends Step
+  }
+
+  pureTest("each Jacobsthal rational case: consecutive, coprime, that wide, charged exactly, at an end of its charge's widths") {
+    // J(n) = (2^n - (-1)^n) / 3 is n - 1 bits wide, so the pair whose larger is `bits` wide is (J(bits + 1), J(bits))
+    def j(n: Int): BigInt = ((BigInt(1) << n) - (if (n % 2 == 0) 1 else -1)) / 3
+    val io = IoCharges.V2
+    val cases = IoCases.rationalCases
+    def named(name: String) = cases.find(_.name == s"decode rationals: $name")
+    def decoded(c:  GasCase) = ByteVector.fromHex(c.program).map(Cbor.decode(_))
+    def shown(c:    GasCase) = (c.adjust, c.group, c.work)
+    // each Jacobsthal case: how many rationals, their larger part's width in bits and both parts' in bytes, the units
+    // charged for them, (8 + 2⌈b/8⌉)^2 a rational whose parts are both b bytes, where its parts sit at that charge, and
+    // whether a Fibonacci case of its count and width is charged alike beside it. The widest parts at the bound,
+    // CanonicalValue.MaxRationalBits, are the narrowest at their charge; a part any wider is refused before any charge
+    val shapes = List(
+      ("one", "rational", 1, CanonicalValue.MaxRationalBits, 4153L, 1048L * 1048L, Step.Narrowest, true),
+      ("64", "rationals", 64, 4160, 520L, 64L * 138L * 138L, Step.Widest, false),
+      ("64", "rationals", 64, 4096, 512L, 64L * 136L * 136L, Step.Widest, true),
+      ("768", "rationals", 768, 896, 112L, 768L * 36L * 36L, Step.Widest, false),
+      ("896", "rationals", 896, 832, 104L, 896L * 34L * 34L, Step.Widest, false),
+      ("1024", "rationals", 1024, 768, 96L, 1024L * 32L * 32L, Step.Widest, false),
+      ("1152", "rationals", 1152, 704, 88L, 1152L * 30L * 30L, Step.Widest, false),
+      ("1280", "rationals", 1280, 640, 80L, 1280L * 28L * 28L, Step.Widest, false),
+      ("1536", "rationals", 1536, 576, 72L, 1536L * 26L * 26L, Step.Widest, false),
+      ("1792", "rationals", 1792, 512, 64L, 1792L * 24L * 24L, Step.Widest, false),
+      ("2048", "rationals", 2048, 448, 56L, 2048L * 22L * 22L, Step.Widest, false),
+      ("2560", "rationals", 2560, 384, 48L, 2560L * 20L * 20L, Step.Widest, false),
+      ("3072", "rationals", 3072, 320, 40L, 3072L * 18L * 18L, Step.Widest, false),
+      ("3072", "rationals", 3072, 258, 33L, 3072L * 18L * 18L, Step.Narrowest, false),
+      ("4096", "rationals", 4096, 256, 32L, 4096L * 16L * 16L, Step.Widest, true),
+      ("5120", "rationals", 5120, 192, 24L, 5120L * 14L * 14L, Step.Widest, false)
+    )
+    val names = expect.same(
+      List(
+        "one Fibonacci rational of 33,219-bit parts",
+        "one Jacobsthal rational of 33,219-bit parts",
+        "one hashed rational of 33,219-bit parts",
+        "64 Jacobsthal rationals of 4160-bit parts",
+        "64 Fibonacci rationals of 4096-bit parts",
+        "64 Jacobsthal rationals of 4096-bit parts",
+        "768 Jacobsthal rationals of 896-bit parts",
+        "896 Jacobsthal rationals of 832-bit parts",
+        "1024 Jacobsthal rationals of 768-bit parts",
+        "1152 Jacobsthal rationals of 704-bit parts",
+        "1280 Jacobsthal rationals of 640-bit parts",
+        "1536 Jacobsthal rationals of 576-bit parts",
+        "1792 Jacobsthal rationals of 512-bit parts",
+        "2048 Jacobsthal rationals of 448-bit parts",
+        "2560 Jacobsthal rationals of 384-bit parts",
+        "3072 Jacobsthal rationals of 320-bit parts",
+        "3072 Jacobsthal rationals of 258-bit parts",
+        "4096 Fibonacci rationals of 256-bit parts",
+        "4096 Jacobsthal rationals of 256-bit parts",
+        "5120 Jacobsthal rationals of 192-bit parts",
+        "4096 rationals of 64-bit parts",
+        "4096 rationals (2^64 - 3)/(2^63 + 3)",
+        "4096 rationals -(2^64 - 3)/(2^63 + 3)",
+        "65,536 rationals 1/3"
+      ).map(n => s"decode rationals: $n"),
+      cases.map(_.name)
+    )
+    shapes.foldLeft(names) {
+      case (acc, (count, noun, n, bits, bytes, units, step, beside)) =>
+        val width = if (bits == CanonicalValue.MaxRationalBits) "33,219" else bits.toString
+        val (jacobsthal, fibonacci) =
+          (named(s"$count Jacobsthal $noun of $width-bit parts"), named(s"$count Fibonacci $noun of $width-bit parts"))
+        val pair = (j(bits + 1), j(bits))
+        val rational = FixtureFailure.get(CanonicalValue.number(FixtureFailure.get(Ratio.of(pair._1, pair._2))))
+        val value = FixtureFailure.get(CanonicalValue.array(Vector.fill(n)(rational)))
+        val charged = Some((io.inputRationalLimbs2.value * units, "inputRationalLimbs2", Work.DecodeData))
+        // the limbs a rational of two `bytes`-byte parts is charged for, and the charge on `l` limbs. Every part here is
+        // a bignum's payload of at least 24 bytes, so one a byte wider or narrower is a bignum's too
+        val limbs = 8L + 2L * ((bytes + 7L) / 8L)
+        def squared(l: Long) = io.inputRationalLimbs2.value * l * l
+        val placed = step match {
+          case Step.Narrowest =>
+            expect.same(
+              (squared(limbs - 1L), squared(limbs - 1L)),
+              (io.rational(bytes - 1L, bytes).value, io.rational(bytes, bytes - 1L).value)
+            )
+          case Step.Widest =>
+            expect.same(
+              (squared(limbs + 1L), squared(limbs + 1L)),
+              (io.rational(bytes + 1L, bytes).value, io.rational(bytes, bytes + 1L).value)
+            )
+        }
+        acc
+          .and(expect.same(pair, IoCases.jacobsthal(bits)))
+          .and(expect.same((bits, bits - 1), (pair._1.bitLength, pair._2.bitLength)))
+          .and(expect.same((bytes, bytes), (IoCases.width(pair._1), IoCases.width(pair._2))))
+          .and(expect.same(BigInt(1), pair._1.gcd(pair._2)))
+          .and(expect.same(Some(Some(Right(value))), jacobsthal.map(decoded)))
+          .and(expect.same(charged, jacobsthal.map(shown)))
+          .and(expect.same(if (beside) charged else None, fibonacci.map(shown)))
+          .and(expect.same(io.inputRationalLimbs2.value * units, squared(limbs) * n))
+          .and(expect.same(squared(limbs), io.rational(bytes, bytes).value))
+          .and(placed)
+    }
+  }
+
+  pureTest("the rationals whose parts are held in their heads are charged the gcd limbs alone, 64 units each") {
+    // a part of at most 8 bytes counts no limbs, whatever its head's argument width (8 bytes here, none for 1 and 3)
+    val io = IoCharges.V2
+    def named(name: String) = IoCases.rationalCases.find(_.name == s"decode rationals: $name")
+    def shown(name: String) = named(name).map(c => (c.adjust, c.group, c.work))
+    def charged(n:  Long) = Some((io.inputRationalLimbs2.value * 64L * n, "inputRationalLimbs2", Work.DecodeData))
+    // (2^64 - 3)/(2^63 + 3), whose 8-byte parts take the JVM's binary gcd 63 iterations, and its negation: 4096 each
+    val (high, low) = ((BigInt(1) << 64) - 3, (BigInt(1) << 63) + 3)
+    def copies(numerator: BigInt) = {
+      val rational = FixtureFailure.get(CanonicalValue.number(FixtureFailure.get(Ratio.of(numerator, low))))
+      Some(Some(Right(FixtureFailure.get(CanonicalValue.array(Vector.fill(4096)(rational))))))
+    }
+    def decoded(name: String) = named(name).map(c => ByteVector.fromHex(c.program).map(Cbor.decode(_)))
+    expect
+      .same((8L, 8L), (IoCases.width((BigInt(1) << 63) + 1), IoCases.width(BigInt(1) << 63)))
+      .and(expect.same((8L, 8L, 8L), (IoCases.width(high), IoCases.width(-high), IoCases.width(low))))
+      .and(expect.same((64, 64, BigInt(1)), (high.bitLength, low.bitLength, high.gcd(low))))
+      .and(expect.same((0L, 0L), (IoCases.width(BigInt(1)), IoCases.width(BigInt(3)))))
+      .and(expect.same(charged(4096L), shown("4096 rationals of 64-bit parts")))
+      .and(expect.same(charged(4096L), shown("4096 rationals (2^64 - 3)/(2^63 + 3)")))
+      .and(expect.same(charged(4096L), shown("4096 rationals -(2^64 - 3)/(2^63 + 3)")))
+      .and(expect.same(copies(high), decoded("4096 rationals (2^64 - 3)/(2^63 + 3)")))
+      .and(expect.same(copies(-high), decoded("4096 rationals -(2^64 - 3)/(2^63 + 3)")))
+      .and(expect.same(charged(65536L), shown("65,536 rationals 1/3")))
+  }
+
+  test("the BN254, Poseidon and Merkle path cases take their fixtures from the committed jlvm_v3.json: exactly these") {
     // the export reads the committed vectors' outcomes, so a change in their format fails here, not in a campaign's bundle
     GasCases.zk.map { cases =>
       expect.same(
@@ -123,6 +268,34 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("0"))), GasRatios.Heap.parse("0")))
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("65"))), GasRatios.Heap.parse("65")))
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("12g"))), GasRatios.Heap.parse("12g")))
+  }
+
+  pureTest("a warm-up argument is chosen or mixed, refused with its exact text otherwise") {
+    expect
+      .same(Right(GasRatios.WarmUp.Chosen), GasRatios.WarmUp.parse("chosen"))
+      .and(expect.same(Right(GasRatios.WarmUp.Mixed), GasRatios.WarmUp.parse("mixed")))
+      .and(expect.same(Left(GasRatios.Error.WarmUpArgument(Preview.of("Mixed"))), GasRatios.WarmUp.parse("Mixed")))
+      .and(expect.same(Left(GasRatios.Error.WarmUpArgument(Preview.of(""))), GasRatios.WarmUp.parse("")))
+      .and(expect.same(List("chosen", "mixed"), GasRatios.WarmUp.values.toList.map(_.label)))
+      .and(
+        expect.same(GasRatios.WarmUp.values.toList.map(Right(_)), GasRatios.WarmUp.values.toList.map(w => GasRatios.WarmUp.parse(w.label)))
+      )
+  }
+
+  pureTest("a mixed warm-up runs each other case once by name, a cases file's own where both name it, before the last") {
+    // (name, where it comes from): GasCases' own, or the cases file standing in for them
+    val gasCases = List("anchor" -> "GasCases", "a" -> "GasCases", "b" -> "GasCases", "chosen" -> "GasCases", "c" -> "GasCases")
+    val file = List("anchor" -> "file", "reference" -> "file", "b" -> "file", "x" -> "file", "chosen" -> "file")
+    val last = Set("anchor", "reference", "chosen")
+    val fromFile = GasRatios.WarmUp.mixed(gasCases, file, last)(_._1)
+    val fromGasCases = GasRatios.WarmUp.mixed(Nil, gasCases, Set("anchor", "a", "chosen"))(_._1)
+    expect
+      .same(List("a" -> "GasCases", "c" -> "GasCases", "b" -> "file", "x" -> "file"), fromFile)
+      .and(expect.same(List("b" -> "GasCases", "c" -> "GasCases"), fromGasCases))
+      // with the last, every case either names is warmed, and none twice
+      .and(expect.same((gasCases ++ file).map(_._1).toSet, fromFile.map(_._1).toSet ++ last))
+      .and(expect.same(fromFile.size + last.size, (fromFile.map(_._1) ++ last).distinct.size))
+      .and(expect.same(Nil, GasRatios.WarmUp.mixed(Nil, file, file.map(_._1).toSet)(_._1)))
   }
 
   /** The rate an input or result case's group names, by its work (IoCases' groups); an evaluation is charged its gas. */
@@ -246,8 +419,12 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           .leftMap(GasRatios.Failure(_))
           .liftTo[IO]
           .flatMap(GasRatios.checked(jlvm, _))
-          .attempt
-      ).mapN { (ok, refused, failed, malformed) =>
+          .attempt,
+        prepare(GasCase("b", "/", "1", "{\"/\":[1,0]}", "null", 0L)).leftMap(GasRatios.Failure(_)).liftTo[IO].flatMap { p =>
+          GasRatios.checked(jlvm, p).map((_, p.charged(jlvm), GasRatios.preflight(jlvm, p)))
+        }
+      ).mapN { (ok, refused, failed, malformed, baseline) =>
+        val division = GasRatios.Error.FailedBaseline("b", JlvmError.Arithmetic(Op.Div, ArithmeticReason.DivisionByZero))
         expect
           .same(GasRatios.Shown.Ok, ok)
           .and(expect.same(Left(GasRatios.Failure(GasRatios.Error.Refused("io", CanonicalError.TrailingBytes(1L)))), refused))
@@ -267,6 +444,9 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
               malformed
             )
           )
+          // a baseline that fails is refused with its whole error, by the charge `check` takes and by the preflight,
+          // though its program evaluates (the shared fixture's `refused:baseline:Arithmetic` line)
+          .and(expect.same((GasRatios.Shown.Ok, Left(division), Left(division)), baseline))
       }
     }
   }
@@ -283,6 +463,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     case Checked(shown: GasRatios.Shown, charge: Long)
     case RefusedCanonical(name: String, cause: CanonicalError, charge: Long)
     case RefusedJlvm(name: String, kind: JlvmErrorKind, charge: Long)
+    case RefusedBaseline(name: String, kind: JlvmErrorKind)
     case Invalid(reason: Reason)
   }
 
@@ -312,9 +493,11 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
   private def expected(outcome: String, charge: String, name: String): Option[Expected] =
     (outcome.split(":", 3).toList, charge.toLongOption) match {
       case (List("ok"), Some(c))          => Some(Expected.Checked(GasRatios.Shown.Ok, c))
+      case (List("false"), Some(c))       => Some(Expected.Checked(GasRatios.Shown.False, c))
       case (List("error", kind), Some(c)) => JlvmErrorKind.fromWire(kind).map(k => Expected.Checked(GasRatios.Shown.Failed(k), c))
       case (List("refused", "canonical", cause), Some(c)) => canonical(cause).map(Expected.RefusedCanonical(name, _, c))
       case (List("refused", "jlvm", kind), Some(c))       => JlvmErrorKind.fromWire(kind).map(Expected.RefusedJlvm(name, _, c))
+      case (List("refused", "baseline", kind), None)      => JlvmErrorKind.fromWire(kind).map(Expected.RefusedBaseline(name, _))
       case (List("invalid", reason), None)                => reasons.get(reason).map(Expected.Invalid(_))
       case _                                              => None
     }
@@ -332,9 +515,9 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     case GasRatios.Error.UnusedData(_, _, _)  => Some(Reason.UnusedData)
     case GasRatios.Error.RecipeWork(_, _)     => Some(Reason.RecipeWork)
     case GasRatios.Error.Unevaluated(_, _)    => Some(Reason.Unevaluated)
-    case GasRatios.Error.Refused(_, _) | GasRatios.Error.ChargeRange(_) | GasRatios.Error.UnexpectedDedup(_, _, _) |
-        GasRatios.Error.HeapArgument(_) | GasRatios.Error.RoundsArgument(_) | GasRatios.Error.MissingUnits(_) |
-        GasRatios.Error.DuplicateNames(_) =>
+    case GasRatios.Error.Refused(_, _) | GasRatios.Error.FailedBaseline(_, _) | GasRatios.Error.ChargeRange(_) |
+        GasRatios.Error.UnexpectedDedup(_, _, _) | GasRatios.Error.HeapArgument(_) | GasRatios.Error.RoundsArgument(_) |
+        GasRatios.Error.WarmUpArgument(_) | GasRatios.Error.MissingUnits(_) | GasRatios.Error.DuplicateNames(_) =>
       None
   }
 
@@ -342,19 +525,19 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
   private def outcome(jlvm: Jlvm, line: String): IO[Option[Expected]] =
     GasRatios.parseCase(line).flatMap(GasRatios.prepare(jlvm)) match {
       case Left(e) => IO.pure(reason(e).map(Expected.Invalid(_)))
+      // as `check` takes them: the outcome, then the charge
       case Right(p) =>
-        p.charged(jlvm)
-          .toOption
-          .traverse { charge =>
-            GasRatios.checked(jlvm, p).attempt.map {
-              case Right(shown)                                                         => Some(Expected.Checked(shown, charge))
-              case Left(GasRatios.Failure(GasRatios.Error.Refused(name, e: JlvmError))) => Some(Expected.RefusedJlvm(name, e.kind, charge))
-              case Left(GasRatios.Failure(GasRatios.Error.Refused(name, e: CanonicalError))) =>
-                Some(Expected.RefusedCanonical(name, e, charge))
-              case Left(_) => None
-            }
+        GasRatios.checked(jlvm, p).attempt.map { shown =>
+          (shown, p.charged(jlvm)) match {
+            case (Right(shown), Right(charge)) => Some(Expected.Checked(shown, charge))
+            case (Left(GasRatios.Failure(GasRatios.Error.Refused(name, e: JlvmError))), Right(charge)) =>
+              Some(Expected.RefusedJlvm(name, e.kind, charge))
+            case (Left(GasRatios.Failure(GasRatios.Error.Refused(name, e: CanonicalError))), Right(charge)) =>
+              Some(Expected.RefusedCanonical(name, e, charge))
+            case (Right(_), Left(GasRatios.Error.FailedBaseline(name, e))) => Some(Expected.RefusedBaseline(name, e.kind))
+            case _                                                         => None
           }
-          .map(_.flatten)
+        }
     }
 
   test("both harnesses read tools/gas/harness-cases.tsv alike: every line's exact outcome and charge") {
@@ -366,7 +549,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           outcome(jlvm, fields.mkString("\t")).map(got => (fields.headOption, expected(out, charge, fields.headOption.getOrElse("")), got))
         case other => IO.pure((other.headOption, None, None))
       }.map { results =>
-        results.foldLeft(expect.same(23, results.size)) {
+        results.foldLeft(expect.same(27, results.size)) {
           case (acc, (name, want, got)) => acc.and(expect(want.isDefined, s"$name: unreadable outcome")).and(expect.same(want, got))
         }
       }

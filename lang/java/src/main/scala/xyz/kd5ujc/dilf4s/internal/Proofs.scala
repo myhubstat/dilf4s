@@ -3,12 +3,13 @@ package xyz.kd5ujc.dilf4s.internal
 import cats.syntax.all._
 
 import scala.jdk.CollectionConverters._
+import scala.jdk.OptionConverters._
 
+import xyz.kd5ujc.accumulators.ValueCommitment
 import xyz.kd5ujc.accumulators.merkle._
 import xyz.kd5ujc.accumulators.poseidon.{PoseidonMerkleError, PoseidonMerkleProof, PoseidonMerkleTree}
 import xyz.kd5ujc.accumulators.trie.{KeyMode, Trie, TrieError, TrieHashing, TrieProofs}
 import xyz.kd5ujc.accumulators.versioned._
-import xyz.kd5ujc.accumulators.{ProofInput, ValueCommitment}
 import xyz.kd5ujc.core.canonical.CanonicalValue
 import xyz.kd5ujc.core.hash.{Digest, Fr, Hasher, Poseidon}
 import xyz.kd5ujc.crypto.zk.{Bn254Engine, Sp1Groth16}
@@ -189,13 +190,38 @@ object Proofs {
   private def bytesLeafOf[H](h: Hasher[H], tagged: Boolean, leaf: Array[Byte]): Array[Byte] =
     hashing[H](tagged)(using h).leaf(bv(leaf)).bytes.toArray
 
-  def merkleRoot(tagged: Boolean, a: Algorithm, leafHashes: java.util.List[Array[Byte]]): Result[Array[Byte], JMerkleError] =
-    merkleRootOf(Hashes.hasher(a), tagged, leafHashes)
+  /** A Merkle producer's outcome ([[CallerRead.outcome]]): a null leaf hash as the family's `TypeMismatch`. */
+  private def leafRead[A](e: Either[CallerRead[MerkleError], A]): Result[A, JMerkleError] =
+    CallerRead.outcome(e)(Errors.merkleError, new JMerkleError.TypeMismatch(_))
 
-  private def merkleRootOf[H](h: Hasher[H], tagged: Boolean, leafHashes: java.util.List[Array[Byte]]): Result[Array[Byte], JMerkleError] = {
+  /**
+   * The caller's leaf hashes, the list at `position`, as digests of `H`: each element read once, in order
+   * ([[CallerRead.captured]]: the first null is `HostNull` of `BYTES` at its index, and nothing past it is read); then
+   * every width, in order, on views of the arrays read; then each copied, so no array is copied and nothing is hashed
+   * before every width passes.
+   */
+  private def leafDigests[H](position: Int, leafHashes: java.util.List[Array[Byte]])(
+    using h: Hasher[H]
+  ): Either[CallerRead[MerkleError], Vector[Digest[H]]] =
+    for {
+      arrays <- CallerRead.captured(leafHashes, HostType.BYTES, position)(Some(_))
+      _ <- arrays.zipWithIndex.traverse_ {
+        case (d, i) => CallerRead.refused(Digest.fromBytes[H](ByteVector.view(d)).leftMap(leafHashError(i, _)))
+      }
+      ds <- arrays.zipWithIndex.traverse { case (d, i) => CallerRead.refused(Digest.fromBytes[H](bv(d)).leftMap(leafHashError(i, _))) }
+    } yield ds
+
+  private def leafHashError(index: Int, e: xyz.kd5ujc.core.hash.HashError): MerkleError =
+    MerkleError.Encoding(MerkleError.EncodingReason.InvalidDigest(MerkleError.DigestSubject.LeafHashes(index), e))
+
+  /** The root of the caller's leaf hashes, the list at `position` ([[leafDigests]]: read once, measured, then copied). */
+  def merkleRoot(tagged: Boolean, a: Algorithm, position: Int, leafHashes: java.util.List[Array[Byte]]): Result[Array[Byte], JMerkleError] =
+    merkleRootOf(Hashes.hasher(a), tagged, position, leafHashes)
+
+  private def merkleRootOf[H](h: Hasher[H], tagged: Boolean, position: Int, leafHashes: java.util.List[Array[Byte]]) = {
     given Hasher[H] = h
     given MerkleHashing[H] = hashing[H](tagged)
-    merkle(digests[H](MerkleError.DigestSubject.LeafHashes(_))(leafHashes).map(ds => MerkleTree.fromLeafHashes[H](ds).root.bytes.toArray))
+    leafRead(leafDigests[H](position, leafHashes).map(ds => MerkleTree.fromLeafHashes[H](ds).root.bytes.toArray))
   }
 
   private def inclusionOf[H](p: InclusionProof[H]): xyz.kd5ujc.dilf4s.Merkle.InclusionProof =
@@ -210,36 +236,47 @@ object Proofs {
   private def consistency[H: Hasher](p: xyz.kd5ujc.dilf4s.Merkle.ConsistencyProof): Either[MerkleError, ConsistencyProof[H]] =
     digests[H](MerkleError.DigestSubject.Path(_))(p.path()).flatMap(ConsistencyProof.from(p.oldSize(), p.newSize(), _))
 
+  /** The inclusion proof of leaf `index` of the caller's leaf hashes, the list at `position` ([[leafDigests]]). */
   def inclusionProof(
     tagged:     Boolean,
     a:          Algorithm,
+    position:   Int,
     leafHashes: java.util.List[Array[Byte]],
     index:      Long
-  ): Result[xyz.kd5ujc.dilf4s.Merkle.InclusionProof, JMerkleError] = inclusionProofOf(Hashes.hasher(a), tagged, leafHashes, index)
+  ): Result[xyz.kd5ujc.dilf4s.Merkle.InclusionProof, JMerkleError] = inclusionProofOf(Hashes.hasher(a), tagged, position, leafHashes, index)
 
-  private def inclusionProofOf[H](h: Hasher[H], tagged: Boolean, leafHashes: java.util.List[Array[Byte]], index: Long) = {
+  private def inclusionProofOf[H](h: Hasher[H], tagged: Boolean, position: Int, leafHashes: java.util.List[Array[Byte]], index: Long) = {
     given Hasher[H] = h
     given MerkleHashing[H] = hashing[H](tagged)
-    merkle(
-      digests[H](MerkleError.DigestSubject.LeafHashes(_))(leafHashes)
-        .flatMap(ds => MerkleTree.fromLeafHashes[H](ds).inclusionProof(index))
+    leafRead(
+      leafDigests[H](position, leafHashes)
+        .flatMap(ds => CallerRead.refused(MerkleTree.fromLeafHashes[H](ds).inclusionProof(index)))
         .map(inclusionOf)
     )
   }
 
+  /** The consistency proof from the first `oldSize` of the caller's leaf hashes, the list at `position` ([[leafDigests]]). */
   def consistencyProof(
     tagged:     Boolean,
     a:          Algorithm,
+    position:   Int,
     leafHashes: java.util.List[Array[Byte]],
     oldSize:    Long
-  ): Result[xyz.kd5ujc.dilf4s.Merkle.ConsistencyProof, JMerkleError] = consistencyProofOf(Hashes.hasher(a), tagged, leafHashes, oldSize)
+  ): Result[xyz.kd5ujc.dilf4s.Merkle.ConsistencyProof, JMerkleError] =
+    consistencyProofOf(Hashes.hasher(a), tagged, position, leafHashes, oldSize)
 
-  private def consistencyProofOf[H](h: Hasher[H], tagged: Boolean, leafHashes: java.util.List[Array[Byte]], oldSize: Long) = {
+  private def consistencyProofOf[H](
+    h:          Hasher[H],
+    tagged:     Boolean,
+    position:   Int,
+    leafHashes: java.util.List[Array[Byte]],
+    oldSize:    Long
+  ) = {
     given Hasher[H] = h
     given MerkleHashing[H] = hashing[H](tagged)
-    merkle(
-      digests[H](MerkleError.DigestSubject.LeafHashes(_))(leafHashes)
-        .flatMap(ds => MerkleTree.fromLeafHashes[H](ds).consistencyProof(oldSize))
+    leafRead(
+      leafDigests[H](position, leafHashes)
+        .flatMap(ds => CallerRead.refused(MerkleTree.fromLeafHashes[H](ds).consistencyProof(oldSize)))
         .map(consistencyOf)
     )
   }
@@ -345,14 +382,12 @@ object Proofs {
   ): Result[java.lang.Boolean, JMerkleError] =
     verifyLeafOf(Hashes.hasher(a), root, size, leaf, proof)
 
-  private def verifyLeafOf[H](h: Hasher[H], root: Array[Byte], size: Long, leaf: CanonicalValue, proof: CanonicalValue) = {
-    given Hasher[H] = h
+  private def verifyLeafOf[H](h: Hasher[H], root: Array[Byte], size: Long, leaf: CanonicalValue, proof: CanonicalValue) =
     merkle(
-      digest[H](root, MerkleError.DigestSubject.Root)
-        .flatMap(r => MerkleCodec.verifyLeaf[H](r, size, leaf, proof)(using h, MerkleHashing.tagged[H]))
+      MerkleCodec
+        .verifyLeaf[H](rootBytes[H](root)(using h), BigInt(size), leaf, proof)(using h, MerkleHashing.tagged[H](using h))
         .map(java.lang.Boolean.valueOf)
     )
-  }
 
   // ---- binary Patricia tries (docs/specs/trie.md), tagged hashing
 
@@ -380,21 +415,105 @@ object Proofs {
       ValueCommitment.source(v).bimap(e => new EncodeError.TooLarge(e.limit), TrieHashing.tagged[H](using h).valueOf(_).bytes.toArray)
     )
 
-  def trieRoot(
-    a:       Algorithm,
-    m:       KeyMode,
-    entries: java.util.List[java.util.Map.Entry[Array[Byte], Array[Byte]]]
-  ): Result[Array[Byte], JTrieError] =
-    trieRootOf(Hashes.hasher(a), m, entries)
+  /** The caller's entries of a trie to build: keys and their value hashes. */
+  type Entries = java.util.List[java.util.Map.Entry[Array[Byte], Array[Byte]]]
 
-  private def trieRootOf[H](h: Hasher[H], m: KeyMode, entries: java.util.List[java.util.Map.Entry[Array[Byte], Array[Byte]]]) = {
+  /** The caller's ranges to prove: each a lower bound and an upper bound, or empty for none. */
+  type Ranges = java.util.List[java.util.Map.Entry[Array[Byte], java.util.Optional[Array[Byte]]]]
+
+  /** `Trie.root`: the trie of `entries` ([[captured]], [[entriesFit]], then [[built]]), its root. */
+  def trieRoot(a: Algorithm, m: KeyMode, entries: Entries): Result[Array[Byte], JTrieError] = trieRootOf(Hashes.hasher(a), m, entries)
+
+  private def trieRootOf[H](h: Hasher[H], m: KeyMode, entries: Entries) = {
     given Hasher[H] = h
-    trie(
-      indexed(entries)((e, i) => digestOf[H](e.getValue).bimap(trieDigest(TrieError.DigestSubject.ValueHash(i)), bv(e.getKey) -> _))
-        .flatMap(es => Trie.fromEntries[H](m, es.toList)(using TrieHashing.tagged[H]))
-        .map(_.root.bytes.toArray)
+    read(
+      for {
+        es <- CallerRead.captured(entries, HostType.KEY_VALUE_HASH, 2)(entryParts)
+        _  <- refused(entriesFit[H](m, es))
+        t  <- refused(built[H](m, es))
+      } yield t.root.bytes.toArray
     )
   }
+
+  /**
+   * `Trie.prove` of `keys`, `prefixes` and `ranges` (each `[from, until)`, no `until` unbounded) in the trie of
+   * `entries`, as its canonical value (`TrieProofs.encode`). Each list is read once, in parameter order, and an element
+   * of it the caller gives as null (or holding a null) is refused there ([[captured]]). Then, on the arrays as read,
+   * before any is copied or hashed: each value hash's width and each entry's key ([[entriesFit]]), then each queried
+   * key, against `m` as `Trie.prove` checks them (`KeyMode.path`). Only then are the arrays copied, the trie built and
+   * the proof made: one heavier than `ProofInput.MaxProofWeight`, which no verifier decodes, is `TooLarge`.
+   */
+  def trieProve(
+    a:        Algorithm,
+    m:        KeyMode,
+    entries:  Entries,
+    keys:     java.util.List[Array[Byte]],
+    prefixes: java.util.List[Array[Byte]],
+    ranges:   Ranges
+  ): Result[CanonicalValue, JTrieError] = trieProveOf(Hashes.hasher(a), m, entries, keys, prefixes, ranges)
+
+  private def trieProveOf[H](
+    h:        Hasher[H],
+    m:        KeyMode,
+    entries:  Entries,
+    keys:     java.util.List[Array[Byte]],
+    prefixes: java.util.List[Array[Byte]],
+    ranges:   Ranges
+  ) = {
+    given Hasher[H] = h
+    // the positions are Trie.prove's parameters
+    read(
+      for {
+        es <- CallerRead.captured(entries, HostType.KEY_VALUE_HASH, 2)(entryParts)
+        ks <- CallerRead.captured(keys, HostType.BYTES, 3)(Some(_))
+        ps <- CallerRead.captured(prefixes, HostType.BYTES, 4)(Some(_))
+        rs <- CallerRead.captured(ranges, HostType.MAP_ENTRY, 5)(rangeParts)
+        _  <- refused(entriesFit[H](m, es))
+        _  <- refused(ks.traverse_(k => m.path(ByteVector.view(k))))
+        t  <- refused(built[H](m, es))
+        p  <- refused(t.prove(ks.toList.map(bv), ps.toList.map(bv), rs.toList.map { case (f, u) => bv(f) -> u.map(bv) }))
+        v  <- refused(TrieProofs.encode[H](p))
+      } yield v
+    )
+  }
+
+  /** An entry's key, then its value hash, each read once. */
+  private def entryParts(e: java.util.Map.Entry[Array[Byte], Array[Byte]]): Option[(Array[Byte], Array[Byte])] =
+    for {
+      key  <- Option(e.getKey)
+      hash <- Option(e.getValue)
+    } yield key -> hash
+
+  /** A range's lower bound, then its upper bound, each read once. */
+  private def rangeParts(r: java.util.Map.Entry[Array[Byte], java.util.Optional[Array[Byte]]]): Option[(Array[Byte], Option[Array[Byte]])] =
+    for {
+      from  <- Option(r.getKey)
+      until <- Option(r.getValue)
+    } yield from -> until.toScala
+
+  /**
+   * A value hash as a digest of `H`, taken by `bytes` (a view to check it, a copy to keep it): another width is
+   * `ValueHash` of `index`.
+   */
+  private def valueHash[H: Hasher](d: Array[Byte], index: Int, bytes: Array[Byte] => ByteVector): Either[TrieError, Digest[H]] =
+    Digest.fromBytes[H](bytes(d)).leftMap(trieDigest(TrieError.DigestSubject.ValueHash(index)))
+
+  /**
+   * The entries as `Trie.fromEntries` would refuse them, checked on views of the arrays as read, nothing copied or
+   * hashed: each value hash's width, in order, then each key against `m` (`KeyMode.path`, the reference's own check),
+   * in order.
+   */
+  private def entriesFit[H: Hasher](m: KeyMode, es: Vector[(Array[Byte], Array[Byte])]): Either[TrieError, Unit] =
+    es.zipWithIndex.traverse_ { case ((_, d), i) => valueHash[H](d, i, ByteVector.view(_)) } >>
+    es.traverse_ { case (k, _) => m.path(ByteVector.view(k)) }
+
+  /**
+   * The trie of entries [[entriesFit]] has passed, each array copied (`Trie.fromEntries`: a repeated key keeps its last
+   * value hash).
+   */
+  private def built[H: Hasher](m: KeyMode, es: Vector[(Array[Byte], Array[Byte])]): Either[TrieError, Trie[H]] =
+    es.zipWithIndex.traverse { case ((k, d), i) => valueHash[H](d, i, bv).map(bv(k) -> _) }
+      .flatMap(copied => Trie.fromEntries[H](m, copied.toList)(using TrieHashing.tagged[H]))
 
   /** A trie proof whose root has been checked: lookups, prefix listings and range listings over what it covers. */
   final class VerifiedTrie private[Proofs] (
@@ -465,89 +584,168 @@ object Proofs {
     proof: CanonicalValue
   ) =
     trie(
+      // the root's width, then the key's path and the claim's weight, the root and key on views, then the proof's
+      // weight: a refusal before the proof decodes copies neither
       TrieProofs
-        .verifyClaim[H](m, rootBytes[H](root)(using h), bv(key), Option.when(claim.isPresent)(claim.orElse(CanonicalValue.CNull)), proof)(
-          using h,
-          TrieHashing.tagged[H](using h)
+        .trustedRoot[H](ByteVector.view(root))(using h)
+        .flatMap(_ => TrieProofs.claimedKey(m, ByteVector.view(key), claimOf(claim)))
+        .flatMap(_ => TrieProofs.boundedProof(proof))
+        .flatMap(_ => TrieProofs.verifyClaim[H](m, bv(root), bv(key), claimOf(claim), proof)(using h, TrieHashing.tagged[H](using h)))
+        .map(java.lang.Boolean.valueOf)
+    )
+
+  private def claimOf(claim: java.util.Optional[CanonicalValue]): Option[CanonicalValue] =
+    Option.when(claim.isPresent)(claim.orElse(CanonicalValue.CNull))
+
+  /**
+   * A listing's trusted root, its width (`TrieProofs.trustedRoot`) checked on a view and then copied, before the binding
+   * reads an element of the caller's entries (docs/specs/conformance.md section 4), so no caller code changes it.
+   */
+  private def listedRoot(a: Algorithm, root: Array[Byte]): Either[TrieError, ByteVector] =
+    TrieProofs.trustedRoot(ByteVector.view(root))(using Hashes.hasher(a)).map(_ => bv(root))
+
+  /**
+   * A query's prefix or bound as the call gave it, copied before any of the caller's code runs: only its first bytes, one
+   * more than `m`'s longest key. No later byte decides a comparison with a key of `m` (a prefix that long matches none;
+   * a bound that long is after every key it begins), so the verdict is the whole query's, as TypeScript's `queryArg`
+   * takes it.
+   */
+  private def queried(m: KeyMode, x: Array[Byte]): ByteVector = ByteVector.view(x).take(m.maxBits / 8 + 1).copy
+
+  /** `trie_prefix_verify`'s root and prefix, taken ([[listedRoot]], [[queried]]) before a claim is read. */
+  def triePrefixQuery(a: Algorithm, m: KeyMode, root: Array[Byte], prefix: Array[Byte]): Result[TriePrefixQuery, JTrieError] =
+    trie(listedRoot(a, root).map(r => new TriePrefixQuery(r, queried(m, prefix))))
+
+  /** `trie_range_verify`'s root and bounds, taken ([[listedRoot]], [[queried]]) before a claim is read. */
+  def trieRangeQuery(
+    a:     Algorithm,
+    m:     KeyMode,
+    root:  Array[Byte],
+    from:  Array[Byte],
+    until: java.util.Optional[Array[Byte]]
+  ): Result[TrieRangeQuery, JTrieError] =
+    trie(
+      listedRoot(a, root).map(r =>
+        new TrieRangeQuery(r, queried(m, from), Option.when(until.isPresent)(until.orElse(Array.emptyByteArray)).map(queried(m, _)))
+      )
+    )
+
+  /** The caller's claimed entries, their values as the binding holds them, and the conversion of those values. */
+  type Claims = java.util.List[? <: java.util.Map.Entry[Array[Byte], xyz.kd5ujc.dilf4s.Value]]
+  type ClaimValue = java.util.function.Function[xyz.kd5ujc.dilf4s.Value, CanonicalValue]
+
+  private def refused[A](e: Either[TrieError, A]): Either[CallerRead[TrieError], A] = CallerRead.refused(e)
+
+  /** A trie call's outcome ([[CallerRead.outcome]]): a null the caller gave as the family's `TypeMismatch`. */
+  private def read[A](e: Either[CallerRead[TrieError], A]): Result[A, JTrieError] =
+    CallerRead.outcome(e)(Errors.trieError, new JTrieError.TypeMismatch(_))
+
+  /**
+   * The claims read so far: each that its own check passed, its key copied as it was read; and the first claim's
+   * refusal, once one is refused, after which no key is copied or checked, only read for its null check.
+   */
+  private final case class Claimed(held: Vector[(ByteVector, CanonicalValue)], refusal: Option[TrieError]) {
+
+    /**
+     * The claim `key` holds `v`, read just now: checked on a view of the caller's key before any more of the caller's
+     * code runs (`TrieProofs.claimedPath`: its value, then its key against the mode), then copied, so it is that key
+     * whatever the caller does with the array later; once a claim is refused, taken no further.
+     */
+    def and(m: KeyMode, key: Array[Byte], v: CanonicalValue): Claimed =
+      refusal.fold(
+        TrieProofs.claimedPath(m, ByteVector.view(key), v).fold(e => copy(refusal = Some(e)), _ => copy(held = held :+ (bv(key) -> v)))
+      )(_ => this)
+  }
+
+  /**
+   * The claims, the list at `entriesAt`, read once ([[CallerRead.folded]]: each entry, its value, then its key; the
+   * first null is `HostNull` of `KEY_VALUE` at its index, and nothing past it is read), each checked and copied as it
+   * is read ([[Claimed.and]]); then the first claim refused, if one was, else the claims as the reference checks them
+   * (`TrieProofs.claimedEntries`: each in order, then their values' weight together).
+   */
+  private def claimed(
+    m:         KeyMode,
+    entriesAt: Int,
+    entries:   Claims,
+    value:     ClaimValue
+  ): Either[CallerRead[TrieError], List[(ByteVector, CanonicalValue)]] =
+    CallerRead
+      .folded(entries, HostType.KEY_VALUE, entriesAt)(Claimed(Vector.empty, None))((c, e) =>
+        Option(e.getValue).map(value(_)).flatMap(v => Option(e.getKey).map(k => c.and(m, k, v)))
+      )
+      .leftWiden[CallerRead[TrieError]]
+      .flatMap(c => refused(c.refusal.toLeft(c.held.toList)))
+      .flatTap(cs => refused(TrieProofs.claimedEntries(m, cs)))
+
+  /**
+   * `trie_prefix_verify`: whether `entries`, in key order, are exactly the trie's entries under the query's prefix
+   * (`TrieProofs.verifyPrefixClaims`): each entry before its key is copied, then the proof's weight, over the root and
+   * prefix taken before the claims ([[triePrefixQuery]]).
+   */
+  def triePrefixVerify(
+    a:         Algorithm,
+    m:         KeyMode,
+    query:     TriePrefixQuery,
+    entriesAt: Int,
+    entries:   Claims,
+    value:     ClaimValue,
+    proof:     CanonicalValue
+  ): Result[java.lang.Boolean, JTrieError] = triePrefixOf(Hashes.hasher(a), m, query, entriesAt, entries, value, proof)
+
+  private def triePrefixOf[H](
+    h:         Hasher[H],
+    m:         KeyMode,
+    query:     TriePrefixQuery,
+    entriesAt: Int,
+    entries:   Claims,
+    value:     ClaimValue,
+    proof:     CanonicalValue
+  ) =
+    read(
+      claimed(m, entriesAt, entries, value)
+        .flatTap(_ => refused(TrieProofs.boundedProof(proof)))
+        .flatMap(claims =>
+          refused(
+            TrieProofs.verifyPrefixClaims[H](m, query.root, query.prefix, claims, proof)(using h, TrieHashing.tagged[H](using h))
+          )
         )
         .map(java.lang.Boolean.valueOf)
     )
 
-  private def pairs(entries: java.util.List[java.util.Map.Entry[Array[Byte], CanonicalValue]]): List[(ByteVector, CanonicalValue)] =
-    entries.asScala.toList.map(e => bv(e.getKey) -> e.getValue)
-
-  def triePrefixVerify(
-    a:       Algorithm,
-    m:       KeyMode,
-    root:    Array[Byte],
-    prefix:  Array[Byte],
-    entries: java.util.List[java.util.Map.Entry[Array[Byte], CanonicalValue]],
-    proof:   CanonicalValue
-  ): Result[java.lang.Boolean, JTrieError] = triePrefixOf(Hashes.hasher(a), m, root, prefix, entries, proof)
-
-  private def triePrefixOf[H](
-    h:       Hasher[H],
-    m:       KeyMode,
-    root:    Array[Byte],
-    prefix:  Array[Byte],
-    entries: java.util.List[java.util.Map.Entry[Array[Byte], CanonicalValue]],
-    proof:   CanonicalValue
-  ) =
-    trie(
-      TrieProofs
-        .verifyPrefixClaims[H](m, rootBytes[H](root)(using h), bv(prefix), pairs(entries), proof)(using h, TrieHashing.tagged[H](using h))
-        .map(java.lang.Boolean.valueOf)
-    )
-
   /**
-   * `trie_range_verify`: whether `entries`, in key order, are exactly the trie's entries in `[from, until)`, checked in
-   * the order of `verifyPrefixClaims`: the root, each entry's key against the mode, the claims' weight, then the proof.
+   * `trie_range_verify`: whether `entries`, in key order, are exactly the trie's entries in the query's `[from, until)`
+   * (`TrieProofs.verifyRangeClaims`): each entry (its null value, then its key) before its key is copied, the claims'
+   * weight, then the proof (its weight first), over the root and bounds taken before the claims ([[trieRangeQuery]]).
    */
   def trieRangeVerify(
-    a:       Algorithm,
-    m:       KeyMode,
-    root:    Array[Byte],
-    from:    Array[Byte],
-    until:   java.util.Optional[Array[Byte]],
-    entries: java.util.List[java.util.Map.Entry[Array[Byte], CanonicalValue]],
-    proof:   CanonicalValue
-  ): Result[java.lang.Boolean, JTrieError] = trieRangeOf(Hashes.hasher(a), m, root, from, until, entries, proof)
+    a:         Algorithm,
+    m:         KeyMode,
+    query:     TrieRangeQuery,
+    entriesAt: Int,
+    entries:   Claims,
+    value:     ClaimValue,
+    proof:     CanonicalValue
+  ): Result[java.lang.Boolean, JTrieError] = trieRangeOf(Hashes.hasher(a), m, query, entriesAt, entries, value, proof)
 
   private def trieRangeOf[H](
-    h:       Hasher[H],
-    m:       KeyMode,
-    root:    Array[Byte],
-    from:    Array[Byte],
-    until:   java.util.Optional[Array[Byte]],
-    entries: java.util.List[java.util.Map.Entry[Array[Byte], CanonicalValue]],
-    proof:   CanonicalValue
-  ) = {
-    given Hasher[H] = h
-    given TrieHashing[H] = TrieHashing.tagged[H]
-    val upper = Option.when(until.isPresent)(until.orElse(Array.emptyByteArray)).map(bv(_).bits)
-    trie(
-      for {
-        r <- TrieProofs.trustedRoot[H](rootBytes[H](root))
-        paths <- pairs(entries).traverse {
-          case (k, v) =>
-            if (v == CanonicalValue.CNull) (TrieError.Encoding(TrieError.EncodingReason.NullEntryValue): TrieError).asLeft
-            else m.path(k).map(_ -> v)
-        }
-        _ <- ProofInput.claimed(paths.map(_._2))(TrieError.TooLarge(_))
-        claimed <- paths.traverse {
-          case (p, v) =>
-            ValueCommitment.source(v).bimap(e => TrieError.TooLarge(e.limit): TrieError, s => p -> summon[TrieHashing[H]].valueOf(s))
-        }
-        p <- TrieProofs.decode[H](proof)
-        v <- TrieProofs.verify(m, r, p) match {
-          case Right(v)                           => Option(v).asRight
-          case Left(TrieError.RootMismatch(_, _)) => None.asRight
-          case Left(other)                        => other.asLeft
-        }
-        listed <- v.fold(false.asRight[TrieError])(_.listsRange(bv(from).bits, upper, claimed))
-      } yield java.lang.Boolean.valueOf(listed)
+    h:         Hasher[H],
+    m:         KeyMode,
+    query:     TrieRangeQuery,
+    entriesAt: Int,
+    entries:   Claims,
+    value:     ClaimValue,
+    proof:     CanonicalValue
+  ) =
+    read(
+      claimed(m, entriesAt, entries, value)
+        .flatTap(_ => refused(TrieProofs.boundedProof(proof)))
+        .flatMap(claims =>
+          refused(
+            TrieProofs.verifyRangeClaims[H](m, query.root, query.from, query.until, claims, proof)(using h, TrieHashing.tagged[H](using h))
+          )
+        )
+        .map(java.lang.Boolean.valueOf)
     )
-  }
 
   // ---- versioned tries (docs/specs/versioned-trie.md), versions as unsigned integers of a fixed width
 
@@ -736,21 +934,25 @@ object Proofs {
     given Hasher[H] = h
     given TrieHashing[H] = TrieHashing.tagged[H]
     val upper = Option.when(until.isPresent)(until.orElse(0L))
-    versioned(
-      withAsked[H, List[(Long, Digest[H])], java.lang.Boolean](
-        width,
-        root,
-        proof,
-        // the range's ends, then each claim's version and root, in order: the claims as checked, each root copied only
-        // once its width is the digest's, and handed on as they are, never read again
-        v =>
-          Proofs.version(from)(v) >> upper.traverse_(u => Proofs.version(u)(v)) >>
-          claimed.asScala.toList.traverse { e =>
-            val u = e.getKey.longValue
-            Proofs.version(u)(v) >> claimedRoot[H](e.getValue).map(u -> _)
-          }
-      )((v, r, p, cs) => VersionedTrieVerifier.verifyVersions[Long, H](r, p, from, upper, cs)(using v).map(java.lang.Boolean.valueOf))
-    )
+    CallerRead.outcome(
+      // the claims, the list at argument 6, read once: each entry, then its version, then its root
+      CallerRead
+        .captured(claimed, HostType.VERSION_ROOT, 6)(e => Option(e.getKey).flatMap(u => Option(e.getValue).map(u.longValue -> _)))
+        .flatMap(read =>
+          CallerRead.refused(
+            withAsked[H, List[(Long, Digest[H])], java.lang.Boolean](
+              width,
+              root,
+              proof,
+              // the range's ends, then each claim's version and root, in order: each root copied only once its width is
+              // the digest's
+              v =>
+                Proofs.version(from)(v) >> upper.traverse_(u => Proofs.version(u)(v)) >>
+                read.toList.traverse { case (u, r) => Proofs.version(u)(v) >> claimedRoot[H](r).map(u -> _) }
+            )((v, r, p, cs) => VersionedTrieVerifier.verifyVersions[Long, H](r, p, from, upper, cs)(using v).map(java.lang.Boolean.valueOf))
+          )
+        )
+    )(Errors.versionedTrieError, new JVersionedTrieError.TypeMismatch(_))
   }
 
   def verifyAsOf(
@@ -788,16 +990,19 @@ object Proofs {
   val PoseidonMaxInputs: Int = Poseidon.MaxInputs
   val PoseidonMaxDepth: Int = PoseidonMerkleTree.MaxDepth
 
-  private def fr(f: java.math.BigInteger): Either[xyz.kd5ujc.core.hash.PoseidonError, Fr] = Fr.from(BigInt(f))
-  private def frs(fs: java.util.List[java.math.BigInteger]): Either[xyz.kd5ujc.core.hash.PoseidonError, Vector[Fr]] =
-    fs.asScala.toVector.traverse(fr)
+  private def fr(f:  java.math.BigInteger): Either[xyz.kd5ujc.core.hash.PoseidonError, Fr] = Fr.from(BigInt(f))
   private def out(f: Fr): java.math.BigInteger = f.value.bigInteger
 
   def frCheck(f:  java.math.BigInteger): Result[java.math.BigInteger, JPoseidonError] = poseidon(fr(f).map(out))
   def frReduce(f: java.math.BigInteger): java.math.BigInteger = out(Fr.reduce(BigInt(f)))
 
+  /** The inputs, the list at argument 0, read once ([[CallerRead.captured]]); then each in the field, then hashed. */
   def poseidonHash(inputs: java.util.List[java.math.BigInteger]): Result[java.math.BigInteger, JPoseidonError] =
-    poseidon(frs(inputs).flatMap(Poseidon.hash).map(out))
+    CallerRead.outcome(
+      CallerRead
+        .captured(inputs, HostType.INTEGER, 0)(Some(_))
+        .flatMap(is => CallerRead.refused(is.traverse(fr).flatMap(Poseidon.hash).map(out)))
+    )(Errors.poseidonError, new JPoseidonError.TypeMismatch(_))
 
   def poseidonCompress(l: java.math.BigInteger, r: java.math.BigInteger): Result[java.math.BigInteger, JPoseidonError] =
     poseidon((fr(l), fr(r)).mapN(Poseidon.compress).map(out))
@@ -876,24 +1081,42 @@ object Proofs {
   def poseidonFromValue(v: CanonicalValue): Result[xyz.kd5ujc.dilf4s.Poseidon.MerkleProof, JPoseidonMerkleError] =
     poseidonTree(PoseidonMerkleProof.fromCanonical(v).map(proofOf))
 
-  private def tree(depth: Int, entries: java.util.List[java.util.Map.Entry[java.math.BigInteger, java.math.BigInteger]]) =
-    indexed(entries)((e, i) =>
-      fr(e.getValue).bimap(PoseidonMerkleProof.element(PoseidonMerkleError.ElementSubject.Entry(i)), BigInt(e.getKey) -> _)
-    )
-      .flatMap(es => PoseidonMerkleTree.empty(depth).flatMap(_.insertAll(es)))
+  /** A tree call's outcome ([[CallerRead.outcome]]): a null the caller gave as the family's `TypeMismatch`. */
+  private def treeRead[A](e: Either[CallerRead[PoseidonMerkleError], A]): Result[A, JPoseidonMerkleError] =
+    CallerRead.outcome(e)(Errors.poseidonMerkleError, new JPoseidonMerkleError.TypeMismatch(_))
+
+  /**
+   * The tree of `depth` with the caller's entries, the list at argument 1, read once ([[CallerRead.captured]]: each
+   * entry, then its position, then its leaf); then each leaf in the field, in order, and the tree.
+   */
+  private def tree(
+    depth:   Int,
+    entries: java.util.List[java.util.Map.Entry[java.math.BigInteger, java.math.BigInteger]]
+  ): Either[CallerRead[PoseidonMerkleError], PoseidonMerkleTree] =
+    CallerRead
+      .captured(entries, HostType.POSITIONED_LEAF, 1)(e => Option(e.getKey).flatMap(p => Option(e.getValue).map(p -> _)))
+      .flatMap(es =>
+        CallerRead.refused(
+          es.zipWithIndex.traverse {
+            case ((p, leaf), i) =>
+              fr(leaf).bimap(PoseidonMerkleProof.element(PoseidonMerkleError.ElementSubject.Entry(i)), BigInt(p) -> _)
+          }
+            .flatMap(ls => PoseidonMerkleTree.empty(depth).flatMap(_.insertAll(ls)))
+        )
+      )
 
   def poseidonTreeRoot(
     depth:   Int,
     entries: java.util.List[java.util.Map.Entry[java.math.BigInteger, java.math.BigInteger]]
   ): Result[java.math.BigInteger, JPoseidonMerkleError] =
-    poseidonTree(tree(depth, entries).map(t => out(t.root)))
+    treeRead(tree(depth, entries).map(t => out(t.root)))
 
   def poseidonTreeProof(
     depth:    Int,
     entries:  java.util.List[java.util.Map.Entry[java.math.BigInteger, java.math.BigInteger]],
     position: java.math.BigInteger
   ): Result[xyz.kd5ujc.dilf4s.Poseidon.MerkleProof, JPoseidonMerkleError] =
-    poseidonTree(tree(depth, entries).flatMap(_.proof(BigInt(position))).map(proofOf))
+    treeRead(tree(depth, entries).flatMap(t => CallerRead.refused(t.proof(BigInt(position)))).map(proofOf))
 
   def poseidonZeroHashes(depth: Int): Result[java.util.List[java.math.BigInteger], JPoseidonMerkleError] =
     poseidonTree(PoseidonMerkleTree.empty(depth).map(_ => PoseidonMerkleTree.zeroHashes(depth).map(out).asJava))
@@ -911,13 +1134,21 @@ object Proofs {
   def bn254Mul(p: Array[Byte], k: Array[Byte]): Result[Array[Byte], JZkError] =
     zk(Bn254Engine.mulWidths(p.length.toLong, k.length.toLong) >> engine.mul(bv(p), bv(k)).map(_.toArray))
 
-  def bn254Pairing(pairs: java.util.List[java.util.Map.Entry[Array[Byte], Array[Byte]]]): Result[java.lang.Boolean, JZkError] = {
-    val asked = pairs.asScala.toVector.map(e => e.getKey -> e.getValue)
-    zk(
-      Bn254Engine.pairingWidths(asked.map { case (a, b) => a.length.toLong -> b.length.toLong }) >>
-      engine.pairing(asked.map { case (a, b) => bv(a) -> bv(b) }).map(java.lang.Boolean.valueOf)
-    )
-  }
+  /**
+   * The pairs, the list at argument 0, read once ([[CallerRead.captured]]: each entry, then its G1 point, then its G2
+   * point); then every width, then the points and the product.
+   */
+  def bn254Pairing(pairs: java.util.List[java.util.Map.Entry[Array[Byte], Array[Byte]]]): Result[java.lang.Boolean, JZkError] =
+    CallerRead.outcome(
+      CallerRead
+        .captured(pairs, HostType.POINT_PAIR, 0)(e => Option(e.getKey).flatMap(a => Option(e.getValue).map(a -> _)))
+        .flatMap(asked =>
+          CallerRead.refused(
+            Bn254Engine.pairingWidths(asked.map { case (a, b) => a.length.toLong -> b.length.toLong }) >>
+            engine.pairing(asked.map { case (a, b) => bv(a) -> bv(b) }).map(java.lang.Boolean.valueOf)
+          )
+        )
+    )(Errors.zkError, new JZkError.TypeMismatch(_))
 
   def sp1Verify(programVKey: Array[Byte], publicValues: Array[Byte], proof: Array[Byte]): Result[Verified, JGroth16Error] =
     Values.result(
@@ -930,3 +1161,19 @@ object Proofs {
   val Sp1ProofLength: Long = Sp1Groth16.ProofLength
   val Sp1VkRoot: java.math.BigInteger = Sp1Groth16.VkRoot.bigInteger
 }
+
+/**
+ * `trie_prefix_verify`'s trusted root and prefix as the call gave them, taken before any of the caller's code runs
+ * (`Proofs.triePrefixQuery`): opaque to the binding, which passes it to `Proofs.triePrefixVerify`.
+ */
+final class TriePrefixQuery private[internal] (private[internal] val root: ByteVector, private[internal] val prefix: ByteVector)
+
+/**
+ * `trie_range_verify`'s trusted root and bounds as the call gave them, taken before any of the caller's code runs
+ * (`Proofs.trieRangeQuery`): opaque to the binding, which passes it to `Proofs.trieRangeVerify`.
+ */
+final class TrieRangeQuery private[internal] (
+  private[internal] val root:  ByteVector,
+  private[internal] val from:  ByteVector,
+  private[internal] val until: Option[ByteVector]
+)

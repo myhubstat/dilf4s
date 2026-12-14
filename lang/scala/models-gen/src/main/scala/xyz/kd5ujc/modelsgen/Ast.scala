@@ -11,15 +11,18 @@ object Ast:
     case BytesL(value: Vector[Byte])
     case FloatL(text: String)
 
-  /** Occurrence indicator: `min` to `max` repetitions (`None` is unbounded). */
-  final case class Occ(min: Int, max: Option[Int]):
-    def isOnce: Boolean = min == 1 && max.contains(1)
-    def isOptional: Boolean = min == 0 && max.contains(1)
+  /**
+   * Occurrence indicator: `min` to `max` repetitions (`None` is unbounded), as written: any unsigned integer, which the
+   * profile bounds (an array's occurrence is a size, at most the codec ceiling) before any emitter narrows it.
+   */
+  final case class Occ(min: BigInt, max: Option[BigInt]):
+    def isOnce: Boolean = this == Occ.Once
+    def isOptional: Boolean = this == Occ.Optional
   object Occ:
-    val Once: Occ = Occ(1, Some(1))
-    val Optional: Occ = Occ(0, Some(1))
-    val Star: Occ = Occ(0, None)
-    val Plus: Occ = Occ(1, None)
+    val Once: Occ = Occ(BigInt(1), Some(BigInt(1)))
+    val Optional: Occ = Occ(BigInt(0), Some(BigInt(1)))
+    val Star: Occ = Occ(BigInt(0), None)
+    val Plus: Occ = Occ(BigInt(1), None)
 
   enum Comparison(val wire: String):
     case Greater extends Comparison("gt")

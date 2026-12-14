@@ -1323,7 +1323,7 @@ function drawn(p: Proposition, secrets: readonly Usable[], message: unknown, ran
 
 /**
  * A proof of `proposition` for `message` from `secrets` under `seed` (section 7): the same seed, usable secrets (in
- * order), proposition and message give the same proof, which is how `sigma_dilf4s_v1.json` pins every prover. For
+ * order), proposition and message give the same proof, which is how `sigma_dilf4s_v2.json` pins every prover. For
  * tests and known answers; otherwise pass 32 fresh bytes from a cryptographic generator for every proof, or use
  * {@link prove}.
  *

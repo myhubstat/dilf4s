@@ -77,6 +77,8 @@ public enum HostType {
   CALLER_RESULT("callerResult"),
   /** {@code backends}: the native backends the SDK loaded ({@code Backends}). */
   BACKENDS("backends"),
+  /** {@code bloomFilter}: a Bloom filter. */
+  BLOOM_FILTER("bloomFilter"),
   /** {@code signatureScheme}: a signature scheme. */
   SIGNATURE_SCHEME("signatureScheme"),
   /** {@code signingScheme}: a signing scheme. */
@@ -191,14 +193,20 @@ public enum HostType {
   REPLICA("replica"),
   /** {@code program}: a program. */
   PROGRAM("program"),
-  /** {@code programOrCompiled}: a program or a compiled program. */
-  PROGRAM_OR_COMPILED("programOrCompiled"),
   /** {@code compiledProgram}: a compiled program ({@code Jlvm.Compiled}). */
   COMPILED_PROGRAM("compiledProgram"),
   /** {@code bindings}: host bindings. */
   BINDINGS("bindings"),
   /** {@code gasSchedule}: a published gas schedule. */
-  GAS_SCHEDULE("gasSchedule");
+  GAS_SCHEDULE("gasSchedule"),
+  /** {@code programSource}: a program, or a program's text or canonical CBOR. */
+  PROGRAM_SOURCE("programSource"),
+  /** {@code givenProgram}: a program, a compiled program, or a program's text or canonical CBOR. */
+  GIVEN_PROGRAM("givenProgram"),
+  /** {@code givenData}: a value, or data's text or canonical CBOR. */
+  GIVEN_DATA("givenData"),
+  /** {@code input}: a program's or data's text or canonical CBOR ({@code Jlvm.Input}). */
+  INPUT("input");
 
   private final String wire;
 

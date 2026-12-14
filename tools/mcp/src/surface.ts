@@ -1,6 +1,6 @@
 /**
  * A value as JSON surface text (`JsonSurface.render`, the jlvm package's `renderValue`): canonical JSON with bytes in
- * `0x`-hex form, so that `parseValue` reads it back as the same value. It is what `jlvm_v2.json` records as a value's
+ * `0x`-hex form, so that `parseValue` reads it back as the same value. It is what `jlvm_v3.json` records as a value's
  * `json`. A value holding text of the `0x`-hex form (which would read back as bytes, a map key aside) or a
  * non-terminating rational has none; the conformance test checks this rendering against every recorded `json`.
  */

@@ -96,9 +96,9 @@ enum SchemaReason {
 
   /** An integer outside the range, by its sign and [[MagnitudeBits]]. */
   case IntegerRange(negative: Boolean, bits: Int, lower: Option[IntegerBound], upper: Option[IntegerBound])
-  case ByteLength(actual: Long, lower: Long, upper: Option[Long])
-  case TextLength(actual: Long, lower: Long, upper: Option[Long])
-  case ArrayLength(actual: Long, lower: Long, upper: Option[Long])
+  case ByteLength(actual: Long, lower: Int, upper: Option[Int])
+  case TextLength(actual: Long, lower: Int, upper: Option[Int])
+  case ArrayLength(actual: Long, lower: Int, upper: Option[Int])
   case PatternMismatch(pattern: TextPattern, actual: Preview)
 
   /** The codec itself misused, never the value's fault: a size bound below 0, refused before the value is read. */
@@ -111,7 +111,7 @@ enum SchemaReason {
     case ByteLength(actual, _, _)         => s"byte string of $actual bytes outside the schema size"
     case TextLength(actual, _, _)         => s"text of $actual UTF-8 bytes outside the schema size"
     case ArrayLength(actual, _, _)        => s"array of $actual elements outside the schema size"
-    case PatternMismatch(pattern, actual) => s"$actual does not match ${pattern.regex.regex}"
+    case PatternMismatch(pattern, actual) => s"$actual does not match ${pattern.source}"
     case Misuse(misuse)                   => s"the codec misused: ${misuse.wire}"
   }
 }

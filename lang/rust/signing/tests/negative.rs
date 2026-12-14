@@ -317,7 +317,7 @@ fn ecdsa_high_s_and_ranges_are_invalid_encodings() {
 // ------------------------------------------------------------------ Schnorr
 
 #[test]
-fn bip340_and_tagged_schnorr_reject_each_other() {
+fn schnorr_schemes_separate_signatures_by_message() {
     let aux = [0x42; 32];
     let (sk, vk) = schnorr::bip340::from_seed(&[3; 32]).unwrap();
     let (tsk, tvk) = schnorr::tagged::from_seed(&[3; 32]).unwrap();

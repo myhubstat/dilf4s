@@ -58,9 +58,32 @@ pub(crate) fn undecodable(e: ModelError) -> VersionedTrieError {
     VtMalformedReason::from(DecodeRefusal::from(e)).into()
 }
 
-/// A trusted or claimed root as a refusal names it: its hex, at the digest's width.
+/// A trusted or claimed root as a refusal names it: its hex at its algorithm's width, otherwise its width, so a caller's
+/// root of another width (its [`Hasher`] may give any) is never hex-encoded whole (conformance.md section 8).
 pub(crate) fn trusted<H: Hasher>(root: &Digest<H>) -> TrustedRoot {
-    TrustedRoot::Digest { hex: hex(root) }
+    let bytes = root.as_bytes();
+    if bytes.len() == H::ALGORITHM.output_size() {
+        TrustedRoot::Digest { hex: hex(root) }
+    } else {
+        TrustedRoot::Width { bytes: keys::size(bytes.len()) }
+    }
+}
+
+/// A caller's root as its bytes, measured before they are hashed, compared or copied: of its algorithm's width (a
+/// caller's [`Hasher`] may give an output of any other), else `Malformed` as decoding refuses it, naming `subject`.
+pub(crate) fn sized_root<H: Hasher>(subject: VtDigestSubject, root: &Digest<H>) -> Result<&[u8], VersionedTrieError> {
+    let bytes = root.as_bytes();
+    let expected = H::ALGORITHM.output_size();
+    if bytes.len() == expected {
+        Ok(bytes)
+    } else {
+        let error = dilf4s_core::hash::HashError::InvalidLength {
+            algorithm: H::ALGORITHM,
+            expected: keys::size(expected),
+            actual: keys::size(bytes.len()),
+        };
+        Err(VtMalformedReason::InvalidDigest { subject, error }.into())
+    }
 }
 
 pub(crate) fn mismatch<H: Hasher>(
@@ -69,6 +92,16 @@ pub(crate) fn mismatch<H: Hasher>(
     computed: &Digest<H>,
 ) -> VersionedTrieError {
     VersionedTrieError::RootMismatch { component, expected: Some(trusted(expected)), computed: Some(hex(computed)) }
+}
+
+/// A caller's head checked as its wire form is decoded, after its version: its state root and then its history root of
+/// the algorithm's width (`Malformed` `InvalidDigest`, naming the root), measured before either is hashed, compared or
+/// copied. The one way from a caller's head to one that is committed.
+pub(crate) fn sized_head<V, H: Hasher>(head: &Head<V, H>) -> Result<(&[u8], &[u8]), VersionedTrieError> {
+    Ok((
+        sized_root(VtDigestSubject::StateRoot, &head.state_root)?,
+        sized_root(VtDigestSubject::HistoryRoot, &head.history_root)?,
+    ))
 }
 
 /// The largest value a key may hold, as canonical CBOR (1 MiB).
@@ -226,27 +259,45 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         }
     }
 
-    /// The hash a trie commits for a value: `valueHash(commit(v))`.
-    pub fn value_hash(&self, value: &Value) -> Digest<H> {
+    /// The hash a trie commits for a value: `valueHash(commit(v))`; a commitment past the encoding ceiling is
+    /// [`TooLarge`](dilf4s_core::cbor::TooLarge), never a digest.
+    pub fn value_hash(&self, value: &Value) -> Result<Digest<H>, dilf4s_core::cbor::TooLarge> {
         self.hashing.value_of(value)
     }
 
-    /// The hash a trie commits for a byte string (top slots and history entries): `valueHash(0x00 || b)`, which is
-    /// `value_hash(&Value::Bytes(b))`.
-    pub fn bytes_hash(&self, bytes: &[u8]) -> Digest<H> {
-        let mut committed = Vec::with_capacity(bytes.len().saturating_add(1));
-        committed.push(dilf4s_core::commitment::BYTES_TAG);
-        committed.extend_from_slice(bytes);
-        self.hashing.value(&committed)
+    /// [`Self::value_hash`] of a state value [`check_value`] holds (within [`MAX_VALUE_BYTES`], so far within the
+    /// ceiling): past the ceiling, the refusal [`check_value`] gives a value past [`MAX_VALUE_BYTES`].
+    pub(crate) fn state_value_hash(&self, key: &StateKey, value: &Value) -> Result<Digest<H>, VersionedTrieError> {
+        self.value_hash(value).map_err(|_| VersionedTrieError::TooLarge {
+            subject: VtLimitSubject::StateValue { key: key.preview() },
+            limit: MAX_VALUE_BYTES,
+        })
     }
 
-    /// The commitment root of `head`: the root of its top trie (§3).
+    /// The hash a trie commits for a byte string (top slots and history entries): `valueHash(0x00 || b)`, which is
+    /// `value_hash(&Value::Bytes(b))`, with its refusal: a byte string whose commitment (its length and the tag byte) is
+    /// past the encoding ceiling is [`TooLarge`](dilf4s_core::cbor::TooLarge), from its length, before a byte is hashed.
+    pub fn bytes_hash(&self, bytes: &[u8]) -> Result<Digest<H>, dilf4s_core::cbor::TooLarge> {
+        if bytes.len() >= cbor::MAX_ENCODED_BYTES {
+            return Err(dilf4s_core::cbor::TooLarge { limit: cbor::MAX_ENCODED_BYTES });
+        }
+        Ok(self.slot_hash(bytes))
+    }
+
+    /// [`Self::bytes_hash`] of a version key or a digest, each a few dozen bytes, so far within the ceiling.
+    pub(crate) fn slot_hash(&self, bytes: &[u8]) -> Digest<H> {
+        self.hashing.committed_bytes(bytes)
+    }
+
+    /// The commitment root of `head`: the root of its top trie (§3). Its version's key is checked first, then its
+    /// roots' widths (state, then history), before anything is hashed.
     pub fn root(&self, head: &Head<K::Version, H>) -> Result<Digest<H>, VersionedTrieError> {
         let vkey = self.vkey(&head.version)?;
+        let (state, history) = sized_head(head)?;
         let slots = [
-            (VERSION_SLOT, self.bytes_hash(&vkey)),
-            (STATE_SLOT, self.bytes_hash(head.state_root.as_bytes())),
-            (HISTORY_SLOT, self.bytes_hash(head.history_root.as_bytes())),
+            (VERSION_SLOT, self.slot_hash(&vkey)),
+            (STATE_SLOT, self.slot_hash(state)),
+            (HISTORY_SLOT, self.slot_hash(history)),
         ];
         let keys = [[VERSION_SLOT], [STATE_SLOT], [HISTORY_SLOT]];
         Ok(root_from_entries(&self.hashing, self.top, keys.iter().zip(slots).map(|(k, (_, h))| (k.as_slice(), h)))?)

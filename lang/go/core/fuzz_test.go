@@ -48,7 +48,7 @@ func canonicalError(err error) bool {
 // FuzzDecodeCBOR: the decoder never panics, refuses only with a CanonicalError, and accepts only canonical bytes, so
 // what it accepts re-encodes to the same bytes.
 func FuzzDecodeCBOR(f *testing.F) {
-	for _, file := range []string{"canonical_encoding_v2.json", "merkle_v2.json"} {
+	for _, file := range []string{"canonical_encoding_v3.json", "merkle_v3.json"} {
 		for _, key := range []string{"cbor", "value"} {
 			for _, h := range vectorStrings(f, file, key) {
 				if b, err := FromHex(h); err == nil {
@@ -82,12 +82,12 @@ func FuzzDecodeCBOR(f *testing.F) {
 // FuzzParseJSON: the parser never panics and refuses only with a CanonicalError; what it accepts renders (unless JSON
 // cannot hold it, refused as a CanonicalError or TooLarge) and reads back as the same value.
 func FuzzParseJSON(f *testing.F) {
-	for _, file := range []string{"canonical_encoding_v2.json", "diagnostics_v1.json"} {
+	for _, file := range []string{"canonical_encoding_v3.json", "diagnostics_v1.json"} {
 		for _, s := range vectorStrings(f, file, "json") {
 			f.Add(s)
 		}
 	}
-	for _, s := range vectorStrings(f, "canonical_encoding_v2.json", "render") {
+	for _, s := range vectorStrings(f, "canonical_encoding_v3.json", "render") {
 		f.Add(s)
 	}
 	f.Add("")

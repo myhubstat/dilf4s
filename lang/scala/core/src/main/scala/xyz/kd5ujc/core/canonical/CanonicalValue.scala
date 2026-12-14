@@ -397,6 +397,107 @@ object CanonicalValue {
     }
   }
 
+  /**
+   * Whether `a` and `b` are the same value: the case classes' structural equality (`a == b`). Each pair is checked
+   * cheapest first: one object, then for containers the weights, depths and sizes both values cached when they were
+   * built (equal values have equal ones), then their elements in order, a map's entries in its keys' order (every
+   * [[KeyOrder]] compares keys as [[KeyOrder.Default]] does). The first difference ends the walk, so it reads at most
+   * the smaller value's weight. Every test is on a concrete class and every size a field of one, and nothing calls
+   * `equals` on a value or the trait's members: no call here dispatches on a value's kind at a call site that equality
+   * elsewhere in the process shares. Its leaves' own `equals` (of `BigInt`, `String` and bytes) and the collections'
+   * iterators are library code, which other callers run too.
+   *
+   * A container's elements are compared in a tail-recursive loop, and only a pair of containers descends, so the walk
+   * holds at most three frames a level of nesting ([[same]], [[sameItems]] and its loop for an array; [[same]] and its
+   * loop for a map), and a value has at most [[MaxDepth]] levels. The derived equality goes through more, the collection
+   * library's `equals` and `sameElements` among them, at every level. An explicit stack would allocate a frame for
+   * every pair of containers, which costs about twice the walk itself.
+   */
+  def same(a: CanonicalValue, b: CanonicalValue): Boolean =
+    (a eq b) || (a match {
+      case x: CArray =>
+        b match {
+          case y: CArray => x.weight == y.weight && x.depth == y.depth && x.values.size == y.values.size && sameItems(x.values, y.values)
+          case _         => false
+        }
+      case p: CMap =>
+        b match {
+          case q: CMap =>
+            p.weight == q.weight && p.depth == q.depth && p.entries.size == q.entries.size &&
+            sameEntries(p.entries.iterator, q.entries.iterator)
+          case _ => false
+        }
+      case CInt(m) =>
+        b match {
+          case CInt(n) => m.equals(n)
+          case _       => false
+        }
+      case _ => sameScalar(a, b)
+    })
+
+  /**
+   * Whether two arrays of one size have the same elements. One of at most [[ReadByIndex]] elements is one flat array
+   * inside its `Vector`, read by index; a larger one is read by iterators, which take each leaf array in turn instead of
+   * descending the tree for every element (as `Vector`'s own `sameElements` does).
+   */
+  private def sameItems(xs: Vector[CanonicalValue], ys: Vector[CanonicalValue]): Boolean =
+    if (xs.size <= ReadByIndex) sameAt(xs, ys, 0) else sameFrom(xs.iterator, ys.iterator)
+
+  private final val ReadByIndex = 32
+
+  /** Whether the elements of two arrays of one size are the same from position `i` on. */
+  @tailrec
+  private def sameAt(xs: Vector[CanonicalValue], ys: Vector[CanonicalValue], i: Int): Boolean =
+    i >= xs.size || (same(xs(i), ys(i)) && sameAt(xs, ys, i + 1))
+
+  /** Whether the rest of two arrays' elements, as many in each and read in step, are the same. */
+  @tailrec
+  private def sameFrom(xs: Iterator[CanonicalValue], ys: Iterator[CanonicalValue]): Boolean =
+    !xs.hasNext || (same(xs.next(), ys.next()) && sameFrom(xs, ys))
+
+  /**
+   * Whether the rest of two maps' entries, as many in each and read in step in their keys' order, have the same keys
+   * and values. The trees are read in place: a copy of the entries would cost more than comparing them.
+   */
+  @tailrec
+  private def sameEntries(xs: Iterator[(String, CanonicalValue)], ys: Iterator[(String, CanonicalValue)]): Boolean =
+    !xs.hasNext || {
+      val (k, x) = xs.next()
+      val (l, y) = ys.next()
+      k.equals(l) && same(x, y) && sameEntries(xs, ys)
+    }
+
+  /**
+   * Whether `x` and `y` are equal scalars of one kind, for the kinds [[same]] does not compare itself (it compares
+   * containers and integers, the commonest leaves, without a call).
+   */
+  private def sameScalar(x: CanonicalValue, y: CanonicalValue): Boolean =
+    x match {
+      // compared by `same` before it calls this; kept total, so it answers for any pair
+      case CArray(_) | CMap(_) | CInt(_) => same(x, y)
+      case CText(s) =>
+        y match {
+          case CText(t) => s.equals(t)
+          case _        => false
+        }
+      case CBytes(s) =>
+        y match {
+          case CBytes(t) => s.equals(t)
+          case _         => false
+        }
+      case CRational(p) =>
+        y match {
+          case CRational(q) => p.numerator.equals(q.numerator) && p.denominator.equals(q.denominator)
+          case _            => false
+        }
+      case CBool(p) =>
+        y match {
+          case CBool(q) => p == q
+          case _        => false
+        }
+      case CNull => y eq CNull
+    }
+
   private def withinDepth[A <: CanonicalValue](v: A): Either[CanonicalError, A] =
     Either.cond(v.depth <= MaxDepth, v, CanonicalError.DepthExceeded(MaxDepth))
 
@@ -451,6 +552,22 @@ private[canonical] object Utf16 {
         if (i + 1 < s.length && Character.isLowSurrogate(s.charAt(i + 1))) measured(s, i + 2, acc + 4) else -1L
       else if (Character.isLowSurrogate(c)) -1L
       else measured(s, i + 1, acc + (if (c < 0x80) 1 else if (c < 0x800) 2 else 3))
+    }
+
+  /**
+   * The length an encoder charges a text before checking it (canonical-encoding.md section 2): its UTF-8 length, a
+   * surrogate pair 4 bytes, and each unpaired surrogate 3, the length of its code unit's three-byte form, as TypeScript
+   * charges one, so a text is charged the same whether its check then passes or refuses it.
+   */
+  def chargedLength(s: String): Long = charged(s, 0, 0L)
+
+  @tailrec
+  private def charged(s: String, i: Int, acc: Long): Long =
+    if (i >= s.length) acc
+    else {
+      val c = s.charAt(i)
+      if (Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s.charAt(i + 1))) charged(s, i + 2, acc + 4)
+      else charged(s, i + 1, acc + (if (c < 0x80) 1 else if (c < 0x800) 2 else 3))
     }
 
   /** The UTF-8 length of well-formed text, without encoding it: a surrogate pair is 4 bytes. */

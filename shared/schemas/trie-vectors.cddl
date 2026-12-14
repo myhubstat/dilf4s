@@ -1,10 +1,10 @@
 ;# import proofs-errors as errors
-; Schema of shared/vectors/trie_v2.json (conformance vectors for docs/specs/trie.md).
+; Schema of shared/vectors/trie_v3.json (conformance vectors for docs/specs/trie.md).
 ; "cbor" is hex of a canonical proof, whose shape is shared/schemas/trie.cddl.
 
 trie-vectors = {
   "spec": "docs/specs/trie.md",
-  "version": 2,
+  "version": 3,
   "hash": "SHA-256",
   "emptyRoot": hex,
   "nodeHashes": trie-node-hashes,

@@ -1,6 +1,6 @@
 //! Reading a program from its canonical form (`from_canonical`, `decode`; jlvm.md section 1, "Reading a canonical
 //! form"): the refusals and their kinds, as the reference's `Parser.fromCanonical` and `Parser.decode` give them, and
-//! programs that read back as themselves. `jlvm_v2.json`'s `decodings` (tests/vectors.rs) pin the order.
+//! programs that read back as themselves. `jlvm_v3.json`'s `decodings` (tests/vectors.rs) pin the order.
 
 #![allow(clippy::panic, clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -70,7 +70,7 @@ fn a_form_no_surface_writes_or_outside_the_schema_is_malformed() {
         ("an expression that is text", form_of(text("x"))),
     ] {
         assert_eq!(kind(from_canonical(&f)), Err(JlvmErrorKind::Malformed), "{what}");
-        assert_eq!(kind(decode(&cbor::encode(&f))), Err(JlvmErrorKind::Malformed), "{what}, from its CBOR");
+        assert_eq!(kind(decode(&cbor::encode(&f).unwrap())), Err(JlvmErrorKind::Malformed), "{what}, from its CBOR");
     }
 }
 
@@ -108,20 +108,20 @@ fn bytes_that_are_not_canonical_cbor_are_refused_first() {
 #[test]
 fn an_overweight_form_is_refused_from_its_weight_without_being_expanded() {
     let pair = hex::decode("8261246124").unwrap();
-    let envelope = cbor::encode(&form_of(map(&[("arr", text("$"))])));
+    let envelope = cbor::encode(&form_of(map(&[("arr", text("$"))]))).unwrap();
     let f = build(&[0xf6], &[Step::Wrap { template: &pair, times: 60 }, Step::Wrap { template: &envelope, times: 1 }])
         .unwrap();
     assert!(f.weight() > MAX_CANONICAL_WEIGHT, "the form is overweight");
     assert_eq!(kind(from_canonical(&f)), Err(JlvmErrorKind::Limit));
 }
 
-/// Forms no surface text writes but that are programs are read: a literal of `0x` text and a non-terminating
-/// rational have no rendering, yet a canonical form and an identity.
+/// A form no surface text writes is no program: a literal of `0x` text or a non-terminating rational has no rendering,
+/// so reading it is `Malformed`, and no identity names a program that cannot be shown (jlvm.md section 1, "Every
+/// program has a surface form"). The reasons are pinned in `render.rs` and by `jlvm_v3.json`'s `decodings`.
 #[test]
-fn a_program_with_no_surface_form_is_read() {
+fn a_form_with_no_surface_form_is_no_program() {
     for v in [text("0xab"), Value::number(&1.into(), &3.into()).unwrap()] {
-        let p = from_canonical(&form(lit(v.clone()))).unwrap();
-        assert_eq!(p.canonical().unwrap(), form(lit(v)));
+        assert_eq!(kind(from_canonical(&form(lit(v)))), Err(JlvmErrorKind::Malformed));
     }
 }
 

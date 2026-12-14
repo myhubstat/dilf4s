@@ -6,8 +6,8 @@
 import { cbor, Value } from "@kd5ujc/dilf4s-core";
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_GAS_LIMIT, GAS_CAP, SCHEDULE_V1, type GasSchedule } from "../src/gas.js";
-import { dataCharge, exponentCharge, IO_CHARGES_V2, parse, programCharge, rationalCharge, resultCharge, type IoCharges } from "../src/index.js";
+import { DEFAULT_GAS_LIMIT, GAS_CAP, SCHEDULE_V2, type GasSchedule } from "../src/gas.js";
+import { compile as compileInput, dataCharge, evaluate, exponentCharge, Input, IO_CHARGES_V2, parse, programCharge, rationalCharge, resultCharge, type IoCharges, type JlvmError, type Outcome } from "../src/index.js";
 import { run, type Ran } from "../src/machine.js";
 import { compile } from "../src/node.js";
 import { expectOk, readRepoFile } from "./vectors.js";
@@ -27,7 +27,7 @@ function render(io: IoCharges): string {
   )
     .map(([k, g]) => `\`${k}\` ${g.toString()}`)
     .join(", ");
-  return [BEGIN, "", `Schedule v2, inputs and results (provisional): ${rates}.`, "", END].join("\n");
+  return [BEGIN, "", `Schedule v2, inputs and results: ${rates}.`, "", END].join("\n");
 }
 
 describe("schedule v2's input and result charges", () => {
@@ -53,12 +53,32 @@ describe("schedule v2's input and result charges", () => {
     expect(dataCharge(IO_CHARGES_V2, Number.MAX_SAFE_INTEGER)).toBe(GAS_CAP);
   });
 
-  it("charge a rational per squared limb, from its parts' lengths", () => {
-    // a maximal rational: two 33,219-bit parts, 4,153 bytes each, 519 limbs each
-    expect(rationalCharge(IO_CHARGES_V2, 4153, 4153)).toBe(3 * 1046 * 1046);
-    expect(rationalCharge(IO_CHARGES_V2, 1, 7)).toBe(3 * 64);
-    expect(rationalCharge(IO_CHARGES_V2, 8, 0)).toBe(3 * 81);
-    expect(rationalCharge(IO_CHARGES_V2, -1, -8)).toBe(3 * 64);
+  it("charge a rational per squared limb: none for a head's part, a bignum's rounded up to whole limbs", () => {
+    // [numerator bytes, denominator bytes, limbs]: a part of at most 8 bytes, in its head, counts 0 limbs; a bignum's
+    // payload of 8k + 1 to 8k + 8 bytes k + 1 (at least 9 bytes, 2 limbs); a maximal rational's two 33,219-bit parts,
+    // 4,153 bytes each, 520 each. Scala's and Rust's tests pin the same edges
+    const edges: readonly (readonly [number, number, number])[] = [
+      [0, 0, 8],
+      [1, 0, 8],
+      [2, 0, 8],
+      [4, 0, 8],
+      [8, 0, 8],
+      [8, 8, 8],
+      [9, 0, 10],
+      [16, 0, 10],
+      [17, 0, 11],
+      [0, 9, 10],
+      [8, 9, 10],
+      [9, 16, 12],
+      [16, 17, 13],
+      [4152, 4152, 1046],
+      [4153, 4153, 1048],
+      [4160, 4160, 1048],
+      [-1, -8, 8],
+    ];
+    for (const [n, d, limbs] of edges) {
+      expect([n, d, rationalCharge(IO_CHARGES_V2, n, d)]).toEqual([n, d, 5 * limbs * limbs]);
+    }
     expect(rationalCharge(IO_CHARGES_V2, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).toBe(GAS_CAP);
   });
 
@@ -77,8 +97,10 @@ describe("schedule v2's input and result charges", () => {
 });
 
 describe("a schedule with input and result charges", () => {
-  // no published schedule has them yet: the machine runs schedule v1 with schedule v2's rates
-  const withIo: GasSchedule = { ...SCHEDULE_V1, io: IO_CHARGES_V2 };
+  // the machine takes the result's charge; an evaluation takes the inputs' before it runs (reading.ts), so the machine
+  // run here on schedule v2 differs from one on its operations alone by the result's charge only
+  const withIo: GasSchedule = SCHEDULE_V2;
+  const opsOnly: GasSchedule = { ...SCHEDULE_V2, io: undefined };
   const limit = DEFAULT_GAS_LIMIT;
 
   /** 60 texts, then `[acc, acc]` `doublings` times: shared, so cheap to build, and its encoding doubles each time. */
@@ -90,12 +112,12 @@ describe("a schedule with input and result charges", () => {
   }
 
   function ran(program: string, data: Value, schedule: GasSchedule, gasLimit: number = limit): Ran {
-    return run(schedule, expectOk(compile(expectOk(parse(program), program)), program), data, undefined, gasLimit);
+    return run(schedule, expectOk(compile(expectOk(parse(program), program)), program), data, undefined, gasLimit, 0);
   }
 
   it("charges a result within the gas left per byte of its encoding", () => {
     const data = doubled(2);
-    const [v1, v2] = [ran('{"var":""}', data, SCHEDULE_V1), ran('{"var":""}', data, withIo)];
+    const [v1, v2] = [ran('{"var":""}', data, opsOnly), ran('{"var":""}', data, withIo)];
     const bytes = expectOk(cbor.encode(data), "the encoding").length;
     expect(v1.result).toEqual({ ok: true, value: data });
     expect(v2.result).toEqual({ ok: true, value: data });
@@ -104,7 +126,7 @@ describe("a schedule with input and result charges", () => {
 
   it("refuses a shared result the gas left cannot pay for as OutOfGas, one byte past it", () => {
     const data = doubled(12);
-    const [v1, v2] = [ran('{"var":""}', data, SCHEDULE_V1), ran('{"var":""}', data, withIo)];
+    const [v1, v2] = [ran('{"var":""}', data, opsOnly), ran('{"var":""}', data, withIo)];
     const payable = Math.floor((limit - v1.used) / 27);
     expect(v1.result).toEqual({ ok: true, value: data });
     expect(cbor.encodedLengthWithin(data, payable).ok).toBe(false);
@@ -114,7 +136,7 @@ describe("a schedule with input and result charges", () => {
 
   it("passes a result the gas left pays for exactly, and refuses it with one gas less, measured from its length", () => {
     const data = doubled(2);
-    const used = ran('{"var":""}', data, SCHEDULE_V1).used;
+    const used = ran('{"var":""}', data, opsOnly).used;
     const bytes = expectOk(cbor.encode(data), "the encoding").length;
     expect(data.weight < BigInt(bytes)).toBe(true);
     const exact = ran('{"var":""}', data, withIo, used + 27 * bytes);
@@ -126,9 +148,40 @@ describe("a schedule with input and result charges", () => {
   });
 
   it("charges a failure nothing for its result", () => {
-    const [v1, v2] = [ran('{"/":[1,0]}', Value.null, SCHEDULE_V1), ran('{"/":[1,0]}', Value.null, withIo)];
+    const [v1, v2] = [ran('{"/":[1,0]}', Value.null, opsOnly), ran('{"/":[1,0]}', Value.null, withIo)];
     expect(v1.result.ok).toBe(false);
     expect(v2.result).toEqual(v1.result);
     expect(v2.used).toBe(v1.used);
+  });
+});
+
+describe("a lone surrogate in a program's or the data's text", () => {
+  // each text's WTF-8 length, by hand: `["` 2, the surrogate 3, `"]` 2 is 7; `"` 1, 3, `x"` 2 is 6;
+  // `{"cat":["a","` 13, 3, `"]}` 3 is 19; `null` and `true` 4
+  const charged = (programBytes: number, dataBytes: number): number => IO_CHARGES_V2.programByte * programBytes + IO_CHARGES_V2.dataByte * dataBytes;
+  const ran = (program: string, data: string, gasLimit: number): Outcome =>
+    expectOk(evaluate(expectOk(Input.text(program), "program"), expectOk(Input.text(data), "data"), { gasLimit }), `${program} on ${data}`);
+  const refused = (e: JlvmError, gasUsed: number): Outcome => ({ gasUsed, result: { ok: false, error: e }, warnings: [] });
+  const program: JlvmError = { kind: "Malformed", reason: { kind: "Canonical", cause: { kind: "UnpairedSurrogate" } } };
+  const data: JlvmError = { kind: "Malformed", reason: { kind: "Data", cause: { kind: "UnpairedSurrogate" } } };
+
+  it("is charged as WTF-8 counts it, 3 bytes, before the text is read, and runs out one gas short", () => {
+    expect(ran('"\udc00x"', "null", charged(6, 4)), "a low surrogate").toStrictEqual(refused(program, charged(6, 4)));
+    const rows: readonly (readonly [string, string, number, JlvmError])[] = [
+      ['["\ud800"]', "null", charged(7, 4), program],
+      ['{"cat":["a","\ud800"]}', "null", charged(19, 4), program],
+      ["true", '["\ud800"]', charged(4, 7), data],
+    ];
+    for (const [p, d, at, e] of rows) {
+      expect(ran(p, d, at), `${p} on ${d}: at its charge`).toStrictEqual(refused(e, at));
+      expect(ran(p, d, at - 1), `${p} on ${d}: one short`).toStrictEqual(refused({ kind: "OutOfGas", required: at, available: at - 1 }, at - 1));
+    }
+  });
+
+  it("is charged the same when a program is read as given before it is compiled", () => {
+    const given = expectOk(Input.text('["\ud800"]'), "program");
+    const at = charged(7, 0);
+    expect(compileInput(given, { gasLimit: at })).toStrictEqual({ ok: false, error: { kind: "Refused", error: program, gasUsed: at } });
+    expect(compileInput(given, { gasLimit: at - 1 })).toStrictEqual({ ok: false, error: { kind: "Refused", error: { kind: "OutOfGas", required: at, available: at - 1 }, gasUsed: at - 1 } });
   });
 });

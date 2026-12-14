@@ -5,12 +5,16 @@
 import { cbor, models, Preview, Value, type HostType, type TypeMismatch } from "@kd5ujc/dilf4s-core";
 import { describe, expect, it } from "vitest";
 
-import { Bindings, compile, decode, evaluate, fromCanonical, MAX_GAS_LIMIT, parse, parseValue, SCHEDULE_V1, type JlvmError, type Program } from "../src/index.js";
+import { Bindings, compile, decode, evaluate, fromCanonical, IO_CHARGES_V2, MAX_GAS_LIMIT, parse, parseValue, SCHEDULE_V2, type JlvmError, type Program } from "../src/index.js";
 import { Spans, parseProgram } from "../src/surface.js";
 import { expectErr, expectOk, hex, wireView } from "./vectors.js";
 
 const program = (text: string): Program => expectOk(parse(text), text.slice(0, 60));
 const data = expectOk(parseValue('{"x": 2}'), "data");
+
+/** What reading `p` and `d` as values charges (jlvm.md section 7): their encodings' bytes, neither holding a rational. */
+const inputs = (p: Program, d: Value): number =>
+  IO_CHARGES_V2.programByte * expectOk(p.encode(), "encodes").length + IO_CHARGES_V2.dataByte * expectOk(cbor.encode(d), "encodes").length;
 
 /** The refusal of the argument at `position` (of its element `element`, when given) that is not `expected`. */
 const argument = (expected: HostType, position: number, element?: number): TypeMismatch => ({
@@ -30,19 +34,21 @@ describe("arguments of the wrong type are TypeMismatch", () => {
       }
       expect(expectErr(fromCanonical(v), "fromCanonical")).toStrictEqual(argument("value", 0));
       expect(expectErr(decode(v), "decode")).toStrictEqual(argument("bytes", 0));
-      expect(expectErr(compile(v), "compile")).toStrictEqual(argument("program", 0));
-      expect(expectErr(evaluate(v, data), "evaluate's program")).toStrictEqual(argument("programOrCompiled", 0));
-      expect(expectErr(evaluate(program("1"), v), "evaluate's data")).toStrictEqual(argument("value", 1));
+      expect(expectErr(compile(v), "compile")).toStrictEqual(argument("programSource", 0));
+      expect(expectErr(evaluate(v, data), "evaluate's program")).toStrictEqual(argument("givenProgram", 0));
+      expect(expectErr(evaluate(program("1"), v), "evaluate's data")).toStrictEqual(argument("givenData", 1));
       if (x !== undefined) expect(expectErr(evaluate(program("1"), data, { env: v }), "evaluate's env")).toStrictEqual(argument("bindings", 2));
     }
   });
 
   it("for evaluation options: a gas limit not whole, an unpublished schedule, options that are no object", () => {
     const p = program("1");
+    // the literal's 10, the inputs' bytes and the one-byte result's
+    const charged = 10 + inputs(p, data) + IO_CHARGES_V2.resultByte;
     for (const gasLimit of [1.5, -1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "5", null, Object(5n)]) {
       expect(expectErr(evaluate(p, data, { gasLimit: gasLimit as never }), `gas limit ${String(gasLimit)}`)).toStrictEqual(argument("wholeNumber", 2));
     }
-    expect(expectErr(evaluate(p, data, { schedule: { ...SCHEDULE_V1 } }), "a copied schedule")).toStrictEqual(argument("gasSchedule", 2));
+    expect(expectErr(evaluate(p, data, { schedule: { ...SCHEDULE_V2 } }), "a copied schedule")).toStrictEqual(argument("gasSchedule", 2));
     expect(expectErr(evaluate(p, data, null as never), "null options")).toStrictEqual(argument("options", 2));
     // a revoked Proxy as the options, or options a getter revokes while they are read, are refused, never thrown on
     const revoked = Proxy.revocable({}, {});
@@ -59,14 +65,17 @@ describe("arguments of the wrong type are TypeMismatch", () => {
     // each field is read once
     const reads: PropertyKey[] = [];
     const counting = new Proxy({ gasLimit: 100 }, { get: (t, k, r) => (reads.push(k), Reflect.get(t, k, r) as unknown) });
-    expect(expectOk(evaluate(p, data, counting), "counted").gasUsed).toBe(10);
+    expect(expectOk(evaluate(p, data, { gasLimit: charged }), "at its charges").gasUsed).toBe(charged);
+    const countedOutcome = expectOk(evaluate(p, data, counting), "counted");
+    expect(countedOutcome.result).toMatchObject({ ok: false, error: { kind: "OutOfGas", available: 100 } });
+    expect(countedOutcome.gasUsed).toBe(100);
     expect(reads).toEqual(["env", "gasLimit", "schedule"]);
     expect(expectErr(evaluate(p, data, { env: Value.null as never }), "a non-map env")).toStrictEqual(argument("bindings", 2));
-    expect(expectOk(evaluate(p, data, { gasLimit: Number.MAX_SAFE_INTEGER }), "the largest limit").gasUsed).toBe(10);
+    expect(expectOk(evaluate(p, data, { gasLimit: Number.MAX_SAFE_INTEGER }), "the largest limit").gasUsed).toBe(charged);
     expect(expectOk(evaluate(p, data, { gasLimit: 0 }), "no gas").result).toMatchObject({ ok: false, error: { kind: "OutOfGas", available: 0 } });
     // a bigint limit is the same limit as the number of its value
     expect(expectOk(evaluate(p, data, { gasLimit: 100n }), "a bigint limit")).toStrictEqual(expectOk(evaluate(p, data, { gasLimit: 100 }), "a number limit"));
-    expect(expectOk(evaluate(p, data, { gasLimit: BigInt(MAX_GAS_LIMIT) }), "the largest limit as a bigint").gasUsed).toBe(10);
+    expect(expectOk(evaluate(p, data, { gasLimit: BigInt(MAX_GAS_LIMIT) }), "the largest limit as a bigint").gasUsed).toBe(charged);
     expect(expectOk(evaluate(p, data, { gasLimit: 0n }), "no gas as a bigint").result).toMatchObject({ ok: false, error: { kind: "OutOfGas", available: 0 } });
   });
 
@@ -196,14 +205,15 @@ describe("host bindings", () => {
 });
 
 describe("programs", () => {
-  it("evaluate alike whether compiled first or not, and a program that does not compile uses no gas", () => {
+  it("evaluate alike whether compiled first or not, and a program that does not compile is refused after its inputs' charges", () => {
     const p = program('{"+": [1, {"var": "x"}]}');
     const a = expectOk(evaluate(p, data), "evaluates");
     const b = expectOk(evaluate(expectOk(compile(p), "compiles"), data), "evaluates compiled");
     expect(a).toEqual(b);
     expect(a.result).toEqual({ ok: true, value: expectOk(Value.int(3n), "3") });
-    const bad = expectOk(evaluate(program('{"if": [true]}'), data), "evaluates");
-    expect(bad).toMatchObject({ gasUsed: 0, result: { ok: false, error: { kind: "Malformed" } } });
+    const uncompilable = program('{"if": [true]}');
+    const bad = expectOk(evaluate(uncompilable, data), "evaluates");
+    expect(bad).toMatchObject({ gasUsed: inputs(uncompilable, data), result: { ok: false, error: { kind: "Malformed" } } });
   });
 
   it("round-trip through their canonical form and its encoding, with one identity", () => {

@@ -18,18 +18,50 @@ func DecodeDecimal(v core.Value) (Decimal, error) {
 	return core.Matching{Pattern: core.PatternDecimal}.Decode(v)
 }
 
+// DecimalCodec is Decimal's codec (EncodeDecimal, DecodeDecimal), as composites and entry points take it.
+type DecimalCodec struct{ core.NoMisuse }
+
+// Encode is EncodeDecimal.
+func (DecimalCodec) Encode(x Decimal, at core.Encoding) (core.Value, error) {
+	return EncodeDecimal(x, at)
+}
+
+// Decode is DecodeDecimal.
+func (DecimalCodec) Decode(v core.Value) (Decimal, error) {
+	return DecodeDecimal(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *DecimalCodec) IsNil() bool { return c == nil }
+
 // DecimalLeaves is `decimal-leaves` (shared/schemas/poseidon-vectors.cddl).
 type DecimalLeaves = core.TextMap[Decimal]
 
 // EncodeDecimalLeaves is the canonical value of x, encoded at at.
 func EncodeDecimalLeaves(x DecimalLeaves, at core.Encoding) (core.Value, error) {
-	return core.TextMapCodec[Decimal]{Enc: EncodeDecimal, Dec: DecodeDecimal}.Encode(x, at)
+	return core.TextMapCodec[Decimal]{Value: DecimalCodec{}}.Encode(x, at)
 }
 
 // DecodeDecimalLeaves is the DecimalLeaves of v.
 func DecodeDecimalLeaves(v core.Value) (DecimalLeaves, error) {
-	return core.TextMapCodec[Decimal]{Enc: EncodeDecimal, Dec: DecodeDecimal}.Decode(v)
+	return core.TextMapCodec[Decimal]{Value: DecimalCodec{}}.Decode(v)
 }
+
+// DecimalLeavesCodec is DecimalLeaves's codec (EncodeDecimalLeaves, DecodeDecimalLeaves), as composites and entry points take it.
+type DecimalLeavesCodec struct{ core.NoMisuse }
+
+// Encode is EncodeDecimalLeaves.
+func (DecimalLeavesCodec) Encode(x DecimalLeaves, at core.Encoding) (core.Value, error) {
+	return EncodeDecimalLeaves(x, at)
+}
+
+// Decode is DecodeDecimalLeaves.
+func (DecimalLeavesCodec) Decode(v core.Value) (DecimalLeaves, error) {
+	return DecodeDecimalLeaves(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *DecimalLeavesCodec) IsNil() bool { return c == nil }
 
 // PoseidonBuildVector is `poseidon-build-vector` (shared/schemas/poseidon-vectors.cddl).
 //
@@ -56,7 +88,7 @@ func EncodePoseidonBuildVector(x PoseidonBuildVector, at core.Encoding) (core.Va
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.VecOf[PoseidonEntry]{Lo: 0, Hi: -1, Enc: EncodePoseidonEntry, Dec: DecodePoseidonEntry}.Encode(x.Entries, inner)
+	f1, err := core.VecOf[PoseidonEntry]{Lo: 0, Hi: core.None[int](), Elem: PoseidonEntryCodec{}}.Encode(x.Entries, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -73,20 +105,36 @@ func DecodePoseidonBuildVector(v core.Value) (PoseidonBuildVector, error) {
 	if err != nil {
 		return PoseidonBuildVector{}, err
 	}
-	f0, err := core.Required(f, "depth", core.DecodeUint)
+	f0, err := core.Required(f, "depth", core.UintCodec{})
 	if err != nil {
 		return PoseidonBuildVector{}, err
 	}
-	f1, err := core.Required(f, "entries", core.VecOf[PoseidonEntry]{Lo: 0, Hi: -1, Enc: EncodePoseidonEntry, Dec: DecodePoseidonEntry}.Decode)
+	f1, err := core.Required(f, "entries", core.VecOf[PoseidonEntry]{Lo: 0, Hi: core.None[int](), Elem: PoseidonEntryCodec{}})
 	if err != nil {
 		return PoseidonBuildVector{}, err
 	}
-	f2, err := core.Required(f, "root", DecodeDecimal)
+	f2, err := core.Required(f, "root", DecimalCodec{})
 	if err != nil {
 		return PoseidonBuildVector{}, err
 	}
 	return PoseidonBuildVector{Depth: f0, Entries: f1, Root: f2}, nil
 }
+
+// PoseidonBuildVectorCodec is PoseidonBuildVector's codec (EncodePoseidonBuildVector, DecodePoseidonBuildVector), as composites and entry points take it.
+type PoseidonBuildVectorCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonBuildVector.
+func (PoseidonBuildVectorCodec) Encode(x PoseidonBuildVector, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonBuildVector(x, at)
+}
+
+// Decode is DecodePoseidonBuildVector.
+func (PoseidonBuildVectorCodec) Decode(v core.Value) (PoseidonBuildVector, error) {
+	return DecodePoseidonBuildVector(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonBuildVectorCodec) IsNil() bool { return c == nil }
 
 // PoseidonEntry is `poseidon-entry` (shared/schemas/poseidon-vectors.cddl).
 type PoseidonEntry struct {
@@ -120,16 +168,32 @@ func DecodePoseidonEntry(v core.Value) (PoseidonEntry, error) {
 	if err != nil {
 		return PoseidonEntry{}, err
 	}
-	f0, err := core.Required(f, "position", DecodeDecimal)
+	f0, err := core.Required(f, "position", DecimalCodec{})
 	if err != nil {
 		return PoseidonEntry{}, err
 	}
-	f1, err := core.Required(f, "leaf", DecodeDecimal)
+	f1, err := core.Required(f, "leaf", DecimalCodec{})
 	if err != nil {
 		return PoseidonEntry{}, err
 	}
 	return PoseidonEntry{Position: f0, Leaf: f1}, nil
 }
+
+// PoseidonEntryCodec is PoseidonEntry's codec (EncodePoseidonEntry, DecodePoseidonEntry), as composites and entry points take it.
+type PoseidonEntryCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonEntry.
+func (PoseidonEntryCodec) Encode(x PoseidonEntry, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonEntry(x, at)
+}
+
+// Decode is DecodePoseidonEntry.
+func (PoseidonEntryCodec) Decode(v core.Value) (PoseidonEntry, error) {
+	return DecodePoseidonEntry(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonEntryCodec) IsNil() bool { return c == nil }
 
 // PoseidonHashVector is `poseidon-hash-vector` (shared/schemas/poseidon-vectors.cddl).
 type PoseidonHashVector struct {
@@ -146,7 +210,7 @@ func EncodePoseidonHashVector(x PoseidonHashVector, at core.Encoding) (core.Valu
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.VecOf[Decimal]{Lo: 1, Hi: 4, Enc: EncodeDecimal, Dec: DecodeDecimal}.Encode(x.Inputs, inner)
+	f0, err := core.VecOf[Decimal]{Lo: 1, Hi: core.Some(4), Elem: DecimalCodec{}}.Encode(x.Inputs, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -163,16 +227,32 @@ func DecodePoseidonHashVector(v core.Value) (PoseidonHashVector, error) {
 	if err != nil {
 		return PoseidonHashVector{}, err
 	}
-	f0, err := core.Required(f, "inputs", core.VecOf[Decimal]{Lo: 1, Hi: 4, Enc: EncodeDecimal, Dec: DecodeDecimal}.Decode)
+	f0, err := core.Required(f, "inputs", core.VecOf[Decimal]{Lo: 1, Hi: core.Some(4), Elem: DecimalCodec{}})
 	if err != nil {
 		return PoseidonHashVector{}, err
 	}
-	f1, err := core.Required(f, "output", DecodeDecimal)
+	f1, err := core.Required(f, "output", DecimalCodec{})
 	if err != nil {
 		return PoseidonHashVector{}, err
 	}
 	return PoseidonHashVector{Inputs: f0, Output: f1}, nil
 }
+
+// PoseidonHashVectorCodec is PoseidonHashVector's codec (EncodePoseidonHashVector, DecodePoseidonHashVector), as composites and entry points take it.
+type PoseidonHashVectorCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonHashVector.
+func (PoseidonHashVectorCodec) Encode(x PoseidonHashVector, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonHashVector(x, at)
+}
+
+// Decode is DecodePoseidonHashVector.
+func (PoseidonHashVectorCodec) Decode(v core.Value) (PoseidonHashVector, error) {
+	return DecodePoseidonHashVector(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonHashVectorCodec) IsNil() bool { return c == nil }
 
 // PoseidonMerkleVector is `poseidon-merkle-vector` (shared/schemas/poseidon-vectors.cddl).
 type PoseidonMerkleVector struct {
@@ -207,7 +287,7 @@ func EncodePoseidonMerkleVector(x PoseidonMerkleVector, at core.Encoding) (core.
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := core.VecOf[PoseidonProofVector]{Lo: 0, Hi: -1, Enc: EncodePoseidonProofVector, Dec: DecodePoseidonProofVector}.Encode(x.Proofs, inner)
+	f3, err := core.VecOf[PoseidonProofVector]{Lo: 0, Hi: core.None[int](), Elem: PoseidonProofVectorCodec{}}.Encode(x.Proofs, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -220,24 +300,40 @@ func DecodePoseidonMerkleVector(v core.Value) (PoseidonMerkleVector, error) {
 	if err != nil {
 		return PoseidonMerkleVector{}, err
 	}
-	f0, err := core.Required(f, "depth", core.DecodeUint)
+	f0, err := core.Required(f, "depth", core.UintCodec{})
 	if err != nil {
 		return PoseidonMerkleVector{}, err
 	}
-	f1, err := core.Required(f, "leaves", DecodeDecimalLeaves)
+	f1, err := core.Required(f, "leaves", DecimalLeavesCodec{})
 	if err != nil {
 		return PoseidonMerkleVector{}, err
 	}
-	f2, err := core.Required(f, "root", DecodeDecimal)
+	f2, err := core.Required(f, "root", DecimalCodec{})
 	if err != nil {
 		return PoseidonMerkleVector{}, err
 	}
-	f3, err := core.Required(f, "proofs", core.VecOf[PoseidonProofVector]{Lo: 0, Hi: -1, Enc: EncodePoseidonProofVector, Dec: DecodePoseidonProofVector}.Decode)
+	f3, err := core.Required(f, "proofs", core.VecOf[PoseidonProofVector]{Lo: 0, Hi: core.None[int](), Elem: PoseidonProofVectorCodec{}})
 	if err != nil {
 		return PoseidonMerkleVector{}, err
 	}
 	return PoseidonMerkleVector{Depth: f0, Leaves: f1, Root: f2, Proofs: f3}, nil
 }
+
+// PoseidonMerkleVectorCodec is PoseidonMerkleVector's codec (EncodePoseidonMerkleVector, DecodePoseidonMerkleVector), as composites and entry points take it.
+type PoseidonMerkleVectorCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonMerkleVector.
+func (PoseidonMerkleVectorCodec) Encode(x PoseidonMerkleVector, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonMerkleVector(x, at)
+}
+
+// Decode is DecodePoseidonMerkleVector.
+func (PoseidonMerkleVectorCodec) Decode(v core.Value) (PoseidonMerkleVector, error) {
+	return DecodePoseidonMerkleVector(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonMerkleVectorCodec) IsNil() bool { return c == nil }
 
 // PoseidonProofVector is `poseidon-proof-vector` (shared/schemas/poseidon-vectors.cddl).
 type PoseidonProofVector struct {
@@ -258,7 +354,7 @@ func EncodePoseidonProofVector(x PoseidonProofVector, at core.Encoding) (core.Va
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.VecOf[Decimal]{Lo: 0, Hi: -1, Enc: EncodeDecimal, Dec: DecodeDecimal}.Encode(x.Siblings, inner)
+	f1, err := core.VecOf[Decimal]{Lo: 0, Hi: core.None[int](), Elem: DecimalCodec{}}.Encode(x.Siblings, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -271,16 +367,32 @@ func DecodePoseidonProofVector(v core.Value) (PoseidonProofVector, error) {
 	if err != nil {
 		return PoseidonProofVector{}, err
 	}
-	f0, err := core.Required(f, "position", DecodeDecimal)
+	f0, err := core.Required(f, "position", DecimalCodec{})
 	if err != nil {
 		return PoseidonProofVector{}, err
 	}
-	f1, err := core.Required(f, "siblings", core.VecOf[Decimal]{Lo: 0, Hi: -1, Enc: EncodeDecimal, Dec: DecodeDecimal}.Decode)
+	f1, err := core.Required(f, "siblings", core.VecOf[Decimal]{Lo: 0, Hi: core.None[int](), Elem: DecimalCodec{}})
 	if err != nil {
 		return PoseidonProofVector{}, err
 	}
 	return PoseidonProofVector{Position: f0, Siblings: f1}, nil
 }
+
+// PoseidonProofVectorCodec is PoseidonProofVector's codec (EncodePoseidonProofVector, DecodePoseidonProofVector), as composites and entry points take it.
+type PoseidonProofVectorCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonProofVector.
+func (PoseidonProofVectorCodec) Encode(x PoseidonProofVector, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonProofVector(x, at)
+}
+
+// Decode is DecodePoseidonProofVector.
+func (PoseidonProofVectorCodec) Decode(v core.Value) (PoseidonProofVector, error) {
+	return DecodePoseidonProofVector(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonProofVectorCodec) IsNil() bool { return c == nil }
 
 // PoseidonVectors is `poseidon-vectors` (shared/schemas/poseidon-vectors.cddl).
 type PoseidonVectors struct {
@@ -308,7 +420,7 @@ func EncodePoseidonVectors(x PoseidonVectors, at core.Encoding) (core.Value, err
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[PoseidonHashVector]{Lo: 0, Hi: -1, Enc: EncodePoseidonHashVector, Dec: DecodePoseidonHashVector}.Encode(x.Poseidon, inner)
+	f2, err := core.VecOf[PoseidonHashVector]{Lo: 0, Hi: core.None[int](), Elem: PoseidonHashVectorCodec{}}.Encode(x.Poseidon, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -316,7 +428,7 @@ func EncodePoseidonVectors(x PoseidonVectors, at core.Encoding) (core.Value, err
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := core.VecOf[PoseidonBuildVector]{Lo: 0, Hi: -1, Enc: EncodePoseidonBuildVector, Dec: DecodePoseidonBuildVector}.Encode(x.Builds, inner)
+	f4, err := core.VecOf[PoseidonBuildVector]{Lo: 0, Hi: core.None[int](), Elem: PoseidonBuildVectorCodec{}}.Encode(x.Builds, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -329,23 +441,39 @@ func DecodePoseidonVectors(v core.Value) (PoseidonVectors, error) {
 	if err != nil {
 		return PoseidonVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/zk.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/zk.md"}); err != nil {
 		return PoseidonVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 1}); err != nil {
 		return PoseidonVectors{}, err
 	}
-	f2, err := core.Required(f, "poseidon", core.VecOf[PoseidonHashVector]{Lo: 0, Hi: -1, Enc: EncodePoseidonHashVector, Dec: DecodePoseidonHashVector}.Decode)
+	f2, err := core.Required(f, "poseidon", core.VecOf[PoseidonHashVector]{Lo: 0, Hi: core.None[int](), Elem: PoseidonHashVectorCodec{}})
 	if err != nil {
 		return PoseidonVectors{}, err
 	}
-	f3, err := core.Required(f, "merkle", DecodePoseidonMerkleVector)
+	f3, err := core.Required(f, "merkle", PoseidonMerkleVectorCodec{})
 	if err != nil {
 		return PoseidonVectors{}, err
 	}
-	f4, err := core.Required(f, "builds", core.VecOf[PoseidonBuildVector]{Lo: 0, Hi: -1, Enc: EncodePoseidonBuildVector, Dec: DecodePoseidonBuildVector}.Decode)
+	f4, err := core.Required(f, "builds", core.VecOf[PoseidonBuildVector]{Lo: 0, Hi: core.None[int](), Elem: PoseidonBuildVectorCodec{}})
 	if err != nil {
 		return PoseidonVectors{}, err
 	}
 	return PoseidonVectors{Poseidon: f2, Merkle: f3, Builds: f4}, nil
 }
+
+// PoseidonVectorsCodec is PoseidonVectors's codec (EncodePoseidonVectors, DecodePoseidonVectors), as composites and entry points take it.
+type PoseidonVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonVectors.
+func (PoseidonVectorsCodec) Encode(x PoseidonVectors, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonVectors(x, at)
+}
+
+// Decode is DecodePoseidonVectors.
+func (PoseidonVectorsCodec) Decode(v core.Value) (PoseidonVectors, error) {
+	return DecodePoseidonVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonVectorsCodec) IsNil() bool { return c == nil }

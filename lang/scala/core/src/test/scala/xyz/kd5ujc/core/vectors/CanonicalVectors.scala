@@ -4,11 +4,13 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, Paths}
 
 import cats.effect.{ExitCode, IO, IOApp}
+import cats.syntax.all._
 
 import xyz.kd5ujc.core.canonical.CanonicalWire.given
-import xyz.kd5ujc.core.canonical.{Canonical, CanonicalError, CanonicalGens, CanonicalJson, CanonicalValue, Cbor, WireProjection}
+import xyz.kd5ujc.core.canonical._
 import xyz.kd5ujc.core.hash._
 import xyz.kd5ujc.core.vectors.VectorJson.{arr, num, obj, str}
+import xyz.kd5ujc.models.canonical_vectors.CanonicalLimitEncoding
 import xyz.kd5ujc.models.codec_errors.RenderError
 import xyz.kd5ujc.test.{fixture, fixtureAt, unexpected}
 
@@ -17,7 +19,7 @@ import scodec.bits.{ByteVector, hex}
 /** The conformance vectors for docs/specs/canonical-encoding.md; every SDK must reproduce them. */
 object CanonicalVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "canonical_encoding_v2.json")
+  val path: Path = Paths.get("shared", "vectors", "canonical_encoding_v3.json")
 
   private val tagName = "dilf4s/vectors/canonical/v1"
   private val tag = DomainTag(tagName).fixture
@@ -210,7 +212,9 @@ object CanonicalVectors {
       )
       .fixture,
     // the widest parts a rational has (CanonicalValue.MaxRationalBits), for either sign; the last pair
-    // is consecutive Fibonacci numbers, coprime and the slowest gcd of its width
+    // is consecutive Fibonacci numbers, coprime and Euclid's worst case for its width (the binary gcd that
+    // the JVM and Rust run on parts this close in length takes its most steps on consecutive Jacobsthal
+    // numbers, among many other pairs)
     s"rational((2^$RationalBits-1)/2)"                     -> rational(Edge - 1, 2),
     s"rational(-2^$RationalBits/3)"                        -> rational(-Edge, 3),
     s"rational(2/(2^$RationalBits-1))"                     -> rational(2, Edge - 1),
@@ -260,58 +264,203 @@ object CanonicalVectors {
   )
 
   /**
-   * Budgeted calls (canonical-encoding.md §2, §3): `Cbor.encodeWithin` ("cbor") or `CanonicalJson.renderWithin`
-   * ("json") of a value within a limit, each at the output's length and one byte under it, refused from the weight or
-   * as measured; and JSON's first fault in writing order, a part past the limit or what JSON cannot write.
+   * A limit case's value: `leaf`, then each template wrapped around it its number of times with the value so far shared
+   * (BuiltValues), so a value past a ceiling is a few nodes in memory and a few bytes in the file.
    */
-  val limitCases: List[(String, String, CanonicalValue, List[Long])] = {
-    def at(encoding: String, v: CanonicalValue): List[Long] = {
-      val length =
-        if (encoding == "cbor") CanonicalGens.encoded(v).size
-        else CanonicalJson.render(v).map(_.getBytes(UTF_8).length.toLong).fixture
-      List(length, length - 1)
+  final case class Shared(leaf: CanonicalValue, wraps: List[(CanonicalValue, Int)]) {
+    def value: CanonicalValue = BuiltValues.build(BuiltValues.Built(leaf, wraps.map(BuiltValues.Wrap(_, _)))).fixture
+
+    /** The leaf's canonical CBOR, as hex. */
+    def leafHex: String = CanonicalGens.encoded(leaf).toHex
+
+    /** Each wrap's template, as the hex of its canonical CBOR, and its number of times. */
+    def wrapsHex: List[(String, Int)] = wraps.map { case (t, n) => CanonicalGens.encoded(t).toHex -> n }
+  }
+
+  object Shared {
+    def of(v: CanonicalValue): Shared = Shared(v, Nil)
+
+    /** 2^31 nulls in pairs of pairs, 31 deep: weight 2^32 - 1, past both ceilings, refused from its weight. */
+    val pastCeiling: Shared = Shared(CanonicalValue.CNull, List(BuiltValues.Pair -> 31))
+  }
+
+  /** A limit past both ceilings (conformance.md §4), which every SDK applies as its ceiling. */
+  val beyondCeiling: Long = 1L << 40
+
+  /**
+   * Budgeted calls (canonical-encoding.md §2, §3, §4): `Cbor.encodeWithin` ("cbor"), `CanonicalJson.renderWithin`
+   * ("json") or `TaggedHash.valueWithin` ("contentHash") of a value within a limit, at the output's length and one byte
+   * under it (and one over, for the content hash), refused from the weight or as measured; JSON's first fault in
+   * writing order, a part past the limit or what JSON cannot write; and a limit past the ceiling, applied as the
+   * ceiling, for a value within it and one past it.
+   */
+  val limitCases: List[(String, CanonicalLimitEncoding, Shared, List[Long])] = {
+    def length(encoding: CanonicalLimitEncoding, v: CanonicalValue): Long = encoding match {
+      case CanonicalLimitEncoding.Cbor | CanonicalLimitEncoding.ContentHash => CanonicalGens.encoded(v).size
+      case CanonicalLimitEncoding.Json => CanonicalJson.render(v).map(_.getBytes(UTF_8).length.toLong).fixture
     }
+    def at(encoding: CanonicalLimitEncoding, v: CanonicalValue): List[Long] = {
+      val n = length(encoding, v)
+      List(n, n - 1)
+    }
+    def around(encoding: CanonicalLimitEncoding, v: CanonicalValue): List[Long] = {
+      val n = length(encoding, v)
+      List(n - 1, n, n + 1)
+    }
+    import CanonicalLimitEncoding.{Cbor => C, ContentHash => H, Json => J}
     val abc = text("abc")
     val nested = parsed("""{"b":[1,0.5,true,null,"é"],"a":{"k":-18446744073709551617}}""")
     val escaped = text("a\"\\\n\u0001é😀")
     val withBytes = array(CanonicalValue.CInt(1), CanonicalValue.CBytes(hex"01"))
+    val wide = CanonicalValue.CInt((1L << 32) - 1)
+    val bytes = CanonicalValue.CBytes(hex"0102030405")
+    val past = "a value past the ceiling, built with shared parts: TooLarge at the ceiling, from its weight"
+    val within = "a value within a limit past the ceiling, which is applied as the ceiling"
     List(
-      ("cbor: a text, its weight past one byte under its length", "cbor", abc, at("cbor", abc)),
+      ("cbor: a text, its weight past one byte under its length", C, Shared.of(abc), at(C, abc)),
+      ("cbor: 2^32 - 1, weight 1 in 5 bytes, measured past one byte under", C, Shared.of(wide), at(C, wide)),
+      ("cbor: a nested value", C, Shared.of(nested), at(C, nested)),
+      ("cbor: null within 0 bytes", C, Shared.of(CanonicalValue.CNull), List(0L)),
+      ("cbor: bytes, within their length and one under", C, Shared.of(bytes), at(C, bytes)),
+      ("json: a text, measured past one byte under its length", J, Shared.of(abc), at(J, abc)),
+      ("json: an escaped text, longer than its weight", J, Shared.of(escaped), at(J, escaped)),
+      ("json: a nested value, members in code-point order", J, Shared.of(nested), at(J, nested)),
+      ("json: bytes after a part that fits: TooLarge within 4, NotJsonRepresentable within 5", J, Shared.of(withBytes), List(4L, 5L)),
       (
-        "cbor: 2^32 - 1, weight 1 in 5 bytes, measured past one byte under",
-        "cbor",
-        CanonicalValue.CInt((1L << 32) - 1),
-        at("cbor", CanonicalValue.CInt((1L << 32) - 1))
+        "json: a non-terminating rational: TooLarge from its weight, else NotJsonRepresentable",
+        J,
+        Shared.of(rational(1, 3)),
+        List(1L, 1000L)
       ),
-      ("cbor: a nested value", "cbor", nested, at("cbor", nested)),
-      ("cbor: null within 0 bytes", "cbor", CanonicalValue.CNull, List(0L)),
-      (
-        "cbor: bytes, within their length and one under",
-        "cbor",
-        CanonicalValue.CBytes(hex"0102030405"),
-        at("cbor", CanonicalValue.CBytes(hex"0102030405"))
-      ),
-      ("json: a text, measured past one byte under its length", "json", abc, at("json", abc)),
-      ("json: an escaped text, longer than its weight", "json", escaped, at("json", escaped)),
-      ("json: a nested value, members in code-point order", "json", nested, at("json", nested)),
-      ("json: bytes after a part that fits: TooLarge within 4, NotJsonRepresentable within 5", "json", withBytes, List(4L, 5L)),
-      ("json: a non-terminating rational: TooLarge from its weight, else NotJsonRepresentable", "json", rational(1, 3), List(1L, 1000L))
+      (s"cbor: $within", C, Shared.of(abc), List(beyondCeiling)),
+      (s"cbor: $past", C, Shared.pastCeiling, List(beyondCeiling)),
+      (s"json: $within", J, Shared.of(abc), List(beyondCeiling)),
+      (s"json: $past", J, Shared.pastCeiling, List(beyondCeiling)),
+      ("contentHash: a nested value, one byte under its encoding's length, at it and one over", H, Shared.of(nested), around(H, nested)),
+      (s"contentHash: $within", H, Shared.of(abc), List(beyondCeiling)),
+      (s"contentHash: $past", H, Shared.pastCeiling, List(beyondCeiling))
     )
   }
 
-  /** A budgeted call's outcome: its output, or its whole refusal (cbor.encodeWithin's, json.renderWithin's). */
-  private def limitCase(name: String, encoding: String, v: CanonicalValue, maxBytes: Long): VectorJson = {
-    val result: Either[List[(String, VectorJson)], String] =
-      if (encoding == "cbor") Cbor.encodeWithin(v, maxBytes).left.map(e => List("encodeError" -> typed(e))).map(_.toHex)
-      else CanonicalJson.renderWithin(v, maxBytes).left.map(e => List("renderError" -> typed(e)))
+  /** A built value's leaf and steps, as a limit row writes them (canonical-built-wrap, merkle-built-wrap). */
+  private def sharedFields(v: Shared): List[(String, VectorJson)] =
+    ("value" -> str(v.leafHex)) :: Option
+      .when(v.wraps.nonEmpty)("steps" -> arr(v.wrapsHex.map { case (t, n) => obj("template" -> str(t), "times" -> num(n)) }))
+      .toList
+
+  /**
+   * A budgeted call's outcome: its output, or its whole refusal (cbor.encodeWithin's and the content hash's encode
+   * error, json.renderWithin's render error).
+   */
+  private def limitCase(name: String, encoding: CanonicalLimitEncoding, v: Shared, maxBytes: Long): VectorJson = {
+    val value = v.value
+    val result: Either[List[(String, VectorJson)], String] = encoding match {
+      case CanonicalLimitEncoding.Cbor        => Cbor.encodeWithin(value, maxBytes).bimap(e => List("encodeError" -> typed(e)), _.toHex)
+      case CanonicalLimitEncoding.Json        => CanonicalJson.renderWithin(value, maxBytes).leftMap(e => List("renderError" -> typed(e)))
+      case CanonicalLimitEncoding.ContentHash => sha256.valueWithin(value, maxBytes).bimap(e => List("encodeError" -> typed(e)), _.hex)
+    }
     obj(
-      List(
-        "name"     -> str(name),
-        "encoding" -> str(encoding),
-        "value"    -> str(CanonicalGens.encoded(v).toHex),
+      (List("name" -> str(name), "encoding" -> str(encoding.wire)) ++ sharedFields(v) ++ List(
         "maxBytes" -> num(maxBytes),
         "outcome"  -> result.fold(fields => obj(fields*), _ => str("accepted"))
-      ) ++ result.toOption.map(o => "output" -> str(o)).toList*
+      ) ++ result.toOption.map(o => "output" -> str(o)).toList)*
+    )
+  }
+
+  /**
+   * A typed encoder's text-keyed map of integers in 0..0 (canonical-encoding.md section 2): its name, its entries in
+   * the order a caller gives them, and its weight budget. The values are taken in the canonical order of the encoded
+   * keys, whatever order the caller's map gives or keeps them in: of two refused values, the shorter key's, given in
+   * either order; within one UTF-8 length, code-point order; a key's UTF-8 length, not its UTF-16 one; code-point
+   * order, not UTF-16 order (a supplementary code point and one in U+E000..U+FFFF); a value refused and the budget
+   * passed at another, at a value or at a key, either way round; and a map within its weight, and one under it.
+   */
+  val typedMapCases: List[(String, List[(String, Long)], Long)] = {
+    val default = Codec.DefaultEncodingWeight
+    List(
+      ("two values refused: the shorter key's, though code-point order puts it last", List("aa" -> 1L, "z" -> 5L), default),
+      ("two values refused, the shorter key given first: the shorter key's", List("z" -> 5L, "aa" -> 1L), default),
+      ("two values refused under keys of one UTF-8 length: the first in code-point order", List("b" -> 1L, "a" -> 5L), default),
+      ("a key's UTF-8 length, not its UTF-16 length: 3 bytes before 4", List("😀" -> 5L, "abc" -> 1L), default),
+      ("code-point order, not UTF-16 order: U+E000 before U+10000", List("\ud800\udc00" -> 5L, "\ue000a" -> 1L), default),
+      ("the budget passed at the shorter key's value, before the longer key's refused value", List("aa" -> 1L, "z" -> 0L), 1L),
+      ("the budget passed at the shorter key, before the longer key's refused value", List("aa" -> 1L, "z" -> 0L), 3L),
+      ("the longer key's refused value, once the shorter key fits", List("aa" -> 1L, "z" -> 0L), 4L),
+      ("the shorter key's refused value, before the budget passed at the longer key", List("aa" -> 0L, "z" -> 5L), 3L),
+      ("every value within it, at its weight: accepted, the keys in the encoded order", List("aa" -> 0L, "z" -> 0L), 8L),
+      ("every value within it, one under its weight: the longer key passes the budget", List("aa" -> 0L, "z" -> 0L), 7L)
+    )
+  }
+
+  /** A typed map row's outcome: its encoding, or the typed encoder's whole refusal, a CanonicalError or TooLarge. */
+  private def typedMapCase(name: String, entries: List[(String, Long)], budget: Long): VectorJson =
+    typedMapRow(
+      name,
+      "entries" -> arr(entries.map { case (k, v) => obj("key" -> str(k), "value" -> num(v)) }),
+      budget,
+      Codec.textMap(Codec.longIn(0L, 0L)).encodeWithin(CanonicalEntries.from(entries).fixture, budget)
+    )
+
+  /** An inner map's key: `text` written `times` times over. */
+  final case class RepeatedText(text: String, times: Int) {
+    def built: String = text * times
+  }
+
+  /**
+   * A typed encoder's text map of text maps of any whose inner values are all null (canonical-encoding.md section 2):
+   * its name, its outer keys each with its inner map's keys, in the order a caller gives them, and its weight budget.
+   * "a" drops a null under a key of 2^24 - 12 bytes, which leaves the allowance 10, and "b" opens within a budget of 20
+   * with 15 of it left, so "b" can hold 7 + 5 = 12 entries: 13 are refused by their count, the budget, as "b" opens, and
+   * 12 by the allowance, at the third dropped key; two exhaust the allowance exactly, and are accepted.
+   */
+  val typedNullMapCases: List[(String, List[(String, List[RepeatedText])], Long)] = {
+    val spent = "a" -> List(RepeatedText("k", Codec.DefaultEncodingWeight.toInt - 12))
+    def keys(n: Int): List[RepeatedText] = List.tabulate(n)(i => RepeatedText(s"k${10 + i}", 1))
+    List(
+      (
+        "a map past the entries its budget and allowance left can hold: refused by its count, the budget",
+        List(spent, "b" -> keys(13)),
+        20L
+      ),
+      (
+        "a map within the entries its budget and allowance left can hold: the allowance passed at its third dropped key",
+        List(spent, "b" -> keys(12)),
+        20L
+      ),
+      ("nulls that spend the allowance exactly: accepted, each dropped", List(spent, "b" -> keys(2)), 20L)
+    )
+  }
+
+  /** A typed null-maps row's outcome, as [[typedMapCase]]'s: its encoding, or the typed encoder's whole refusal. */
+  private def typedNullMapsCase(name: String, maps: List[(String, List[RepeatedText])], budget: Long): VectorJson = {
+    val built = maps.map {
+      case (k, nulls) => k -> CanonicalEntries.from(nulls.map(_.built -> (CanonicalValue.CNull: CanonicalValue))).fixture
+    }
+    typedMapRow(
+      name,
+      "maps" -> arr(maps.map {
+        case (k, nulls) =>
+          obj("key" -> str(k), "nulls" -> arr(nulls.map(t => obj("text" -> str(t.text), "times" -> num(t.times.toLong)))))
+      }),
+      budget,
+      Codec.textMap(Codec.textMap(Codec.any)).encodeWithin(CanonicalEntries.from(built).fixture, budget)
+    )
+  }
+
+  private def typedMapRow(
+    name:   String,
+    input:  (String, VectorJson),
+    budget: Long,
+    result: Either[Codec.Refusal, CanonicalValue]
+  ): VectorJson = {
+    val outcome = result match {
+      case Left(e: CanonicalError) => obj("error" -> typed(e))
+      case Left(e: Cbor.TooLarge)  => obj("encodeError" -> typed(e))
+      case Right(_)                => str("accepted")
+    }
+    obj(
+      (List("name" -> str(name), input, "budget" -> num(budget), "outcome" -> outcome) ++
+      result.toOption.map(v => "output" -> str(Cbor.encode(v).fixture.toHex)).toList)*
     )
   }
 
@@ -619,7 +768,7 @@ object CanonicalVectors {
 
   def build: VectorJson = obj(
     "spec"                 -> str("docs/specs/canonical-encoding.md"),
-    "version"              -> num(2),
+    "version"              -> num(3),
     "contentHashTag"       -> str(tagName),
     "contentHashAlgorithm" -> str("SHA-256"),
     "json" -> arr(jsonInputs.map { in =>
@@ -652,6 +801,10 @@ object CanonicalVectors {
       }
     }),
     "limits" -> arr(limitCases.flatMap { case (name, encoding, v, limits) => limits.map(limitCase(name, encoding, v, _)) }),
+    "typedMaps" -> arr(
+      typedMapCases.map { case (name, entries, budget) => typedMapCase(name, entries, budget) } ++
+      typedNullMapCases.map { case (name, maps, budget) => typedNullMapsCase(name, maps, budget) }
+    ),
     "cborRejections" -> arr(cborRejections.map { b =>
       Cbor.decode(b).fold(e => obj(("cbor" -> str(b.toHex)) :: refusal(e)*), v => unexpected(v, s"cborRejections ${b.toHex}"))
     }),

@@ -11,7 +11,7 @@ use core::marker::PhantomData;
 
 use sha2::Digest as _;
 
-use crate::cbor;
+use crate::cbor::{self, TooLarge};
 use crate::preview::Preview;
 use crate::value::Value;
 
@@ -271,9 +271,16 @@ impl<H: Hasher> Hashing<H> {
         H::absorb(&mut self.state, data);
     }
 
-    /// Absorbs the canonical encoding of `value`, streamed: [`cbor::encode_into`].
-    pub fn update_value(&mut self, value: &Value) {
-        cbor::encode_into(self, value);
+    /// Absorbs the canonical encoding of `value`, streamed, if it is at most [`cbor::MAX_ENCODED_BYTES`] long:
+    /// [`cbor::encode_into`]. Past the ceiling, [`TooLarge`] before a byte is absorbed.
+    pub fn update_value(&mut self, value: &Value) -> Result<(), TooLarge> {
+        cbor::encode_into(self, value)
+    }
+
+    /// [`Hashing::update_value`] within `max_bytes` (a limit past the ceiling is the ceiling):
+    /// [`cbor::encode_into_within`].
+    pub fn update_value_within(&mut self, value: &Value, max_bytes: usize) -> Result<(), TooLarge> {
+        cbor::encode_into_within(self, value, max_bytes)
     }
 
     /// The digest of everything absorbed.
@@ -361,12 +368,21 @@ impl<H: Hasher> TaggedHash<H> {
         h.finish()
     }
 
-    /// The content hash of a canonical value: the tagged hash of its canonical encoding, streamed into the hash.
-    /// O([`Value::weight`]) time, as [`cbor::encode`], and no memory proportional to the encoding.
-    pub fn content(&self, value: &Value) -> Digest<H> {
+    /// The content hash of a canonical value: the tagged hash of its canonical encoding, streamed into the hash, within
+    /// the ceiling ([`TaggedHash::content_within`] at [`cbor::MAX_ENCODED_BYTES`]): an encoding longer is [`TooLarge`],
+    /// as [`cbor::encode`] refuses it. O([`Value::weight`]) time, and no memory proportional to the encoding.
+    pub fn content(&self, value: &Value) -> Result<Digest<H>, TooLarge> {
+        self.content_within(value, cbor::MAX_ENCODED_BYTES)
+    }
+
+    /// [`TaggedHash::content`], if the encoding is at most `max_bytes` long (a limit past the ceiling is the ceiling),
+    /// with the bounds and the refusal of [`cbor::encode_within`]: settled before the hash absorbs a byte
+    /// ([`cbor::encode_into_within`]), so a refused value is never hashed, not even in part.
+    pub fn content_within(&self, value: &Value, max_bytes: usize) -> Result<Digest<H>, TooLarge> {
+        cbor::fits(value, cbor::applied(max_bytes))?;
         let mut h = self.start();
-        h.update_value(value);
-        h.finish()
+        cbor::stream_value(&mut h, value);
+        Ok(h.finish())
     }
 }
 
@@ -459,25 +475,31 @@ impl HashAlgorithm {
         self.hash_parts(&[&t, &t, message])
     }
 
-    /// The content hash of a canonical value with this algorithm, as [`TaggedHash::content`]: O([`Value::weight`])
-    /// time, as [`cbor::encode`], and no memory proportional to the encoding.
-    pub fn content_hash(self, tag: &DomainTag, value: &Value) -> Vec<u8> {
-        fn run<H: Hasher>(tag: &DomainTag, value: &Value) -> Vec<u8> {
+    /// The content hash of a canonical value with this algorithm, as [`TaggedHash::content`]: within the ceiling, an
+    /// encoding longer being [`TooLarge`]; O([`Value::weight`]) time, and no memory proportional to the encoding.
+    pub fn content_hash(self, tag: &DomainTag, value: &Value) -> Result<Vec<u8>, TooLarge> {
+        self.content_hash_within(tag, value, cbor::MAX_ENCODED_BYTES)
+    }
+
+    /// [`HashAlgorithm::content_hash`], if the encoding is at most `max_bytes` long, as [`TaggedHash::content_within`].
+    pub fn content_hash_within(self, tag: &DomainTag, value: &Value, max_bytes: usize) -> Result<Vec<u8>, TooLarge> {
+        fn run<H: Hasher>(tag: &DomainTag, value: &Value, max_bytes: usize) -> Result<Vec<u8>, TooLarge> {
+            cbor::fits(value, cbor::applied(max_bytes))?;
             let t = H::hash_parts(&[tag.as_str().as_bytes()]);
             let mut h = Hashing::<H>::new();
             h.update(t.as_ref());
             h.update(t.as_ref());
-            h.update_value(value);
-            h.finish().as_bytes().to_vec()
+            cbor::stream_value(&mut h, value);
+            Ok(h.finish().as_bytes().to_vec())
         }
         match self {
-            Self::Sha256 => run::<Sha256>(tag, value),
-            Self::Sha512 => run::<Sha512>(tag, value),
-            Self::Sha3_256 => run::<Sha3_256>(tag, value),
-            Self::Sha3_512 => run::<Sha3_512>(tag, value),
-            Self::Keccak256 => run::<Keccak256>(tag, value),
-            Self::Blake2b256 => run::<Blake2b256>(tag, value),
-            Self::Blake2b512 => run::<Blake2b512>(tag, value),
+            Self::Sha256 => run::<Sha256>(tag, value, max_bytes),
+            Self::Sha512 => run::<Sha512>(tag, value, max_bytes),
+            Self::Sha3_256 => run::<Sha3_256>(tag, value, max_bytes),
+            Self::Sha3_512 => run::<Sha3_512>(tag, value, max_bytes),
+            Self::Keccak256 => run::<Keccak256>(tag, value, max_bytes),
+            Self::Blake2b256 => run::<Blake2b256>(tag, value, max_bytes),
+            Self::Blake2b512 => run::<Blake2b512>(tag, value, max_bytes),
         }
     }
 }

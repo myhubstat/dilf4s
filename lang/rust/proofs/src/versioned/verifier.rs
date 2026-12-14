@@ -10,8 +10,8 @@ use dilf4s_core::value::Value;
 use super::wire::{At, VersionedTrieProof};
 use super::{
     HISTORY_SLOT, Head, STATE_SLOT, StateKey, StateNamespace, VERSION_SLOT, Version, VersionKey, VersionedTrie,
-    VersionedTrieError, VtMalformedReason, VtProofPart, VtProofQuery, VtRootComponent, VtTopSlot, check_value,
-    mismatch, version_hex,
+    VersionedTrieError, VtDigestSubject, VtMalformedReason, VtProofPart, VtProofQuery, VtRootComponent, VtTopSlot,
+    check_value, mismatch, sized_head, sized_root, version_hex,
 };
 use crate::trie::{KeyMode, Lookup, TrieHashing, TrieProof, VerifiedProof};
 
@@ -33,6 +33,13 @@ fn not_covered(query: VtProofQuery) -> VersionedTrieError {
 
 fn malformed(reason: VtMalformedReason) -> VersionedTrieError {
     VersionedTrieError::Malformed { reason }
+}
+
+/// A caller's trusted root, of its algorithm's width (`Malformed` `InvalidDigest`, naming the root, otherwise): checked
+/// before anything else a rule reads, so one of another width is never compared, hashed or hex-encoded whole
+/// (conformance.md sections 5 and 8).
+fn trusted_root<H: Hasher>(root: &Digest<H>) -> Result<(), VersionedTrieError> {
+    sized_root(VtDigestSubject::Root, root).map(drop)
 }
 
 fn keyed<H: Hasher>(listing: Vec<(Vec<u8>, Digest<H>)>) -> Result<Vec<(StateKey, Digest<H>)>, VersionedTrieError> {
@@ -64,7 +71,7 @@ impl<H: Hasher> VerifiedState<'_, H> {
         Ok(match (stored, claimed) {
             (None, None) => true,
             (None, Some(_)) | (Some(_), None) => false,
-            (Some(h), Some(v)) => check_value(key, v).is_ok() && self.hashing.value_of(v) == h,
+            (Some(h), Some(v)) => check_value(key, v).is_ok() && self.hashing.value_of(v).is_ok_and(|d| d == h),
         })
     }
 
@@ -103,7 +110,8 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
     }
 
     /// Rule 1: the head's top trie hashes to `root`, and the proof's top trie verifies with every slot present and
-    /// holding the head's values.
+    /// holding the head's values. The head's version's key, then its roots' widths, are checked before anything is
+    /// hashed ([`Self::root`]); `root` is the caller's, of its algorithm's width ([`trusted_root`]).
     fn bind<'p>(
         &self,
         root: &Digest<H>,
@@ -115,14 +123,15 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         }
         let top = self.checked(self.top, root, VtProofPart::Top, Some(&proof.top))?;
         let vkey = self.vkey(&proof.head.version)?;
+        let (state, history) = sized_head(&proof.head)?;
         let slots = [
             (VERSION_SLOT, VtTopSlot::Version, vkey.as_slice()),
-            (STATE_SLOT, VtTopSlot::StateRoot, proof.head.state_root.as_bytes()),
-            (HISTORY_SLOT, VtTopSlot::HistoryRoot, proof.head.history_root.as_bytes()),
+            (STATE_SLOT, VtTopSlot::StateRoot, state),
+            (HISTORY_SLOT, VtTopSlot::HistoryRoot, history),
         ];
         for (key, slot, value) in slots {
             match top.lookup(&[key]) {
-                Lookup::Present(h) if h == self.bytes_hash(value) => {}
+                Lookup::Present(h) if h == self.slot_hash(value) => {}
                 Lookup::NotCovered => return Err(not_covered(VtProofQuery::TopSlot { slot })),
                 _ => return Err(malformed(VtMalformedReason::WrongTopSlot { slot })),
             }
@@ -166,7 +175,8 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         let version = || version_hex(vkey);
         match (hist.lookup(vkey), &at.state_root) {
             (Lookup::Present(h), Some(s)) => {
-                if h == self.bytes_hash(s.as_bytes()) {
+                // only a state root of the algorithm's width is hashed, and returned: a committed root has that width
+                if h == self.slot_hash(sized_root(VtDigestSubject::StateRoot, s)?) {
                     Ok(Some(s.clone()))
                 } else {
                     Err(malformed(VtMalformedReason::WrongHistoricalStateRoot { version: version() }))
@@ -190,11 +200,12 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         root: &Digest<H>,
         proof: &VersionedTrieProof<K::Version, H>,
     ) -> Result<Head<K::Version, H>, VersionedTrieError> {
+        trusted_root(root)?;
         let head = self.bind(root, proof)?;
         let hist = self.history(head, proof)?;
         let vkey = self.vkey(&head.version)?;
         let tail = hist.range(&vkey, None).ok_or_else(|| not_covered(VtProofQuery::HistoryFromHead))?;
-        if tail == [(vkey, self.bytes_hash(head.state_root.as_bytes()))] {
+        if tail == [(vkey, self.slot_hash(head.state_root.as_bytes()))] {
             Ok(head.clone())
         } else {
             Err(malformed(VtMalformedReason::InvalidHeadHistory))
@@ -207,6 +218,7 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         root: &Digest<H>,
         proof: &'p VersionedTrieProof<K::Version, H>,
     ) -> Result<VerifiedState<'p, H>, VersionedTrieError> {
+        trusted_root(root)?;
         let head = self.bind(root, proof)?;
         if proof.at.is_some() {
             return Err(malformed(VtMalformedReason::HistoricalProofForCurrent));
@@ -224,6 +236,7 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         proof: &VersionedTrieProof<K::Version, H>,
         u: &K::Version,
     ) -> Result<Option<Digest<H>>, VersionedTrieError> {
+        trusted_root(root)?;
         let uk = self.vkey(u)?;
         let head = self.bind(root, proof)?;
         self.version_root(head, proof, &uk)
@@ -237,6 +250,7 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         proof: &'p VersionedTrieProof<K::Version, H>,
         u: &K::Version,
     ) -> Result<VerifiedState<'p, H>, VersionedTrieError> {
+        trusted_root(root)?;
         let uk = self.vkey(u)?;
         let head = self.bind(root, proof)?;
         let s = self
@@ -251,9 +265,10 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
     }
 
     /// Rule 6: whether `claimed` is exactly the committed versions in `[from, until)` with their state roots, in
-    /// order (no `until` is unbounded). The bounds' keys and every claimed version's key are checked, in that order,
-    /// before the proof is bound; a claimed root is hashed only once the proof is bound and covers the range, and only
-    /// while the claims still match the listing.
+    /// order (no `until` is unbounded). The trusted root's width, the bounds' keys, and each claim's version key and
+    /// then its root's width (`Malformed` `InvalidDigest`, a state root) are checked, in that order, before the proof is
+    /// bound; a claimed root is hashed only once the proof is bound and covers the range, and only while the claims
+    /// still match the listing.
     pub fn verify_versions(
         &self,
         root: &Digest<H>,
@@ -262,30 +277,36 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         until: Option<&K::Version>,
         claimed: &[(K::Version, Digest<H>)],
     ) -> Result<bool, VersionedTrieError> {
+        trusted_root(root)?;
         let fk = self.vkey(from)?;
         let uk = until.map(|u| self.vkey(u)).transpose()?;
-        let keys = claimed.iter().map(|(v, _)| self.vkey(v)).collect::<Result<Vec<_>, VersionedTrieError>>()?;
+        let keys = claimed
+            .iter()
+            .map(|(v, s)| {
+                let k = self.vkey(v)?;
+                sized_root(VtDigestSubject::StateRoot, s).map(|s| (k, s))
+            })
+            .collect::<Result<Vec<_>, VersionedTrieError>>()?;
         let head = self.bind(root, proof)?;
         let hist = self.history(head, proof)?;
         let listing = hist.range(&fk, uk.as_deref()).ok_or_else(|| {
             not_covered(VtProofQuery::Versions { from: version_hex(&fk), until: uk.as_deref().map(version_hex) })
         })?;
         Ok(listing.len() == claimed.len()
-            && listing
-                .iter()
-                .zip(keys.iter().zip(claimed))
-                .all(|((lk, lh), (ck, (_, s)))| lk == ck && *lh == self.bytes_hash(s.as_bytes())))
+            && listing.iter().zip(&keys).all(|((lk, lh), (ck, s))| lk == ck && *lh == self.slot_hash(s)))
     }
 
     /// Rule 5: the latest committed version `p <= t` and its state root, or `None` if every committed version is
-    /// after `t`. The history range `[vkey(p), vkey(t) || 0x00)` must list exactly `p`. The target's key is checked
-    /// before the proof is bound.
+    /// after `t`. The history range `[vkey(p), vkey(t) || 0x00)` must list exactly `p`. The trusted root's width and
+    /// the target's key are checked before the proof is bound. An answer whose state root is not of the algorithm's
+    /// width is never the history's (`WrongAsOfHistory`): it is neither hashed nor copied.
     pub fn verify_as_of(
         &self,
         root: &Digest<H>,
         proof: &VersionedTrieProof<K::Version, H>,
         t: &K::Version,
     ) -> Result<Option<Version<K::Version, H>>, VersionedTrieError> {
+        trusted_root(root)?;
         let tkey = self.vkey(t)?;
         let head = self.bind(root, proof)?;
         let hist = self.history(head, proof)?;
@@ -295,25 +316,31 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
             None => None,
             Some(at) => {
                 let pkey = self.vkey(&at.version)?;
-                let s = at.state_root.clone().ok_or_else(|| malformed(VtMalformedReason::MissingAsOfStateRoot))?;
+                let s = at.state_root.as_ref().ok_or_else(|| malformed(VtMalformedReason::MissingAsOfStateRoot))?;
                 if pkey > tkey {
                     return Err(malformed(VtMalformedReason::AnswerAfterTarget {
                         answer: version_hex(&pkey),
                         target: version_hex(&tkey),
                     }));
                 }
-                Some((pkey, s, at.version.clone()))
+                Some((pkey, s, &at.version))
             }
         };
         let from = found.as_ref().map(|(k, _, _)| k.clone()).unwrap_or_default();
         let listing = hist
             .range(&from, Some(&bound))
             .ok_or_else(|| not_covered(VtProofQuery::HistoryThrough { version: version_hex(&tkey) }))?;
-        let expected: Vec<(Vec<u8>, Digest<H>)> =
-            found.iter().map(|(k, s, _)| (k.clone(), self.bytes_hash(s.as_bytes()))).collect();
+        let not_the_answer = || malformed(VtMalformedReason::WrongAsOfHistory { target: version_hex(&tkey) });
+        let expected = match &found {
+            None => Vec::new(),
+            Some((k, s, _)) => {
+                let s = sized_root(VtDigestSubject::StateRoot, s).map_err(|_| not_the_answer())?;
+                Vec::from([(k.clone(), self.slot_hash(s))])
+            }
+        };
         if listing != expected {
-            return Err(malformed(VtMalformedReason::WrongAsOfHistory { target: version_hex(&tkey) }));
+            return Err(not_the_answer());
         }
-        Ok(found.map(|(_, s, p)| (p, s)))
+        Ok(found.map(|(_, s, p)| (p.clone(), s.clone())))
     }
 }

@@ -44,17 +44,33 @@ func DecodeBloomFilter(v core.Value) (BloomFilter, error) {
 	if err != nil {
 		return BloomFilter{}, err
 	}
-	f0, err := core.Required(f, "m", core.Uint32In{Lo: 64, Hi: 16777216}.Decode)
+	f0, err := core.Required(f, "m", core.Uint32In{Lo: 64, Hi: 16777216})
 	if err != nil {
 		return BloomFilter{}, err
 	}
-	f1, err := core.Required(f, "k", core.Uint32In{Lo: 1, Hi: 32}.Decode)
+	f1, err := core.Required(f, "k", core.Uint32In{Lo: 1, Hi: 32})
 	if err != nil {
 		return BloomFilter{}, err
 	}
-	f2, err := core.Required(f, "b", core.DecodeBytes)
+	f2, err := core.Required(f, "b", core.BytesCodec{})
 	if err != nil {
 		return BloomFilter{}, err
 	}
 	return BloomFilter{M: f0, K: f1, B: f2}, nil
 }
+
+// BloomFilterCodec is BloomFilter's codec (EncodeBloomFilter, DecodeBloomFilter), as composites and entry points take it.
+type BloomFilterCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBloomFilter.
+func (BloomFilterCodec) Encode(x BloomFilter, at core.Encoding) (core.Value, error) {
+	return EncodeBloomFilter(x, at)
+}
+
+// Decode is DecodeBloomFilter.
+func (BloomFilterCodec) Decode(v core.Value) (BloomFilter, error) {
+	return DecodeBloomFilter(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BloomFilterCodec) IsNil() bool { return c == nil }

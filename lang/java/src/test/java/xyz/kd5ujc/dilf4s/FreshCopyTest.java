@@ -168,7 +168,7 @@ public class FreshCopyTest {
 
   @Test
   void versionedTrieReturnsFreshArrays() throws java.io.IOException {
-    final Value.Map v = V.file("versioned_trie_v2.json");
+    final Value.Map v = V.file("versioned_trie_v3.json");
     final byte[] root = V.hexAt(v, "root");
     final List<Value.Map> proofs = V.rows(v, "proofs");
     final Value state = V.cbor(V.str(proofs.get(0), "cbor"));

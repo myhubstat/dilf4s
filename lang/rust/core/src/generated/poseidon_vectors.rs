@@ -32,9 +32,9 @@ pub struct PoseidonBuildVector {
 }
 
 impl c::Model for PoseidonBuildVector {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("depth", &c::UINT, &self.depth, inner)?,
             c::field("entries", &c::VecOf { element: c::ModelOf::<PoseidonEntry>::NEW, min: 0, max: None }, &self.entries, inner)?,
             c::field("root", &DECIMAL, &self.root, inner)?,
@@ -60,9 +60,9 @@ pub struct PoseidonEntry {
 }
 
 impl c::Model for PoseidonEntry {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("position", &DECIMAL, &self.position, inner)?,
             c::field("leaf", &DECIMAL, &self.leaf, inner)?,
         ])
@@ -86,9 +86,9 @@ pub struct PoseidonHashVector {
 }
 
 impl c::Model for PoseidonHashVector {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("inputs", &c::VecOf { element: DECIMAL, min: 1, max: Some(4) }, &self.inputs, inner)?,
             c::field("output", &DECIMAL, &self.output, inner)?,
         ])
@@ -116,9 +116,9 @@ pub struct PoseidonMerkleVector {
 }
 
 impl c::Model for PoseidonMerkleVector {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("depth", &c::UINT, &self.depth, inner)?,
             c::field("leaves", &DECIMAL_LEAVES, &self.leaves, inner)?,
             c::field("root", &DECIMAL, &self.root, inner)?,
@@ -146,9 +146,9 @@ pub struct PoseidonProofVector {
 }
 
 impl c::Model for PoseidonProofVector {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("position", &DECIMAL, &self.position, inner)?,
             c::field("siblings", &c::VecOf { element: DECIMAL, min: 0, max: None }, &self.siblings, inner)?,
         ])
@@ -174,9 +174,9 @@ pub struct PoseidonVectors {
 }
 
 impl c::Model for PoseidonVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/zk.md"), &(), inner)?,
             c::field("version", &c::LiteralInt(1), &(), inner)?,
             c::field("poseidon", &c::VecOf { element: c::ModelOf::<PoseidonHashVector>::NEW, min: 0, max: None }, &self.poseidon, inner)?,

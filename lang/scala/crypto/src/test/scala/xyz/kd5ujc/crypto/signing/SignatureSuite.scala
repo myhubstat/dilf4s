@@ -212,7 +212,7 @@ object SignatureSuite extends IOSuite with Checkers {
     }
   }
 
-  test("BIP-340: messages must be 32 bytes, and the schemes never cross-verify") { backend =>
+  test("BIP-340: messages must be 32 bytes, and neither scheme verifies the other's signature of the same message") { backend =>
     IO {
       val seed = ByteVector.fromLong(3).padLeft(32)
       val std = backend.bip340SeedDerivation.fromSeed(seed).toOption.get

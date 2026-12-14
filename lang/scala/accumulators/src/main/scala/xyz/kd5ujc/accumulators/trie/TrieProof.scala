@@ -4,11 +4,10 @@ import cats.syntax.all._
 import cats.{Eval, Monad}
 
 import scala.annotation.tailrec
-import scala.collection.immutable.TreeMap
 
 import xyz.kd5ujc.accumulators.trie.Node.{Branch, Leaf}
 import xyz.kd5ujc.accumulators.{ProofInput, ValueCommitment}
-import xyz.kd5ujc.core.canonical.CanonicalValue
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor}
 import xyz.kd5ujc.core.hash.{Digest, Hasher}
 import xyz.kd5ujc.models.{trie => W}
 
@@ -240,93 +239,125 @@ object TrieProofs {
   final case class Range(from: BitVector, until: Option[BitVector]) extends Query
 
   /**
-   * Builds the partial trie answering `queries`: gather the nodes to expand (keyed in `order`, never hashed), then
-   * assemble with `Eval`.
+   * Builds the partial trie answering `queries` (docs/specs/trie.md §4): every node a query's walk reaches is expanded,
+   * and every other node is a stub. A node is expanded by its position, never by its hash, so a sibling identical to a
+   * node on a walk stays a stub. The walks run together in one pass from the root, pre-order, each node read once
+   * whatever the number of walks that reach it, and the tree is assembled on an explicit stack.
    */
-  def prove[F[_]: Monad, H](lookup: Digest[H] => F[Node[H]], root: Option[Digest[H]], queries: List[Query])(
-    implicit order: Ordering[Digest[H]]
-  ): F[TrieProof[H]] =
+  def prove[F[_]: Monad, H](lookup: Digest[H] => F[Node[H]], root: Option[Digest[H]], queries: List[Query]): F[TrieProof[H]] =
     root.fold(TrieProof[H](None).pure[F]) { r =>
-      expanded(lookup, r, queries).map(nodes => TrieProof(Some(assemble(r, nodes).value)))
+      (((r, settled(queries.flatMap(started)).distinct), List.empty[Frame[H]]))
+        .tailRecM[F, ProofNode[H]] {
+          case ((hash, Nil), frames) => finish(Stub(hash), frames).pure[F]
+          case ((hash, walks), frames) =>
+            lookup(hash).map {
+              case l: Leaf[H] => finish(PLeaf(l.segment, l.value), frames)
+              case b: Branch[H] =>
+                val (lefts, rights) = onward(b.segment, walks)
+                (b.left.map(_ -> lefts), b.right.map(_ -> rights)) match {
+                  case (Some(left), right) => (left, Frame.LeftPending(b.segment, b.value, right) :: frames).asLeft[ProofNode[H]]
+                  case (None, Some(right)) => (right, Frame.RightPending[H](b.segment, b.value, None) :: frames).asLeft[ProofNode[H]]
+                  case (None, None)        => finish(PBranch(b.segment, b.value, None, None), frames)
+                }
+            }
+        }
+        .map(top => TrieProof(Some(top)))
     }
 
-  private def assemble[H](hash: Digest[H], nodes: TreeMap[Digest[H], Node[H]]): Eval[ProofNode[H]] =
-    nodes.get(hash) match {
-      case None             => Eval.now(Stub(hash))
-      case Some(l: Leaf[H]) => Eval.now(PLeaf(l.segment, l.value))
-      case Some(b: Branch[H]) =>
-        (b.left.traverse(h => Eval.defer(assemble(h, nodes))), b.right.traverse(h => Eval.defer(assemble(h, nodes))))
-          .mapN(PBranch(b.segment, b.value, _, _))
-    }
+  /** Where one query's walk stands at a node it reaches. */
+  sealed private trait Walk extends Product with Serializable
 
-  /** The nodes on every query path, plus whole subtrees under prefix queries. */
-  private def expanded[F[_]: Monad, H](lookup: Digest[H] => F[Node[H]], root: Digest[H], queries: List[Query])(
-    implicit order: Ordering[Digest[H]]
-  ): F[TreeMap[Digest[H], Node[H]]] =
-    queries.foldLeftM(TreeMap.empty[Digest[H], Node[H]](using order)) {
-      case (acc, Range(from, until)) =>
+  private object Walk {
+
+    /** A key's walk: the key's bits from the node's segment on. */
+    final case class OnKey(rest: BitVector) extends Walk
+
+    /** A prefix's walk down to its subtree: the prefix's bits from the node's segment on. */
+    final case class OnPrefix(rest: BitVector) extends Walk
+
+    /** A range's walk: where the node's path stands against the bounds. */
+    final case class InRange(bounds: Bounds, at: Cursor[Unit]) extends Walk
+
+    /** Inside a subtree every node of which is expanded: a prefix's, or one a range holds whole. */
+    case object Whole extends Walk
+  }
+
+  /** A query's walk at the root; none for a range no key can lie in. */
+  private def started(q: Query): List[Walk] =
+    q match {
+      case Key(p)    => List(Walk.OnKey(p))
+      case Prefix(p) => List(Walk.OnPrefix(p))
+      case Range(from, until) =>
         val (bounds, _) = Bounds.readable(from, until)
-        if (bounds.meets(Cursor.origin(()))) rangeNodes(lookup, root, bounds, acc) else acc.pure[F]
-      case (acc, Key(p))    => pathNodes(lookup, root, p, isPrefix = false, acc)
-      case (acc, Prefix(p)) => pathNodes(lookup, root, p, isPrefix = true, acc)
+        rangeWalk(bounds, Cursor.origin(())).toList
     }
 
   /**
-   * The nodes whose key intervals meet the bounds, gathered by a work list from the root. Each entry carries where its
-   * path stands against the bounds, so a node compares only its own bits with them.
+   * A range's walk at a node: none if no key under it can lie in the range, `Whole` if every one does (the node's path
+   * is at or past `from` and, once parted from `until`, below it), so each subtree keeps one walk per range edge in it.
    */
-  private def rangeNodes[F[_]: Monad, H](
-    lookup: Digest[H] => F[Node[H]],
-    root:   Digest[H],
-    bounds: Bounds,
-    seen:   TreeMap[Digest[H], Node[H]]
-  ): F[TreeMap[Digest[H], Node[H]]] = {
-    val unit: (Unit, BitVector) => Unit = (_, _) => ()
-    (List((root, Cursor.origin(()))), seen).tailRecM {
-      case (Nil, acc) => acc.asRight[(List[(Digest[H], Cursor[Unit])], TreeMap[Digest[H], Node[H]])].pure[F]
-      case ((h, at) :: rest, acc) =>
-        lookup(h).map {
-          case l: Leaf[H] => (rest, acc.updated(h, l)).asLeft
-          case b: Branch[H] =>
-            val (here, _) = bounds.extend(at, Bits.flat(b.segment)._1, unit)
-            val next = List(b.left.map(false -> _), b.right.map(true -> _)).flatten.flatMap {
-              case (bit, child) =>
-                val (below, _) = bounds.extend(here, BitVector.bit(bit), unit)
-                Option.when(bounds.meets(below))(child -> below)
-            }
-            (next ++ rest, acc.updated(h, b)).asLeft
-        }
+  private def rangeWalk(bounds: Bounds, at: Cursor[Unit]): Option[Walk] = {
+    val fromHeld = at.from == Side.Above || (at.from == Side.Along && at.depth >= bounds.from.size)
+    if (!bounds.meets(at)) None
+    else if (fromHeld && bounds.until.forall(_ => at.until == Side.Below)) Some(Walk.Whole)
+    else Some(Walk.InRange(bounds, at))
+  }
+
+  /**
+   * The walks into one node: `Whole` alone when one expands it all. Repeated queries are dropped once, at the root;
+   * below it, distinct walks stay distinct (a key's or a prefix's rest, a range's bounds), and only `Whole` repeats.
+   */
+  private def settled(walks: List[Walk]): List[Walk] =
+    if (walks.contains(Walk.Whole)) List(Walk.Whole) else walks
+
+  /** The bit after `segment` on `rest`, and the bits after that one, if `rest` follows the segment and goes on past it. */
+  private def past(segment: BitVector, rest: BitVector): Option[(Boolean, BitVector)] =
+    Option.when(rest.startsWith(segment))(rest.drop(segment.size)).flatMap(after => after.headOption.map(_ -> after.tail))
+
+  /** One walk at a branch with `segment`, going on into its left child, its right child, both or neither. */
+  private def sides(segment: BitVector, walk: Walk): (Option[Walk], Option[Walk]) = {
+    def one(next: Option[(Boolean, Walk)]): (Option[Walk], Option[Walk]) =
+      next.fold((Option.empty[Walk], Option.empty[Walk])) { case (bit, w) => if (bit) (None, Some(w)) else (Some(w), None) }
+    walk match {
+      case Walk.Whole       => (Some(Walk.Whole), Some(Walk.Whole))
+      case Walk.OnKey(rest) => one(past(segment, rest).map { case (bit, tail) => bit -> Walk.OnKey(tail) })
+      case Walk.OnPrefix(rest) =>
+        if (segment.startsWith(rest)) (Some(Walk.Whole), Some(Walk.Whole))
+        else one(past(segment, rest).map { case (bit, tail) => bit -> Walk.OnPrefix(tail) })
+      case Walk.InRange(bounds, at) =>
+        val unit: (Unit, BitVector) => Unit = (_, _) => ()
+        val (here, _) = bounds.extend(at, Bits.flat(segment)._1, unit)
+        def below(bit: Boolean): Option[Walk] = rangeWalk(bounds, bounds.extend(here, BitVector.bit(bit), unit)._1)
+        (below(false), below(true))
     }
   }
 
-  /** The nodes on one key's path, plus the whole subtree under a prefix. */
-  private def pathNodes[F[_]: Monad, H](
-    lookup:   Digest[H] => F[Node[H]],
-    root:     Digest[H],
-    path:     BitVector,
-    isPrefix: Boolean,
-    acc:      TreeMap[Digest[H], Node[H]]
-  ): F[TreeMap[Digest[H], Node[H]]] =
-    (root, path, acc).tailRecM {
-      case (hash, remaining, seen) =>
-        lookup(hash).flatMap {
-          case l: Leaf[H] =>
-            seen.updated(hash, l).asRight[(Digest[H], BitVector, TreeMap[Digest[H], Node[H]])].pure[F]
-          case b: Branch[H] =>
-            val withThis = seen.updated(hash, b)
-            if (isPrefix && b.segment.startsWith(remaining))
-              TrieEngine.collect(lookup, List(hash))(using Monad[F], seen.ordering).map(sub => (withThis ++ sub).asRight)
-            else {
-              val rest = remaining.drop(b.segment.size)
-              if (!remaining.startsWith(b.segment) || rest.isEmpty)
-                withThis.asRight[(Digest[H], BitVector, TreeMap[Digest[H], Node[H]])].pure[F]
-              else
-                b.child(rest.head)
-                  .fold(withThis.asRight[(Digest[H], BitVector, TreeMap[Digest[H], Node[H]])].pure[F])(c =>
-                    (c, rest.tail, withThis).asLeft[TreeMap[Digest[H], Node[H]]].pure[F]
-                  )
-            }
-        }
+  /** The walks that go on into a branch's left child and into its right, each child's settled. */
+  private def onward(segment: BitVector, walks: List[Walk]): (List[Walk], List[Walk]) = {
+    val (ls, rs) = walks.foldRight((List.empty[Walk], List.empty[Walk])) {
+      case (w, (ls, rs)) =>
+        val (l, r) = sides(segment, w)
+        (l.toList ++ ls, r.toList ++ rs)
+    }
+    (settled(ls), settled(rs))
+  }
+
+  /** A branch being assembled: its left child under way (its right child still to visit), or its right one. */
+  sealed private trait Frame[H] extends Product with Serializable
+
+  private object Frame {
+    final case class LeftPending[H](segment: BitVector, value: Option[Digest[H]], right: Option[(Digest[H], List[Walk])]) extends Frame[H]
+    final case class RightPending[H](segment: BitVector, value: Option[Digest[H]], left: Option[ProofNode[H]]) extends Frame[H]
+  }
+
+  /** Gives a finished node to the innermost branch: the next child to visit, or the finished top. */
+  @tailrec
+  private def finish[H](done: ProofNode[H], frames: List[Frame[H]]): Either[((Digest[H], List[Walk]), List[Frame[H]]), ProofNode[H]] =
+    frames match {
+      case Nil                                        => done.asRight
+      case Frame.LeftPending(s, v, Some(right)) :: up => (right, Frame.RightPending(s, v, Some(done)) :: up).asLeft
+      case Frame.LeftPending(s, v, None) :: up        => finish(PBranch(s, v, Some(done), None), up)
+      case Frame.RightPending(s, v, left) :: up       => finish(PBranch(s, v, left, Some(done)), up)
     }
 
   // ---- the JLVM's trie operations over caller values (docs/specs/jlvm.md §6), as the SDKs' trie_verify and
@@ -359,6 +390,13 @@ object TrieProofs {
       }
     } yield v
 
+  /**
+   * `trie_verify`'s own checks of its key and claim: the key's path under the mode, then the claim's weight (`None` or
+   * null claims absence and weighs nothing). A binding runs it on a view of the caller's key before it copies the key.
+   */
+  def claimedKey(mode: KeyMode, key: ByteVector, claim: Option[CanonicalValue]): Either[TrieError, BitVector] =
+    mode.path(key).flatTap(_ => ProofInput.claimed(claim.filterNot(_ == CanonicalValue.CNull).toList)(TrieError.TooLarge(_)))
+
   /** `trie_verify`: whether `key` holds `claim` (`None` or null: is absent). */
   def verifyClaim[H](mode: KeyMode, root: ByteVector, key: ByteVector, claim: Option[CanonicalValue], proof: CanonicalValue)(
     implicit H: Hasher[H],
@@ -366,18 +404,48 @@ object TrieProofs {
   ): Either[TrieError, Boolean] =
     for {
       r    <- trustedRoot[H](root)
-      path <- mode.path(key)
+      path <- claimedKey(mode, key, claim)
       present = claim.filterNot(_ == CanonicalValue.CNull)
-      _        <- ProofInput.claimed(present.toList)(TrieError.TooLarge(_))
       verified <- verifiedOrNone(mode, r, proof)
       held     <- verified.fold(false.asRight[TrieError])(v => present.traverse(claimHash[H]).flatMap(v.holds(path, _)))
     } yield held
 
-  /** `trie_prefix_verify`: whether `entries`, in key order, are exactly the trie's entries under `prefix`. */
+  /**
+   * One claimed entry's own check: its value is not null (`Encoding` `NullEntryValue`), then its key's path under the
+   * mode. A binding runs it on a view of each caller key, in order, before it copies that key.
+   */
+  def claimedPath(mode: KeyMode, key: ByteVector, value: CanonicalValue): Either[TrieError, BitVector] =
+    if (value == CanonicalValue.CNull) TrieError.Encoding(TrieError.EncodingReason.NullEntryValue).asLeft
+    else mode.path(key)
+
+  /**
+   * A claimed listing's entries, in order: each by [[claimedPath]]; then their values' weight together (`TooLarge`).
+   * None is hashed here: [[hashedEntries]] hashes them once the proof has verified. A binding that copies each key as
+   * it fetches it (after [[claimedPath]] on a view of it, as Java's does) runs this on the copies.
+   */
+  def claimedEntries(
+    mode:    KeyMode,
+    entries: List[(ByteVector, CanonicalValue)]
+  ): Either[TrieError, List[(BitVector, CanonicalValue)]] =
+    for {
+      paths <- entries.traverse { case (k, v) => claimedPath(mode, k, v).map(_ -> v) }
+      _     <- ProofInput.claimed(entries.map(_._2))(TrieError.TooLarge(_))
+    } yield paths
+
+  /** Checked entries hashed, after the proof's weight and structure have passed (cheap checks first). */
+  private def hashedEntries[H](checked: List[(BitVector, CanonicalValue)])(
+    implicit T: TrieHashing[H]
+  ): Either[TrieError, List[(BitVector, Digest[H])]] =
+    checked.traverse { case (p, v) => claimHash[H](v).map(p -> _) }
+
+  /**
+   * `trie_prefix_verify`: whether `entries`, in key order, are exactly the trie's entries under `prefix`, which is
+   * evaluated only to list a verified proof (a binding that copies it there pays nothing for it before a refusal).
+   */
   def verifyPrefixClaims[H](
     mode:    KeyMode,
     root:    ByteVector,
-    prefix:  ByteVector,
+    prefix:  => ByteVector,
     entries: List[(ByteVector, CanonicalValue)],
     proof:   CanonicalValue
   )(
@@ -385,16 +453,35 @@ object TrieProofs {
     T:          TrieHashing[H]
   ): Either[TrieError, Boolean] =
     for {
-      r <- trustedRoot[H](root)
-      paths <- entries.traverse {
-        case (k, v) =>
-          if (v == CanonicalValue.CNull) TrieError.Encoding(TrieError.EncodingReason.NullEntryValue).asLeft
-          else mode.path(k).map(_ -> v)
-      }
-      _        <- ProofInput.claimed(entries.map(_._2))(TrieError.TooLarge(_))
-      claimed  <- paths.traverse { case (p, v) => claimHash[H](v).map(p -> _) }
+      r        <- trustedRoot[H](root)
+      checked  <- claimedEntries(mode, entries)
       verified <- verifiedOrNone(mode, r, proof)
-      listed   <- verified.fold(false.asRight[TrieError])(_.listsPrefix(prefix.bits, claimed))
+      listed   <- verified.fold(false.asRight[TrieError])(v => hashedEntries[H](checked).flatMap(v.listsPrefix(prefix.bits, _)))
+    } yield listed
+
+  /**
+   * `trie_range_verify`: whether `entries`, in key order, are exactly the trie's entries from `from` (inclusive) to
+   * `until` (exclusive; `None` is unbounded), checked as [[verifyPrefixClaims]] is: the root, the entries, their weight,
+   * then the proof. Nothing refuses the bounds, which are bytes, evaluated only to list a verified proof.
+   */
+  def verifyRangeClaims[H](
+    mode:    KeyMode,
+    root:    ByteVector,
+    from:    => ByteVector,
+    until:   => Option[ByteVector],
+    entries: List[(ByteVector, CanonicalValue)],
+    proof:   CanonicalValue
+  )(
+    implicit H: Hasher[H],
+    T:          TrieHashing[H]
+  ): Either[TrieError, Boolean] =
+    for {
+      r        <- trustedRoot[H](root)
+      checked  <- claimedEntries(mode, entries)
+      verified <- verifiedOrNone(mode, r, proof)
+      listed <- verified.fold(false.asRight[TrieError])(v =>
+        hashedEntries[H](checked).flatMap(v.listsRange(from.bits, until.map(_.bits), _))
+      )
     } yield listed
 
   /** Recomputes the root, enforcing the branch invariant, the mode, and the key-length bound. */
@@ -448,17 +535,20 @@ object TrieProofs {
 
   /**
    * Pre-order records through the generated codec of shared/schemas/trie.cddl. A proof every verifier would refuse is
-   * never emitted: one heavier than `ProofInput.MaxProofWeight` is `TooLarge` (docs/specs/conformance.md §5).
+   * never emitted: one heavier than `ProofInput.MaxProofWeight` is `TooLarge` (docs/specs/conformance.md §5), from its
+   * nodes' weight before its records are built, and from the encoder's budget, that limit, as they are encoded.
    */
   def encode[H](proof: TrieProof[H]): Either[TrieError, CanonicalValue] =
     Either
       .cond(proof.top.forall(withinProofWeight), (), TrieError.TooLarge(ProofInput.MaxProofWeight))
       .flatMap(_ =>
         W.TrieProof.codec
-          .encode(proof.top.fold(Vector.empty[W.TrieRecord])(t => records(List(t), Nil).toVector))
-          .leftMap(e => TrieError.Encoding(TrieError.EncodingReason.Canonical(e)))
+          .encodeWithin(proof.top.fold(Vector.empty[W.TrieRecord])(t => records(List(t), Nil).toVector), ProofInput.MaxProofWeight)
+          .leftMap {
+            case e: CanonicalError => TrieError.Encoding(TrieError.EncodingReason.Canonical(e))
+            case t: Cbor.TooLarge  => TrieError.TooLarge(t.limit.toLong)
+          }
       )
-      .flatMap(v => Either.cond(v.weight <= ProofInput.MaxProofWeight, v, TrieError.TooLarge(ProofInput.MaxProofWeight)))
 
   /**
    * Whether the flat encoding of the proof under `top` weighs at most `MaxProofWeight`: its exact weight
@@ -518,12 +608,19 @@ object TrieProofs {
   )
 
   /**
+   * The proof value within `ProofInput.MaxProofWeight`, read from its cached weight: the first step of [[decode]], whose
+   * refusal (`Encoding`, `ProofWeight`) it gives. A binding runs it once the caller's own arguments have passed, before
+   * it copies a key.
+   */
+  def boundedProof(value: CanonicalValue): Either[TrieError, CanonicalValue] =
+    ProofInput.bounded(value)(limit => TrieError.Encoding(TrieError.EncodingReason.ProofWeight(limit)))
+
+  /**
    * The generated decoder checks each record's shape; this rebuilds the tree and checks the structure. A proof heavier
-   * than `ProofInput.MaxProofWeight` is `Encoding`, refused before it is decoded.
+   * than `ProofInput.MaxProofWeight` is `Encoding` ([[boundedProof]]), refused before it is decoded.
    */
   def decode[H: Hasher](value: CanonicalValue): Either[TrieError, TrieProof[H]] =
-    ProofInput
-      .bounded(value)(limit => TrieError.Encoding(TrieError.EncodingReason.ProofWeight(limit)))
+    boundedProof(value)
       .flatMap(W.TrieProof.codec.decoder.decode(_).leftMap(e => TrieError.Encoding(TrieError.EncodingReason.Decode(e))))
       .flatMap {
         case rs if rs.isEmpty => TrieProof[H](None).asRight

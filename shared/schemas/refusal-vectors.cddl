@@ -1,11 +1,11 @@
 ;# import proofs-errors as errors
-; Schema of shared/vectors/refusals_v2.json (conformance vectors for docs/specs/conformance.md): calls into the
+; Schema of shared/vectors/refusals_v3.json (conformance vectors for docs/specs/conformance.md): calls into the
 ; verifiers and the versioned trie, each with its outcome, a whole typed refusal (conformance.md section 2), or
 ; "accepted". Free text is never part of a vector.
 
 refusal-vectors = {
   "spec": "docs/specs/conformance.md",
-  "version": 2,
+  "version": 3,
   "hash": "SHA-256",
   "cases": [* refusal-case],
 }
@@ -14,7 +14,11 @@ refusal-vectors = {
 ; those. "input" is the caller's value (a proof, delta or value); "inputs" are deltas a replica applies in order;
 ; "zeros" is a byte input of that many zero bytes, "chunk" one given as hex. "claim" is a claimed value (a Merkle leaf, a trie value; absent
 ; claims absence), "entries" a claimed listing, "batch" the writes of a commit at version 1. "stateKey" is a versioned-trie state key; "key" a trie key; "at" a
-; version; "size" a Merkle tree size.
+; version; "size" a trusted Merkle tree head's size and "oldSize" an old head's, each an integer of the `int` range,
+; -2^64 to 2^64 - 1 (a size outside the tree-index range, 0 to 2^63 - 1, is the head's refusal); "from" and "until" a
+; trie range's bounds, no "until" being unbounded. "holds" is the verdict of an accepted call of a Boolean check
+; ("merkle-verify", "merkle-consistency-verify", "trie-verify", "trie-prefix-verify", "trie-range-verify"), present
+; exactly on those rows.
 refusal-case = {
   "name": text,
   "check": refusal-check,
@@ -29,11 +33,15 @@ refusal-case = {
   ? "key": hex,
   ? "stateKey": text,
   ? "at": uint,
-  ? "size": uint,
+  ? "size": int,
+  ? "oldSize": int,
   ? "prefix": hex,
+  ? "from": hex,
+  ? "until": hex,
   ? "claim": built-value,
   ? "entries": [* refusal-entry],
   ? "batch": [* refusal-upsert],
+  ? "holds": bool,
   "outcome": refusal-outcome,
 }
 
@@ -42,7 +50,7 @@ refusal-upsert = { "stateKey": text, "value": built-value }
 
 refusal-entry = { "key": hex, "value": built-value }
 
-refusal-check = "vt-value" / "vt-chunk" / "vt-delta" / "vt-proof" / "vt-state" / "vt-historical" / "vt-replica" / "merkle-inclusion" / "merkle-consistency" / "trie-lookup" / "poseidon-proof" / "merkle-verify" / "trie-verify" / "trie-prefix-verify" / "vt-commit"
+refusal-check = "vt-value" / "vt-chunk" / "vt-delta" / "vt-proof" / "vt-state" / "vt-historical" / "vt-replica" / "merkle-inclusion" / "merkle-consistency" / "trie-lookup" / "poseidon-proof" / "merkle-verify" / "trie-verify" / "trie-prefix-verify" / "vt-commit" / "merkle-consistency-verify" / "trie-range-verify"
 
 refusal-mode = refusal-fixed-mode / refusal-variable-mode
 
@@ -54,7 +62,7 @@ refusal-variable-mode = { "variable": uint }
 ; field of it normative (conformance.md section 2). A check's family is fixed: "vt-" checks refuse as the versioned
 ; trie, "merkle-" checks as the Merkle tree, "trie-" checks as the trie, and "poseidon-proof" as the Poseidon tree. A
 ; refusal that wraps another (a versioned trie's Trie and Key) holds the inner one whole (conformance.md section 5).
-; versioned_trie_v2.json's "versionErrors" pin the keys a VersionNotIncreasing or UnknownVersion refusal names at more
+; versioned_trie_v3.json's "versionErrors" pin the keys a VersionNotIncreasing or UnknownVersion refusal names at more
 ; widths.
 refusal-outcome = vt-refusal / merkle-refusal / trie-refusal / poseidon-refusal / "accepted"
 

@@ -14,8 +14,7 @@ use std::path::PathBuf;
 
 use dilf4s_core::codec::Model;
 use dilf4s_core::generated::crypto_errors::{
-    CryptoEncodingReason, CryptoErrorKind, CryptoSubject, EcrecoverError, Groth16ErrorKind, SigmaErrorKind,
-    VrfErrorKind, ZkErrorKind,
+    CryptoErrorKind, Groth16ErrorKind, SigmaErrorKind, VrfErrorKind, ZkErrorKind,
 };
 use dilf4s_core::generated::hash_errors::HashErrorKind;
 use dilf4s_core::generated::jlvm::{JlvmExpr, JlvmOp, JlvmProgram};
@@ -28,9 +27,10 @@ use dilf4s_core::generated::poseidon_vectors::PoseidonVectors;
 use dilf4s_core::generated::proofs_errors::{
     MerkleErrorKind, PoseidonErrorKind, PoseidonMerkleErrorKind, TrieErrorKind,
 };
+use dilf4s_core::generated::sigma_dilf4s_vectors::SigmaDilf4sVectors;
 use dilf4s_core::generated::sigma_refusal_vectors::{SigmaOutcome, SigmaRefusalVectors};
-use dilf4s_core::generated::sigma_vectors::{SigmaKind, SigmaProposition, SigmaType, SigmaVectors};
-use dilf4s_core::generated::signing_vectors::{SigningScheme, SigningVectors, VerificationResult};
+use dilf4s_core::generated::sigma_vectors::{SigmaCase, SigmaKind, SigmaProposition, SigmaType, SigmaVectors};
+use dilf4s_core::generated::signing_vectors::{EcrecoverRecovered, SigningScheme, SigningVectors, VerificationResult};
 use dilf4s_core::generated::vrf_vectors::{VrfResult, VrfVectors};
 use dilf4s_core::generated::zk_jlvm::{ZkJlvmCause, ZkJlvmError};
 use dilf4s_core::generated::zk_vectors::{ZkBoolResult, ZkGroth16Result, ZkPointResult, ZkVectors};
@@ -92,24 +92,26 @@ pub enum VectorError {
     Hash(HashError),
     /// A KES row's construction with another construction's parameters.
     KesParameters(KesConstruction),
-    /// A sigma vector file and its outcomes in `sigma_refusals_v2.json` have different numbers of cases.
+    /// A sigma vector file and its outcomes in `sigma_refusals_v3.json` have different numbers of cases.
     SigmaOutcomes {
         /// The file.
         file: SigmaFile,
         /// Its cases.
         cases: usize,
-        /// The outcomes `sigma_refusals_v2.json` gives it.
+        /// The outcomes `sigma_refusals_v3.json` gives it.
         outcomes: usize,
     },
     /// A Poseidon Merkle proof of the file that is no proof.
     PoseidonProof(PoseidonMerkleError),
+    /// A vector's value whose encoding passes the encoding ceiling.
+    Encode(cbor::TooLarge),
     /// A committed secp256k1 key that has no address.
     Address(CryptoError),
-    /// No `jlvm_v2.json` row has this error kind (the coverage gate, conformance.md section 6).
+    /// No `jlvm_v3.json` row has this error kind (the coverage gate, conformance.md section 6).
     UncoveredKind(JlvmErrorKind),
-    /// No `jlvm_v2.json` row has an error whose `op` is `var`.
+    /// No `jlvm_v3.json` row has an error whose `op` is `var`.
     UncoveredVar,
-    /// A picked `jlvm_v2.json` row past the file's end.
+    /// A picked `jlvm_v3.json` row past the file's end.
     NoRow(usize),
     /// A refusal or view a row expects that its family's codec does not encode, so it cannot be compared with what
     /// crosses the guest's boundary.
@@ -145,10 +147,11 @@ impl fmt::Display for VectorError {
                 write!(f, "{}: {cases} cases, {outcomes} outcomes", file.name())
             }
             Self::PoseidonProof(e) => write!(f, "a Poseidon Merkle proof of poseidon_v1.json: {e}"),
+            Self::Encode(e) => write!(f, "a vector's value: {e}"),
             Self::Address(e) => write!(f, "a committed secp256k1 key has no address: {e}"),
-            Self::UncoveredKind(k) => write!(f, "jlvm_v2.json: no row has error {k}"),
-            Self::UncoveredVar => f.write_str("jlvm_v2.json: no row has op var"),
-            Self::NoRow(i) => write!(f, "jlvm_v2.json: no row {i}"),
+            Self::UncoveredKind(k) => write!(f, "jlvm_v3.json: no row has error {k}"),
+            Self::UncoveredVar => f.write_str("jlvm_v3.json: no row has op var"),
+            Self::NoRow(i) => write!(f, "jlvm_v3.json: no row {i}"),
             Self::Unencodable(e) => write!(f, "a row's expected outcome: {e}"),
             Self::Program(e) => write!(f, "a value row's program: {e}"),
             Self::ProgramForm(e) => write!(f, "a program's canonical form: {e}"),
@@ -165,6 +168,7 @@ impl core::error::Error for VectorError {
             Self::Hex(e) | Self::Hash(e) => Some(e),
             Self::Field(e) => Some(e),
             Self::PoseidonProof(e) => Some(e),
+            Self::Encode(e) => Some(e),
             Self::Address(e) => Some(e),
             Self::Unencodable(e) => Some(e),
             Self::Program(e) => Some(e.as_ref()),
@@ -227,8 +231,10 @@ impl Expect {
         }
     }
 
-    /// Of each two consecutive `SignerParity` cases (`v` = 27 then 28), exactly one recovers the signer.
-    pub fn signer_pairs_hold(named: &[Named], outcomes: &[Outcome]) -> Vec<String> {
+    /// Of each two consecutive `SignerParity` cases (`v` = 27 then 28), exactly one recovers the signer: the pairs
+    /// that do not, each whole.
+    #[must_use]
+    pub fn signer_pairs_hold(named: &[Named], outcomes: &[Outcome]) -> Vec<SignerPairMiss> {
         let pairs: Vec<(&Named, &Outcome)> =
             named.iter().zip(outcomes).filter(|(n, _)| matches!(n.expect, Self::SignerParity { .. })).collect();
         pairs
@@ -241,12 +247,20 @@ impl Expect {
                         Self::Output(_) | Self::Failure(_) | Self::Verified | Self::Jlvm { .. } => false,
                     })
                     .count();
-                (pair.len() != 2 || recovered != 1).then(|| {
-                    format!("{}: {recovered} parities recover the signer", pair.first().map_or("", |(n, _)| &n.name))
-                })
+                (pair.len() != 2 || recovered != 1)
+                    .then(|| SignerPairMiss { cases: pair.iter().map(|(n, _)| n.name.clone()).collect(), recovered })
             })
             .collect()
     }
+}
+
+/// `SignerParity` cases that should be a pair of which exactly one recovers the signer, and are not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignerPairMiss {
+    /// The cases' names: two, unless the parities do not pair up.
+    pub cases: Vec<String>,
+    /// How many of them recover the signer.
+    pub recovered: usize,
 }
 
 /// A case with its name and what its vector says it gives.
@@ -298,10 +312,10 @@ pub fn suite(name: &str) -> Result<SuiteId, VectorError> {
     SuiteId::from_name(name).ok_or_else(|| VectorError::Suite(Preview::of(name)))
 }
 
-/// The `verification` rows and committed signatures of `signing_v2.json` whose scheme `keep` picks, with the BLS
+/// The `verification` rows and committed signatures of `signing_v3.json` whose scheme `keep` picks, with the BLS
 /// proofs of possession when it picks BLS.
 pub fn signatures(keep: impl Fn(SchemeId) -> bool) -> Result<Vec<Named>, VectorError> {
-    let v: SigningVectors = load("signing_v2.json")?;
+    let v: SigningVectors = load("signing_v3.json")?;
     let mut out = Vec::new();
     for (i, c) in v.verification.iter().enumerate() {
         let id = scheme(&c.scheme)?;
@@ -355,10 +369,9 @@ fn committed_signatures(id: SchemeId, scheme: &SigningScheme) -> Result<Vec<Name
     Ok(out)
 }
 
-/// Recovery of each committed secp256k1 ECDSA signature, both parities, and go-ethereum's precompile vector with the
-/// refusals of `signing/tests/ecrecover.rs`.
+/// Recovery of each committed secp256k1 ECDSA signature, both parities, and every recovery of the `ecrecover` section.
 pub fn ecrecover() -> Result<Vec<Named>, VectorError> {
-    let v: SigningVectors = load("signing_v2.json")?;
+    let v: SigningVectors = load("signing_v3.json")?;
     let mut out = Vec::new();
     for signing in &v.signing {
         if scheme(&signing.scheme)? != SchemeId::Secp256k1Ecdsa {
@@ -380,45 +393,18 @@ pub fn ecrecover() -> Result<Vec<Named>, VectorError> {
             }
         }
     }
-    // go-ethereum core/vm/testdata/precompiles/ecRecover.json, "ValidKey", through its low-s twin
-    let digest = "18c547e4f7b0f325ad1e56f57e26c745b09a3e503d86e00e5255ff7f715d3d1c";
-    let r = "73b1693892219d736caba55bdb67216e485557ea6b6af75f37096c9aa6a5a75f";
-    let high_s = "eeb940b1d03b21e36b0e47e79769f095fe2ab855bd91e3a38756b7d75a9c4549";
-    let low_s = "1146bf4e2fc4de1c94f1b81868960f68bc842490f1b6bc98387ba6b57599fbf8";
-    let n = "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141";
-    let gx = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
-    let address = bytes("a94f5374fce5edbc8e2a8697c15331677e6ebf0b")?;
-    let zero = "00".repeat(32);
-    let (one, five) = (format!("{}01", "00".repeat(31)), format!("{}05", "00".repeat(31)));
-    let none = || Expect::Output(Output::Address(None));
-    let fixed: [(&str, &str, &str, &str, u8, Expect); 10] = [
-        ("valid key", digest, r, low_s, 27, Expect::Output(Output::Address(Some(address.clone())))),
-        ("valid key, v = 0", digest, r, low_s, 0, Expect::Output(Output::Address(Some(address)))),
-        ("high s", digest, r, high_s, 28, none()),
-        ("r zero", digest, &zero, low_s, 27, none()),
-        ("s zero", digest, r, &zero, 27, none()),
-        ("r = n", digest, n, low_s, 27, none()),
-        ("s = n", digest, r, n, 27, none()),
-        ("r = 5, no point", digest, &five, low_s, 28, none()),
-        // R = G, s = 1, e = 1: s R - e G is the identity
-        ("recovers the identity", &one, gx, &one, 27, none()),
-        ("v = 29", digest, r, low_s, 29, invalid_recovery_id(29)?),
-    ];
-    for (name, digest, r, s, v, expect) in fixed {
-        let mut signature = bytes(r)?;
-        signature.extend(bytes(s)?);
-        signature.push(v);
-        out.push(named(format!("ecrecover {name}"), Case::EcRecover { digest: bytes(digest)?, signature }, expect));
+    // the ecrecover section: go-ethereum's precompile example, the signatures that recover no key, and every malformed
+    // length and recovery id, each with the address, no key or the whole refusal its row records
+    for row in &v.ecrecover.recoveries {
+        let expect = match &row.result {
+            EcrecoverRecovered::EcrecoverAddress(a) => Expect::Output(Output::Address(Some(bytes(&a.address)?))),
+            EcrecoverRecovered::NoKey => Expect::Output(Output::Address(None)),
+            EcrecoverRecovered::CryptoRefusal(r) => refused(r.error.clone())?,
+        };
+        let case = Case::EcRecover { digest: bytes(&row.digest)?, signature: bytes(&row.signature)? };
+        out.push(named(format!("ecrecover {}", row.name), case, expect));
     }
     Ok(out)
-}
-
-/// `ecrecover`'s refusal of a recovery id `v` other than 0, 1, 27 and 28: malformed, not a key that is not recovered.
-fn invalid_recovery_id(v: u8) -> Result<Expect, VectorError> {
-    refused(CryptoError::InvalidEncoding {
-        subject: CryptoSubject::EcrecoverSignature,
-        reason: CryptoEncodingReason::Recovery { error: EcrecoverError::InvalidRecoveryId { actual: u32::from(v) } },
-    })
 }
 
 /// The canonical value of a vector proposition, as the JLVM holds it.
@@ -446,7 +432,7 @@ fn proposition_value(p: &SigmaProposition) -> Result<Value, VectorError> {
     Value::map(entries).map_err(VectorError::Proposition)
 }
 
-/// What a sigma outcome of `sigma_refusals_v2.json` says a case gives: a verdict, or the whole error.
+/// What a sigma outcome of `sigma_refusals_v3.json` says a case gives: a verdict, or the whole error.
 fn sigma_expect(o: &SigmaOutcome) -> Result<Expect, VectorError> {
     Ok(match o {
         SigmaOutcome::Accepted => Expect::Output(Output::Bool(true)),
@@ -460,7 +446,7 @@ fn sigma_expect(o: &SigmaOutcome) -> Result<Expect, VectorError> {
 pub enum SigmaFile {
     /// `sigma_v1.json`.
     Ergo,
-    /// `sigma_dilf4s_v1.json`.
+    /// `sigma_dilf4s_v2.json`.
     Dilf4s,
 }
 
@@ -469,30 +455,39 @@ impl SigmaFile {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Ergo => "sigma_v1.json",
-            Self::Dilf4s => "sigma_dilf4s_v1.json",
+            Self::Dilf4s => "sigma_dilf4s_v2.json",
+        }
+    }
+
+    /// The file's cases, each file read through its own schema: `sigma-vectors.cddl` and `sigma-dilf4s-vectors.cddl`,
+    /// which share the case and differ in their version alone.
+    fn cases(self) -> Result<Vec<SigmaCase>, VectorError> {
+        match self {
+            Self::Ergo => load::<SigmaVectors>(self.name()).map(|v| v.cases),
+            Self::Dilf4s => load::<SigmaDilf4sVectors>(self.name()).map(|v| v.cases),
         }
     }
 }
 
-/// Every case of a sigma vector file, with the reference's outcome on it, whole, from `sigma_refusals_v2.json` (the
+/// Every case of a sigma vector file, with the reference's outcome on it, whole, from `sigma_refusals_v3.json` (the
 /// file itself carries Ergo's verdict).
 pub fn sigma(file: SigmaFile) -> Result<Vec<Named>, VectorError> {
-    let v: SigmaVectors = load(file.name())?;
-    let r: SigmaRefusalVectors = load("sigma_refusals_v2.json")?;
+    let cases = file.cases()?;
+    let r: SigmaRefusalVectors = load("sigma_refusals_v3.json")?;
     let outcomes = match file {
         SigmaFile::Ergo => &r.ergo_cases,
         SigmaFile::Dilf4s => &r.dilf4s_cases,
     };
-    if outcomes.len() != v.cases.len() {
-        return Err(VectorError::SigmaOutcomes { file, cases: v.cases.len(), outcomes: outcomes.len() });
+    if outcomes.len() != cases.len() {
+        return Err(VectorError::SigmaOutcomes { file, cases: cases.len(), outcomes: outcomes.len() });
     }
-    v.cases
+    cases
         .iter()
         .zip(outcomes)
         .map(|(c, outcome)| {
             let expect = sigma_expect(outcome)?;
             let case = Case::Sigma {
-                proposition: cbor::encode(&proposition_value(&c.proposition)?),
+                proposition: cbor::encode(&proposition_value(&c.proposition)?).map_err(VectorError::Encode)?,
                 proof: bytes(&c.proof)?,
                 message: bytes(&c.message)?,
             };
@@ -581,10 +576,10 @@ pub fn kes_outside_guest() -> Result<Vec<(KesCheck, String)>, VectorError> {
     Ok(v.refusals.iter().filter(|c| !in_guest(c)).map(|c| (c.check, c.name.clone())).collect())
 }
 
-/// Every call of `sigma_refusals_v2.json`: the proposition's canonical CBOR, its proof and message, with the whole
+/// Every call of `sigma_refusals_v3.json`: the proposition's canonical CBOR, its proof and message, with the whole
 /// outcome.
 pub fn sigma_refusals() -> Result<Vec<Named>, VectorError> {
-    let v: SigmaRefusalVectors = load("sigma_refusals_v2.json")?;
+    let v: SigmaRefusalVectors = load("sigma_refusals_v3.json")?;
     v.cases
         .iter()
         .map(|c| {
@@ -669,7 +664,10 @@ pub fn poseidon() -> Result<Vec<Named>, VectorError> {
         let leaf = v.merkle.leaves.get(&p.position).map_or("0", String::as_str);
         out.push(named(
             format!("poseidon merkle position {}", p.position),
-            Case::PoseidonRoot { leaf: decimal_bytes(leaf)?, proof: cbor::encode(&value) },
+            Case::PoseidonRoot {
+                leaf: decimal_bytes(leaf)?,
+                proof: cbor::encode(&value).map_err(VectorError::Encode)?,
+            },
             Expect::Output(Output::Bytes(root.clone())),
         ));
     }
@@ -718,7 +716,7 @@ pub fn vrf(id: SuiteId, rejections: bool) -> Result<Vec<Named>, VectorError> {
 
 /// What a statement commits of a row's whole error (zk-jlvm.md): its kind, its `op`, and a `Crypto` error's cause by
 /// its family and kind; never the reason, which the row pins but no statement commits. A native error's
-/// [`crate::call::error_record`] is this projection of its view.
+/// [`dilf4s_jlvm::proved::error_record`] is this projection of its view.
 pub fn committed(e: &JlvmErrorView) -> ZkJlvmError {
     use dilf4s_jlvm::ErrorSite as _;
     let cause = match e {
@@ -731,7 +729,7 @@ pub fn committed(e: &JlvmErrorView) -> ZkJlvmError {
         | JlvmErrorView::Limit { .. }
         | JlvmErrorView::OutOfGas { .. } => None,
     };
-    ZkJlvmError { error: e.kind(), op: e.site(), cause: cause.map(crate::call::committed_cause) }
+    ZkJlvmError { error: e.kind(), op: e.site(), cause: cause.map(dilf4s_jlvm::proved::committed_cause) }
 }
 
 /// A case's error as a statement commits it ([`committed`]), if its outcome is one.
@@ -782,14 +780,14 @@ fn root_op(program: &str) -> Result<Option<JlvmOp>, VectorError> {
     let form =
         dilf4s_jlvm::parse(program).and_then(|p| p.canonical()).map_err(|e| VectorError::Program(Box::new(e)))?;
     let program = JlvmProgram::from_value(&form).map_err(|e| VectorError::ProgramForm(Box::new(e)))?;
-    Ok(match program.expr {
+    Ok(match &program.expr {
         JlvmExpr::JlvmApply(a) => Some(a.op),
         JlvmExpr::JlvmSpread(s) => Some(s.spread),
         _ => None,
     })
 }
 
-/// What a `jlvm_v2.json` row shows of one operation, read exactly: from the typed site of the row's error, or from the
+/// What a `jlvm_v3.json` row shows of one operation, read exactly: from the typed site of the row's error, or from the
 /// operation at the root of its program and the value it returned. A row shows nothing of an operation called deeper
 /// down, which may not have run (a branch not taken), nor of one whose name is only text in the row. Ordered by the
 /// schema's order of its kinds and causes ([`Shows::rank`]).
@@ -855,7 +853,9 @@ impl PartialOrd for Shows {
 
 /// Whether a value's canonical CBOR is a negative verdict ([`Shows::False`]).
 fn negative_verdict(value: &[u8]) -> bool {
-    ["false", r#"{"valid": false}"#].iter().any(|text| json::parse(text).is_ok_and(|v| cbor::encode(&v) == value))
+    ["false", r#"{"valid": false}"#]
+        .iter()
+        .any(|text| json::parse(text).is_ok_and(|v| cbor::encode(&v).is_ok_and(|e| e == value)))
 }
 
 /// The operation a row shows something of, and what ([`Shows`]). `None` for an error at no operation's site (out of
@@ -884,7 +884,7 @@ fn sweep(c: &JlvmCase) -> bool {
     c.sweep.is_some()
 }
 
-/// A `jlvm_v2.json` row the guest runs.
+/// A `jlvm_v3.json` row the guest runs.
 #[derive(Debug, Clone)]
 pub struct JlvmRow {
     /// What it shows, of which operation ([`shows`]).
@@ -893,7 +893,7 @@ pub struct JlvmRow {
     pub named: Named,
 }
 
-/// The `jlvm_v2.json` rows the SP1 guest runs ([`jlvm`]), and what they show of each operation.
+/// The `jlvm_v3.json` rows the SP1 guest runs ([`jlvm`]), and what they show of each operation.
 #[derive(Debug, Clone)]
 pub struct JlvmSample {
     /// The rows, in file order.
@@ -934,7 +934,7 @@ struct Rows {
 /// - every row carrying warnings, including order, previews, deduplication and the cap;
 /// - the first row of each error kind, of the `var` site and of each cause ([`first_errors`]).
 pub fn jlvm(real: impl Fn(JlvmOp) -> usize) -> Result<JlvmSample, VectorError> {
-    let v: JlvmVectors = load("jlvm_v2.json")?;
+    let v: JlvmVectors = load("jlvm_v3.json")?;
     let shown = v.cases.iter().map(shows).collect::<Result<Vec<_>, VectorError>>()?;
     let mut groups: BTreeMap<&(JlvmOp, Shows), Rows> = BTreeMap::new();
     for (i, (c, s)) in v.cases.iter().zip(&shown).enumerate() {
@@ -981,7 +981,9 @@ fn jlvm_named(v: &JlvmVectors, c: &JlvmCase) -> Result<Named, VectorError> {
     };
     let case = Case::Jlvm {
         program: c.program.clone(),
+        program_cbor: c.program_cbor.as_deref().map(bytes).transpose()?,
         data: c.data.clone(),
+        data_cbor: c.data_cbor.as_deref().map(bytes).transpose()?,
         env: c.env.iter().flatten().map(|(k, x)| (k.clone(), x.clone())).collect(),
         built: c
             .built
@@ -1021,10 +1023,10 @@ fn hex_point(p: Option<&String>) -> Result<Vec<u8>, VectorError> {
 /// its points, split into generator leaves (dlog) and the rest (each DH tuple gives two).
 pub fn leaves() -> Result<(Vec<Leaf>, Vec<Leaf>), VectorError> {
     const CHALLENGE: usize = 24;
-    let files = [load::<SigmaVectors>(SigmaFile::Ergo.name())?, load::<SigmaVectors>(SigmaFile::Dilf4s.name())?];
+    let files = [SigmaFile::Ergo.cases()?, SigmaFile::Dilf4s.cases()?];
     let mut generator = Vec::new();
     let mut other = Vec::new();
-    for c in files.iter().flat_map(|v| &v.cases).filter(|c| c.kind == SigmaKind::Valid && c.ergo) {
+    for c in files.iter().flatten().filter(|c| c.kind == SigmaKind::Valid && c.ergo) {
         let proof = bytes(&c.proof)?;
         let (challenge, response) = (proof.get(..CHALLENGE), proof.get(CHALLENGE..));
         let (Some(challenge), Some(response)) = (challenge, response) else { continue };

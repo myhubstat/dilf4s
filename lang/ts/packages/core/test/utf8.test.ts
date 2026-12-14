@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cbor, codec, decodeUtf8, MapValue, Preview, utf8Length, Value } from "../src/index.js";
+import { cbor, codec, decodeUtf8, json, MapValue, Preview, utf8Length, Value } from "../src/index.js";
 import { compareBytes, compareCodePoints, utf8LengthOf } from "../src/internal.js";
 import { encodeUtf8, isWellFormed, utf8Text } from "../src/utf8.js";
 import { expectOk } from "./vectors.js";
@@ -351,5 +351,28 @@ describe("an unpaired surrogate never finds the U+FFFD key TextEncoder would wri
     }
     expect(Object.getOwnPropertyDescriptor(String.prototype, "isWellFormed"), "restored").toEqual(savedCheck);
     expect(Object.getOwnPropertyDescriptor(TextEncoder.prototype, "encode"), "restored").toEqual(savedEncode);
+  });
+});
+
+describe("a string that is not Unicode scalar values (canonical-encoding.md section 1)", () => {
+  it("a host string's lone surrogate is UnpairedSurrogate, in a text value and a map key", () => {
+    const refused = { ok: false, error: { kind: "UnpairedSurrogate" } };
+    expect(Value.text("\udc00")).toEqual(refused);
+    expect(MapValue.of([["\ud800", expectOk(Value.text("a"), "a")]])).toEqual(refused);
+    expect(Value.map([["a\udfff", expectOk(Value.text("a"), "a")]])).toEqual(refused);
+  });
+
+  it("JSON text holding a raw lone surrogate is refused as its escape is, in the parser's order", () => {
+    const raw = ['"\ud800"', '{"\udc00":1}', '{"\ud800":1,"\ud800":2}', '{"a":{"\udc00":1},"a":2}'];
+    const escaped = ['"\\ud800"', '{"\\udc00":1}', '{"\\ud800":1,"\\ud800":2}', '{"a":{"\\udc00":1},"a":2}'];
+    const refusals = raw.map((t) => json.parse(t));
+    expect(refusals).toEqual(escaped.map((t) => json.parse(t)));
+    expect(refusals).toEqual([
+      { ok: false, error: { kind: "UnpairedSurrogate" } },
+      { ok: false, error: { kind: "UnpairedSurrogate" } },
+      // the repeated name's preview: its lone surrogate is U+FFFD, and the name's 3 bytes, as its UTF-8 would be
+      { ok: false, error: { kind: "DuplicateKey", key: { head: "\ufffd", length: 3 } } },
+      { ok: false, error: { kind: "UnpairedSurrogate" } },
+    ]);
   });
 });

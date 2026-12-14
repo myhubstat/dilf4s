@@ -33,9 +33,9 @@ pub struct ZkJlvmCall {
 }
 
 impl c::Model for ZkJlvmCall {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("program", &c::Text, &self.program, inner)?,
             c::field("data", &c::Text, &self.data, inner)?,
@@ -71,10 +71,10 @@ pub enum ZkJlvmOutcomeHex {
 }
 
 impl c::Model for ZkJlvmOutcomeHex {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ZkJlvmResultHex(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmError(a) => c::Model::to_value_at(a, depth),
+            Self::ZkJlvmResultHex(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmError(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -94,9 +94,9 @@ pub struct ZkJlvmResultHex {
 }
 
 impl c::Model for ZkJlvmResultHex {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("result", &HEX, &self.result, inner)?,
         ])
     }
@@ -130,9 +130,9 @@ pub struct ZkJlvmStatementHex {
 }
 
 impl c::Model for ZkJlvmStatementHex {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("language", &c::UINT, &self.language, inner)?,
             c::field("schedule", &c::UINT, &self.schedule, inner)?,
             c::field("program", &HEX, &self.program, inner)?,
@@ -174,11 +174,11 @@ pub struct ZkJlvmVectors {
 }
 
 impl c::Model for ZkJlvmVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/zk-jlvm.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("sp1", &c::Text, &self.sp1, inner)?,
             c::field("circuit", &c::Text, &self.circuit, inner)?,
             c::field("programVKey", &HEX, &self.program_vkey, inner)?,
@@ -190,7 +190,7 @@ impl c::Model for ZkJlvmVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "sp1", "circuit", "programVKey", "elfSha256", "calls"])?;
         fields.required("spec", &c::LiteralText("docs/specs/zk-jlvm.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         let f2 = fields.required("sp1", &c::Text)?;
         let f3 = fields.required("circuit", &c::Text)?;
         let f4 = fields.required("programVKey", &HEX)?;

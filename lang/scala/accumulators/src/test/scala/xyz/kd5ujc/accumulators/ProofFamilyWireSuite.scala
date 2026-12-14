@@ -63,7 +63,7 @@ object ProofFamilyWireSuite extends FunSuite {
       MerkleError.Encoding(MerkleError.EncodingReason.ProofWeight(cap)) -> wire.MerkleError.Encoding(
         wire.MerkleEncodingReason.Value(overWeight)
       ),
-      MerkleError.Encoding(MerkleError.EncodingReason.HeadSize(MerkleHead.OldHead, -5L)) -> wire.MerkleError.Encoding(
+      MerkleError.Encoding(MerkleError.EncodingReason.HeadSize(MerkleHead.OldHead, true, 3L)) -> wire.MerkleError.Encoding(
         wire.MerkleEncodingReason.HeadSize(wire.MerkleHead.OldHead, true, 3L)
       ),
       MerkleError.TooLarge(cap) -> wire.MerkleError.TooLarge(cap)

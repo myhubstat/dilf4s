@@ -2,7 +2,7 @@
 
 **Author:** CodeBot 🔍 (via James)  
 **Date:** 2026-03-22  
-**Status:** Draft — pending James's approval to begin implementation
+**Status:** Historical — the original design note. `docs/specs/signing.md`, `vrf.md` and `kes.md` are the normative specifications
 
 ---
 

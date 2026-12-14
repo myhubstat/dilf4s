@@ -42,10 +42,10 @@ object ValueCommitmentSuite extends SimpleIOSuite with Checkers {
       (1 to 70).foldLeft[CanonicalValue](t)((x, _) => CanonicalValue.array(Vector(x, x)).fold(e => throw ProofFixture.Failure(e), identity))
     expect
       .same(Right(ByteVector(0x01, 0x63, 0x61, 0x62, 0x63)), ValueCommitment.bytesWithin(t, 5L))
-      .and(expect.same(Left(Cbor.TooLarge(4L)), ValueCommitment.bytesWithin(t, 4L)))
+      .and(expect.same(Left(Cbor.TooLarge(4)), ValueCommitment.bytesWithin(t, 4L)))
       .and(expect.same(Right(ByteVector(0x00, 1, 2, 3)), ValueCommitment.bytesWithin(b, 4L)))
-      .and(expect.same(Left(Cbor.TooLarge(3L)), ValueCommitment.bytesWithin(b, 3L)))
-      .and(expect.same(Left(Cbor.TooLarge(0L)), ValueCommitment.bytesWithin(t, -1L)))
+      .and(expect.same(Left(Cbor.TooLarge(3)), ValueCommitment.bytesWithin(b, 3L)))
+      .and(expect.same(Left(Cbor.TooLarge(0)), ValueCommitment.bytesWithin(t, -1L)))
       .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), ValueCommitment.bytes(heavy)))
       .and(expect.same(Right(ByteVector(0x01, 0xf6)), ValueCommitment.bytesWithin(CanonicalValue.CNull, Long.MaxValue)))
   }

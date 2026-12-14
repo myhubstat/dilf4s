@@ -30,7 +30,7 @@ import {
 import { ENGLISH } from "../src/wordlists/english.js";
 import { expectOk, h, loadVectors, readDoc, readResource, resourcesDir, utf8, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("signing_v2.json", models.signingVectors.SigningVectors);
+const vectors = loadVectors("signing_v3.json", models.signingVectors.SigningVectors);
 const kind = <T>(r: Result<T, KeyError | { kind: string }>): string => (r.ok ? "ok" : r.error.kind);
 /** The refusal of a call, whole, or "ok". */
 const refusalOf = <T>(r: Result<T, unknown>): unknown => (r.ok ? "ok" : r.error);
@@ -58,7 +58,7 @@ describe("BIP-39", { timeout: 60_000 }, () => {
     expect(WordList.english.words.length).toBe(2048);
   });
 
-  test("signing_v2.json bip39: entropy to phrase to entropy, and the seed", () => {
+  test("signing_v3.json bip39: entropy to phrase to entropy, and the seed", () => {
     expect(vectors.bip39.length, "bip39 rows").toBe(7);
     for (const v of vectors.bip39) {
       const m = expectOk(toMnemonic(h(v.entropy)), "mnemonic");
@@ -298,7 +298,7 @@ describe("paths", { timeout: 60_000 }, () => {
 });
 
 describe("SLIP-10 Ed25519", { timeout: 60_000 }, () => {
-  test("signing_v2.json slip10Ed25519", () => {
+  test("signing_v3.json slip10Ed25519", () => {
     const v = vectors.slip10Ed25519;
     const master = expectOk(slip10Ed25519.master(h(v.seed)), "master");
     expect(hexOf(master.key.bytes)).toBe(v.master.key);
@@ -323,7 +323,7 @@ describe("SLIP-10 Ed25519", { timeout: 60_000 }, () => {
 });
 
 describe("BIP32 secp256k1", { timeout: 60_000 }, () => {
-  test("signing_v2.json bip32Secp256k1, private and public derivation", () => {
+  test("signing_v3.json bip32Secp256k1, private and public derivation", () => {
     const v = vectors.bip32Secp256k1;
     const master = expectOk(bip32Secp256k1.master(h(v.seed)), "master");
     expect(hexOf(master.key.bytes)).toBe(v.master.key);
@@ -369,7 +369,7 @@ describe("BIP32 secp256k1", { timeout: 60_000 }, () => {
 });
 
 describe("BIP32-Ed25519 (Icarus)", { timeout: 60_000 }, () => {
-  test("signing_v2.json ed25519Bip32: root, account, address, keys, signatures and public derivation", () => {
+  test("signing_v3.json ed25519Bip32: root, account, address, keys, signatures and public derivation", () => {
     const v = vectors.ed25519Bip32;
     const root = expectOk(icarus.fromEntropy(h(v.entropy), v.passphrase), "root");
     expect(hexOf(root.key.bytes)).toBe(v.root.key);

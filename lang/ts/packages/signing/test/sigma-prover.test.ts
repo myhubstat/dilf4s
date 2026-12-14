@@ -1,6 +1,6 @@
 // The sigma prover (`docs/specs/sigma.md` section 7), as Rust's `signing/tests/sigma_prover.rs` checks its own: every
-// valid proof of `sigma_dilf4s_v1.json` reproduced byte for byte from its seed, the refusal of every
-// `sigma_refusals_v2.json` row whose proposition does not decode, the reference's recorded proofs of wide thresholds,
+// valid proof of `sigma_dilf4s_v2.json` reproduced byte for byte from its seed, the refusal of every
+// `sigma_refusals_v3.json` row whose proposition does not decode, the reference's recorded proofs of wide thresholds,
 // the closed GAP-40 nonce reuse, the prover's own behaviour and its arguments' types. Every proof made is checked by the
 // verifier, at its exact length, for its message only.
 import { describe, expect, it, test, vi } from "vitest";
@@ -81,7 +81,7 @@ const mismatch = (expected: HostType, position: number, element?: number): unkno
 
 // ------------------------------------------------------------------ the reference's proofs
 
-/** The seed of a case of `sigma_dilf4s_v1.json`: its name, after a prefix. */
+/** The seed of a case of `sigma_dilf4s_v2.json`: its name, after a prefix. */
 const vectorSeed = (name: string): Uint8Array => utf8(`dilf4s sigma vector: ${name}`);
 
 /** The 20 cases whose proofs the reference made, each from the seed its name gives. */
@@ -129,8 +129,8 @@ function tamperedAs(kind: SigmaKind, proof: Uint8Array): Uint8Array {
   }
 }
 
-describe("sigma_dilf4s_v1.json: every valid proof reproduced from its seed", { timeout: 120_000 }, () => {
-  const vectors = loadVectors("sigma_dilf4s_v1.json", models.sigmaVectors.SigmaVectors);
+describe("sigma_dilf4s_v2.json: every valid proof reproduced from its seed", { timeout: 120_000 }, () => {
+  const vectors = loadVectors("sigma_dilf4s_v2.json", models.sigmaDilf4sVectors.SigmaDilf4sVectors);
 
   test("120 cases: the 20 valid ones proved again byte for byte, through both entry points; each tampered once in each of 5 ways", () => {
     expect(vectors.cases.length, "cases").toBe(120);
@@ -165,7 +165,7 @@ describe("sigma_dilf4s_v1.json: every valid proof reproduced from its seed", { t
   });
 });
 
-// ------------------------------------------------------------------ sigma_refusals_v2.json
+// ------------------------------------------------------------------ sigma_refusals_v3.json
 
 /** The rows whose proposition does not decode: the prover refuses each, holding the row's refusal whole. */
 const REFUSED_PROPOSITIONS = [
@@ -189,9 +189,9 @@ const REFUSED_PROPOSITIONS = [
 /** The other rows hold `dlog(42·G)`, which the prover proves from 42; under the file's seed, `valid`'s proof is its row's. */
 const PROVABLE = ["valid", "other-message", "short-proof", "long-proof", "empty-proof", "response-out-of-range"] as const;
 
-describe("sigma_refusals_v2.json: the prover on every row", { timeout: 60_000 }, () => {
+describe("sigma_refusals_v3.json: the prover on every row", { timeout: 60_000 }, () => {
   test("21 rows: 15 refused as InvalidProposition holding the row's error, 6 proved", () => {
-    const vectors = loadVectors("sigma_refusals_v2.json", models.sigmaRefusalVectors.SigmaRefusalVectors);
+    const vectors = loadVectors("sigma_refusals_v3.json", models.sigmaRefusalVectors.SigmaRefusalVectors);
     expect(vectors.cases.length, "rows").toBe(21);
     const [refused, provable] = [new Set<string>(), new Set<string>()];
     for (const row of vectors.cases) {

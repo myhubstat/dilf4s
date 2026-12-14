@@ -1,21 +1,23 @@
 ;# import jlvm-errors as errors
 ;# import jlvm as jlvm
 ;# import codec-errors as codec
-; Schema of shared/vectors/jlvm_v2.json (conformance vectors for docs/specs/jlvm.md, language v1, gas schedule v1).
-; Each case is a program in the strict surface and its input data, both as JSON surface text, evaluated with the
-; case's host bindings (none if absent; each value is JSON surface text, or, under "built", a value built with shared
-; parts), its gas limit (the file's gasLimit if absent) and the default schedule. The program's text is read first,
-; then the data's, then each binding's in code-point order of the binding names, nothing after a refusal: the first
-; refusal is the outcome, with no gas. An implementation conforms when it gives the same outcome and uses the same gas
-; on every case.
+; Schema of shared/vectors/jlvm_v3.json (conformance vectors for docs/specs/jlvm.md, language v1, gas schedule v2).
+; Each case is a program and its input data, each given as JSON surface text, or as canonical CBOR where
+; "programCbor" or "dataCbor" holds it (its text then informative: the surface the bytes encode, or the value bytes
+; that do not decode misencode), evaluated with the case's host bindings (none if absent; each value is JSON surface
+; text, or, under "built", a value built with shared parts), its gas limit (the file's gasLimit if absent) and the
+; default schedule. Each binding's text is read first, in code-point order of the binding names, nothing after a
+; refusal: a binding's refusal is the outcome, with no gas. Then the program and the data are evaluated as given,
+; charged and read in the order jlvm.md section 7 states ("The order of an evaluation"). An implementation conforms
+; when it gives the same outcome and uses the same gas on every case.
 
 jlvm-vectors = {
   "spec": "docs/specs/jlvm.md",
-  "version": 2,
+  "version": 3,
   ; the JLVM language version the cases run under (jlvm.md)
   "language": 1,
   ; the gas schedule version the cases run under (jlvm.md section 7)
-  "schedule": 1,
+  "schedule": 2,
   "gasLimit": uint,
   "source": text,
   "cases": [* jlvm-case],
@@ -27,6 +29,10 @@ jlvm-case = {
   "name": text,
   "program": text,
   "data": text,
+  ; the program as given, canonical CBOR (jlvm.cddl's jlvm-program) or bytes no reader accepts
+  ? "programCbor": hex,
+  ; the data as given, canonical CBOR or bytes no reader accepts
+  ? "dataCbor": hex,
   ? "env": { * text => text },
   ? "built": { * text => built-value },
   ? "gasLimit": uint,

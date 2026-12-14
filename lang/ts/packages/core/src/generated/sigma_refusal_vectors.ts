@@ -52,7 +52,7 @@ export const SigmaRefusal: c.Codec<SigmaRefusal> = c.record<SigmaRefusal>({
 /** `sigma-refusal-vectors` (`shared/schemas/sigma-refusal-vectors.cddl`). */
 export interface SigmaRefusalVectors {
   readonly spec: "docs/specs/sigma.md";
-  readonly version: 2n;
+  readonly version: 3n;
   readonly cases: readonly SigmaRefusal[];
   readonly ergoCases: readonly SigmaOutcome[];
   readonly dilf4sCases: readonly SigmaOutcome[];
@@ -60,7 +60,7 @@ export interface SigmaRefusalVectors {
 
 export const SigmaRefusalVectors: c.Codec<SigmaRefusalVectors> = c.record<SigmaRefusalVectors>({
   spec: c.required("spec", c.literalText("docs/specs/sigma.md")),
-  version: c.required("version", c.literalInt(2n)),
+  version: c.required("version", c.literalInt(3n)),
   cases: c.required("cases", c.vector(c.defer(() => SigmaRefusal), 0, null)),
   ergoCases: c.required("ergoCases", c.vector(c.defer(() => SigmaOutcome), 0, null)),
   dilf4sCases: c.required("dilf4sCases", c.vector(c.defer(() => SigmaOutcome), 0, null)),

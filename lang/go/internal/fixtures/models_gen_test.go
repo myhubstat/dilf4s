@@ -5,6 +5,7 @@ package fixtures_test
 import (
 	"github.com/scasplte2/dilf4s/lang/go/internal/fixtures/fixturea"
 	"github.com/scasplte2/dilf4s/lang/go/internal/fixtures/fixtureb"
+	"github.com/scasplte2/dilf4s/lang/go/internal/fixtures/fixturec"
 )
 
 // models is every generated model's rule, decoder and encoder, in module and rule order: a fresh slice.
@@ -32,5 +33,6 @@ func models() []modelCodec {
 		model("fixture-b:pong", fixtureb.DecodePong, fixtureb.EncodePong),
 		model("fixture-b:tree", fixtureb.DecodeTree, fixtureb.EncodeTree),
 		model("fixture-b:wide", fixtureb.DecodeWide, fixtureb.EncodeWide),
+		model("fixture-c:chain", fixturec.DecodeChain, fixturec.EncodeChain),
 	}
 }

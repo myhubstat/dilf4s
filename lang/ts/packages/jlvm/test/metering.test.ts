@@ -8,15 +8,16 @@
 import { ArrayValue, MapValue, Preview, Value, type Value as V } from "@kd5ujc/dilf4s-core";
 import { describe, expect, it } from "vitest";
 
-import { compared, sized } from "../src/gas.js";
+import { compared, sized, type GasSchedule } from "../src/gas.js";
+import { run } from "../src/machine.js";
+import { compile } from "../src/node.js";
 import {
   DEFAULT_GAS_LIMIT,
-  evaluate,
   MAX_DEDUP_ELEMENTS,
   messageOf,
   parse,
   parseValue,
-  SCHEDULE_V1,
+  SCHEDULE_V2,
   siteOf,
   toWire,
   type JlvmError,
@@ -24,7 +25,12 @@ import {
 } from "../src/index.js";
 import { expectOk } from "./vectors.js";
 
-const S = SCHEDULE_V1;
+/**
+ * Schedule v2's operation costs without its input and result charges: these tests pin what the operations charge,
+ * which the inputs' and the result's charges (io-charges.test.ts, and the vectors) only add to. No published schedule
+ * is this one, so the machine runs it directly, after the program is compiled.
+ */
+const S: GasSchedule = { ...SCHEDULE_V2, io: undefined };
 
 const t = (s: string): V => expectOk(Value.text(s), "text");
 const int = (n: number | bigint): V => expectOk(Value.int(BigInt(n)), "an integer");
@@ -34,8 +40,10 @@ const json = (text: string): V => expectOk(parseValue(text), text);
 const repeat = <T>(x: T, n: number): T[] => Array.from({ length: n }, () => x);
 
 function evalLimit(program: string, data: V, gasLimit: number, env?: MapValue): Outcome {
-  const p = expectOk(parse(program), program.slice(0, 80));
-  return expectOk(evaluate(p, data, env === undefined ? { gasLimit } : { gasLimit, env }), "evaluates");
+  const root = compile(expectOk(parse(program), program.slice(0, 80)));
+  if (!root.ok) return { gasUsed: 0, result: root, warnings: [] };
+  const r = run(S, root.value, data, env, gasLimit, 0);
+  return { gasUsed: r.used, result: r.result, warnings: r.warnings };
 }
 
 const evaluated = (program: string, data: V = Value.null): Outcome => evalLimit(program, data, DEFAULT_GAS_LIMIT);
@@ -117,6 +125,8 @@ describe("metering", { timeout: 120_000 }, () => {
   });
 
   it("unique and intersect cost the same for colliding strings", () => {
+    // unique within the default limit; intersect keys both arrays of 2^13 strings, past it at its weight rate
+    const limited = (program: string, data: V): Outcome => evalLimit(program, data, 2 ** 25);
     const same = arr(colliding(13).map(t));
     const other = arr(control(13).map(t));
     const unique = '{"unique": {"var": "xs"}}';
@@ -124,9 +134,9 @@ describe("metering", { timeout: 120_000 }, () => {
     const u = evaluated(unique, obj([["xs", same]]));
     expect(Value.equals(valueOf(u), same)).toBe(true);
     expect(u.gasUsed).toBe(evaluated(unique, obj([["xs", other]])).gasUsed);
-    const i = evaluated(intersect, obj([["xs", same]]));
+    const i = limited(intersect, obj([["xs", same]]));
     expect(Value.equals(valueOf(i), json("true"))).toBe(true);
-    expect(i.gasUsed).toBe(evaluated(intersect, obj([["xs", other]])).gasUsed);
+    expect(i.gasUsed).toBe(limited(intersect, obj([["xs", other]])).gasUsed);
   });
 
   it("an array past the dedup bound is refused from its length, before any element is keyed", () => {
@@ -163,7 +173,7 @@ describe("metering", { timeout: 120_000 }, () => {
     // within the bound the heavy element is keyed, and refused
     const keyed = failed(unique, [["a", arr([heavy])]]);
     const ceiling = 2 ** 31 - 9;
-    expect(keyed).toStrictEqual({ kind: "Limit", reason: { kind: "ValueEncoding", op: "unique", max: ceiling, cause: { kind: "TooLarge", limit: BigInt(ceiling) } } });
+    expect(keyed).toStrictEqual({ kind: "Limit", reason: { kind: "ValueEncoding", op: "unique", max: ceiling, cause: { kind: "TooLarge", limit: ceiling } } });
     // at the bound, unique's array and intersect's second are keyed whole
     expect(run(unique, [["a", atBound]])).toEqual({ ok: true, value: nothing });
     expect(run(intersect, [["a", nothing], ["b", atBound]])).toEqual({ ok: true, value: json("true") });

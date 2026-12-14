@@ -1,0 +1,6 @@
+;# import fixture-b as b
+; Emitter fixture (not a dilf4s format): a record holding itself and another package's alias of a third package's
+; records, which its formatting reaches through both packages' aliases, so it imports the third; and another package's
+; choice of a third package's choice of texts, whose wrapper shows the text within the budget.
+
+chain = { "items": b.items-again, ? "next": chain, ? "choice": b.choice }

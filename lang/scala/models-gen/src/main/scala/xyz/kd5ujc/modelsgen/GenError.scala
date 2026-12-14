@@ -168,6 +168,9 @@ enum ProfileRefusal {
   case UnsupportedPattern(pattern: String)
   case FieldTypeInPosition(value: RT)
   case MapEntry(occurrence: Ast.Occ, key: Option[RKey])
+
+  /** An array occurrence that is no size: not `0 <= min <= max <= ` the codec ceiling ([[Schema.MaxSizeBound]]). */
+  case ArrayOccurrence(occurrence: Ast.Occ)
   case InvalidKeyIdentifier(name: String)
   case InvalidMemberIdentifier(name: String)
   case InheritedMember(name: String)
@@ -189,6 +192,9 @@ enum ProfileRefusal {
   case GroupRule, LiteralOutsideRecord
   case OptionalLiteral(field: String)
   case NoExportedFieldName(name: String)
+
+  /** A field of a recursive model's record (by its wire key) whose Go name is a method its type has (`method`). */
+  case MethodField(key: String, method: String)
   case NoExportedTypeName(name: String)
   case EnumerationCaseOutOfRange(name: String)
   case InvalidAlternativeName(source: String)
@@ -199,6 +205,19 @@ enum ProfileRefusal {
   case LineWidth(name: String, columns: Int, width: Int)
   case ForLanguage(language: Language, reason: ProfileRefusal)
 
+  /**
+   * A cycle of rules whose records hold more than one of them (`rules`): a recursive model's walks keep a stack of the
+   * one rule every record of its cycle holds.
+   */
+  case RecursionThroughSeveral(rules: Vector[QName])
+
+  /**
+   * A recursive rule whose generated type has no value that holds none of itself: nothing a walk could leave where it
+   * takes a child. This is the type's, not the wire's: an empty array the schema refuses (`[1* node]`) is such a
+   * value, and the walks are generated; a schema with no finite value is the schema's concern, not the walks'.
+   */
+  case RecursionWithoutLeaf(rule: QName)
+
   def message: String = this match {
     case ConstantInField(q)    => s"constant ${q.name} in field position (a constant is a value: name it in a range or size bound)"
     case ErrorFamilyInField(q) => s"error family ${q.name} in field position (only a vector schema, *-vectors, holds an error)"
@@ -208,8 +227,10 @@ enum ProfileRefusal {
     case UnboundedErrorArray => "an unbounded array in an error (an error's array has a finite maximum, [m*n T])"
     case UnsupportedPattern(pattern) =>
       s".regexp ${CanonicalEmitter.literal(pattern)} (supported: ${Profile.Patterns.map(CanonicalEmitter.literal).mkString(", ")})"
-    case FieldTypeInPosition(t)           => s"${SyntaxSummary(t)} in field position (name it as its own rule)"
-    case MapEntry(_, key)                 => s"map entry with key ${key.fold("<none>")(_.toString)} (text-literal keys, once or optional)"
+    case FieldTypeInPosition(t) => s"${SyntaxSummary(t)} in field position (name it as its own rule)"
+    case MapEntry(_, key)       => s"map entry with key ${key.fold("<none>")(_.toString)} (text-literal keys, once or optional)"
+    case ArrayOccurrence(Ast.Occ(min, max)) =>
+      s"array occurrence $min*${max.fold("")(_.toString)} (a size: 0 <= min <= max <= ${Schema.MaxSizeBound}, the codec ceiling)"
     case InvalidKeyIdentifier(name)       => s"key ${CanonicalEmitter.literal(name)} has no identifier form"
     case InvalidMemberIdentifier(name)    => s"member $name has no identifier form"
     case InheritedMember(name)            => s"key ${CanonicalEmitter.literal(name)} names a member every object inherits"
@@ -238,13 +259,18 @@ enum ProfileRefusal {
     case LiteralOutsideRecord      => "literal outside a required record field"
     case OptionalLiteral(field)    => s"optional literal field $field"
     case NoExportedFieldName(name) => s"key ${CanonicalEmitter.literal(name)} has no exported Go name"
-    case NoExportedTypeName(name)  => s"name $name has no exported Go form"
+    case MethodField(key, method) =>
+      s"key ${CanonicalEmitter.literal(key)} is $method in Go, a method of its recursive model's type, which formats it within a bound"
+    case NoExportedTypeName(name)        => s"name $name has no exported Go form"
     case EnumerationCaseOutOfRange(name) => s"enumeration case $name beyond CDDL int"
     case InvalidAlternativeName(source)  => s"choice alternative $source has no identifier form"
     case CoreReferences(modules)         => s"a core module naming ${modules.mkString(", ")} (core cannot import a generated package)"
     case ImportCycle(modules)            => s"an import cycle ${modules.mkString(" -> ")}"
     case LineWidth(name, columns, width) => s"$name takes a line of $columns columns, beyond the formatter's $width (name it shorter)"
     case ForLanguage(language, reason)   => s"${reason.message} ($language)"
+    case RecursionThroughSeveral(rules) =>
+      s"a cycle whose records hold ${rules.map(_.name).mkString(", ")} (a recursive model's walks keep a stack of one rule)"
+    case RecursionWithoutLeaf(q) => s"recursive rule ${q.name} whose type has no value that holds none of itself"
   }
 
 }

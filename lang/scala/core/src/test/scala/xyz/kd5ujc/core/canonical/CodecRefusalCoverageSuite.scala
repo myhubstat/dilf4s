@@ -40,7 +40,7 @@ object CodecRefusalCoverageSuite extends SimpleIOSuite {
 
   /** The kinds the rows pin: JSON, render and CBOR refusals, and the typed encoder's refusal of a state key. */
   val pinned: IO[Set[CanonicalErrorKind]] =
-    (load("canonical_encoding_v2.json", CanonicalVectors.codec), load("versioned_trie_v2.json", VersionedTrieVectors.codec)).mapN {
+    (load("canonical_encoding_v3.json", CanonicalVectors.codec), load("versioned_trie_v3.json", VersionedTrieVectors.codec)).mapN {
       (c, vt) =>
         val json = c.json.collect { case r: CanonicalJsonRejected => r.error }
         val stateKeys = vt.stateKeys.flatMap(_.schema match {

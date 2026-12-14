@@ -19,9 +19,12 @@ import scodec.bits.ByteVector
  * product mirror can build one around them, so [[Sigma.check]] and [[SigmaProver]] check every tree again
  * ([[SigmaProp.validate]]).
  */
-sealed trait SigmaProp {
+sealed trait SigmaProp extends Product with Serializable {
   def depth: Int
   def leaves: Int
+
+  /** The bytes of a proof of this node after its own challenge, which its parent may compute instead (sigma.md §5). */
+  private[sigma] def proofBody: Long
 }
 
 object SigmaProp {
@@ -30,12 +33,14 @@ object SigmaProp {
   final case class Dlog private[SigmaProp] (pk: GroupElement) extends SigmaProp {
     def depth: Int = 1
     def leaves: Int = 1
+    private[sigma] def proofBody: Long = Secp256k1Group.ScalarSize.toLong
   }
 
   /** Knowledge of `w` with `u = w·g` and `v = w·h`: (g, h, u, v) is a Diffie-Hellman tuple. Built by [[dhTuple]]. */
   final case class DhTuple private[SigmaProp] (g: GroupElement, h: GroupElement, u: GroupElement, v: GroupElement) extends SigmaProp {
     def depth: Int = 1
     def leaves: Int = 1
+    private[sigma] def proofBody: Long = Secp256k1Group.ScalarSize.toLong
   }
 
   /** Every child holds. */
@@ -47,10 +52,97 @@ object SigmaProp {
   /** At least `k` children hold; which ones are hidden. */
   final case class Threshold private[SigmaProp] (k: Int, children: Vector[SigmaProp]) extends SigmaProp with Conjecture
 
+  /**
+   * A connective. What it measures of its tree (depth, leaves, proof length, hash) is computed once, as it is built, from
+   * its children's, which were computed as they were built: no walk of the tree, however deep a caller built it, even
+   * around the smart constructors (a product mirror), and a tree that shares a child counts it once per use without
+   * visiting it again. Its equality and rendering walk it with a worklist (conformance.md section 4).
+   */
   sealed trait Conjecture { self: SigmaProp =>
     def children: Vector[SigmaProp]
-    final lazy val depth: Int = 1 + children.foldLeft(0)((d, c) => math.max(d, c.depth))
-    final lazy val leaves: Int = children.foldLeft(0)((n, c) => n + c.leaves)
+    final val depth: Int = 1 + children.foldLeft(0)((d, c) => math.max(d, c.depth))
+
+    /** Saturated at `Int.MaxValue`: a tree that shares a child may count more leaves than an `Int` holds. */
+    final val leaves: Int = children.foldLeft(0)((n, c) => math.min(n.toLong + c.leaves, Int.MaxValue.toLong).toInt)
+
+    /** Saturated at `Long.MaxValue`, which no proof is long enough to have. */
+    private[sigma] final val proofBody: Long = {
+      val challenges = this match {
+        case Or(cs)           => cs.size - 1L
+        case Threshold(k, cs) => cs.size.toLong - k
+        case _                => 0L
+      }
+      children.foldLeft(Sigma.ChallengeSize * challenges)((n, c) => saturated(n, c.proofBody))
+    }
+
+    // the derived hash of the case class, from its children's hashes, each already computed
+    private val hash: Int = scala.util.hashing.MurmurHash3.caseClassHash(self)
+
+    final override def hashCode(): Int = hash
+
+    final override def equals(that: Any): Boolean =
+      that match {
+        case p: SigmaProp => same(self, p)
+        case _            => false
+      }
+
+    /** As the derived rendering, `And(Vector(Dlog(...), ...))`. */
+    final override def toString: String = rendered(self)
+  }
+
+  private[sigma] def saturated(a: Long, b: Long): Long = if (b > 0 && a > Long.MaxValue - b) Long.MaxValue else a + b
+
+  /** Whether `a` and `b` are the same tree, node by node from a worklist of pairs; never `==` on a connective. */
+  private def same(a: SigmaProp, b: SigmaProp): Boolean = {
+    def children(xs: Vector[SigmaProp], ys: Vector[SigmaProp]): Option[List[(SigmaProp, SigmaProp)]] =
+      Option.when(xs.size == ys.size)(xs.iterator.zip(ys).toList)
+    @tailrec
+    def go(todo: List[(SigmaProp, SigmaProp)]): Boolean =
+      todo match {
+        case Nil            => true
+        case (x, y) :: rest =>
+          // the pairs of children still to compare, or none when the two nodes differ
+          val next = (x, y) match {
+            case _ if x eq y => Some(Nil)
+            // a leaf's derived equality compares its points: it holds no node
+            case (x: (Dlog | DhTuple), y: (Dlog | DhTuple))     => Option.when(x == y)(Nil)
+            case (And(xs), And(ys))                             => children(xs, ys)
+            case (Or(xs), Or(ys))                               => children(xs, ys)
+            case (Threshold(k, xs), Threshold(l, ys)) if k == l => children(xs, ys)
+            case _                                              => None
+          }
+          next match {
+            case Some(cs) => go(cs ::: rest)
+            case None     => false
+          }
+      }
+    go(List(a -> b))
+  }
+
+  /** A part of a rendering: text, or a node still to render. */
+  private enum Shown {
+    case Text(text: String)
+    case Node(prop: SigmaProp)
+  }
+
+  /** The derived rendering of `prop`, written from a worklist. */
+  private def rendered(prop: SigmaProp): String = {
+    @tailrec
+    def go(todo: List[Shown], out: List[String]): String =
+      todo match {
+        case Nil                                        => out.reverse.mkString
+        case Shown.Text(t) :: rest                      => go(rest, t :: out)
+        case Shown.Node(leaf: (Dlog | DhTuple)) :: rest => go(rest, leaf.toString :: out)
+        case Shown.Node(c: Conjecture) :: rest =>
+          val open = c match {
+            case Threshold(k, _) => s"Threshold($k,Vector("
+            case And(_)          => "And(Vector("
+            case Or(_)           => "Or(Vector("
+          }
+          val items = c.children.toList.map(Shown.Node(_)).flatMap(n => List(Shown.Text(", "), n)).drop(1)
+          go(Shown.Text(open) :: items ::: Shown.Text("))") :: rest, out)
+      }
+    go(List(Shown.Node(prop)), Nil)
   }
 
   /** Nesting bound: the verifier and prover recurse on the tree. */

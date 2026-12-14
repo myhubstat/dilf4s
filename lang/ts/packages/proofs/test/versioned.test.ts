@@ -6,7 +6,7 @@ import { trie, versioned } from "../src/index.js";
 import { VERSIONED } from "../src/versioned-internal.js";
 import { argMismatch, bytes, bytesValue, expectErr, expectOk, int, loadVectors, required, valueOf, hexOf, snapshotBudget } from "./vectors.js";
 
-const vectors = loadVectors("versioned_trie_v2.json", models.versionedTrieVectors.VersionedTrieVectors);
+const vectors = loadVectors("versioned_trie_v3.json", models.versionedTrieVectors.VersionedTrieVectors);
 const versionKey = expectOk(versioned.VersionKey.unsignedLong(Number(vectors.width)), "version key");
 const vt = expectOk(versioned.VersionedTrie.of("SHA-256", versionKey), "profile");
 const root = bytes(vectors.root);
@@ -38,7 +38,7 @@ function keyOutcome(r: { readonly ok: true } | { readonly ok: false; readonly er
 /** A section's rows and how many of them are refused. */
 const tally = (rows: readonly { readonly outcome: unknown }[]): { readonly rows: number; readonly refused: number } => ({ rows: rows.length, refused: rows.filter((c) => c.outcome !== "accepted").length });
 
-describe("versioned_trie_v2.json", () => {
+describe("versioned_trie_v3.json", () => {
   it("the empty state root", () => {
     expect(hexOf(vt.hashing.empty)).toBe(vectors.emptyStateRoot);
   });
@@ -49,6 +49,9 @@ describe("versioned_trie_v2.json", () => {
     expect(hexOf(expectOk(versionKey.encode(h.version), "vkey"))).toBe(h.vkey);
     expect([hexOf(finalHead.stateRoot), hexOf(finalHead.historyRoot)]).toEqual([h.stateRoot, h.historyRoot]);
     expect(hexOf(expectOk(cbor.encode(expectOk(vt.encodeHead(finalHead), "encodes")), "encodes"))).toBe(h.cbor);
+    // built from its bounded parts, the head is the generated encoder's value
+    const generated = models.versionedTrie.VersionedTrieHead.encode({ v: expectOk(versionKey.encode(h.version), "vkey"), s: finalHead.stateRoot, h: finalHead.historyRoot });
+    expect(expectOk(cbor.encode(expectOk(vt.encodeHead(finalHead), "encodes")), "encodes")).toStrictEqual(expectOk(cbor.encode(expectOk(generated, "the generated encoder")), "its encoding"));
     expect(hexOf(expectOk(vt.root(finalHead), "root"))).toBe(h.root);
     expect(h.root).toBe(vectors.root);
   });
@@ -80,21 +83,25 @@ describe("versioned_trie_v2.json", () => {
     expect(expectOk(replica.get(key("oracle/a/b")), "get")).toEqual(expectOk(Value.text("a"), "text"));
   });
 
-  it("has 33 state keys (25 refused), 8 state key byte strings (6 refused) and 8 namespaces (5 refused)", () => {
-    expect(tally(vectors.stateKeys), "stateKeys").toEqual({ rows: 33, refused: 25 });
+  it("has 34 state keys (26 refused), 8 state key byte strings (6 refused) and 8 namespaces (5 refused)", () => {
+    expect(tally(vectors.stateKeys), "stateKeys").toEqual({ rows: 34, refused: 26 });
     expect(tally(vectors.stateKeyBytes), "stateKeyBytes").toEqual({ rows: 8, refused: 6 });
     expect(tally(vectors.namespaces), "namespaces").toEqual({ rows: 8, refused: 5 });
   });
 
   it.each(vectors.stateKeys.map((c) => [JSON.stringify(c.key).slice(0, 40), c] as const))("state key %s", (_, c) => {
     expect(keyOutcome(versioned.StateKey.parse(c.key)), "the grammar with its limits, the refusal whole").toEqual(c.outcome);
-    // the schema pattern's typed encoder: accepted, or its whole refusal as the row holds it (decoded through the
-    // generated codec of codec-errors.cddl), compared with this SDK's own
+    // the schema's typed encoder (its size, then its pattern): accepted, or its whole refusal as the row holds it
+    // (decoded through the generated codec of codec-errors.cddl), compared with this SDK's own
     const encoded = models.versionedTrie.StateKey.encode(c.key);
-    expect(encoded.ok ? "accepted" : { error: encoded.error }, "the schema pattern's encoder").toStrictEqual(c.schema);
-    // its decoder refuses the same texts
+    expect(encoded.ok ? "accepted" : { error: encoded.error }, "the schema's encoder").toStrictEqual(c.schema);
+    // its decoder refuses the same texts, with the encoder's reason at the root
     const text = Value.text(c.key);
-    if (text.ok) expect(models.versionedTrie.StateKey.decode(text.value).ok, "the schema pattern's decoder").toBe(c.schema === "accepted");
+    const reason = c.schema === "accepted" ? null : c.schema.error.kind === "TypeMismatch" ? c.schema.error.reason : undefined;
+    if (text.ok) {
+      const decoded = models.versionedTrie.StateKey.decode(text.value);
+      expect(decoded.ok ? "accepted" : decoded.error, "the schema's decoder").toEqual(reason === null ? "accepted" : { path: [], reason });
+    }
   });
 
   it.each(vectors.stateKeyBytes.map((c) => [c.bytes.slice(0, 40), c] as const))("state key bytes %s", (_, c) => {
@@ -300,6 +307,45 @@ describe("versioned trie checks", () => {
 
 describe("snapshots and replicas", () => {
   const chunks = vectors.snapshot.chunks.map(bytes);
+
+  /**
+   * The reader's outcome on the committed chunks, read from bytes within `budget`, as a `snapshot.budgets` row records
+   * it: "accepted", or the first refused chunk's index, its refusal in the wire family and the total it would reach. A
+   * refusal other than the budget's is no row's outcome, so it is returned as it is and fails the comparison.
+   */
+  const budgeted = (budget: versioned.SnapshotBudget): models.versionedTrieVectors.VtBudgetOutcome | versioned.VersionedRefusal => {
+    let reader = expectOk(versioned.SnapshotReader.start(vt, finalHead, budget), "SnapshotReader.start");
+    for (const [i, c] of chunks.entries()) {
+      const r = reader.feedBytes(c);
+      if (!r.ok) {
+        if (r.error.kind !== "TooLarge" || r.error.subject.kind !== "SnapshotTotal" || !("reached" in r.error)) return r.error;
+        const { reached, ...error } = r.error;
+        return { chunk: BigInt(i), error, reached };
+      }
+      reader = r.value;
+    }
+    const f = reader.finish();
+    return f.ok ? "accepted" : f.error;
+  };
+
+  it("every snapshot budget row, by exact name, is the reader's outcome within its budget", () => {
+    expect(vectors.snapshot.budgets.map((r) => r.name), "the rows").toEqual([
+      "items and bytes at the snapshot's totals",
+      "items one under the snapshot's total",
+      "items one over the snapshot's total",
+      "bytes one under the snapshot's total",
+      "bytes one over the snapshot's total",
+      "items and bytes each one under: the items first",
+      "a zero budget: the first state chunk's items first",
+      "bytes up to the first state chunk: the second is refused",
+      "items up to the state: the first history chunk is refused",
+      "items up to the first state chunk, and bytes one under: the second state chunk's items",
+      "the largest budget, 2^53 - 1 of each",
+    ]);
+    for (const row of vectors.snapshot.budgets) {
+      expect(budgeted({ items: Number(row.items), bytes: Number(row.bytes) }), row.name).toEqual(row.outcome);
+    }
+  });
   const feedAll = (cs: readonly Uint8Array[]): versioned.VersionedRefusal | undefined => {
     let reader = expectOk(versioned.SnapshotReader.start(vt, finalHead, snapshotBudget), "SnapshotReader.start");
     for (const c of cs) {
@@ -465,7 +511,7 @@ describe("snapshots and replicas", () => {
   });
 });
 
-describe("versioned_trie_v2.json version keys", () => {
+describe("versioned_trie_v3.json version keys", () => {
   it("has 9 rows, 3 refused", () => {
     expect(tally(vectors.versionKeys), "versionKeys").toEqual({ rows: 9, refused: 3 });
   });
@@ -535,7 +581,7 @@ const VERSION_ERRORS: Readonly<Record<string, versioned.VersionedTrieError>> = O
   ]),
 ]);
 
-describe("versioned_trie_v2.json versionErrors: a refusal names versions by their full keys", () => {
+describe("versioned_trie_v3.json versionErrors: a refusal names versions by their full keys", () => {
   const rows = vectors.versionErrors;
 
   it("covers the default width, a wide one and the widest", () => {
@@ -618,4 +664,49 @@ describe("a snapshot's out-of-order versions are named by their full keys", () =
       expect(e).toEqual(snapshot({ kind: "VersionsOutOfOrder", previous: hexOf(b), next: hexOf(a) }));
     });
   }
+});
+
+describe("an over-long state key", { timeout: 120_000 }, () => {
+  // a million characters: "a", then 500,000 times "/a"; the schema's size is read before its pattern reads the key
+  const many = "a" + "/a".repeat(500_000);
+  const badEnd = many.slice(0, -1) + "A";
+  const text = (s: string): Value => expectOk(Value.text(s), "text");
+  const map = (entries: [string, Value][]): Value => expectOk(Value.map(entries), "map");
+  const array = (items: Value[]): Value => expectOk(Value.array(items), "array");
+  const key = (name: string) => ({ kind: "Key", key: Preview.of(name) }) as const;
+  const index0 = { kind: "Index", index: 0 } as const;
+  const bySize = (path: readonly (ReturnType<typeof key> | typeof index0)[], k: string) => ({
+    kind: "Malformed",
+    reason: { kind: "Value", cause: { kind: "Decode", reason: { kind: "TextLength", actual: k.length, lower: 1, upper: 256 }, path, depth: path.length } },
+  });
+  const head = map([
+    ["v", bytesValue(new Uint8Array(8))],
+    ["s", bytesValue(new Uint8Array(32))],
+    ["h", bytesValue(new Uint8Array(32))],
+  ]);
+  const upsert = map([
+    ["k", text(badEnd)],
+    ["v", int(1n)],
+  ]);
+
+  it("in a delta or snapshot chunk is malformed by its size, at that key", () => {
+    const upserting = map([
+      ["head", head],
+      ["upserts", array([upsert])],
+      ["removes", array([])],
+    ]);
+    const removing = map([
+      ["head", head],
+      ["upserts", array([])],
+      ["removes", array([text(many)])],
+    ]);
+    expect(expectErr(vt.decodeDelta(upserting), "a delta upserting it")).toEqual(bySize([key("upserts"), index0, key("k")], badEnd));
+    expect(expectErr(vt.decodeDelta(removing), "a delta removing it")).toEqual(bySize([key("removes"), index0], many));
+    const chunk = expectOk(cbor.encode(map([["state", array([upsert])]])), "the chunk's bytes");
+    expect(expectErr(vt.decodeChunk(chunk), "a snapshot state chunk holding it")).toEqual(bySize([key("state"), index0, key("k")], badEnd));
+  });
+
+  it("is refused by its length by the parser, before it is read", () => {
+    expect(expectErr(versioned.StateKey.parse(many), "the parser")).toEqual({ kind: "TooLong", limit: 256 });
+  });
 });

@@ -12,24 +12,26 @@ use std::sync::OnceLock;
 use dilf4s_core::error::HostType;
 use dilf4s_core::hash::HashAlgorithm;
 use dilf4s_jlvm::{
-    Compiled, Config, CryptoFailure, Gas, GasLimit, GasSchedule, Jlvm, JlvmError, Native, Outcome, Program, Value,
-    Warning, decode, from_canonical, parse, parse_value,
+    Compiled, Config, CryptoFailure, Gas, GasLimit, GasSchedule, GivenData, GivenProgram, Input, Jlvm, JlvmError,
+    MalformedReason, Native, Outcome, Program, Refused, Value, Warning, decode, from_canonical, parse, parse_value,
+    render,
 };
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyMemoryView, PyString};
 
 use crate::boundary::{
-    Answer, At, Fail, Fault, Module, at, bytes, call, entries, gas_limit_arg, instance, json_text, of_kind, py_bool,
-    py_bytes, py_tuple, py_u64, text, value,
+    Answer, At, Fail, Fault, Module, at, bytes, call, distinct_names, first_not_text, gas_limit_arg, instance,
+    json_text, json_text_given, of_kind, py_bool, py_bytes, py_str, py_tuple, py_u64, value,
 };
 use crate::core_api::as_algorithm;
 use crate::errors::{Refusal, preview};
-use crate::value::py_value;
+use crate::value::{PyValue, py_value};
 
 static JLVM: OnceLock<Result<Jlvm<Native>, CryptoFailure>> = OnceLock::new();
 
 /// The evaluator, built once (its backend decodes SP1's Groth16 verifying key).
-fn jlvm() -> Result<&'static Jlvm<Native>, Fault> {
+pub(crate) fn jlvm() -> Result<&'static Jlvm<Native>, Fault> {
     JLVM.get_or_init(|| Native::new().map(Jlvm::new)).as_ref().map_err(Fault::JlvmBackend)
 }
 
@@ -141,21 +143,162 @@ fn jlvm_decode(data: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     })
 }
 
-/// Checks a program's special forms, once, for any number of evaluations.
+/// The program's surface text (jlvm.md section 1): `parse` reads it back as the same program, and rendering that is a
+/// fixed point. A literal holding `0x`-hex text is `Malformed` `HexTextSurface`; one with no JSON rendering (a
+/// non-terminating rational) is `Malformed` `Render`, with core's refusal of its rendering. The GIL is released while
+/// it runs.
 #[pyfunction]
-fn jlvm_compile(program: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+fn jlvm_render(program: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = program.py();
     call(py, || {
-        let p = program.cast::<PyProgram>().map_err(|_| at(0).refused(HostType::Program))?;
-        let c = Compiled::new(p.get().0.clone()).map_err(|e| refuse(py, &e))?;
+        let p = &program.cast::<PyProgram>().map_err(|_| at(0).refused(HostType::Program))?.get().0;
+        Ok(py_str(py, &py.detach(|| render(p)).map_err(|e| refuse(py, &e))?))
+    })
+}
+
+/// A program's or data's text (a `str`) or canonical CBOR (`bytes`, `bytearray` or a `memoryview`), its type checked in
+/// O(1), nothing read.
+#[derive(Clone, Copy)]
+enum Source<'a, 'py> {
+    Text(&'a Bound<'py, PyAny>),
+    Cbor(&'a Bound<'py, PyAny>),
+}
+
+impl<'a, 'py> Source<'a, 'py> {
+    /// `obj` as a source, if it is one.
+    fn of(obj: &'a Bound<'py, PyAny>) -> Option<Self> {
+        if obj.is_instance_of::<PyString>() {
+            Some(Self::Text(obj))
+        } else if obj.is_instance_of::<PyBytes>()
+            || obj.is_instance_of::<PyByteArray>()
+            || obj.is_instance_of::<PyMemoryView>()
+        {
+            Some(Self::Cbor(obj))
+        } else {
+            None
+        }
+    }
+
+    /// A length it is never shorter than as given, in O(1), nothing read: a text's code points (each at least a byte of
+    /// its UTF-8), a byte sequence's items (each at least a byte).
+    fn floor(self) -> PyResult<u64> {
+        match self {
+            Self::Text(o) | Self::Cbor(o) => o.len().map(|n| u64::try_from(n).unwrap_or(u64::MAX)),
+        }
+    }
+
+    /// Its text (transcribed where it holds a surrogate code point, which no Rust text holds) and length as given, or
+    /// its bytes.
+    fn read(self, place: At) -> Result<Read<'a>, Fail<'py>> {
+        match self {
+            Self::Text(o) => json_text_given(o, place).map(|(text, n)| Read::Text(text, n)),
+            Self::Cbor(o) => bytes(o, place).map(Read::Cbor),
+        }
+    }
+}
+
+/// A source read.
+enum Read<'a> {
+    Text(Cow<'a, str>, u64),
+    Cbor(Cow<'a, [u8]>),
+}
+
+impl Read<'_> {
+    /// As the evaluator takes it: text that needed no transcription is charged as itself.
+    fn input(&self) -> Input<'_> {
+        match self {
+            Self::Text(t, n) if u64::try_from(t.len()).ok() == Some(*n) => Input::Text(t),
+            Self::Text(t, n) => Input::Transcribed { text: t, bytes: *n },
+            Self::Cbor(b) => Input::Cbor(b),
+        }
+    }
+}
+
+/// A refusal of a read as given, with the gas it used, as the error of a call's `Err`.
+fn refused<'py>(py: Python<'py>, r: &Refused) -> Fail<'py> {
+    let built = r.error.py(py).and_then(|error| {
+        let gas_used = py_u64(py, r.gas_used.value())?;
+        Ok(instance(py, Module::JlvmTypes, "Refused", &[("error", error), ("gas_used", gas_used)])?)
+    });
+    match built {
+        Ok(o) => Fail::Refused(o),
+        Err(f) => Fail::Internal(f),
+    }
+}
+
+/// Checks a program's special forms, once, for any number of evaluations. A `Program` has the basis of its canonical
+/// form (its encoding's length and its rationals); its text (a `str`) or canonical CBOR (bytes) is read first, metered
+/// as an evaluation's read of it is, within `gas_limit` (2**24 unless given), on the latest gas schedule: a limit
+/// outside 0 to the maximum is `Limit`, with no gas used; then the program's bytes are charged from its length, before
+/// any is read (`OutOfGas` past the limit); then each literal's exponent (text) or rational (CBOR) as the reader
+/// reaches it; then its checks. A refusal of a read is `Refused`, with the gas used. The GIL is released while it
+/// reads.
+#[pyfunction]
+#[pyo3(signature = (program, gas_limit = None))]
+fn jlvm_compile(program: &Bound<'_, PyAny>, gas_limit: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
+    let py = program.py();
+    call(py, || {
+        if let Ok(p) = program.cast::<PyProgram>() {
+            let c = Compiled::new(p.get().0.clone()).map_err(|e| refuse(py, &e))?;
+            return Ok(Bound::new(py, PyCompiled(c))?.into_any());
+        }
+        let source = Source::of(program).ok_or_else(|| at(0).refused(HostType::ProgramSource))?;
+        let limit = match gas_limit.filter(|g| !g.is_none()).map(|g| gas_limit_arg(g, at(1))).transpose()? {
+            None => GasLimit::DEFAULT,
+            Some(Ok(limit)) => GasLimit(Gas::new(limit)),
+            Some(Err(reason)) => {
+                return Err(refused(py, &Refused { error: JlvmError::Limit(reason), gas_used: Gas::ZERO }));
+            }
+        };
+        let schedule = GasSchedule::LATEST;
+        // nothing read past what the gas pays for: a text's code points and a byte sequence's items are each a byte
+        // at least
+        if let Some(over) = beyond(&schedule, limit, source.floor()?, 0) {
+            return Err(refused(py, &over));
+        }
+        let read = source.read(at(0))?;
+        let c = py.detach(|| Compiled::read(read.input(), limit, schedule)).map_err(|r| refused(py, &r))?;
         Ok(Bound::new(py, PyCompiled(c))?.into_any())
     })
 }
 
-/// What to evaluate: a program, compiled on the way, or one compiled already.
-enum Target<'a> {
+/// What to evaluate: a program as given, or one compiled already.
+#[derive(Clone, Copy)]
+enum Target<'a, 'py> {
     Program(&'a Program),
     Compiled(&'a Compiled),
+    Source(Source<'a, 'py>),
+}
+
+/// What to evaluate it on: a value, or data as given.
+#[derive(Clone, Copy)]
+enum Data<'a, 'py> {
+    Value(&'a Bound<'py, PyValue>),
+    Source(Source<'a, 'py>),
+}
+
+/// A program as an evaluation reads it, its source read.
+enum HeldProgram<'a> {
+    Program(&'a Program),
+    Compiled(&'a Compiled),
+    Read(Read<'a>),
+}
+
+/// Data as an evaluation reads it, its source read.
+enum HeldData<'a> {
+    Value(Value),
+    Read(Read<'a>),
+}
+
+/// The `OutOfGas` refusal an evaluation reaches at its byte charges when the lengths `program` and `data` are never
+/// above are already past `limit` (jlvm.md section 7): found from lengths alone, before anything is read.
+fn beyond(schedule: &GasSchedule, limit: GasLimit, program: u64, data: u64) -> Option<Refused> {
+    let io = schedule.io?;
+    let floor = io.program(program).plus(io.data(data));
+    (floor > limit.0).then(|| Refused {
+        error: JlvmError::OutOfGas { required: floor.value(), available: limit.0.value() },
+        gas_used: limit.0,
+    })
 }
 
 /// `Ok(value)` or `Err(error)` as a field of a Python object.
@@ -188,10 +331,73 @@ fn outcome<'py>(py: Python<'py>, o: &Outcome) -> Result<Bound<'py, PyAny>, Fault
     )?)
 }
 
-/// Evaluates a program (or a compiled one) against `data` (a `Value`), with host `bindings` (a `dict` of names to
-/// `Value`s, read as `$name`) and a gas limit (2**24 unless given), on the latest gas schedule. The outcome is the gas
-/// used, whether it succeeded or failed (the whole limit when out of gas), the value or the error, and the warnings.
-/// A program that does not compile uses no gas. The GIL is released while it runs.
+/// A host binding as the dict gives it: its `str` name and its `Value`, neither read.
+pub(crate) type Held<'py> = (Bound<'py, PyString>, Bound<'py, PyValue>);
+
+/// The host bindings at `place` as the dict gives them: `None` (none), or a dict of `str` names to `Value`s, each entry's
+/// type checked in O(1) as the dict's iterator gives it and nothing converted (else a `TypeMismatch`, `bindings`, and
+/// nothing past it taken).
+pub(crate) fn bindings_held<'py>(bindings: Option<&Bound<'py, PyAny>>, place: At) -> Result<Vec<Held<'py>>, Fail<'py>> {
+    let Some(b) = bindings.filter(|b| !b.is_none()) else { return Ok(Vec::new()) };
+    let not_bindings = || place.refused(HostType::Bindings);
+    b.cast::<PyDict>()
+        .map_err(|_| not_bindings())?
+        .iter()
+        .map(|(k, v)| match (k.cast_into::<PyString>(), v.cast_into::<PyValue>()) {
+            (Ok(k), Ok(v)) => Ok((k, v)),
+            _ => Err(not_bindings()),
+        })
+        .collect()
+}
+
+/// The bindings' type: `None` or a `dict`, else a `TypeMismatch` (`bindings`), in O(1), nothing read.
+pub(crate) fn bindings_type<'py>(bindings: Option<&Bound<'py, PyAny>>, place: At) -> Result<(), Fail<'py>> {
+    match bindings.filter(|b| !b.is_none()) {
+        Some(b) if b.cast::<PyDict>().is_err() => Err(place.refused(HostType::Bindings)),
+        _ => Ok(()),
+    }
+}
+
+/// An evaluation refused before it runs, with the gas it used.
+fn refused_outcome(e: JlvmError, gas_used: Gas) -> Outcome {
+    Outcome { gas_used, result: Err(e), warnings: Vec::new() }
+}
+
+/// Why the bindings' names refuse an evaluation (jlvm.md section 4.1), after the limit and before the program is
+/// compiled: a name given twice (`Malformed` `DuplicateBinding`), found as the names are read, in the dict's order, none
+/// past it read; then a name that is not text, the first in code-point order (`Malformed` `BindingName`, previewed).
+/// Else the bindings by name, none merged.
+fn host_env(held: &[Held<'_>]) -> PyResult<Result<BTreeMap<String, Value>, JlvmError>> {
+    let Ok(names) = distinct_names(held.iter().map(|(k, _)| k))? else {
+        return Ok(Err(JlvmError::Malformed(MalformedReason::DuplicateBinding)));
+    };
+    if let Some(n) = first_not_text(&names) {
+        return Ok(Err(JlvmError::Malformed(MalformedReason::BindingName(n.preview()))));
+    }
+    Ok(Ok(names
+        .iter()
+        .zip(held)
+        .filter_map(|(n, (_, v))| n.text().map(|t| (String::from(t), v.get().0.clone())))
+        .collect()))
+}
+
+/// The program at `place` (else a `TypeMismatch`, `program`).
+pub(crate) fn program_arg<'a, 'py>(program: &'a Bound<'py, PyAny>, place: At) -> Result<&'a Program, Fail<'py>> {
+    Ok(&program.cast::<PyProgram>().map_err(|_| place.refused(HostType::Program))?.get().0)
+}
+
+/// Evaluates a program against data, with host `bindings` (a `dict` of names to `Value`s, read as `$name`, never
+/// charged) and a gas limit (2**24 unless given), on the latest gas schedule. The program is a `Program`, a `Compiled`
+/// one, its text (a `str`) or its canonical CBOR (bytes); the data a `Value`, its text or its canonical CBOR; each is
+/// charged as given (jlvm.md section 7): text or CBOR per byte and per literal exponent or rational read, a `Program` or
+/// `Value` as its canonical encoding would be, a `Compiled` program as its read was. The outcome is the gas used,
+/// whether it succeeded or failed (the whole limit when out of gas), the value or the error, and the warnings. Every
+/// argument's type is checked first, each in O(1) and in parameter order, then the limit, then the bindings' entries,
+/// each as the dict's iterator gives it, then their names. Refused before anything is read, with no gas used: a limit
+/// outside 0 to the maximum (`Limit`), then a name the bindings give twice (`Malformed` `DuplicateBinding`), then a
+/// name that is not text (`Malformed` `BindingName`). Then the evaluation's order: the program's bytes and the data's,
+/// the program read, the data read, the program compiled, the run, the result's charge, each refusal keeping the gas
+/// taken before it. The GIL is released while it runs.
 #[pyfunction]
 #[pyo3(signature = (program, data, bindings = None, gas_limit = None))]
 fn jlvm_evaluate(
@@ -204,37 +410,68 @@ fn jlvm_evaluate(
     call(py, || -> Answer<'_> {
         let p = program.cast::<PyProgram>().ok();
         let c = program.cast::<PyCompiled>().ok();
-        let target = match (&p, &c) {
-            (Some(p), _) => Target::Program(&p.get().0),
-            (None, Some(c)) => Target::Compiled(&c.get().0),
-            (None, None) => return Err(at(0).refused(HostType::ProgramOrCompiled)),
+        let target = match (&p, &c, Source::of(program)) {
+            (Some(p), _, _) => Target::Program(&p.get().0),
+            (None, Some(c), _) => Target::Compiled(&c.get().0),
+            (None, None, Some(s)) => Target::Source(s),
+            (None, None, None) => return Err(at(0).refused(HostType::GivenProgram)),
         };
-        let data = value(data, at(1))?;
-        let mut env = BTreeMap::new();
-        if let Some(b) = bindings.filter(|b| !b.is_none()) {
-            // a dict of another key (or a str no Rust text holds) or of another value is not the bindings the call
-            // takes: a dict of str names to values
-            let not_bindings = || at(2).refused(HostType::Bindings);
-            for (k, v) in entries(b, HostType::Bindings, at(2))? {
-                let name = text(&k, HostType::Bindings, at(2))?.ok_or_else(not_bindings)?;
-                env.insert(String::from(name), value(&v, at(2)).map_err(|f| f.refused_as(at(2), HostType::Bindings))?);
-            }
-        }
+        let d = data.cast::<PyValue>().ok();
+        let given_data = match (&d, Source::of(data)) {
+            (Some(v), _) => Data::Value(v),
+            (None, Some(s)) => Data::Source(s),
+            (None, None) => return Err(at(1).refused(HostType::GivenData)),
+        };
+        bindings_type(bindings, at(2))?;
         let limit = match gas_limit.filter(|g| !g.is_none()).map(|g| gas_limit_arg(g, at(3))).transpose()? {
             None => GasLimit::DEFAULT.0.value(),
             Some(Ok(limit)) => limit,
             // a limit Rust's u64 cannot hold is refused as one past 2**53 - 1 is: Limit, with no gas used
-            Some(Err(reason)) => {
-                let refused =
-                    Outcome { gas_used: Gas::new(0), result: Err(JlvmError::Limit(reason)), warnings: Vec::new() };
-                return Ok(outcome(py, &refused)?);
-            }
+            Some(Err(reason)) => return Ok(outcome(py, &refused_outcome(JlvmError::Limit(reason), Gas::ZERO))?),
+        };
+        // then the entries' types, then the names, each read once: a dict holds no name twice, nor a name that is not
+        // text, that the Rust SDK's bindings could hold
+        let held = bindings_held(bindings, at(2))?;
+        let env = match host_env(&held)? {
+            Ok(env) => env,
+            Err(e) => return Ok(outcome(py, &refused_outcome(e, Gas::ZERO))?),
         };
         let config = Config { limit: GasLimit(Gas::new(limit)), schedule: GasSchedule::LATEST };
+        // nothing read past what the gas pays for: a text's code points and a byte sequence's items are each a byte
+        // at least, so lengths past the limit are refused from these alone, as the evaluation would refuse them
+        let floor = |s: Option<Source<'_, '_>>| s.map_or(Ok(0), Source::floor);
+        let program_source = match target {
+            Target::Source(s) => Some(s),
+            Target::Program(_) | Target::Compiled(_) => None,
+        };
+        let data_source = match given_data {
+            Data::Source(s) => Some(s),
+            Data::Value(_) => None,
+        };
+        if let Some(over) = beyond(&config.schedule, config.limit, floor(program_source)?, floor(data_source)?) {
+            return Ok(outcome(py, &refused_outcome(over.error, over.gas_used))?);
+        }
+        let held_program = match target {
+            Target::Program(p) => HeldProgram::Program(p),
+            Target::Compiled(c) => HeldProgram::Compiled(c),
+            Target::Source(s) => HeldProgram::Read(s.read(at(0))?),
+        };
+        let held_data = match given_data {
+            Data::Value(v) => HeldData::Value(v.get().0.clone()),
+            Data::Source(s) => HeldData::Read(s.read(at(1))?),
+        };
         let jlvm = jlvm()?;
-        let o = py.detach(|| match target {
-            Target::Program(p) => jlvm.evaluate(p, &data, &env, &config),
-            Target::Compiled(c) => jlvm.evaluate_compiled(c, &data, &env, &config),
+        let o = py.detach(|| {
+            let program = match &held_program {
+                HeldProgram::Program(p) => GivenProgram::Program(p),
+                HeldProgram::Compiled(c) => GivenProgram::Compiled(c),
+                HeldProgram::Read(r) => GivenProgram::Input(r.input()),
+            };
+            let data = match &held_data {
+                HeldData::Value(v) => GivenData::Value(v),
+                HeldData::Read(r) => GivenData::Input(r.input()),
+            };
+            jlvm.evaluate_given(program, data, &env, &config)
         });
         Ok(outcome(py, &o)?)
     })
@@ -247,6 +484,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(jlvm_parse_value, m)?)?;
     m.add_function(wrap_pyfunction!(jlvm_from_canonical, m)?)?;
     m.add_function(wrap_pyfunction!(jlvm_decode, m)?)?;
+    m.add_function(wrap_pyfunction!(jlvm_render, m)?)?;
     m.add_function(wrap_pyfunction!(jlvm_compile, m)?)?;
     m.add_function(wrap_pyfunction!(jlvm_evaluate, m)?)?;
     m.add("JLVM_VERSION", dilf4s_jlvm::VERSION)?;

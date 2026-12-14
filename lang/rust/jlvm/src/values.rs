@@ -327,11 +327,11 @@ pub(crate) fn contains_slice(haystack: &[u8], needle: &[u8]) -> bool {
 /// An upper bound on a canonical encoding's bytes per unit of the value's weight: a head is at most 9 bytes for a node
 /// of weight at least 1, a text or byte string adds its length (which its weight counts), and a number of `l` whole
 /// limbs takes at most `8 (l + 1)` bytes and a tag besides, for weight at least `1 + l`.
-const ENCODING_PER_WEIGHT: u64 = 32;
+const ENCODING_PER_WEIGHT: u64 = cbor::ENCODING_PER_WEIGHT;
 
-/// The longest sort key encoded: 2^31 - 9 bytes, the reference's encoding ceiling (`Cbor.MaxEncodedBytes`, the JVM's
-/// largest array). A longer key is a `Limit` on every backend (docs/specs/jlvm.md section 7), never an allocation.
-const MAX_KEY_BYTES: u64 = (1 << 31) - 9;
+/// The longest sort key encoded: the encoding ceiling every SDK applies (`cbor::MAX_ENCODED_BYTES`, 2^31 - 9 bytes). A
+/// longer key is a `Limit` on every backend (docs/specs/jlvm.md section 7), never an allocation.
+const MAX_KEY_BYTES: u64 = dilf4s_core::generated::limits::CANONICAL_MAX_ENCODED_BYTES;
 
 struct EqualityKey<'v> {
     rank: u8,
@@ -387,6 +387,11 @@ impl EqualityKey<'_> {
 impl crate::radix::Key for EqualityKey<'_> {
     fn len(&self) -> usize {
         self.payload_len().saturating_add(9)
+    }
+
+    /// The payload, from byte 9 on: a boolean's byte is not stored, so it is read on its own.
+    fn run(&self) -> (usize, &[u8]) {
+        if matches!(self.value, Value::Bool(_)) { (crate::radix::Key::len(self), &[]) } else { (9, self.payload()) }
     }
 
     fn byte(&self, index: usize) -> u8 {

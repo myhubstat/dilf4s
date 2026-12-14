@@ -5,7 +5,7 @@ import weaver.SimpleIOSuite
 import weaver.scalacheck.Checkers
 
 object RadixIndexSuite extends SimpleIOSuite with Checkers {
-  private def key(kind: Int, bytes: Vector[Int]): RadixIndex.Key = RadixIndex.Key(kind, bytes.size.toLong)(i => bytes(i.toInt))
+  private def key(kind: Int, bytes: Vector[Int]): RadixIndex.Key = RadixIndex.Key.octets(kind, bytes.map(_.toByte).toArray)
 
   pureTest("empty payloads, kind tags and zero bytes remain distinct, with exact traversal counts") {
     val a = key(0, Vector.empty)

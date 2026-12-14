@@ -24,6 +24,13 @@ pub const CANONICAL_MAX_DIGIT_BITS: u64 = 33_220;
 /// `canonical-max-digits` (`shared/schemas/limits.cddl`).
 pub const CANONICAL_MAX_DIGITS: u64 = 10_000;
 
+/// `canonical-max-encoded-bytes` (`shared/schemas/limits.cddl`).
+///
+/// The codec ceilings, one in every SDK (conformance.md section 4): the longest encoding or value commitment, which is
+/// also the most a byte limit is applied as and a schema's size bound may be (the JVM's largest array); and the longest
+/// JSON rendering in UTF-8 bytes (V8's longest string in UTF-16 units).
+pub const CANONICAL_MAX_ENCODED_BYTES: u64 = 2_147_483_639;
+
 /// `canonical-max-integer-bits` (`shared/schemas/limits.cddl`).
 ///
 /// canonical-max-digits digits (a bound checked before converting one)
@@ -37,6 +44,9 @@ pub const CANONICAL_MAX_JSON_EXPONENTS: u64 = 16_777_216;
 /// canonical-max-digits digits (2^33219 < 10^10000 < 2^33220), so every
 /// integer renders as JSON; 8e9999 is within it, 9e9999 is not
 pub const CANONICAL_MAX_RATIONAL_BITS: u64 = 33_219;
+
+/// `canonical-max-render-bytes` (`shared/schemas/limits.cddl`).
+pub const CANONICAL_MAX_RENDER_BYTES: u64 = 536_870_888;
 
 /// `canonical-max-scale` (`shared/schemas/limits.cddl`).
 pub const CANONICAL_MAX_SCALE: u64 = 10_000;
@@ -277,6 +287,9 @@ pub mod as_u32 {
     /// [`super::CANONICAL_MAX_DIGITS`] as a `u32`.
     pub const CANONICAL_MAX_DIGITS: u32 = 10_000;
 
+    /// [`super::CANONICAL_MAX_ENCODED_BYTES`] as a `u32`.
+    pub const CANONICAL_MAX_ENCODED_BYTES: u32 = 2_147_483_639;
+
     /// [`super::CANONICAL_MAX_INTEGER_BITS`] as a `u32`.
     pub const CANONICAL_MAX_INTEGER_BITS: u32 = 33_219;
 
@@ -285,6 +298,9 @@ pub mod as_u32 {
 
     /// [`super::CANONICAL_MAX_RATIONAL_BITS`] as a `u32`.
     pub const CANONICAL_MAX_RATIONAL_BITS: u32 = 33_219;
+
+    /// [`super::CANONICAL_MAX_RENDER_BYTES`] as a `u32`.
+    pub const CANONICAL_MAX_RENDER_BYTES: u32 = 536_870_888;
 
     /// [`super::CANONICAL_MAX_SCALE`] as a `u32`.
     pub const CANONICAL_MAX_SCALE: u32 = 10_000;
@@ -403,6 +419,9 @@ pub mod as_usize {
     /// [`super::CANONICAL_MAX_DIGITS`] as a `usize`.
     pub const CANONICAL_MAX_DIGITS: usize = 10_000;
 
+    /// [`super::CANONICAL_MAX_ENCODED_BYTES`] as a `usize`.
+    pub const CANONICAL_MAX_ENCODED_BYTES: usize = 2_147_483_639;
+
     /// [`super::CANONICAL_MAX_INTEGER_BITS`] as a `usize`.
     pub const CANONICAL_MAX_INTEGER_BITS: usize = 33_219;
 
@@ -411,6 +430,9 @@ pub mod as_usize {
 
     /// [`super::CANONICAL_MAX_RATIONAL_BITS`] as a `usize`.
     pub const CANONICAL_MAX_RATIONAL_BITS: usize = 33_219;
+
+    /// [`super::CANONICAL_MAX_RENDER_BYTES`] as a `usize`.
+    pub const CANONICAL_MAX_RENDER_BYTES: usize = 536_870_888;
 
     /// [`super::CANONICAL_MAX_SCALE`] as a `usize`.
     pub const CANONICAL_MAX_SCALE: usize = 10_000;

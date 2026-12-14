@@ -82,7 +82,7 @@ object GasCases {
   /** The second reference, for the cross-check: `sha256` of 1024 bytes, hashing rather than curve arithmetic. */
   val ReferenceName: String = "reference: sha256, 1024 bytes"
 
-  private val schedule = GasSchedule.V1
+  private val schedule = GasSchedule.V2
   private def get[E <: FixtureFailure.Cause, A](e: Either[E, A]): A = FixtureFailure.get(e)
   private def t(s:                                 String): CanonicalValue = get(CanonicalValue.text(s))
   private def a(vs:                                Vector[CanonicalValue]): CanonicalValue = get(CanonicalValue.array(vs))
@@ -725,7 +725,7 @@ object GasCases {
 
   /** groth16 and the BN254 family from the committed vectors: their inputs are fixed points and proofs. */
   private[benchmarks] def zk: IO[List[GasCase]] =
-    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "jlvm_v2.json")), UTF_8)).flatMap { s =>
+    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "jlvm_v3.json")), UTF_8)).flatMap { s =>
       // the programs of every committed vector that evaluates to a value other than false, decoded: such a vector that
       // does not decode fails the cases (a refused vector's program need not parse)
       IO.fromEither(
@@ -916,6 +916,7 @@ object GasCases {
         name = ReferenceName,
         group = "reference"
       ) :: (nodes ++ logic ++ arithmetic ++ spreads ++ extrema ++ textOps ++ arrays ++ callbacks ++ mapBounds ++ maps ++
-      lookups ++ frames ++ bytesOps ++ signatures(secp, bls) ++ vrf ++ sg ++ z ++ merkle ++ tries ++ listings ++ trieChains ++ io)
+      lookups ++ frames ++ bytesOps ++ signatures(secp, bls) ++ vrf ++ sg ++ z ++ merkle ++ tries ++ listings ++ trieChains ++ io ++
+      EqualityCases.all)
     }
 }

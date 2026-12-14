@@ -6,8 +6,8 @@ shapes), and `suites` groups, each a cartesian product of backends and suites (`
 as `jobs` independent runner jobs per shape and backend, each starting `processes` measuring processes of `rounds`
 rounds (JVM heap `heap` GiB; 4 is the reference configuration); and `capacity` groups: one JVM check per operation and
 heap, which records whether the shape evaluates in that heap at all. A group may name its runner image (`runner`,
-default ubuntu-latest). Each job names its shape by its token (`shape.py`). Prints `matrix=<json>` for
-`$GITHUB_OUTPUT`.
+default ubuntu-latest), and a measuring group its pricing (`pricing`, `Pricing`, default required). Each job names its
+shape by its token (`shape.py`). Prints `matrix=<json>` for `$GITHUB_OUTPUT`.
 
 usage: plan.py <campaign.json> | plan.py --selftest
 """
@@ -38,6 +38,15 @@ class Runner(enum.Enum):
 class Mode(enum.Enum):
     MEASURE = 'measure'
     CAPACITY = 'capacity'
+
+
+class Pricing(enum.Enum):
+    """What a measuring job's confirmation holds its processes to (`campaign.py --confirm`)."""
+    # every planned process prices every case
+    REQUIRED = 'required'
+    # a process may leave a case with no accepted round, listed and excused: for runs outside the reference
+    # configuration whose readings are indicative, such as JVM layout cases at a 12 GiB heap (jlvm.md §7, "Walks")
+    INDICATIVE = 'indicative'
 
 
 class PlanError(Exception):
@@ -93,6 +102,13 @@ def runner(group, g):
         raise InvalidField(group, 'runner') from error
 
 
+def pricing(group, g):
+    try:
+        return Pricing(g.get('pricing', Pricing.REQUIRED.value))
+    except (ValueError, TypeError) as error:
+        raise InvalidField(group, 'pricing') from error
+
+
 class Group(enum.Enum):
     """A plan's kind of group, by its key in campaign.json, in the order the matrix lists their jobs."""
     MEASURE = 'measure'
@@ -112,6 +128,7 @@ class Parsed:
     processes: int
     heaps: list
     image: Runner
+    pricing: Pricing
 
     def count(self):
         return self.shapes * len(self.backends) * self.per * len(self.heaps)
@@ -119,7 +136,7 @@ class Parsed:
     def jobs(self, shapes):
         mode = Mode.CAPACITY if self.group == Group.CAPACITY else Mode.MEASURE
         return [dict(mode=mode.value, backend=be.value, shape=s.token(), rounds=self.rounds, processes=self.processes,
-                     heap=heap, job=job, runner=self.image.value)
+                     heap=heap, job=job, runner=self.image.value, pricing=self.pricing.value)
                 for s, heap, be, job in itertools.product(shapes, self.heaps, self.backends, range(1, self.per + 1))]
 
 
@@ -144,15 +161,17 @@ def parsed(i, group, g):
     """A group read into closed types, its scalar fields first; its shapes are built only once the whole plan's job
     count is known to be within MAX_JOBS (`matrix`)."""
     if group == Group.CAPACITY:
+        if 'pricing' in g:
+            raise InvalidField(i, 'pricing')
         image, heaps = runner(i, g), g.get('heaps')
         if not isinstance(heaps, list) or not heaps or any(
                 not isinstance(h, int) or isinstance(h, bool) or not 0 < h <= 64 for h in heaps):
             raise InvalidField(i, 'heaps')
-        return Parsed(group, dedup_count(i, g), [Backend.JVM], 1, 0, 0, heaps, image)
+        return Parsed(group, dedup_count(i, g), [Backend.JVM], 1, 0, 0, heaps, image, Pricing.REQUIRED)
     rounds, processes, per = positive(i, g, 'rounds', 1001), positive(i, g, 'processes', 20), positive(i, g, 'jobs', 64)
-    heap, image = positive(i, g, 'heap', 64), runner(i, g)
+    heap, image, priced = positive(i, g, 'heap', 64), runner(i, g), pricing(i, g)
     count = dedup_count(i, g) if group == Group.MEASURE else len(values(i, g, 'suites', Suite))
-    return Parsed(group, count, values(i, g, 'backends', Backend), per, rounds, processes, [heap], image)
+    return Parsed(group, count, values(i, g, 'backends', Backend), per, rounds, processes, [heap], image, priced)
 
 
 def matrix(plan):
@@ -191,9 +210,9 @@ def selftest():
                    '012-capacity-jvm-int-4194304-permuted-intersect-h4-j1',
                    '013-capacity-jvm-int-4194304-permuted-intersect-h12-j1'], ids
     assert jobs[0] == dict(mode='measure', backend='jvm', shape='dedup:int:65536:permuted:unique', rounds=31, processes=3,
-                           heap=4, job=1, runner='ubuntu-latest', id=ids[0]), jobs[0]
+                           heap=4, job=1, runner='ubuntu-latest', pricing='required', id=ids[0]), jobs[0]
     assert jobs[9] == dict(mode='capacity', backend='jvm', shape='dedup:int:4194304:permuted:unique', rounds=0, processes=0,
-                           heap=4, job=1, runner='ubuntu-latest', id=ids[9]), jobs[9]
+                           heap=4, job=1, runner='ubuntu-latest', pricing='required', id=ids[9]), jobs[9]
     # suites between the deduplication groups and the capacity checks, in group order
     named = dict(backends=['rust', 'jvm'], suites=['io-result', 'ed25519'], jobs=2, processes=2, rounds=51, heap=4)
     jobs = matrix(dict(measure=[dict(group, orders=['permuted'], backends=['jvm'], jobs=1)], suites=[named],
@@ -206,7 +225,13 @@ def selftest():
         '008-measure-jvm-suite-ed25519-h4-j1', '009-measure-jvm-suite-ed25519-h4-j2',
         '010-capacity-jvm-int-5-permuted-unique-h4-j1'], [j['id'] for j in jobs]
     assert jobs[1] == dict(mode='measure', backend='rust', shape='suite:io-result', rounds=51, processes=2, heap=4, job=1,
-                           runner='ubuntu-latest', id='002-measure-rust-suite-io-result-h4-j1'), jobs[1]
+                           runner='ubuntu-latest', pricing='required', id='002-measure-rust-suite-io-result-h4-j1'), jobs[1]
+    # a group's pricing reaches each of its jobs, and changes no id
+    indicative = matrix(dict(suites=[dict(named, suites=['layout'], backends=['jvm'], jobs=1, heap=12,
+                                          pricing='indicative')]))
+    assert indicative == [dict(mode='measure', backend='jvm', shape='suite:layout', rounds=51, processes=2, heap=12, job=1,
+                               runner='ubuntu-latest', pricing='indicative', id='001-measure-jvm-suite-layout-h12-j1')], \
+        indicative
     refusals = [
         (dict(measure=[dict(group, kinds=['prefix'], counts=[16242])]), InvalidField(0, 'counts')),
         (dict(measure=[dict(group, counts=[4194305])]), InvalidField(0, 'counts')),
@@ -215,6 +240,15 @@ def selftest():
         (dict(measure=[dict(group, rounds=0)]), InvalidField(0, 'rounds')),
         (dict(measure=[dict(group, heap=True)]), InvalidField(0, 'heap')),
         (dict(measure=[dict(group, runner='macos-latest')]), InvalidField(0, 'runner')),
+        (dict(measure=[dict(group, pricing='optional')]), InvalidField(0, 'pricing')),
+        (dict(suites=[dict(named, pricing=None)]), InvalidField(0, 'pricing')),
+        # a scalar field is refused before the group's collections are read
+        (dict(suites=[dict(named, pricing='optional', suites=[None])]), InvalidField(0, 'pricing')),
+        (dict(measure=[dict(group, pricing='optional', kinds=[None])]), InvalidField(0, 'pricing')),
+        (dict(capacity=[dict(kinds=['int'], counts=[5], orders=['permuted'], ops=['unique'], heaps=[4],
+                             pricing='indicative')]), InvalidField(0, 'pricing')),
+        (dict(capacity=[dict(kinds=['int'], counts=[5], orders=['permuted'], ops=['unique'], heaps=[None],
+                             pricing='indicative')]), InvalidField(0, 'pricing')),
         (dict(measure=[group], capacity=[dict(kinds=['int'], counts=[5], orders=['permuted'], ops=['unique'], heaps=[])]),
          InvalidField(1, 'heaps')),
         (dict(capacity=[dict(kinds=['int'], counts=[5], orders=['permuted'], ops=['unique'], heaps=[True])]),

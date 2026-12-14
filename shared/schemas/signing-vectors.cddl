@@ -1,9 +1,9 @@
-; Schema of shared/vectors/signing_v2.json (conformance vectors for docs/specs/signing.md).
+; Schema of shared/vectors/signing_v3.json (conformance vectors for docs/specs/signing.md).
 ;# import crypto-errors as errors
 
 signing-vectors = {
   "spec": "docs/specs/signing.md",
-  "version": 2,
+  "version": 3,
   "randomness": hex,
   "signing": [* signing-scheme],
   "bip39": [* bip39-vector],
@@ -15,6 +15,8 @@ signing-vectors = {
   "keyDecoding": [* key-decoding-case],
   "paths": [* path-case],
   "keyRefusals": [* key-refusal],
+  "ecrecover": ecrecover-vectors,
+  "eip2333": eip2333-vectors,
 }
 
 ; How a scheme's decoder classifies an encoded signing or verifying key: "accepted", or its typed error (CryptoError,
@@ -95,6 +97,53 @@ key-refusal = {
 
 key-check =
   "bip39-entropy" / "bip39-phrase" / "bip39-seed" / "word-list" / "slip10" / "bip32" / "bip32-public" / "icarus-public"
+
+; ecrecover (jlvm.md section 6): Ethereum's signer recovery over secp256k1, and the address of a public key. A refusal is
+; the whole CryptoError, its reason an ecrecover-error (crypto-errors.cddl): a digest's length is InvalidEncoding of
+; EcrecoverDigest, a signature's length or recovery ID InvalidEncoding of EcrecoverSignature, a public key InvalidKey.
+ecrecover-vectors = { "recoveries": [* ecrecover-recovery], "publicKeys": [* ecrecover-public-key] }
+
+; The address of the key that made "signature" (`r || s || v`, `v` in {27, 28} or {0, 1}) over the 32-byte "digest".
+; A well-formed signature that recovers no key is "noKey": `r` or `s` zero or not below n, an `s` above n/2, an `r` that
+; is no point's x-coordinate, or a recovered identity. A call with several faults is refused for the first of the
+; digest's length, the signature's length, then `v`.
+ecrecover-recovery = { "name": text, "digest": hex, "signature": hex, "result": ecrecover-recovered }
+
+ecrecover-recovered = ecrecover-address / "noKey" / crypto-refusal
+
+; The address of "publicKey", SEC1's compressed (33 bytes, `02` or `03`) or uncompressed (65 bytes, `04`) form of a
+; point of the curve, or its refusal: InvalidKey whose ecrecover-error is InvalidPublicKey with the key's fault.
+ecrecover-public-key = { "name": text, "publicKey": hex, "result": ecrecover-key-result }
+
+ecrecover-key-result = ecrecover-address / crypto-refusal
+
+; An Ethereum address: the last 20 bytes of Keccak-256 over the uncompressed key's `x || y`.
+ecrecover-address = { "address": hex }
+
+; EIP-2333 (signing.md section 1.6). "cases" are the EIP's published test cases, in its order; "masterRefusals" and
+; "childRefusals" are derivations the spec refuses, each with its whole CryptoError.
+eip2333-vectors = {
+  "cases": [* eip2333-case],
+  "masterRefusals": [* eip2333-master-refusal],
+  "childRefusals": [* eip2333-child-refusal],
+}
+
+; derive_master_SK of "seed" is "masterKey", and derive_child_SK of that key at "childIndex" is "childKey". Keys are
+; I2OSP(SK, 32), 32 bytes big-endian; the EIP writes them as decimal integers.
+eip2333-case = { "seed": hex, "masterKey": hex, "childIndex": uint .le 4294967295, "childKey": hex }
+
+; derive_master_SK of a "seed" shorter than 32 bytes: InvalidKey Eip2333SeedLength, with its length.
+eip2333-master-refusal = { "name": text, "seed": hex, "error": errors.crypto-error }
+
+; derive_child_SK of "parentKey" at a "childIndex" outside [0, 2^32), negative or not below 2^32: InvalidKey
+; Eip2333Index. An SDK whose index type holds only 32-bit unsigned integers (Rust's u32) cannot make the call, and
+; accounts for each such row by its index and its refusal.
+eip2333-child-refusal = {
+  "name": text,
+  "parentKey": hex,
+  "childIndex": -9223372036854775808..9223372036854775807,
+  "error": errors.crypto-error,
+}
 
 signing-scheme = { "scheme": text, "keys": [* signing-key] }
 

@@ -22,7 +22,7 @@ pub fn input(e: &StateKeyError) -> Option<&Preview> {
 }
 
 /// A size or position as a refusal holds it.
-fn size(n: usize) -> u64 {
+pub(super) fn size(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 

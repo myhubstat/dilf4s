@@ -8,7 +8,6 @@
 
 use alloc::vec::Vec;
 
-use dilf4s_core::codec::Model;
 use dilf4s_core::error::{
     BuildError, CodecMisuse, DecodeReason, DecodeRefusal, EncodeError, HostType, IntegerBound, JsonDecoderPath,
     JsonDecoderReason, JsonKind, NumberError, PathSegment, PreviewRefusal, ProfilePattern, RenderError, SchemaReason,
@@ -101,13 +100,13 @@ impl<T: Field> Field for Vec<T> {
     }
 }
 
-/// A schema's choice of texts (a reason, a refusal, a site), by its generated encoding: its wire text.
+/// A schema's choice of texts (a reason, a refusal, a site), as its wire text: the generated `Display` of a choice of
+/// texts writes each alternative's text as the schema writes it, so the projection cannot fail.
 macro_rules! text_field {
     ($($t:ty),*) => {$(
         impl Field for $t {
             fn field<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>, Fault> {
-                let v = self.to_value().map_err(Fault::Unencoded)?;
-                Ok(crate::value::to_python(py, &v)?)
+                Ok(pyo3::types::PyString::new(py, &alloc::string::ToString::to_string(self)).into_any())
             }
         }
     )*};
@@ -1214,7 +1213,7 @@ impl Refusal for JlvmMalformedReason {
         let k = self.kind().index();
         let m = Module::JlvmMalformedReason;
         match self {
-            Self::Canonical { cause } | Self::ObjectKey { cause } => kind!(py, m, k, cause),
+            Self::Canonical { cause } | Self::Data { cause } | Self::ObjectKey { cause } => kind!(py, m, k, cause),
             Self::Render { cause } => kind!(py, m, k, cause),
             Self::Decode { reason, path, depth } => kind!(py, m, k, reason, path, depth),
             Self::NotJson

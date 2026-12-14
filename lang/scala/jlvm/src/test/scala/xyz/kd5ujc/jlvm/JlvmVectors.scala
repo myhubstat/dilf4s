@@ -8,7 +8,7 @@ import cats.syntax.all._
 
 import xyz.kd5ujc.core.canonical.CanonicalError.NotJsonRepresentable
 import xyz.kd5ujc.core.canonical.CanonicalJson.RenderError
-import xyz.kd5ujc.core.canonical.{BuiltValues, CanonicalValue, DecodeFailure, DecodeReason, NotJson, Preview, WireProjection}
+import xyz.kd5ujc.core.canonical._
 import xyz.kd5ujc.core.circe.CanonicalCirce
 import xyz.kd5ujc.core.hash.Sha256
 import xyz.kd5ujc.jlvm.JlvmError._
@@ -27,8 +27,8 @@ import weaver.IOSuite
  */
 object JlvmVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "jlvm_v2.json")
-  val parseRefusalsPath: Path = Paths.get("shared", "vectors", "jlvm_parse_refusals_v2.tsv")
+  val path: Path = Paths.get("shared", "vectors", "jlvm_v3.json")
+  val parseRefusalsPath: Path = Paths.get("shared", "vectors", "jlvm_parse_refusals_v3.tsv")
 
   def renderParseRefusals(in: Inputs): String =
     in.cases.flatMap(i => Parser.parse(i.program).left.toOption.map(e => s"${i.name}\t${e.kind.wire}\n")).mkString
@@ -36,24 +36,39 @@ object JlvmVectors {
   /**
    * `env` holds host bindings as JSON surface text, and `built` host bindings too heavy to write out, as `built-value`
    * recipes (shared/schemas/jlvm-vectors.cddl); `gasLimit` replaces the default limit; `sweep` marks a row of the
-   * operation sweep (`jlvm-sweep`), which holds no real input.
+   * operation sweep (`jlvm-sweep`), which holds no real input. `programCbor` and `dataCbor`, hex, are the bytes the
+   * evaluation is given instead of the program's or the data's text, which is then the surface they encode or were cut
+   * from.
    */
   final case class Input(
-    name:     String,
-    program:  String,
-    data:     String,
-    env:      Option[Map[String, String]],
-    built:    Option[Map[String, Json]],
-    gasLimit: Option[Long],
-    sweep:    Option[JlvmSweep]
-  )
+    name:        String,
+    program:     String,
+    data:        String,
+    env:         Option[Map[String, String]],
+    built:       Option[Map[String, Json]],
+    gasLimit:    Option[Long],
+    sweep:       Option[JlvmSweep],
+    programCbor: Option[String] = scala.None,
+    dataCbor:    Option[String] = scala.None
+  ) {
+
+    /** The program as the evaluation is given it. */
+    def programInput: xyz.kd5ujc.jlvm.Input = asGiven(program, programCbor)
+
+    /** The data as the evaluation is given it. */
+    def dataInput: xyz.kd5ujc.jlvm.Input = asGiven(data, dataCbor)
+
+    private def asGiven(text: String, cbor: Option[String]): xyz.kd5ujc.jlvm.Input =
+      cbor.fold(xyz.kd5ujc.jlvm.Input.Text(text))(h => xyz.kd5ujc.jlvm.Input.Cbor(FixtureHex.digits(h).getOrElse(unexpected(h, name))))
+  }
   final case class Inputs(source: String, cases: List[Input])
 
   /** A `jlvm-sweep` read through its generated codec: a fixture that does not decode is a broken input file. */
   private given Decoder[JlvmSweep] =
     Decoder[Json].map(j => CanonicalCirce.fromCirce(j).flatMap(JlvmSweep.codec.decoder.decode).fixtureAt("sweep"))
 
-  given Decoder[Input] = Decoder.forProduct7("name", "program", "data", "env", "built", "gasLimit", "sweep")(Input.apply)
+  given Decoder[Input] =
+    Decoder.forProduct9("name", "program", "data", "env", "built", "gasLimit", "sweep", "programCbor", "dataCbor")(Input.apply)
   given Decoder[Inputs] = Decoder.forProduct2("source", "cases")(Inputs.apply)
 
   /**
@@ -85,34 +100,30 @@ object JlvmVectors {
     xyz.kd5ujc.core.canonical.CodePointOrder.sorted(env.getOrElse(Map.empty).toVector)
 
   /**
-   * A case's run: the program, the data, then the bindings in code-point order of their names (`jlvm-vectors.cddl`
-   * `env`), each read only once those before it are; the first refusal is the outcome, with no gas.
+   * A case's run: the bindings in code-point order of their names (`jlvm-vectors.cddl` `env`), each read only once those
+   * before it are, the first refusal the outcome with no gas; then one evaluation of the program and the data as given
+   * (text, or `programCbor` and `dataCbor`), which reads and charges them (jlvm.md §7).
    */
   def run(jlvm: Jlvm, i: Input, driver: Config.Driver = Config.Driver.Direct): Outcome =
-    (for {
-      p   <- Parser.parse(i.program)
-      d   <- JsonSurface.parse(i.data)
-      env <- bindingOrder(i.env).traverse { case (k, v) => JsonSurface.parse(v).map(k -> _) }
-    } yield (p, d, env)).map {
-      case (p, d, env) =>
-        // a recipe that does not build is a broken vector file, not an outcome
-        val built = i.built.getOrElse(Map.empty).toList.map {
-          case (k, b) =>
-            k -> CanonicalCirce
-              .fromCirce(b)
-              .leftMap(BuiltValues.ReadError.Canonical(_))
-              .flatMap(BuiltValues.built)
-              .fixtureAt(s"${i.name}: $k")
-        }
-        (p, d, env ++ built)
+    bindingOrder(i.env).traverse { case (k, v) => JsonSurface.parse(v).map(k -> _) }.map { env =>
+      // a recipe that does not build is a broken vector file, not an outcome
+      val built = i.built.getOrElse(Map.empty).toList.map {
+        case (k, b) =>
+          k -> CanonicalCirce
+            .fromCirce(b)
+            .leftMap(BuiltValues.ReadError.Canonical(_))
+            .flatMap(BuiltValues.built)
+            .fixtureAt(s"${i.name}: $k")
+      }
+      env ++ built
     }
       .fold(
         e => Outcome(Gas.Zero, Left(e)),
-        {
-          case (p, d, env) =>
-            jlvm.evaluate(p, d, env.toMap, Config(limit = i.gasLimit.fold(GasLimit.Default)(l => GasLimit(Gas(l))), driver = driver))
-        }
+        env => jlvm.evaluate(i.programInput, i.dataInput, env.toMap, Config(limit = limitOf(i), driver = driver))
       )
+
+  /** A case's gas limit: its own, or the default. */
+  def limitOf(i: Input): GasLimit = i.gasLimit.fold(GasLimit.Default)(l => GasLimit(Gas(l)))
 
   private[jlvm] def outcome(o: Outcome): Json =
     o.result.fold(
@@ -154,26 +165,7 @@ object JlvmVectors {
   /** An error's view as JSON, through its generated codec. */
   def wire(e: JlvmError): Json = views.JlvmError.codec.encode(view(e)).flatMap(CanonicalCirce.toCirce).fixture
 
-  /** What an SP1 statement commits of an error (zk-jlvm.md section 2): its kind, its op, its cause's family and kind. */
-  def committed(e: JlvmError): zkModel.ZkJlvmError =
-    zkModel.ZkJlvmError(
-      e.kind,
-      e.site,
-      e.cause.map {
-        case CryptoCause.Signing(x)        => zkModel.ZkJlvmSigningCause(x.kind)
-        case CryptoCause.Sigma(x)          => zkModel.ZkJlvmSigmaCause(x.kind)
-        case CryptoCause.Zk(x)             => zkModel.ZkJlvmZkCause(x.kind)
-        case CryptoCause.Groth16(x)        => zkModel.ZkJlvmGroth16Cause(x.kind)
-        case CryptoCause.Vrf(x)            => zkModel.ZkJlvmVrfCause(x.kind)
-        case CryptoCause.Hash(x)           => zkModel.ZkJlvmHashCause(x.kind)
-        case CryptoCause.Merkle(x)         => zkModel.ZkJlvmMerkleCause(x.kind)
-        case CryptoCause.Trie(x)           => zkModel.ZkJlvmTrieCause(x.kind)
-        case CryptoCause.Poseidon(x)       => zkModel.ZkJlvmPoseidonCause(x.kind)
-        case CryptoCause.PoseidonMerkle(x) => zkModel.ZkJlvmPoseidonMerkleCause(x.kind)
-      }
-    )
-
-  /** A committed error as `zk_jlvm_v2.json` writes it: `{"error": kind, "op": site, "cause": {family: kind}}`. */
+  /** A committed error as `zk_jlvm_v3.json` writes it: `{"error": kind, "op": site, "cause": {family: kind}}`. */
   def committedJson(c: zkModel.ZkJlvmError): Json =
     Json.fromFields(
       List("error" -> c.error.wire.asJson) ++ c.op.map(s => "op" -> s.wire.asJson) ++ c.cause.map(x => "cause" -> committedCause(x))
@@ -253,6 +245,22 @@ object JlvmVectors {
       BuiltValues.of(surface("""{"jlvm": 1, "expr": {"var": "a", "default": null}}""")),
       "a var default 254 arrays deep is Limit SurfaceDepth: the surface quotes it a level deeper than the canonical form" ->
       BuiltValues.of(surface("1")).wrap(surface("""["$"]"""), 254).wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}""")),
+      // an empty array or map is a level, as the canonical JSON parser counts it: the deepest default that renders, at
+      // the bound, and one level deeper
+      "a var default 253 arrays deep, an empty one innermost, renders 256 deep, at the bound, and reads as itself" ->
+      BuiltValues.of(surface("[]")).wrap(surface("""["$"]"""), 252).wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}""")),
+      "a var default 254 arrays deep, an empty one innermost, is Limit SurfaceDepth: an empty array is a level" ->
+      BuiltValues.of(surface("[]")).wrap(surface("""["$"]"""), 253).wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}""")),
+      "a var default 253 maps deep, an empty one innermost, renders 256 deep, at the bound, and reads as itself" ->
+      BuiltValues
+        .of(surface("{}"))
+        .wrap(surface("""{"k": "$"}"""), 252)
+        .wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}""")),
+      "a var default 254 maps deep, an empty one innermost, is Limit SurfaceDepth: an empty map is a level" ->
+      BuiltValues
+        .of(surface("{}"))
+        .wrap(surface("""{"k": "$"}"""), 253)
+        .wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}""")),
       "two var paths that do not parse are refused for the first, reading the form left to right" ->
       BuiltValues.of(surface("""{"jlvm": 1, "expr": {"arr": [{"var": "a..b"}, {"var": "$"}]}}""")),
       "a var path that does not parse before a node of no program's shape is refused for the shape: shapes come before paths" ->
@@ -265,6 +273,59 @@ object JlvmVectors {
       BuiltValues.of(
         surface("""{"jlvm": 1, "expr": {"map": {"aa": {"spread": "!", "arg": {"var": "a"}}, "z": {"spread": "+", "arg": {"arr": []}}}}}""")
       )
+    ) ++ surfaceForms
+  }
+
+  /**
+   * Forms whose literal or default has no JSON surface form (jlvm.md section 1, "Every program has a surface form"):
+   * each leaf is a value no JSON text writes, held in a template by its `"$"`. `0x`-hex text, a rational with no
+   * terminating decimal, and one past the JSON digit or scale bound are no program; a `0x` key and text with an
+   * uppercase digit or an odd count of digits are text, and read. Of several, the first the text writes is refused;
+   * and every earlier step of the order comes first.
+   */
+  private def surfaceForms: List[(String, BuiltValues.Built)] = {
+    val hexText = CanonicalValue.text("0xab").fixture
+    def ratio(n: BigInt, d: BigInt) = CanonicalValue.number(xyz.kd5ujc.numerics.Ratio.of(n, d).fixture).fixture
+    val third = ratio(1, 3)
+    def fields(entries: (String, CanonicalValue)*) = CanonicalValue.map(entries.toList).fixture
+    def litExpr(v:      CanonicalValue) = fields("lit" -> v)
+    def lit(leaf:       CanonicalValue) = BuiltValues.of(leaf).wrap(surface("""{"jlvm": 1, "expr": {"lit": "$"}}"""))
+    def expr(e:         CanonicalValue) = BuiltValues.of(e).wrap(surface("""{"jlvm": 1, "expr": "$"}"""))
+    def arr(items:      CanonicalValue*) = fields("arr" -> CanonicalValue.array(items.toVector).fixture)
+    List(
+      "a literal of text in 0x-hex form is Malformed HexTextSurface: the surface would read it back as bytes" -> lit(hexText),
+      "a literal of 1/3 is Malformed Render: a rational with no terminating decimal has no JSON number"       -> lit(third),
+      "a literal of 1/2^10001 is Malformed Render: 10,001 decimal places are past the scale JSON reads" ->
+      lit(ratio(1, BigInt(2).pow(10001))),
+      "a literal of 10^9999 + 1/2 is Malformed Render: 10,001 significant digits are past the digits JSON reads" ->
+      lit(ratio(BigInt(10).pow(9999) * 2 + 1, 2)),
+      "0x-hex text inside a literal map's value is Malformed HexTextSurface" ->
+      BuiltValues.of(hexText).wrap(surface("""{"jlvm": 1, "expr": {"lit": {"k": ["$"]}}}""")),
+      "a var default of 0x-hex text is Malformed HexTextSurface: a default is checked as a literal is" ->
+      BuiltValues.of(hexText).wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}""")),
+      "a 0x-hex map key, and text with an uppercase digit or an odd count of digits, are text: the program reads as itself" ->
+      BuiltValues.of(surface("""{"jlvm": 1, "expr": {"lit": {"0xab": ["0xAB", "0xabc"]}}}""")),
+      "a value holding both 0x-hex text and 1/3 is refused for its rendering, which comes before the search for hex text" ->
+      lit(CanonicalValue.array(Vector(hexText, third)).fixture),
+      "a literal map's numbers are checked in code-point order of their keys, as the text writes them: 1/3 at aa before 1/2^10001 at b" ->
+      lit(fields("b" -> ratio(1, BigInt(2).pow(10001)), "aa" -> third)),
+      "of two literals with no surface form, the first the text writes is refused: 1/3 before 0x-hex text" ->
+      expr(arr(litExpr(third), litExpr(hexText))),
+      "of two literals with no surface form, the first the text writes is refused: 0x-hex text before 1/3" ->
+      expr(arr(litExpr(hexText), litExpr(third))),
+      "a map expression's fields are checked in code-point order of their keys, as the text writes them, not shorter first" ->
+      expr(fields("map" -> fields("aa" -> litExpr(third), "z" -> litExpr(hexText)))),
+      "a computed var's path is checked before its default" ->
+      expr(fields("path" -> litExpr(hexText), "default" -> third)),
+      "a spread the form rejects is refused before a literal with no surface form: shapes come first" ->
+      expr(
+        arr(
+          litExpr(hexText),
+          fields("spread" -> CanonicalValue.text("!").fixture, "arg" -> fields("var" -> CanonicalValue.text("a").fixture))
+        )
+      ),
+      "a surface too deep is Limit SurfaceDepth before a literal with no surface form: the depth comes first" ->
+      BuiltValues.of(hexText).wrap(surface("""["$"]"""), 254).wrap(surface("""{"jlvm": 1, "expr": {"var": "a", "default": "$"}}"""))
     )
   }
 
@@ -294,7 +355,7 @@ object JlvmVectors {
     Json
       .obj(
         "spec"     -> "docs/specs/jlvm.md".asJson,
-        "version"  -> 2.asJson,
+        "version"  -> 3.asJson,
         "language" -> Program.Version.asJson,
         "schedule" -> GasSchedule.Latest.version.asJson,
         "gasLimit" -> GasLimit.Default.amount.value.asJson,
@@ -307,6 +368,8 @@ object JlvmVectors {
             i.built.map(b => "built" -> Json.fromFields(b.toList.sortBy(_._1))) ++
             i.gasLimit.map(l => "gasLimit" -> l.asJson) ++
             i.sweep.map(w => "sweep" -> JlvmSweep.codec.encode(w).flatMap(CanonicalCirce.toCirce).fixture) ++
+            i.programCbor.map(h => "programCbor" -> h.asJson) ++
+            i.dataCbor.map(h => "dataCbor" -> h.asJson) ++
             List("outcome" -> outcome(o), "gasUsed" -> o.gasUsed.value.asJson, "warnings" -> o.warnings.map(warningJson).asJson)
           )
         }.asJson,
@@ -365,7 +428,7 @@ object JlvmVectorsSuite extends IOSuite {
                 }
               )
             expect.same(name -> Some(warnings), name -> actual)
-        }.and(expect.same(3490, in.cases.size))
+        }.and(expect.same(3563, in.cases.size))
       }
   }
 
@@ -431,7 +494,7 @@ object JlvmVectorsSuite extends IOSuite {
   test("committed program parse refusals name exactly the reference's excluded cases") {
     case (_, in) =>
       IO.blocking(new String(Files.readAllBytes(JlvmVectors.parseRefusalsPath), UTF_8)).map { committed =>
-        expect.same(74L, committed.linesIterator.size.toLong).and(expect.same(JlvmVectors.renderParseRefusals(in), committed))
+        expect.same(77L, committed.linesIterator.size.toLong).and(expect.same(JlvmVectors.renderParseRefusals(in), committed))
       }
   }
 
@@ -643,14 +706,21 @@ object JlvmVectorsSuite extends IOSuite {
         // dilf4s's dlog sigma_verify costs less than metakit's limit: it runs, and metakit's BN254 proof is malformed here
         val finishes = Set(
           "metakit gas oog: sigma_verify dlog at 90004",
-          "dilf4s gas boundary: nested + at its cost 286",
-          "dilf4s gas boundary: var lookup at its cost 74",
-          "dilf4s gas boundary: map callback at its cost 1375"
+          "dilf4s gas boundary: nested +: at its cost",
+          "dilf4s gas boundary: var lookup: at its cost",
+          "dilf4s gas boundary: map callback: at its cost",
+          "dilf4s gas boundary: a 100-character text, its result charged last: at its cost",
+          "dilf4s gas boundary: nested +, refused after the inner +'s size charge: at its cost, refused",
+          "dilf4s gas boundary: var lookup of an unbound host name, refused after its charge: at its cost, refused",
+          "dilf4s gas boundary: map callback, the fifth refused after its spread's element and size charges: at its cost, refused"
         )
-        val read = GasSchedule.V1.varAccess.value + GasSchedule.V1.perPathSegment.value
-        def named(name: String): Option[Outcome] = in.cases.find(_.name == name).map(JlvmVectors.run(jlvm, _))
+        val read = GasSchedule.V2.varAccess.value + GasSchedule.V2.perPathSegment.value
+        def named(name: String): Option[(JlvmVectors.Input, Outcome)] =
+          in.cases.find(_.name == name).map(i => (i, JlvmVectors.run(jlvm, i)))
+        // each metakit row's limit is metakit's offset by the row's input charges, so it runs out where metakit's did
+        def inputs(i: JlvmVectors.Input): Long = InputChargesOf.text(i.program, i.data).value
         gas
-          .foldLeft(expect.same(15, gas.size)) { (acc, i) =>
+          .foldLeft(expect.same(23, gas.size)) { (acc, i) =>
             val limit = i.gasLimit.getOrElse(GasLimit.Default.amount.value)
             val o = JlvmVectors.run(jlvm, i)
             val starved = o.result match {
@@ -661,18 +731,99 @@ object JlvmVectorsSuite extends IOSuite {
           }
           // metakit swallowed this failed charge into null for 0 gas
           .and(
-            expect.same(
-              Option(Outcome(Gas(2), Left(JlvmError.OutOfGas(read, 2)))),
-              named("metakit gas oog: var lookup at 2 (metakit gave null for 0 gas)")
-            )
+            named("metakit gas oog: var lookup at 2 (metakit gave null for 0 gas)").fold(failure("the var lookup row is missing")) {
+              case (i, o) =>
+                val limit = inputs(i) + 2L
+                expect
+                  .same(Some(limit), i.gasLimit)
+                  .and(expect.same(Outcome(Gas(limit), Left(JlvmError.OutOfGas(inputs(i) + read, limit))), o))
+            }
           )
-          // one gas short of the cost runs out exactly at the last charge
+          // a run that succeeds pays its result's charge last, after the machine's: one short, it runs out there, at one
+          // byte, 27 gas
           .and(
             expect.same(
-              Option(Outcome(Gas(285), Left(JlvmError.OutOfGas(286, 285)))),
-              named("dilf4s gas boundary: nested + one short, 285")
+              Option(Outcome(Gas(4778), Left(JlvmError.OutOfGas(4779, 4778)))),
+              named("dilf4s gas boundary: nested +: one short").map(_._2)
             )
           )
+      }
+  }
+
+  test("a run its own refusal ends pays no result charge: its last charge is the machine's, exactly at the limit") {
+    case (jlvm, in) =>
+      IO {
+        val s = GasSchedule.V2
+        val notANumber = JlvmError.Type(Op.Add, TypeReason.Expected(Vector(ValueKind.Int, ValueKind.Rational), ValueKind.Text))
+        val a = CanonicalValue.text("a").fixture
+        // each pair's refusal; the charge that ends its run; and what that charge asks of a limit it leaves no gas
+        // under: the whole charge, or, for a spread's size charge, taken within the gas left, its first argument's part
+        val pairs = List(
+          ("nested +, refused after the inner +'s size charge", notANumber, s.sized(Op.Add, Vector(CanonicalValue.CInt(2), a)), None),
+          (
+            "var lookup of an unbound host name, refused after its charge",
+            JlvmError.Malformed(MalformedReason.UnboundBinding(Preview.of("h"))),
+            s.varAccess + s.perPathSegment,
+            None
+          ),
+          (
+            "map callback, the fifth refused after its spread's element and size charges",
+            notANumber,
+            s.sized(Op.Add, Vector(CanonicalValue.CInt(5), a)),
+            Some(s.sized(Op.Add, Vector(CanonicalValue.CInt(5))))
+          )
+        )
+        pairs.foldLeft(success) {
+          case (acc, (name, refusal, last, within)) =>
+            val prefix = s"${GasCase.Boundary.prefix}$name"
+            in.cases.find(_.name == s"$prefix: at its cost, refused").fold(failure(s"$prefix: at its cost is missing")) { at =>
+              val cost = at.gasLimit.getOrElse(0L)
+              val before = cost - last.value
+              def ran(limit: Long): Outcome = JlvmVectors.run(jlvm, at.copy(gasLimit = Some(limit)))
+              val short = in.cases.find(_.name == s"$prefix: one short, OutOfGas")
+              acc
+                .and(expect.same(Outcome(Gas(cost), Left(refusal)), ran(cost)))
+                .and(expect.same(Some(Some(cost - 1)), short.map(_.gasLimit)))
+                .and(expect.same(Outcome(Gas(cost - 1), Left(JlvmError.OutOfGas(cost, cost - 1))), ran(cost - 1)))
+                // the last charge is `last`: with `last` less the run runs out there, and one less at the charge before
+                .and(expect.same(Left(JlvmError.OutOfGas(before + within.getOrElse(last).value, before)), ran(before).result))
+                .and(expect.same(Left(JlvmError.OutOfGas(before, before - 1)), ran(before - 1).result))
+            }
+        }
+      }
+  }
+
+  test("each driver gives every gas row its committed outcome, gas and warnings, under the row's limit and the published schedule") {
+    case (jlvm, in) =>
+      import xyz.kd5ujc.models.{jlvm_vectors => model}
+      IO.blocking(new String(Files.readAllBytes(JlvmVectors.path), UTF_8)).map { text =>
+        val committed = CanonicalJson.parse(text).flatMap(model.JlvmVectors.codec.decoder.decode(_)).fixtureAt(JlvmVectors.path.toString)
+        val rows = committed.cases.filter(c => GasCase.of(c.name).isDefined).map(c => c.name -> c).toMap
+        val gas = in.cases.filter(i => GasCase.of(i.name).isDefined)
+        // an evaluation's outcome as a row records it, read back through the row's generated codec
+        def recorded(o: Outcome): model.JlvmOutcome =
+          CanonicalCirce.fromCirce(JlvmVectors.outcome(o)).flatMap(model.JlvmOutcome.codec.decoder.decode(_)).fixtureAt("an outcome")
+        gas.foldLeft(
+          expect
+            .same(23, gas.size)
+            .and(expect.same(gas.map(_.name).toSet, rows.keySet))
+            .and(expect.same(committed.schedule: Int, Config().schedule.version))
+        ) { (acc, i) =>
+          rows.get(i.name).fold(acc.and(failure(s"${i.name}: no committed row"))) { row =>
+            Config.Driver.values.toList.foldLeft(
+              acc
+                .and(expect.same(i.name -> row.gasLimit, i.name -> i.gasLimit.map(BigInt(_))))
+                .and(expect(row.gasLimit.isDefined, s"${i.name}: its own limit"))
+            ) { (a, d) =>
+              val o = JlvmVectors.run(jlvm, i, d)
+              a.and(expect.same((i.name, d, row.outcome), (i.name, d, recorded(o))))
+                .and(expect.same((i.name, d, row.gasUsed), (i.name, d, BigInt(o.gasUsed.value))))
+                .and(
+                  expect.same((i.name, d, row.warnings), (i.name, d, o.warnings.map(WireProjection[Warning, views.JlvmWarning].wire)))
+                )
+            }
+          }
+        }
       }
   }
 
@@ -698,12 +849,45 @@ object JlvmVectorsSuite extends IOSuite {
       }
   }
 
-  test("a canonical form is refused in the normative order: weight, shape, var paths, size (jlvm.md section 1)") {
+  test("every canonical form that reads as a program renders exactly, at the depth bound too (jlvm.md section 1)") {
+    case (_, _) =>
+      IO {
+        val read = JlvmVectors.decodingForms.flatMap {
+          case (name, b) => Parser.fromCanonical(BuiltValues.build(b).fixtureAt(name)).toOption.map(name -> _)
+        }
+        val trips = read.map {
+          case (name, p) =>
+            val text = Parser.render(p)
+            (name, text.flatMap(Parser.parse).map(_ == p), text.map(t => CanonicalJson.parse(t).isRight))
+        }
+        expect
+          .same(
+            List(
+              "a program of shared parts reads as itself",
+              "a null var default reads as none: the canonical form drops null",
+              "a var default 253 arrays deep, an empty one innermost, renders 256 deep, at the bound, and reads as itself",
+              "a var default 253 maps deep, an empty one innermost, renders 256 deep, at the bound, and reads as itself",
+              "a 0x-hex map key, and text with an uppercase digit or an odd count of digits, are text: the program reads as itself"
+            ),
+            read.map(_._1)
+          )
+          .and(trips.foldMap {
+            case (name, same, parses) =>
+              expect(parses == Right(true), s"$name: its rendering parses, $parses")
+                .and(expect(same == Right(true), s"$name: its rendering reads back as itself, $same"))
+          })
+      }
+  }
+
+  test("a canonical form is refused in the normative order: weight, shape, var paths, size, surface (jlvm.md section 1)") {
     case (_, _) =>
       IO {
         val kinds = JlvmVectors.decodingForms.map {
           case (name, b) => name -> Parser.fromCanonical(BuiltValues.build(b).fixtureAt(name)).map(_ => ())
         }
+        val hexSurface: Either[JlvmError, Unit] = Left(JlvmError.Malformed(JlvmError.MalformedReason.HexTextSurface))
+        def unrendered(what: NotJson): Either[JlvmError, Unit] =
+          Left(JlvmError.Malformed(JlvmError.MalformedReason.Render(RenderError.Canonical(NotJsonRepresentable(what)))))
         def version(negative: Boolean, bits: Int): Either[JlvmError, Unit] =
           Left(
             JlvmError.Malformed(
@@ -729,6 +913,11 @@ object JlvmVectorsSuite extends IOSuite {
             Right(()),
             // 254 arrays, the default's quoting array and the var's map: the surface is 257 deep
             Left(JlvmError.Limit(JlvmError.LimitReason.SurfaceDepth(257, Program.MaxSurfaceDepth))),
+            // 253 arrays or maps, the innermost empty, render 256 deep; 254 of them 257
+            Right(()),
+            Left(JlvmError.Limit(JlvmError.LimitReason.SurfaceDepth(257, Program.MaxSurfaceDepth))),
+            Right(()),
+            Left(JlvmError.Limit(JlvmError.LimitReason.SurfaceDepth(257, Program.MaxSurfaceDepth))),
             Left(JlvmError.Malformed(JlvmError.MalformedReason.VarPath(JlvmError.PathRefusal.EmptyPathSegment(Preview.of("a..b"))))),
             Left(
               JlvmError.Malformed(
@@ -751,7 +940,27 @@ object JlvmVectorsSuite extends IOSuite {
               )
             ),
             // and the spreads it rejects in evaluation order, by code points ("aa" before "z")
-            Left(JlvmError.Malformed(JlvmError.MalformedReason.SpreadUnsupported(Op.Not)))
+            Left(JlvmError.Malformed(JlvmError.MalformedReason.SpreadUnsupported(Op.Not))),
+            // no surface form (jlvm.md section 1): hex text, then core's refusals of the rationals' renderings
+            hexSurface,
+            unrendered(NotJson.NonTerminatingRational),
+            unrendered(NotJson.OverLongNumber),
+            unrendered(NotJson.OverLongNumber),
+            hexSurface,
+            hexSurface,
+            Right(()),
+            // both in one value: its numbers before its text is searched for hex
+            unrendered(NotJson.NonTerminatingRational),
+            // a literal map's numbers by code points ("aa" before "b"), not in its encoded order
+            unrendered(NotJson.NonTerminatingRational),
+            // the first in the text's order: array items, then map fields by code points ("aa" before "z"), a path before its default
+            unrendered(NotJson.NonTerminatingRational),
+            hexSurface,
+            unrendered(NotJson.NonTerminatingRational),
+            hexSurface,
+            // the earlier steps first: a rejected shape, the surface's depth
+            Left(JlvmError.Malformed(JlvmError.MalformedReason.SpreadUnsupported(Op.Not))),
+            Left(JlvmError.Limit(JlvmError.LimitReason.SurfaceDepth(257, Program.MaxSurfaceDepth)))
           ),
           kinds.map(_._2)
         )

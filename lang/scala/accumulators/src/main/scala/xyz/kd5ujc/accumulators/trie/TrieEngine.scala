@@ -229,21 +229,4 @@ object TrieEngine {
       }
       .map { case (top, acc) => (top.map(_.hash), acc) }
 
-  /**
-   * Every node reachable from `root` (used to load whole subtrees for proofs and scans), gathered by a work list and
-   * keyed in `order`.
-   */
-  def collect[F[_]: Monad, H](lookup: Digest[H] => F[Node[H]], roots: List[Digest[H]])(
-    implicit order: Ordering[Digest[H]]
-  ): F[TreeMap[Digest[H], Node[H]]] =
-    (roots, TreeMap.empty[Digest[H], Node[H]](using order)).tailRecM {
-      case (Nil, acc)                          => acc.asRight[(List[Digest[H]], TreeMap[Digest[H], Node[H]])].pure[F]
-      case (h :: rest, acc) if acc.contains(h) => (rest, acc).asLeft[TreeMap[Digest[H], Node[H]]].pure[F]
-      case (h :: rest, acc) =>
-        lookup(h).map {
-          case l: Leaf[H]   => (rest, acc.updated(h, l)).asLeft
-          case b: Branch[H] => (b.left.toList ++ b.right.toList ++ rest, acc.updated(h, b)).asLeft
-        }
-    }
-
 }

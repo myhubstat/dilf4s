@@ -23,11 +23,11 @@ func EncodeVersionedRecord(x VersionedRecord, at core.Encoding) (core.Value, err
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := core.EncodeOptional(x.B, inner, core.EncodeBytes)
+	f0, err := core.EncodeOptional(x.B, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.A, inner, core.EncodeBytes)
+	f1, err := core.EncodeOptional(x.A, inner, core.BytesCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -40,13 +40,29 @@ func DecodeVersionedRecord(v core.Value) (VersionedRecord, error) {
 	if err != nil {
 		return VersionedRecord{}, err
 	}
-	f0, err := core.OptionalField(f, "b", core.DecodeBytes)
+	f0, err := core.OptionalField(f, "b", core.BytesCodec{})
 	if err != nil {
 		return VersionedRecord{}, err
 	}
-	f1, err := core.OptionalField(f, "a", core.DecodeBytes)
+	f1, err := core.OptionalField(f, "a", core.BytesCodec{})
 	if err != nil {
 		return VersionedRecord{}, err
 	}
 	return VersionedRecord{B: f0, A: f1}, nil
 }
+
+// VersionedRecordCodec is VersionedRecord's codec (EncodeVersionedRecord, DecodeVersionedRecord), as composites and entry points take it.
+type VersionedRecordCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedRecord.
+func (VersionedRecordCodec) Encode(x VersionedRecord, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedRecord(x, at)
+}
+
+// Decode is DecodeVersionedRecord.
+func (VersionedRecordCodec) Decode(v core.Value) (VersionedRecord, error) {
+	return DecodeVersionedRecord(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedRecordCodec) IsNil() bool { return c == nil }

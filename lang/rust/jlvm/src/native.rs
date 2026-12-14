@@ -119,6 +119,12 @@ fn digest(bytes: &[u8]) -> R<Digest<Sha256>> {
     Digest::<Sha256>::from_slice(bytes).map_err(fail)
 }
 
+/// A leaf whose commitment passes the encoding ceiling: the Merkle tree's refusal of a leaf too heavy, as a claim past
+/// [`dilf4s_proofs::MAX_PROOF_WEIGHT`] is refused (a claim within it commits far within the ceiling).
+fn merkle_too_large() -> CryptoFailure {
+    fail(merkle::MerkleError::TooLarge { limit: dilf4s_proofs::MAX_PROOF_WEIGHT })
+}
+
 /// A Merkle verdict: `InvalidProof` and `RootMismatch` are `false` (the verifiers' own mapping), the rest malformed.
 fn merkle_verdict(r: Result<bool, merkle::MerkleError>) -> R<bool> {
     r.map_err(fail)
@@ -253,11 +259,15 @@ impl CryptoBackend for Native {
         let p = InclusionProof::<Sha256>::from_value(proof).map_err(fail)?;
         match leaf {
             MerkleLeaf::Tagged(v) => {
-                merkle_verdict(merkle::verify_inclusion(&self.tagged, &root, &self.tagged.leaf_hash(v), &p))
+                // the claim's weight is within MAX_PROOF_WEIGHT (priced before this call), so its commitment is far
+                // within the ceiling: past it, the Merkle tree's own refusal of a leaf too heavy
+                let leaf = self.tagged.leaf_hash(v).map_err(|_| merkle_too_large())?;
+                merkle_verdict(merkle::verify_inclusion(&self.tagged, &root, &leaf, &p))
             }
             MerkleLeaf::Rfc6962(b) => {
                 let profile = Rfc6962::<Sha256>::new();
-                merkle_verdict(merkle::verify_inclusion(&profile, &root, &profile.leaf_hash(b), &p))
+                let leaf = profile.leaf_hash(b).map_err(|_| merkle_too_large())?;
+                merkle_verdict(merkle::verify_inclusion(&profile, &root, &leaf, &p))
             }
         }
     }

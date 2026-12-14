@@ -1,7 +1,7 @@
 package xyz.kd5ujc.accumulators.merkle
 
 import xyz.kd5ujc.accumulators.{ProofFixture, ProofInput}
-import xyz.kd5ujc.core.canonical.{BuiltValues, CanonicalErrorKind}
+import xyz.kd5ujc.core.canonical.{BuiltValues, CanonicalError, CanonicalErrorKind}
 import xyz.kd5ujc.core.hash.{Digest, HashError, Hasher, Sha256}
 import xyz.kd5ujc.models.merkle.{MerkleConsistency, MerkleInclusion}
 
@@ -136,8 +136,9 @@ object MerkleErrorSuite extends FunSuite {
     // the canonical refusal's own payload is pinned by MerkleCanonicalErrorSuite; here, that it is kept whole
     val inclusion = InclusionProof[Sha256](-1, 1, Vector.empty)
     val consistency = ConsistencyProof[Sha256](0, -1, Vector.empty)
-    val inclusionCause = MerkleCodec.inclusionCanonical[Sha256].canonical(inclusion).swap.toOption
-    val consistencyCause = MerkleCodec.consistencyCanonical[Sha256].canonical(consistency).swap.toOption
+    val inclusionCause = MerkleCodec.inclusionCanonical[Sha256].canonical(inclusion).swap.toOption.collect { case c: CanonicalError => c }
+    val consistencyCause =
+      MerkleCodec.consistencyCanonical[Sha256].canonical(consistency).swap.toOption.collect { case c: CanonicalError => c }
     expect(inclusionCause.exists(_.kind == CanonicalErrorKind.TypeMismatch), "a negative index is a schema refusal")
       .and(expect(consistencyCause.exists(_.kind == CanonicalErrorKind.TypeMismatch), "a negative size is a schema refusal"))
       .and(
@@ -163,7 +164,8 @@ object MerkleErrorSuite extends FunSuite {
       .and(expect.same("path is too long for the sizes", MerkleError.InvalidProof(ProofReason.PathTooLong(ProofForm.Consistency)).message))
       .and(expect.same("the proof's root is 02, not 01", MerkleError.RootMismatch(ByteVector(1), ByteVector(2)).message))
       .and(
-        expect.same("head.size of 1 bits is not a tree size", MerkleError.Encoding(EncodingReason.HeadSize(MerkleHead.Head, -1L)).message)
+        expect
+          .same("head.size of 1 bits is not a tree size", MerkleError.Encoding(EncodingReason.HeadSize(MerkleHead.Head, true, 1L)).message)
       )
   }
 }

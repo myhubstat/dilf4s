@@ -983,7 +983,7 @@ fn module_of(file: &Path) -> String {
 #[test]
 fn no_string_valued_error_remains() {
     let files = sources();
-    assert_eq!(files.len(), 17, "the sixteen evaluator sources and the proved call: {files:?}");
+    assert_eq!(files.len(), 20, "the nineteen evaluator sources and the proved call: {files:?}");
     let read: Vec<(String, String)> = files
         .iter()
         .map(|file| {

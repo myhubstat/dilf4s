@@ -128,7 +128,11 @@ function strict(text: string, depthIsLimit: boolean): Out<Value> {
 /** Parses a program from its JSON surface text (`Parser.parse`). */
 export function parseProgram(text: string, spans: Spans = new Spans(text)): Result<Program, JlvmError> {
   const checked = strict(text, true);
-  if (!checked.ok) return checked;
+  return checked.ok ? surfaceProgram(text, spans) : checked;
+}
+
+/** The program of a text the strict parser has read (a metered read, `reading.ts`, charges it). */
+export function surfaceProgram(text: string, spans: Spans = new Spans(text)): Result<Program, JlvmError> {
   const j = tree(text, spans);
   if (j === undefined) return bad(malformed({ kind: "NotJson" }));
   const expr = build(j, spans);

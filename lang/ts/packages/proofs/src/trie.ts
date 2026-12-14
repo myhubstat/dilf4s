@@ -11,7 +11,7 @@
  * one plain view of its own memory, its own `length` never believed, and copied once (core's `ownCopy`): the check and
  * the walk read that one snapshot.
  */
-import { BYTES_TAG, codec, err, isValue, models, ok, type Err, type HashAlgorithm, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
+import { BYTES_TAG, cbor, codec, err, isValue, models, ok, type Err, type HashAlgorithm, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
 import { argumentType, bytesLength, MAX_OUTPUT_SIZE, mint, outputSizeOf, ownCopy, ownCopyPrefix, magnitudeBitsOf, readGuarded, receiverType, toHexOf, typeMismatch } from "@kd5ujc/dilf4s-core/internal";
 
 import * as B from "./bits.js";
@@ -305,7 +305,7 @@ export class TrieHashing {
       const c = h.#value.commitment(value);
       if (c.ok) return c;
       // the value is checked first, so the commitment can only be too large, its limit this SDK's ceiling (a number)
-      return err(c.error.kind === "TooLarge" ? { kind: "TooLarge", limit: Number(c.error.limit) } : valueRefusal({ kind: "Canonical", cause: c.error }));
+      return err(c.error.kind === "TooLarge" ? { kind: "TooLarge", limit: c.error.limit } : valueRefusal({ kind: "Canonical", cause: c.error }));
     };
     internals.bytesHash = (h, b) => h.#value.hashParts([Uint8Array.of(BYTES_TAG), b]);
     internals.leafBits = (h, segment, valueHash) =>
@@ -338,8 +338,8 @@ export class TrieHashing {
 
   /**
    * The hash a trie commits for a value: `valueHash(commit(v))`, as a JLVM program claims it. O(min(weight, the
-   * ceiling)), as `valueCommitment`: a value whose commitment is over `cbor.MAX_ENCODED_BYTES` (2^31 - 9, this SDK's
-   * ceiling; Scala and Rust hash without one) is `TooLarge`, and what is not a canonical value is a `TypeMismatch`. The
+   * ceiling)), as `valueCommitment`: a value whose commitment is over `cbor.MAX_ENCODED_BYTES` (2^31 - 9, the ceiling
+   * in every SDK) is `TooLarge`, and what is not a canonical value is a `TypeMismatch`. The
    * commitment is streamed into the hash, never built.
    */
   valueHash(value: Value): Result<Uint8Array, Refusal> {
@@ -350,13 +350,15 @@ export class TrieHashing {
 
   /**
    * The hash a trie commits for a byte string, `valueHash(commit(b))`: linear in `b`, which the caller holds. What is
-   * not a `Uint8Array` is a `TypeMismatch`.
+   * not a `Uint8Array` is a `TypeMismatch`; a byte string whose commitment (the tag byte, then its bytes) is over
+   * `cbor.MAX_ENCODED_BYTES` is `TooLarge`, as {@link valueHash} refuses it, from its length, never read.
    */
-  bytesHash(b: Uint8Array): Result<Uint8Array, TypeMismatch> {
+  bytesHash(b: Uint8Array): Result<Uint8Array, Refusal> {
     if (!HASHING.has(this)) return err(notAHashing());
-    // a byte string of any length is committed
-    const bytes = bytesArg(b, 0);
-    return bytes.ok ? ok(internals.bytesHash(this, bytes.value)) : bytes;
+    // measured within the ceiling, then one snapshot (core's boundary): a longer one refused from its length, uncopied
+    const own = ownCopy(b, cbor.MAX_ENCODED_BYTES - 1);
+    if (own === undefined) return err(argumentType("bytes", 0));
+    return typeof own === "number" ? err({ kind: "TooLarge", limit: cbor.MAX_ENCODED_BYTES }) : ok(internals.bytesHash(this, own));
   }
 
   /** A leaf's hash; a segment not made by `Segment.of`, or a digest that is not a `Uint8Array`, is a `TypeMismatch`. */
@@ -478,10 +480,10 @@ export class TrieProof {
         }
       }
     }
-    const v = models.trie.TrieProof.encode(out);
-    if (!v.ok) return err(valueRefusal({ kind: "Canonical", cause: v.error }));
-    // a proof every verifier would refuse is never emitted
-    return v.value.weight <= MAX_PROOF_WEIGHT ? v : err({ kind: "TooLarge", limit: Number(MAX_PROOF_WEIGHT) });
+    // a proof every verifier would refuse is never emitted: refused by the encoder's budget before more is built
+    const v = codec.encodeWithin(models.trie.TrieProof, out, MAX_PROOF_WEIGHT);
+    if (v.ok) return v;
+    return err(v.error.kind === "TooLarge" ? { kind: "TooLarge", limit: v.error.limit } : valueRefusal({ kind: "Canonical", cause: v.error }));
   }
 }
 Object.freeze(TrieProof);
@@ -999,7 +1001,7 @@ type ClaimedRead = readonly [Measured, Value];
  * A caller's claimed entries: an array of `[key, value]` arrays, read by index. Each key is copied within the mode's
  * bound: a longer one is kept as its length alone, never copied, and refused as `InvalidKey` where every key is
  * checked, in the order the refusals are pinned across SDKs (every entry's types first, then each entry's null value
- * before its key, refusals_v2.json).
+ * before its key, refusals_v3.json).
  */
 /** A caller's claimed entries, the argument at `position`: an array of `[key, value]` pairs, each read once, by index. */
 const entriesArg = (mode: KeyMode, entries: unknown, position: number): Result<ClaimedRead[], TypeMismatch> =>
@@ -1012,7 +1014,8 @@ const entriesArg = (mode: KeyMode, entries: unknown, position: number): Result<C
     return isValue(value) ? ok([measured(key), value] as const) : err(argumentType("keyValue", position, i));
   });
 
-function claimedEntries(hashing: TrieHashing, mode: KeyMode, entries: readonly ClaimedRead[]): Result<readonly TrieEntry[], Refusal> {
+/** Claimed entries checked: each null value, then each key's length, then their weight together. None is hashed here. */
+function claimedEntries(mode: KeyMode, entries: readonly ClaimedRead[]): Result<readonly (readonly [Uint8Array, Value])[], Refusal> {
   const owned: (readonly [Uint8Array, Value])[] = [];
   for (const [key, value] of entries) {
     if (value.kind === "null") return encoding({ kind: "NullEntryValue" });
@@ -1022,7 +1025,11 @@ function claimedEntries(hashing: TrieHashing, mode: KeyMode, entries: readonly C
     if (isMeasuredBytes(key)) owned.push([key, value]);
   }
   const c = claimsWithin(owned.map(([, value]) => value));
-  if (!c.ok) return c;
+  return c.ok ? ok(owned) : c;
+}
+
+/** Checked entries, each value committed: only once the proof has verified (cheap checks first). */
+function hashedEntries(hashing: TrieHashing, owned: readonly (readonly [Uint8Array, Value])[]): Result<readonly TrieEntry[], Refusal> {
   const out: TrieEntry[] = [];
   for (const [key, value] of owned) {
     const h = internals.valueHash(hashing, value);
@@ -1054,10 +1061,12 @@ export function triePrefixVerify(hashing: TrieHashing, mode: KeyMode, root: Uint
   if (!given.ok) return given;
   const rd = rootDigest(h, r);
   if (!rd.ok) return rd;
-  const claimed = claimedEntries(h, m, given.value);
-  if (!claimed.ok) return claimed;
+  const checked = claimedEntries(m, given.value);
+  if (!checked.ok) return checked;
   const v = verified(h, m, rd.value, p);
   if (!v.ok || v.value === null) return v.ok ? ok(false) : v;
+  const claimed = hashedEntries(h, checked.value);
+  if (!claimed.ok) return claimed;
   return verdictOf("prefix", L.listsPrefix(verifiedTop(v.value), pre.value, claimed.value));
 }
 
@@ -1089,10 +1098,12 @@ export function trieRangeVerify(
   if (!given.ok) return given;
   const rd = rootDigest(h, r);
   if (!rd.ok) return rd;
-  const claimed = claimedEntries(h, m, given.value);
-  if (!claimed.ok) return claimed;
+  const checked = claimedEntries(m, given.value);
+  if (!checked.ok) return checked;
   const v = verified(h, m, rd.value, p);
   if (!v.ok || v.value === null) return v.ok ? ok(false) : v;
+  const claimed = hashedEntries(h, checked.value);
+  if (!claimed.ok) return claimed;
   return verdictOf("range", L.listsRange(verifiedTop(v.value), f.value, u.value, claimed.value));
 }
 

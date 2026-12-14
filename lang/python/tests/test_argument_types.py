@@ -8,7 +8,7 @@ from typing import Final
 
 import pytest
 
-from dilf4s import Err, Value, core, jlvm, proofs, signing
+from dilf4s import Err, Ok, Value, core, jlvm, proofs, signing
 from dilf4s.errors import build, canonical, decode_refusal, encode, number, render, schema_reason
 from tests.support import argument, load, mismatch, ok, untyped
 
@@ -37,6 +37,8 @@ LEAF: Final = ok(signing.SigmaProposition.dlog(G), "leaf")
 PHRASE: Final = ok(signing.mnemonic_from_entropy(bytes(16)), "phrase")
 PMT: Final = ok(proofs.PoseidonMerkleProof.of(0, [0]), "a proof of depth 1")
 SP1: Final = ok(proofs.Groth16VerifyingKey.sp1(), "sp1")
+PROOF: Final = (1).to_bytes(32, "big") + (2).to_bytes(32, "big") + b"\x01" * 192
+"""A proof starting with BN254's G1 generator: it passes Rust's own checks, so the inputs are read next."""
 VERIFIED_TRIE: Final = ok(proofs.trie_check(TRIE, MODE, TRIE.empty, ok(Value.array([]), "[]")), "verified")
 REPLICA: Final = ok(proofs.Replica.empty(VT), "replica")
 RELEASED: Final = memoryview(b"")
@@ -45,7 +47,7 @@ RELEASED.release()
 
 def verified_state() -> proofs.VerifiedState:
     """A state proof of the vectors, checked."""
-    versioned = load("versioned_trie_v2.json")
+    versioned = load("versioned_trie_v3.json")
     current = next(p for p in versioned["proofs"] if p["kind"] == "state")
     proof = ok(core.cbor_decode(bytes.fromhex(current["cbor"])), "proof")
     return ok(VT.verify_state(bytes.fromhex(versioned["root"]), proof), "state")
@@ -73,7 +75,11 @@ def arg(expected: schema_reason.HostType, position: int, element: int | None = N
 
 CASES: Final[list[tuple[str, Call, object]]] = [
     # core: each helper, by the host type and place it refuses
-    ("cbor_encode value", lambda: core.cbor_encode(untyped(1)), arg("value", 0)),
+    (
+        "cbor_encode value",
+        lambda: core.cbor_encode(untyped(1)),
+        Err(encode.TypeMismatch(reason=argument("value", 0))),
+    ),
     ("cbor_decode bytes", lambda: core.cbor_decode(untyped("x")), arg("bytes", 0)),
     ("cbor_decode released view", lambda: core.cbor_decode(RELEASED), arg("bytes", 0)),
     ("cbor_decode_with_limit depth", lambda: core.cbor_decode_with_limit(b"", -1), arg("uint64", 1)),
@@ -84,7 +90,11 @@ CASES: Final[list[tuple[str, Call, object]]] = [
         lambda: core.json_parse_with_max_scale("1", 10**6),
         mismatch(schema_reason.ScaleBound(actual=10**6, maximum=10_000)),
     ),
-    ("value_commitment value", lambda: core.value_commitment(untyped(b"")), arg("value", 0)),
+    (
+        "value_commitment value",
+        lambda: core.value_commitment(untyped(b"")),
+        Err(encode.TypeMismatch(reason=argument("value", 0))),
+    ),
     ("hash_algorithm text", lambda: core.hash_algorithm(untyped(1)), arg("text", 0)),
     ("hash_sizes algorithm", lambda: core.hash_sizes(untyped(1)), arg("hashAlgorithm", 0)),
     ("domain_tag text", lambda: core.domain_tag(untyped(1)), arg("text", 0)),
@@ -94,7 +104,16 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ("hash_parts part", lambda: core.hash_parts("SHA-256", untyped([b"", 1])), arg("bytes", 1, 1)),
     ("tagged_hash tag", lambda: core.tagged_hash("SHA-256", untyped(1), b""), arg("domainTag", 1)),
     ("tagged_hash message", lambda: core.tagged_hash("SHA-256", "a/v1", untyped(1)), arg("bytes", 2)),
-    ("content_hash value", lambda: core.content_hash("SHA-256", "a/v1", untyped(1)), arg("value", 2)),
+    (
+        "content_hash value",
+        lambda: core.content_hash("SHA-256", "a/v1", untyped(1)),
+        Err(encode.TypeMismatch(reason=argument("value", 2))),
+    ),
+    (
+        "content_hash_within limit before the tag",
+        lambda: core.content_hash_within("SHA-256", untyped(1), NULL, untyped("1")),
+        Err(encode.TypeMismatch(reason=argument("integer", 3))),
+    ),
     ("expand_message_xmd part", lambda: core.expand_message_xmd("SHA-256", untyped([1]), b"", 1), arg("bytes", 1, 0)),
     ("expand_message_xmd dst", lambda: core.expand_message_xmd("SHA-256", [], untyped(1), 1), arg("bytes", 2)),
     ("expand_message_xmd length", lambda: core.expand_message_xmd("SHA-256", [], b"", -1), arg("uint64", 3)),
@@ -108,13 +127,20 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ),
     (
         "cbor_encode_within limit",
-        lambda: core.cbor_encode_within(NULL, -1),
-        Err(encode.TypeMismatch(reason=argument("uint64", 1))),
+        lambda: core.cbor_encode_within(NULL, untyped(1.0)),
+        Err(encode.TypeMismatch(reason=argument("integer", 1))),
     ),
     (
         "cbor_encoded_length_within limit",
         lambda: core.cbor_encoded_length_within(NULL, untyped("1")),
-        Err(encode.TypeMismatch(reason=argument("uint64", 1))),
+        Err(encode.TypeMismatch(reason=argument("integer", 1))),
+    ),
+    # any int is a limit: a negative one is 0, one past every encoding is the ceiling
+    ("cbor_encode_within negative", lambda: core.cbor_encode_within(NULL, -1), Err(encode.TooLarge(limit=0))),
+    (
+        "value_commitment_within negative",
+        lambda: core.value_commitment_within(NULL, -(2**70)),
+        Err(encode.TooLarge(limit=0)),
     ),
     ("cbor_encode_within over", lambda: core.cbor_encode_within(NULL, 0), Err(encode.TooLarge(limit=0))),
     (
@@ -130,9 +156,10 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ),
     (
         "json_render limit",
-        lambda: core.json_render(NULL, -1),
-        Err(render.Canonical(cause=canonical.TypeMismatch(reason=argument("uint64", 1)))),
+        lambda: core.json_render(NULL, untyped("1")),
+        Err(render.Canonical(cause=canonical.TypeMismatch(reason=argument("integer", 1)))),
     ),
+    ("json_render negative", lambda: core.json_render(NULL, -1), Err(render.TooLarge(limit=0))),
     ("json_render over", lambda: core.json_render(NULL, 3), Err(render.TooLarge(limit=3))),
     (
         "json_render bytes",
@@ -208,12 +235,12 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ("jlvm.parse_value", lambda: jlvm.parse_value(untyped(1)), arg("text", 0)),
     ("jlvm.from_canonical", lambda: jlvm.from_canonical(untyped(1)), arg("value", 0)),
     ("jlvm.decode", lambda: jlvm.decode(untyped(1)), arg("bytes", 0)),
-    ("jlvm.compile", lambda: jlvm.compile(untyped(1)), arg("program", 0)),
-    ("jlvm.evaluate program", lambda: jlvm.evaluate(untyped(1), NULL), arg("programOrCompiled", 0)),
-    ("jlvm.evaluate data", lambda: jlvm.evaluate(PROGRAM, untyped(1)), arg("value", 1)),
+    ("jlvm.render", lambda: jlvm.render(untyped(1)), arg("program", 0)),
+    ("jlvm.compile", lambda: jlvm.compile(untyped(1)), arg("programSource", 0)),
+    ("jlvm.evaluate program", lambda: jlvm.evaluate(untyped(1), NULL), arg("givenProgram", 0)),
+    ("jlvm.evaluate data", lambda: jlvm.evaluate(PROGRAM, untyped(1)), arg("givenData", 1)),
     ("jlvm.evaluate bindings", lambda: jlvm.evaluate(PROGRAM, NULL, untyped([])), arg("bindings", 2)),
     ("jlvm.evaluate binding name", lambda: jlvm.evaluate(PROGRAM, NULL, untyped({1: NULL})), arg("bindings", 2)),
-    ("jlvm.evaluate binding surrogate", lambda: jlvm.evaluate(PROGRAM, NULL, {"\ud800": NULL}), arg("bindings", 2)),
     ("jlvm.evaluate binding value", lambda: jlvm.evaluate(PROGRAM, NULL, untyped({"a": 1})), arg("bindings", 2)),
     ("jlvm.evaluate gas", lambda: jlvm.evaluate(PROGRAM, NULL, None, untyped("1")), arg("integer", 3)),
     ("Program.id", lambda: PROGRAM.id(untyped(1)), arg("hashAlgorithm", 0)),
@@ -225,6 +252,11 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ("decode_verifying_key key", lambda: signing.decode_verifying_key("Ed25519", untyped(1)), arg("bytes", 1)),
     ("bls_aggregate", lambda: signing.bls_aggregate(untyped(b"")), arg("array", 0)),
     ("bls_aggregate signature", lambda: signing.bls_aggregate(untyped([1])), arg("bytes", 0, 0)),
+    (
+        "bls_aggregate later signature after a short one",
+        lambda: signing.bls_aggregate(untyped([b"", 1])),
+        arg("bytes", 0, 1),
+    ),
     (
         "bls_fast_aggregate_verify key",
         lambda: signing.bls_fast_aggregate_verify(untyped([1]), b"", b""),
@@ -264,6 +296,11 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ),
     ("bls_pop_verify proof after a short key", lambda: signing.bls_pop_verify(b"", untyped(1)), arg("bytes", 1)),
     ("ecrecover_address digest", lambda: signing.ecrecover_address(untyped(1), b""), arg("bytes", 0)),
+    (
+        "ecrecover_address signature after a short digest",
+        lambda: signing.ecrecover_address(bytes(31), untyped(1)),
+        arg("bytes", 1),
+    ),
     ("eth_address_of_key", lambda: signing.eth_address_of_key(untyped(1)), arg("bytes", 0)),
     ("SigningKey.from_seed scheme", lambda: signing.SigningKey.from_seed(untyped(1), R32), arg("signingScheme", 0)),
     ("SigningKey.from_seed seed", lambda: signing.SigningKey.from_seed("Ed25519", untyped(1)), arg("bytes", 1)),
@@ -357,6 +394,32 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ("MerkleHashing.node_hash right", lambda: TAGGED.node_hash(R32, untyped(1)), arg("bytes", 1)),
     ("merkle_root hashing", lambda: proofs.merkle_root(untyped(1), []), arg("merkleHashing", 0)),
     ("merkle_root leaves", lambda: proofs.merkle_root(TAGGED, untyped(1)), arg("array", 1)),
+    (
+        "merkle_inclusion_proof hashing",
+        lambda: proofs.merkle_inclusion_proof(untyped(1), [], 0),
+        arg("merkleHashing", 0),
+    ),
+    ("merkle_inclusion_proof leaves", lambda: proofs.merkle_inclusion_proof(TAGGED, untyped(1), 0), arg("array", 1)),
+    (
+        "merkle_inclusion_proof index",
+        lambda: proofs.merkle_inclusion_proof(TAGGED, [], untyped("0")),
+        arg("uint64", 2),
+    ),
+    (
+        "merkle_inclusion_proof leaf",
+        lambda: proofs.merkle_inclusion_proof(TAGGED, untyped([R32, 1]), 0),
+        arg("bytes", 1, 1),
+    ),
+    (
+        "merkle_consistency_proof size",
+        lambda: proofs.merkle_consistency_proof(TAGGED, [], untyped(0.0)),
+        arg("uint64", 2),
+    ),
+    (
+        "merkle_consistency_proof leaf",
+        lambda: proofs.merkle_consistency_proof(TAGGED, untyped([1]), 0),
+        arg("bytes", 1, 0),
+    ),
     ("InclusionProof.decode form", lambda: proofs.InclusionProof.decode(TAGGED, untyped(1)), arg("value", 1)),
     ("InclusionProof.of index", lambda: proofs.InclusionProof.of(TAGGED, -1, 1, []), arg("uint64", 1)),
     ("InclusionProof.of path", lambda: proofs.InclusionProof.of(TAGGED, 0, 1, untyped([1])), arg("bytes", 3, 0)),
@@ -422,6 +485,14 @@ CASES: Final[list[tuple[str, Call, object]]] = [
         lambda: proofs.trie_root(TRIE, MODE, untyped([(b"k", R32), (b"k", 1)])),
         arg("keyValueHash", 2, 1),
     ),
+    ("trie_prove hashing", lambda: proofs.trie_prove(untyped(1), MODE, []), arg("trieHashing", 0)),
+    ("trie_prove mode", lambda: proofs.trie_prove(TRIE, untyped(1), []), arg("keyMode", 1)),
+    ("trie_prove entry", lambda: proofs.trie_prove(TRIE, MODE, untyped([(b"k", 1)])), arg("keyValueHash", 2, 0)),
+    ("trie_prove keys", lambda: proofs.trie_prove(TRIE, MODE, [], untyped(None)), arg("array", 3)),
+    ("trie_prove key", lambda: proofs.trie_prove(TRIE, MODE, [], untyped([1])), arg("bytes", 3, 0)),
+    ("trie_prove prefix", lambda: proofs.trie_prove(TRIE, MODE, [], [], untyped([b"", 1])), arg("bytes", 4, 1)),
+    ("trie_prove range", lambda: proofs.trie_prove(TRIE, MODE, [], [], [], untyped([b""])), arg("mapEntry", 5, 0)),
+    ("trie_prove until", lambda: proofs.trie_prove(TRIE, MODE, [], [], [], untyped([(b"", 1)])), arg("bytes", 5, 0)),
     ("trie_verify claimed", lambda: proofs.trie_verify(TRIE, MODE, R32, b"k", untyped(1), NULL), arg("value", 4)),
     ("trie_verify proof", lambda: proofs.trie_verify(TRIE, MODE, R32, b"k", None, untyped(1)), arg("value", 5)),
     (
@@ -465,11 +536,45 @@ CASES: Final[list[tuple[str, Call, object]]] = [
         arg("poseidonMerkleProof", 0),
     ),
     ("poseidon_zero_hashes", lambda: proofs.poseidon_zero_hashes(-1), arg("uint64", 0)),
+    ("poseidon_tree_root depth", lambda: proofs.poseidon_tree_root(untyped(1.0), []), arg("integer", 0)),
+    ("poseidon_tree_root entries", lambda: proofs.poseidon_tree_root(1, untyped(1)), arg("array", 1)),
+    (
+        "poseidon_tree_root entry",
+        lambda: proofs.poseidon_tree_root(1, untyped([(0, 1), (0, "1")])),
+        arg("positionedLeaf", 1, 1),
+    ),
     # BN254 and Groth16
     ("bn254_add a", lambda: proofs.bn254_add(untyped(1), b""), arg("bytes", 0)),
     ("bn254_mul scalar", lambda: proofs.bn254_mul(b"", untyped(1)), arg("bytes", 1)),
     ("bn254_pairing", lambda: proofs.bn254_pairing(untyped(1)), arg("array", 0)),
     ("bn254_pairing pair", lambda: proofs.bn254_pairing(untyped([(b"", b""), (b"", 1)])), arg("pointPair", 0, 1)),
+    # each element checked as it is taken, none past the first refused; every element's type before any width
+    ("bn254_pairing first pair", lambda: proofs.bn254_pairing(untyped([(b"", 1), 2])), arg("pointPair", 0, 0)),
+    (
+        "Groth16VerifyingKey.from_bytes IC type before width",
+        lambda: proofs.Groth16VerifyingKey.from_bytes(bytes(64), bytes(128), bytes(128), bytes(128), untyped([b"", 1])),
+        arg("bytes", 4, 1),
+    ),
+    (
+        "Groth16VerifyingKey.from_bytes IC type before an earlier argument's width",
+        lambda: proofs.Groth16VerifyingKey.from_bytes(b"", bytes(128), bytes(128), bytes(128), untyped([1])),
+        arg("bytes", 4, 0),
+    ),
+    (
+        "groth16_verify input type before the proof's width",
+        lambda: proofs.groth16_verify(SP1, b"", untyped([1])),
+        arg("bytes", 2, 0),
+    ),
+    (
+        "groth16_verify input type before width",
+        lambda: proofs.groth16_verify(SP1, PROOF, untyped([b"", 1, R32, R32, R32])),
+        arg("bytes", 2, 1),
+    ),
+    (
+        "trie_prefix_verify entry type before width",
+        lambda: proofs.trie_prefix_verify(TRIE, MODE, R32, b"", untyped([(b"", NULL), 1]), NULL),
+        arg("keyValue", 4, 1),
+    ),
     (
         "Groth16VerifyingKey.from_bytes delta",
         lambda: proofs.Groth16VerifyingKey.from_bytes(bytes(64), bytes(128), bytes(128), untyped(1), []),
@@ -569,7 +674,15 @@ def test_an_argument_not_of_its_type_is_refused_by_its_type_and_place(name: str,
 
 def test_the_cases_are_exactly_these() -> None:
     assert len(CASES) == len({c[0] for c in CASES}), "each case named once"
-    assert len(CASES) == 271
+    assert len(CASES) == 300
+
+
+def test_any_int_is_a_byte_limit() -> None:
+    """A byte limit is any int, applied as every SDK applies one: past 2**64 it is the ceiling, so a value within it
+    encodes and renders (a negative one is 0: the cases above)."""
+    assert core.cbor_encode_within(NULL, 2**64) == Ok(b"\xf6")
+    assert core.value_commitment_within(NULL, 2**70) == Ok(b"\x01\xf6")
+    assert core.json_render(NULL, 2**64) == Ok("null")
 
 
 def test_every_host_type_the_bindings_refuse_with_has_a_case() -> None:
@@ -603,14 +716,18 @@ def test_every_host_type_the_bindings_refuse_with_has_a_case() -> None:
         "keyValue",
         "keyValueHash",
         "map",
+        "mapEntry",
         "merkleHashing",
         "merkleHead",
         "natural",
         "noRandomness",
         "pointPair",
         "poseidonMerkleProof",
+        "positionedLeaf",
         "program",
-        "programOrCompiled",
+        "programSource",
+        "givenProgram",
+        "givenData",
         "proofOfAlgorithm",
         "randomness",
         "safeSize",

@@ -90,14 +90,14 @@ object StoreWireSuite extends FunSuite {
     val missingValue = codec.DecodeRefusal.Decode(codec.DecodeReason.MissingKey(Preview.of("index")), Vector(PathSegment.Index(2L)), 1L)
     val key = Preview.of("a/B")
     val encodings: List[(EncodingReason, wire.StoreEncodingReason)] = List(
-      EncodingReason.FixedWidth(8L, 7L)                -> wire.StoreEncodingReason.FixedWidth(8L, 7L),
-      EncodingReason.InvalidUtf8                       -> wire.StoreEncodingReason.InvalidUtf8,
-      EncodingReason.UnterminatedComponent             -> wire.StoreEncodingReason.UnterminatedComponent,
-      EncodingReason.InvalidEscape                     -> wire.StoreEncodingReason.InvalidEscape,
-      EncodingReason.Canonical(trailing)               -> wire.StoreEncodingReason.Value(canonicalValue),
-      EncodingReason.Decode(missing)                   -> wire.StoreEncodingReason.Value(missingValue),
-      EncodingReason.Hash(short)                       -> wire.StoreEncodingReason.Hash(short),
-      EncodingReason.EncodedSize(Cbor.TooLarge(1024L)) -> wire.StoreEncodingReason.EncodedSize(1024L),
+      EncodingReason.FixedWidth(8L, 7L)               -> wire.StoreEncodingReason.FixedWidth(8L, 7L),
+      EncodingReason.InvalidUtf8                      -> wire.StoreEncodingReason.InvalidUtf8,
+      EncodingReason.UnterminatedComponent            -> wire.StoreEncodingReason.UnterminatedComponent,
+      EncodingReason.InvalidEscape                    -> wire.StoreEncodingReason.InvalidEscape,
+      EncodingReason.Canonical(trailing)              -> wire.StoreEncodingReason.Value(canonicalValue),
+      EncodingReason.Decode(missing)                  -> wire.StoreEncodingReason.Value(missingValue),
+      EncodingReason.Hash(short)                      -> wire.StoreEncodingReason.Hash(short),
+      EncodingReason.EncodedSize(Cbor.TooLarge(1024)) -> wire.StoreEncodingReason.EncodedSize(1024L),
       EncodingReason.StateKey(StateKeyError.InvalidSegment(key, 1L)) -> wire.StoreEncodingReason.StateKey(
         StateKeyError.InvalidSegment(key, 1L)
       ),

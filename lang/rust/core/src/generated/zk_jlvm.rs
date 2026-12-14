@@ -31,18 +31,18 @@ pub enum ZkJlvmCause {
 }
 
 impl c::Model for ZkJlvmCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ZkJlvmSigningCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmSigmaCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmZkCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmGroth16Cause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmVrfCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmHashCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmMerkleCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmTrieCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmPoseidonCause(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmPoseidonMerkleCause(a) => c::Model::to_value_at(a, depth),
+            Self::ZkJlvmSigningCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmSigmaCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmZkCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmGroth16Cause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmVrfCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmHashCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmMerkleCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmTrieCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmPoseidonCause(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmPoseidonMerkleCause(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -78,9 +78,9 @@ pub struct ZkJlvmError {
 }
 
 impl c::Model for ZkJlvmError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::jlvm_errors::JlvmErrorKind>::NEW, &self.error, inner)?,
             c::optional_field("op", &c::ModelOf::<super::jlvm_errors::JlvmSite>::NEW, self.op.as_ref(), inner)?,
             c::optional_field("cause", &c::ModelOf::<ZkJlvmCause>::NEW, self.cause.as_ref(), inner)?,
@@ -104,9 +104,9 @@ pub struct ZkJlvmGroth16Cause {
 }
 
 impl c::Model for ZkJlvmGroth16Cause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("groth16", &c::ModelOf::<super::crypto_errors::Groth16ErrorKind>::NEW, &self.groth16, inner)?,
         ])
     }
@@ -126,9 +126,9 @@ pub struct ZkJlvmHashCause {
 }
 
 impl c::Model for ZkJlvmHashCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("hash", &c::ModelOf::<super::hash_errors::HashErrorKind>::NEW, &self.hash, inner)?,
         ])
     }
@@ -148,9 +148,9 @@ pub struct ZkJlvmMerkleCause {
 }
 
 impl c::Model for ZkJlvmMerkleCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("merkle", &c::ModelOf::<super::proofs_errors::MerkleErrorKind>::NEW, &self.merkle, inner)?,
         ])
     }
@@ -176,10 +176,10 @@ pub enum ZkJlvmOutcome {
 }
 
 impl c::Model for ZkJlvmOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ZkJlvmResult(a) => c::Model::to_value_at(a, depth),
-            Self::ZkJlvmError(a) => c::Model::to_value_at(a, depth),
+            Self::ZkJlvmResult(a) => c::Model::to_value_at(a, at),
+            Self::ZkJlvmError(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -199,9 +199,9 @@ pub struct ZkJlvmPoseidonCause {
 }
 
 impl c::Model for ZkJlvmPoseidonCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("poseidon", &c::ModelOf::<super::proofs_errors::PoseidonErrorKind>::NEW, &self.poseidon, inner)?,
         ])
     }
@@ -221,9 +221,9 @@ pub struct ZkJlvmPoseidonMerkleCause {
 }
 
 impl c::Model for ZkJlvmPoseidonMerkleCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("poseidonMerkle", &c::ModelOf::<super::proofs_errors::PoseidonMerkleErrorKind>::NEW, &self.poseidon_merkle, inner)?,
         ])
     }
@@ -245,9 +245,9 @@ pub struct ZkJlvmResult {
 }
 
 impl c::Model for ZkJlvmResult {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("result", &c::FixedBytes::<32>, &self.result, inner)?,
         ])
     }
@@ -267,9 +267,9 @@ pub struct ZkJlvmSigmaCause {
 }
 
 impl c::Model for ZkJlvmSigmaCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("sigma", &c::ModelOf::<super::crypto_errors::SigmaErrorKind>::NEW, &self.sigma, inner)?,
         ])
     }
@@ -289,9 +289,9 @@ pub struct ZkJlvmSigningCause {
 }
 
 impl c::Model for ZkJlvmSigningCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("signing", &c::ModelOf::<super::crypto_errors::CryptoErrorKind>::NEW, &self.signing, inner)?,
         ])
     }
@@ -326,9 +326,9 @@ pub struct ZkJlvmStatement {
 }
 
 impl c::Model for ZkJlvmStatement {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("version", &c::LiteralInt(1), &(), inner)?,
             c::field("language", &c::UINT, &self.language, inner)?,
             c::field("schedule", &c::UINT, &self.schedule, inner)?,
@@ -364,9 +364,9 @@ pub struct ZkJlvmTrieCause {
 }
 
 impl c::Model for ZkJlvmTrieCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("trie", &c::ModelOf::<super::proofs_errors::TrieErrorKind>::NEW, &self.trie, inner)?,
         ])
     }
@@ -386,9 +386,9 @@ pub struct ZkJlvmVrfCause {
 }
 
 impl c::Model for ZkJlvmVrfCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("vrf", &c::ModelOf::<super::crypto_errors::VrfErrorKind>::NEW, &self.vrf, inner)?,
         ])
     }
@@ -408,9 +408,9 @@ pub struct ZkJlvmZkCause {
 }
 
 impl c::Model for ZkJlvmZkCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("zk", &c::ModelOf::<super::crypto_errors::ZkErrorKind>::NEW, &self.zk, inner)?,
         ])
     }

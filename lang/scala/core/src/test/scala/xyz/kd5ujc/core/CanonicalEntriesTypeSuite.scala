@@ -83,8 +83,8 @@ object CanonicalEntriesTypeSuite extends SimpleIOSuite {
       "a new KeyOrder",
       typeCheckErrors(
         """new xyz.kd5ujc.core.canonical.KeyOrder {
-             def compare(a: String, b: String): Int = b.compareTo(a)
-             def measure(key: String): Long = 0L
+             protected def compared(a: String, b: String): Unit = ()
+             protected def measured(key: String): Unit = ()
            }"""
       ),
       "KeyOrder"

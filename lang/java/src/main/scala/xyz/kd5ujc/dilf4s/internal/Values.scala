@@ -7,7 +7,7 @@ import scala.jdk.CollectionConverters._
 import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.core.canonical.{CanonicalJson, CanonicalValue, Cbor}
 import xyz.kd5ujc.dilf4s.Result
-import xyz.kd5ujc.dilf4s.error.{CanonicalError, EncodeError, NumberError, RenderError}
+import xyz.kd5ujc.dilf4s.error.{CanonicalError, EncodeError, HostType, NumberError, RenderError, SchemaReason}
 import xyz.kd5ujc.numerics.{ArithmeticError, Ratio}
 
 import scodec.bits.ByteVector
@@ -97,8 +97,43 @@ object Values {
 
   def text(s: String): Result[CText, CanonicalError] = canonical(CanonicalValue.text(s))
 
-  def array(items: java.util.List[CanonicalValue]): Result[CArray, CanonicalError] =
-    canonical(CanonicalValue.array(items.asScala.toVector))
+  /**
+   * An array of the caller's items, the list at argument 0, each read once ([[CallerRead.captured]]: the first null is
+   * the family's `TypeMismatch` at its index, and nothing past it is read) and taken as `wrap` gives it.
+   */
+  def array(
+    items: java.util.List[? <: xyz.kd5ujc.dilf4s.Value],
+    wrap:  java.util.function.Function[xyz.kd5ujc.dilf4s.Value, CanonicalValue]
+  ): Result[CArray, CanonicalError] =
+    CallerRead.outcome(
+      CallerRead
+        .captured(items, HostType.VALUE, 0)(v => Some(wrap(v)))
+        .flatMap(vs => CallerRead.refused(CanonicalValue.array(vs)))
+    )(Errors.canonicalError, new CanonicalError.TypeMismatch(_))
+
+  /**
+   * The entries of the caller's map, the argument at `position`, read once in its iteration order: each entry, then its
+   * key, then its value, each read once, the value taken as `wrap` gives it. The first entry that is null or holds a
+   * null refuses the map as a whole (a `MAP` mismatch at `position`, with no element index, as a map's entries have
+   * none the caller set), and nothing past it is read.
+   */
+  def readEntries(
+    m:        java.util.Map[String, ? <: xyz.kd5ujc.dilf4s.Value],
+    position: Int,
+    wrap:     java.util.function.Function[xyz.kd5ujc.dilf4s.Value, CanonicalValue]
+  ): Result[java.util.List[java.util.Map.Entry[String, CanonicalValue]], SchemaReason.ArgumentType] =
+    result(
+      // through one iterator of the entries alone, as CallerRead reads a list
+      LazyList
+        .from(m.entrySet.iterator.asScala)
+        .foldLeftM(Vector.empty[java.util.Map.Entry[String, CanonicalValue]])((done, e) =>
+          Option(e)
+            .flatMap(e => Option(e.getKey).flatMap(k => Option(e.getValue).map(v => java.util.Map.entry(k, wrap(v)))))
+            .toRight(new SchemaReason.ArgumentType(HostType.MAP, position.toLong, java.util.OptionalLong.empty()))
+            .map(done :+ _)
+        )
+        .map(_.asJava)
+    )
 
   /** A map from entries in the caller's order: a repeated key is refused, the first in that order; nulls are dropped. */
   def map(entries: java.util.List[java.util.Map.Entry[String, CanonicalValue]]): Result[CMap, CanonicalError] =

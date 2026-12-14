@@ -1,4 +1,4 @@
-//! `shared/vectors/versioned_trie_v2.json`: the head KAT, every proof kind, deltas replayed through a replica, the
+//! `shared/vectors/versioned_trie_v3.json`: the head KAT, every proof kind, deltas replayed through a replica, the
 //! snapshot restored chunk by chunk, state keys; and refusals.
 
 #![allow(
@@ -29,12 +29,14 @@ use common::{bytes, load};
 use dilf4s_core::cbor;
 use dilf4s_core::codec::{DecodeReason, Model, TextPattern, ValueKind};
 use dilf4s_core::generated::codec_errors::DecodeRefusal;
+use dilf4s_core::generated::limits::as_usize::STATE_KEY_MAX_LENGTH;
 use dilf4s_core::generated::trie::TrieRecord;
 use dilf4s_core::generated::versioned_trie_vectors::{
-    VersionedTrieVectors, VtInvalidVersion, VtKind, VtProof, VtSchemaOutcome, VtStateKeyOutcome, VtStateKeyRefusal,
-    VtUnknownVersion, VtVersionCheck, VtVersionError, VtVersionErrorCase, VtVersionKeyOutcome, VtVersionNotIncreasing,
+    VersionedTrieVectors, VtBudgetOutcome, VtInvalidVersion, VtKind, VtOverBudget, VtProof, VtSchemaOutcome,
+    VtStateKeyOutcome, VtStateKeyRefusal, VtUnknownVersion, VtVersionCheck, VtVersionError, VtVersionErrorCase,
+    VtVersionKeyOutcome, VtVersionNotIncreasing,
 };
-use dilf4s_core::hash::{Digest, HashAlgorithm, Hasher, Sha256};
+use dilf4s_core::hash::{Digest, HashAlgorithm, HashError, Hasher, Sha256};
 use dilf4s_core::value::Value;
 use dilf4s_core::{Preview, hex};
 use dilf4s_proofs::trie::{TrieError, TrieProof};
@@ -42,8 +44,8 @@ use dilf4s_proofs::versioned::{
     BytesKey, Head, MAX_CHUNK_BYTES, MAX_CHUNK_ENTRIES, Replica, Snapshot, SnapshotBudget, SnapshotBudgetOutOfRange,
     SnapshotChunk, SnapshotError, SnapshotResource, StateKey, StateKeyError, StateKeyErrorKind, StateNamespace,
     TrustedRoot, U64Key, VersionKey, VersionKeyFormat, VersionRefusal, VersionedTrie, VersionedTrieError,
-    VersionedTrieProof, VtLimitSubject, VtMalformedReason, VtProofPart, VtProofQuery, VtRootComponent, VtSnapshotPart,
-    VtSnapshotRefusal, version_hex,
+    VersionedTrieProof, VtDigestSubject, VtLimitSubject, VtMalformedReason, VtProofPart, VtProofQuery, VtRootComponent,
+    VtSnapshotPart, VtSnapshotRefusal, version_hex,
 };
 
 type H = Sha256;
@@ -104,7 +106,7 @@ fn key(s: &str) -> StateKey {
 }
 
 fn setup() -> (VersionedTrieVectors, Vt) {
-    let v: VersionedTrieVectors = load("versioned_trie_v2.json");
+    let v: VersionedTrieVectors = load("versioned_trie_v3.json");
     let vt = Vt::new(U64Key::new(u8::try_from(v.width).unwrap()).unwrap()).unwrap();
     (v, vt)
 }
@@ -122,7 +124,338 @@ fn head_kat() {
     assert_eq!(dilf4s_core::hex::encode(&vt.vkey(&k.version).unwrap()), k.vkey);
     assert_eq!(vt.root(&head).unwrap(), d(&k.root));
     assert_eq!(dilf4s_core::hex::encode(&vt.head_to_wire(&head).unwrap().to_cbor().unwrap()), k.cbor);
+    // built from its bounded parts, the head is the generated encoder's value
+    assert_eq!(vt.encode_head(&head), Ok(vt.head_to_wire(&head).unwrap().to_value().unwrap()));
+    assert_eq!(dilf4s_core::hex::encode(&dilf4s_core::cbor::encode(&vt.encode_head(&head).unwrap()).unwrap()), k.cbor);
     assert_eq!(d(&k.root), d(&v.root));
+}
+
+std::thread_local! {
+    /// The bytes this thread's [`AnyWidth`] has absorbed, and its outputs have copied and compared, so a test can tell
+    /// whether a check hashed, copied or compared a caller's root.
+    static TOUCHED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn touch(n: usize) {
+    TOUCHED.set(TOUCHED.get() + n as u64);
+}
+
+/// An [`AnyWidth`] output: bytes of any width, each copy and comparison counted at its whole size, as a caller's
+/// output may cost.
+#[derive(Debug, Eq)]
+struct Wide(Vec<u8>);
+
+impl Clone for Wide {
+    fn clone(&self) -> Self {
+        touch(self.0.len());
+        Self(self.0.clone())
+    }
+}
+
+impl PartialEq for Wide {
+    fn eq(&self, other: &Self) -> bool {
+        touch(self.0.len().max(other.0.len()));
+        self.0 == other.0
+    }
+}
+
+impl AsRef<[u8]> for Wide {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// SHA-256 as a caller may wrap it, with an output of any width: its digests' width is not its type's. It counts the
+/// bytes it absorbs, and its outputs count the bytes each copy and comparison costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnyWidth {}
+
+impl Hasher for AnyWidth {
+    const ALGORITHM: HashAlgorithm = HashAlgorithm::Sha256;
+    const OUTPUT_SIZE: usize = 32;
+    type Output = Wide;
+    type State = <Sha256 as Hasher>::State;
+
+    fn start() -> Self::State {
+        Sha256::start()
+    }
+
+    fn absorb(state: &mut Self::State, data: &[u8]) {
+        touch(data.len());
+        Sha256::absorb(state, data);
+    }
+
+    fn finish(state: Self::State) -> Wide {
+        Wide(Sha256::finish(state).to_vec())
+    }
+
+    fn output_from_slice(bytes: &[u8]) -> Option<Wide> {
+        (bytes.len() == Self::OUTPUT_SIZE).then(|| Wide(bytes.to_vec()))
+    }
+}
+
+/// A head is encoded from its bounded parts, so a root of another width than its algorithm's, which a caller's hasher
+/// can give, is refused as decoding refuses it: the version's key first, then the state root, then the history root,
+/// before either is copied.
+#[test]
+fn a_head_whose_root_is_not_its_algorithms_width_is_refused_as_decoding_refuses_it() {
+    let vt = VersionedTrie::<U64Key, AnyWidth>::new(U64Key::new(1).unwrap()).unwrap();
+    let root = Digest::<AnyWidth>::of(b"root");
+    let wide = Digest::<AnyWidth>::from_output(Wide(vec![0; 1 << 24]));
+    let narrow = Digest::<AnyWidth>::from_output(Wide(vec![0; 31]));
+    let malformed = |subject, actual| VersionedTrieError::Malformed {
+        reason: VtMalformedReason::InvalidDigest {
+            subject,
+            error: HashError::InvalidLength { algorithm: HashAlgorithm::Sha256, expected: 32, actual },
+        },
+    };
+    let head = |version, state_root: &Digest<AnyWidth>, history_root: &Digest<AnyWidth>| Head {
+        version,
+        state_root: state_root.clone(),
+        history_root: history_root.clone(),
+    };
+    let wide_history = head(1, &root, &wide);
+    assert_eq!(vt.encode_head(&wide_history), Err(malformed(VtDigestSubject::HistoryRoot, 1 << 24)));
+    assert_eq!(vt.head_to_wire(&wide_history), Err(malformed(VtDigestSubject::HistoryRoot, 1 << 24)));
+    assert_eq!(vt.encode_head(&head(1, &narrow, &wide)), Err(malformed(VtDigestSubject::StateRoot, 31)));
+    let unkeyed = invalid(VersionRefusal::ValueRange { negative: false, bits: 9, maximum: 255 });
+    assert_eq!(vt.encode_head(&head(256, &narrow, &wide)), Err(unkeyed));
+    // at the algorithm's width, the generated encoder's value
+    let fits = head(1, &root, &root);
+    assert_eq!(vt.encode_head(&fits), Ok(vt.head_to_wire(&fits).unwrap().to_value().unwrap()));
+}
+
+/// A check of a caller's trusted root.
+type Check<'a> = Box<dyn Fn(&Digest<AnyWidth>) -> Result<(), VersionedTrieError> + 'a>;
+
+/// `f`'s result, and the bytes [`AnyWidth`] absorbed, copied and compared while it ran.
+fn touching<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let before = TOUCHED.get();
+    let r = f();
+    (r, TOUCHED.get() - before)
+}
+
+/// Every root a caller gives (a trusted root, a head's, a claimed or answered state root, a snapshot's, a delta's) is
+/// measured before it is hashed, compared or copied, as TypeScript measures it: one of another width than its
+/// algorithm's, which a caller's hasher can give, is `Malformed` `InvalidDigest` naming it, in the check's order (a
+/// head's version key first, then its state root, then its history root; a trusted root before the version asked),
+/// except where it is only an answer or a claim the replica recomputes, which it then never matches. A 16 MiB root is
+/// never hashed, copied or compared: each refusal touches less than a mebibyte of roots and input.
+#[test]
+fn a_caller_root_of_another_width_is_refused_before_it_is_hashed_compared_or_copied() {
+    let (v, _) = setup();
+    let vt = VersionedTrie::<U64Key, AnyWidth>::new(U64Key::new(u8::try_from(v.width).unwrap()).unwrap()).unwrap();
+    let digest = |text: &str| Digest::<AnyWidth>::from_slice(&bytes(text)).unwrap();
+    let root = digest(&v.root);
+    let wide = Digest::<AnyWidth>::from_output(Wide(vec![0; 1 << 24]));
+    let narrow = Digest::<AnyWidth>::from_output(Wide(vec![0; 31]));
+    let refused = |subject, actual| VersionedTrieError::Malformed {
+        reason: VtMalformedReason::InvalidDigest {
+            subject,
+            error: HashError::InvalidLength { algorithm: HashAlgorithm::Sha256, expected: 32, actual },
+        },
+    };
+    let small =
+        |what: &str, touched: u64| assert!(touched < 1 << 20, "{what}: {touched} bytes hashed, copied or compared");
+    let trusted = Head {
+        version: v.head.version,
+        state_root: digest(&v.head.state_root),
+        history_root: digest(&v.head.history_root),
+    };
+    let unkeyed = MAX_VERSION + 1;
+    let no_key = vt.vkey(&unkeyed).unwrap_err();
+    let with = |state: &Digest<AnyWidth>, history: &Digest<AnyWidth>| Head {
+        version: trusted.version,
+        state_root: state.clone(),
+        history_root: history.clone(),
+    };
+
+    // a head's root: its version's key, then its state root, then its history root
+    let both_wide = with(&wide, &wide);
+    let (r, n) = touching(|| vt.root(&both_wide));
+    assert_eq!(r, Err(refused(VtDigestSubject::StateRoot, 1 << 24)));
+    small("root, a wide state root", n);
+    assert_eq!(vt.root(&with(&root, &wide)), Err(refused(VtDigestSubject::HistoryRoot, 1 << 24)));
+    assert_eq!(vt.root(&with(&narrow, &root)), Err(refused(VtDigestSubject::StateRoot, 31)));
+    assert_eq!(vt.root(&Head { version: unkeyed, ..with(&wide, &wide) }), Err(no_key.clone()));
+    assert_eq!(vt.root(&trusted), Ok(root.clone()), "at the algorithm's width");
+
+    // every verifier: the trusted root first, before the version asked and the proof
+    let of = |kind: VtKind, answered: bool| {
+        let p = v
+            .proofs
+            .iter()
+            .find(|p| p.kind == kind && p.answer.as_ref().is_some_and(|a| a.state_root.is_some()) == answered)
+            .unwrap();
+        (p, vt.decode_proof(&value(&p.cbor)).unwrap())
+    };
+    let (_, head_proof) = of(VtKind::Head, false);
+    let (asked, asked_proof) = of(VtKind::Version, true);
+    let (as_of, as_of_proof) = of(VtKind::AsOf, true);
+    let (listed, listed_proof) = of(VtKind::Versions, false);
+    let wide_root = refused(VtDigestSubject::Root, 1 << 24);
+    // each with what it gives at the algorithm's width: a version asked is unkeyed
+    let checks: Vec<(&str, Check<'_>, Result<(), VersionedTrieError>)> = vec![
+        ("verify_head", Box::new(|r| vt.verify_head(r, &head_proof).map(drop)), Ok(())),
+        (
+            "verify_state",
+            Box::new(|r| vt.verify_state(r, &head_proof).map(drop)),
+            Err(malformed(VtMalformedReason::MissingProof { part: VtProofPart::State })),
+        ),
+        ("verify_version", Box::new(|r| vt.verify_version(r, &asked_proof, &unkeyed).map(drop)), Err(no_key.clone())),
+        (
+            "verify_historical_key",
+            Box::new(|r| vt.verify_historical_key(r, &asked_proof, &unkeyed).map(drop)),
+            Err(no_key.clone()),
+        ),
+        (
+            "verify_versions",
+            Box::new(|r| vt.verify_versions(r, &listed_proof, &unkeyed, None, &[]).map(drop)),
+            Err(no_key.clone()),
+        ),
+        ("verify_as_of", Box::new(|r| vt.verify_as_of(r, &as_of_proof, &unkeyed).map(drop)), Err(no_key.clone())),
+    ];
+    for (name, check, sized) in &checks {
+        let (r, n) = touching(|| check(&wide));
+        assert_eq!(r, Err(wide_root.clone()), "{name}: the trusted root before the version asked");
+        small(name, n);
+        assert_eq!(check(&narrow), Err(refused(VtDigestSubject::Root, 31)), "{name}");
+        assert_eq!(&check(&root), sized, "{name}: at the algorithm's width");
+    }
+
+    // a proof's head, bound: its roots measured before the head is hashed
+    let mut wide_head = head_proof.clone();
+    wide_head.head.history_root = wide.clone();
+    let (r, n) = touching(|| vt.verify_head(&root, &wide_head));
+    assert_eq!(r.map(drop), Err(refused(VtDigestSubject::HistoryRoot, 1 << 24)));
+    small("a bound head's history root", n);
+    wide_head.head.version = unkeyed;
+    assert_eq!(vt.verify_head(&root, &wide_head).map(drop), Err(no_key.clone()), "its version's key first");
+
+    // a committed version's answered state root: measured before it is hashed or returned
+    let at = asked.at.unwrap();
+    assert!(vt.verify_version(&root, &asked_proof, &at).unwrap().is_some(), "{}: committed", asked.name);
+    let mut wide_answer = asked_proof.clone();
+    wide_answer.at.as_mut().unwrap().state_root = Some(wide.clone());
+    let (r, n) = touching(|| vt.verify_version(&root, &wide_answer, &at));
+    assert_eq!(r, Err(refused(VtDigestSubject::StateRoot, 1 << 24)));
+    small("an answered state root", n);
+    assert_eq!(
+        vt.verify_historical_key(&root, &wide_answer, &at).map(drop),
+        Err(refused(VtDigestSubject::StateRoot, 1 << 24))
+    );
+
+    // an as-of answer of another width is never the history's
+    let target = as_of.at.unwrap();
+    assert!(vt.verify_as_of(&root, &as_of_proof, &target).unwrap().is_some(), "{}: answered", as_of.name);
+    let mut wide_as_of = as_of_proof.clone();
+    wide_as_of.at.as_mut().unwrap().state_root = Some(wide.clone());
+    let (r, n) = touching(|| vt.verify_as_of(&root, &wide_as_of, &target));
+    let wrong = malformed(VtMalformedReason::WrongAsOfHistory { target: version_hex(&vt.vkey(&target).unwrap()) });
+    assert_eq!(r, Err(wrong));
+    small("an as-of answer", n);
+
+    // a claimed version's state root, after its version's key and before the proof is bound
+    let from = listed.at.unwrap();
+    let other = vt.hashing().empty();
+    let claims = [(from, root.clone()), (from, wide.clone())];
+    let (r, n) = touching(|| vt.verify_versions(&other, &listed_proof, &from, None, &claims));
+    assert_eq!(r, Err(refused(VtDigestSubject::StateRoot, 1 << 24)), "a claim before the proof is bound");
+    small("a claimed state root", n);
+    let claims = [(unkeyed, wide.clone())];
+    assert_eq!(
+        vt.verify_versions(&other, &listed_proof, &from, None, &claims),
+        Err(no_key.clone()),
+        "the claim's key first"
+    );
+
+    // a snapshot's trusted head, before it is kept or copied
+    let wide_trusted = with(&root, &wide);
+    let wide_history = refused(VtDigestSubject::HistoryRoot, 1 << 24);
+    assert_eq!(vt.snapshot_reader(wide_trusted.clone(), any()).map(drop), Err(wide_history.clone()));
+    assert_eq!(
+        vt.snapshot_reader(with(&wide, &wide), any()).map(drop),
+        Err(refused(VtDigestSubject::StateRoot, 1 << 24))
+    );
+    let chunks: Vec<SnapshotChunk<u64, AnyWidth>> =
+        v.snapshot.chunks.iter().map(|c| vt.decode_chunk(&bytes(c)).unwrap()).collect();
+    let snapshot_refusal = |r: Result<Replica<U64Key, AnyWidth>, SnapshotError>| r.map(drop).unwrap_err();
+    assert_eq!(
+        snapshot_refusal(vt.read_snapshot(wide_trusted.clone(), any(), chunks.clone())),
+        SnapshotError::Refused(wide_history.clone())
+    );
+    let whole_snapshot = Snapshot { head: wide_trusted.clone(), entries: Vec::new(), history: Vec::new() };
+    let given = wide_trusted.clone();
+    let (r, n) = touching(|| snapshot_refusal(Replica::from_snapshot(&vt, given, any(), &whole_snapshot)));
+    assert_eq!(r, SnapshotError::Refused(wide_history.clone()));
+    small("a snapshot's trusted head", n);
+    // a whole snapshot's chunks, each read borrowed: a history chunk's state root measured before it is copied
+    let mut kept = Snapshot { head: trusted.clone(), entries: Vec::new(), history: Vec::new() };
+    for c in &chunks {
+        match c {
+            SnapshotChunk::Head(_) => {}
+            SnapshotChunk::State(es) => kept.entries.extend(es.iter().cloned()),
+            SnapshotChunk::History(vs) => kept.history.extend(vs.iter().cloned()),
+        }
+    }
+    let rebuilt = Replica::from_snapshot(&vt, trusted.clone(), any(), &kept).map(|r| r.root());
+    assert_eq!(rebuilt, Ok(Ok(Some(root.clone()))), "at the algorithm's width");
+    kept.history[0].1 = wide.clone();
+    let given = trusted.clone();
+    let (r, n) = touching(|| snapshot_refusal(Replica::from_snapshot(&vt, given, any(), &kept)));
+    assert_eq!(r, SnapshotError::Refused(refused(VtDigestSubject::StateRoot, 1 << 24)));
+    small("a whole snapshot's state root", n);
+
+    // the same-head check: the chunk's version key, the trusted one's, then the chunk's roots
+    let mut reader = vt.snapshot_reader(trusted.clone(), any()).unwrap();
+    assert_eq!(
+        reader.feed(SnapshotChunk::Head(wide_trusted.clone())),
+        Err(SnapshotError::Refused(wide_history.clone()))
+    );
+    let unkeyed_head = Head { version: unkeyed, ..wide_trusted.clone() };
+    assert_eq!(reader.feed(SnapshotChunk::Head(unkeyed_head)), Err(SnapshotError::Refused(no_key.clone())));
+    reader.feed(chunks[0].clone()).unwrap();
+    for c in chunks.iter().skip(1).take_while(|c| matches!(c, SnapshotChunk::State(_))) {
+        reader.feed(c.clone()).unwrap();
+    }
+    // a history chunk's state roots, after its count and item total and before any version is encoded
+    let history = SnapshotChunk::History(vec![(unkeyed, root.clone()), (1, wide.clone())]);
+    let (r, n) = touching(|| reader.feed(history));
+    assert_eq!(r, Err(SnapshotError::Refused(refused(VtDigestSubject::StateRoot, 1 << 24))));
+    small("a history chunk's state root", n);
+    assert_eq!(
+        reader.feed(SnapshotChunk::History(Vec::new())),
+        Err(snapshot(VtSnapshotRefusal::ChunkSize {
+            part: VtSnapshotPart::History,
+            actual: 0,
+            maximum: MAX_CHUNK_ENTRIES as u64,
+        })),
+        "its count first"
+    );
+
+    // a delta: its parent's roots before its root is computed; a head root of another width matches no recomputed root,
+    // named by its width and never hex-encoded
+    let mut replica = Replica::empty(vt.clone());
+    let first = vt.decode_delta(&value(&v.commits[0].delta)).unwrap();
+    let mut wide_state = first.clone();
+    wide_state.head.state_root = wide.clone();
+    let (r, n) = touching(|| replica.apply_delta(&wide_state));
+    let computed = hex::encode(&bytes(&v.commits[0].state_root));
+    assert_eq!(
+        r,
+        Err(VersionedTrieError::RootMismatch {
+            component: VtRootComponent::State,
+            expected: Some(TrustedRoot::Width { bytes: 1 << 24 }),
+            computed: Some(computed),
+        })
+    );
+    small("a delta's state root", n);
+    replica.apply_delta(&first).unwrap();
+    let mut second = vt.decode_delta(&value(&v.commits[1].delta)).unwrap();
+    second.parent.as_mut().unwrap().state_root = wide.clone();
+    let (r, n) = touching(|| replica.apply_delta(&second));
+    assert_eq!(r, Err(refused(VtDigestSubject::StateRoot, 1 << 24)), "a delta's parent");
+    small("a delta's parent", n);
 }
 
 #[test]
@@ -152,7 +485,7 @@ fn proofs() {
                 for l in p.listings.iter().flatten() {
                     let ns = StateNamespace::parse(&l.namespace).unwrap();
                     let expected: Vec<(StateKey, Digest<H>)> =
-                        l.entries.iter().map(|e| (key(&e.key), vt.value_hash(&value(&e.value)))).collect();
+                        l.entries.iter().map(|e| (key(&e.key), vt.value_hash(&value(&e.value)).unwrap())).collect();
                     assert_eq!(state.namespace(&ns).unwrap(), expected, "{}: {}", p.name, l.namespace);
                 }
                 // a state proof is not a head proof, nor about a version
@@ -244,8 +577,11 @@ fn deltas_replay_through_a_replica() {
     for c in &v.commits {
         let delta = vt.decode_delta(&value(&c.delta)).unwrap();
         assert_eq!(delta.head.version, c.version);
-        let upserts: Vec<(String, String)> =
-            delta.upserts.iter().map(|(k, x)| (k.to_string(), dilf4s_core::hex::encode(&cbor::encode(x)))).collect();
+        let upserts: Vec<(String, String)> = delta
+            .upserts
+            .iter()
+            .map(|(k, x)| (k.to_string(), dilf4s_core::hex::encode(&cbor::encode(x).unwrap())))
+            .collect();
         let expected: Vec<(String, String)> = c.upserts.iter().map(|e| (e.key.clone(), e.value.clone())).collect();
         assert_eq!(upserts, expected, "version {}", c.version);
         assert_eq!(delta.removes.iter().map(ToString::to_string).collect::<Vec<_>>(), c.removes);
@@ -305,9 +641,10 @@ fn whole(trusted: &Head<u64, H>, chunks: &[SnapshotChunk<u64, H>]) -> Snapshot<u
 fn charge(vt: &Vt, chunk: &SnapshotChunk<u64, H>) -> (u64, u64) {
     match chunk {
         SnapshotChunk::Head(_) => (0, 0),
-        SnapshotChunk::State(es) => {
-            (es.len() as u64, es.iter().map(|(k, v)| (k.as_bytes().len() + cbor::encode(v).len()) as u64).sum())
-        }
+        SnapshotChunk::State(es) => (
+            es.len() as u64,
+            es.iter().map(|(k, v)| (k.as_bytes().len() + cbor::encode(v).unwrap().len()) as u64).sum(),
+        ),
         SnapshotChunk::History(vs) => {
             (vs.len() as u64, vs.iter().map(|(u, s)| (vt.vkey(u).unwrap().len() + s.as_bytes().len()) as u64).sum())
         }
@@ -377,7 +714,7 @@ fn snapshot_restores_the_root() {
         snapshot(VtSnapshotRefusal::MissingInitialHead)
     );
     // a null value, an empty chunk
-    let mut reader = vt.snapshot_reader(trusted.clone(), any());
+    let mut reader = vt.snapshot_reader(trusted.clone(), any()).unwrap();
     reader.feed(chunks[0].clone()).unwrap();
     assert_eq!(
         reader.feed(SnapshotChunk::State(vec![(key("a"), Value::Null)])),
@@ -409,7 +746,7 @@ fn snapshot_restores_the_root() {
     if let SnapshotChunk::State(es) = &mut forged_chunks[first_state] {
         es[0].1 = Value::int(12345);
     }
-    let mut reader = vt.snapshot_reader(trusted.clone(), any());
+    let mut reader = vt.snapshot_reader(trusted.clone(), any()).unwrap();
     for c in forged_chunks {
         reader.feed(c).unwrap();
     }
@@ -481,7 +818,7 @@ fn snapshot_budget() {
     // a budget the state fills exactly: the first history chunk is refused, and the reader keeps what it had
     let first_history = chunks.iter().position(|c| matches!(c, SnapshotChunk::History(_))).unwrap();
     let state_items: u64 = charges[..first_history].iter().map(|c| c.0).sum();
-    let mut reader = vt.snapshot_reader(trusted.clone(), budget(state_items, bytes));
+    let mut reader = vt.snapshot_reader(trusted.clone(), budget(state_items, bytes)).unwrap();
     for c in &chunks[..first_history] {
         reader.feed(c.clone()).unwrap();
     }
@@ -505,13 +842,13 @@ fn snapshot_budget() {
     );
 
     // order within a chunk: the item total before its other rules, and they before the byte total
-    let mut reader = vt.snapshot_reader(trusted.clone(), budget(0, 0));
+    let mut reader = vt.snapshot_reader(trusted.clone(), budget(0, 0)).unwrap();
     reader.feed(chunks[0].clone()).unwrap();
     assert_eq!(
         reader.feed(SnapshotChunk::State(vec![(key("a"), Value::Null)])).unwrap_err(),
         SnapshotError::OverBudget { resource: SnapshotResource::Items, limit: 0, reached: 1 }
     );
-    let mut reader = vt.snapshot_reader(trusted.clone(), budget(items, 0));
+    let mut reader = vt.snapshot_reader(trusted.clone(), budget(items, 0)).unwrap();
     reader.feed(chunks[0].clone()).unwrap();
     assert_eq!(
         reader.feed(SnapshotChunk::State(vec![(key("a"), Value::Null)])),
@@ -534,6 +871,52 @@ fn snapshot_budget() {
     eprintln!("versioned trie: snapshot budget of {items} items and {bytes} bytes");
 }
 
+/// The `snapshot.budgets` rows, by exact name, in order.
+const BUDGET_ROWS: [&str; 11] = [
+    "items and bytes at the snapshot's totals",
+    "items one under the snapshot's total",
+    "items one over the snapshot's total",
+    "bytes one under the snapshot's total",
+    "bytes one over the snapshot's total",
+    "items and bytes each one under: the items first",
+    "a zero budget: the first state chunk's items first",
+    "bytes up to the first state chunk: the second is refused",
+    "items up to the state: the first history chunk is refused",
+    "items up to the first state chunk, and bytes one under: the second state chunk's items",
+    "the largest budget, 2^53 - 1 of each",
+];
+
+/// Every `snapshot.budgets` row: the reader's outcome on the committed chunks within the row's budget, whole: accepted,
+/// or the first refused chunk's index, its refusal in the wire family and the total it would reach.
+#[test]
+fn snapshot_budget_rows() {
+    let (v, vt) = setup();
+    let trusted = kat_head(&v);
+    let chunks: Vec<SnapshotChunk<u64, H>> =
+        v.snapshot.chunks.iter().map(|c| vt.decode_chunk(&bytes(c)).unwrap()).collect();
+    assert_eq!(v.snapshot.budgets.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), BUDGET_ROWS, "the rows");
+    for row in &v.snapshot.budgets {
+        let mut reader =
+            vt.snapshot_reader(trusted.clone(), SnapshotBudget::new(row.items, row.bytes).unwrap()).unwrap();
+        let refused = chunks.iter().enumerate().find_map(|(i, c)| reader.feed(c.clone()).err().map(|e| (i, e)));
+        let outcome = match refused {
+            None => match reader.finish() {
+                Ok(_) => VtBudgetOutcome::Accepted,
+                Err(e) => panic!("{}: the read chunks refused: {e:?}", row.name),
+            },
+            Some((i, SnapshotError::OverBudget { resource, limit, reached })) => {
+                VtBudgetOutcome::VtOverBudget(VtOverBudget {
+                    chunk: i as u64,
+                    error: SnapshotError::OverBudget { resource, limit, reached }.into_wire(),
+                    reached,
+                })
+            }
+            Some((i, other)) => panic!("{}: chunk {i} refused other than by the budget: {other:?}", row.name),
+        };
+        assert_eq!(outcome, row.outcome, "{}", row.name);
+    }
+}
+
 /// Every `stateKeys`, `stateKeyBytes` and `namespaces` row: the SDK's outcome is the row's whole, a refusal exactly the
 /// reference's.
 #[test]
@@ -541,7 +924,7 @@ fn state_keys() {
     let (v, _) = setup();
     assert_eq!(
         (v.state_keys.len(), refused_rows(v.state_keys.iter().map(|c| &c.outcome))),
-        (33, 25),
+        (34, 26),
         "state keys, refused"
     );
     assert_eq!(
@@ -556,7 +939,9 @@ fn state_keys() {
     );
     for c in &v.state_keys {
         assert_eq!(key_outcome(StateKey::parse(&c.key)), c.outcome, "state key {:?}", c.key);
-        assert_eq!(TextPattern::StateKey.matches(&c.key), c.schema == VtSchemaOutcome::Accepted, "{:?} schema", c.key);
+        // the schema's state key: its size in UTF-8 bytes, then its pattern
+        let schema = (1..=STATE_KEY_MAX_LENGTH).contains(&c.key.len()) && TextPattern::StateKey.matches(&c.key);
+        assert_eq!(schema, c.schema == VtSchemaOutcome::Accepted, "{:?} schema", c.key);
     }
     for c in &v.state_key_bytes {
         assert_eq!(key_outcome(StateKey::from_bytes(&bytes(&c.bytes))), c.outcome, "state key bytes {}", c.bytes);
@@ -1080,7 +1465,7 @@ fn snapshot_ordering_names_full_version_keys() {
         b[usize::from(w) - 1] = 2;
         let root = vt.hashing().empty();
         let head = Head { version: b.clone(), state_root: root.clone(), history_root: root.clone() };
-        let mut reader = vt.snapshot_reader(head.clone(), any());
+        let mut reader = vt.snapshot_reader(head.clone(), any()).unwrap();
         reader.feed(SnapshotChunk::Head(head)).unwrap();
         let e = reader.feed(SnapshotChunk::History(vec![(b.clone(), root.clone()), (a.clone(), root)])).unwrap_err();
         assert_eq!(
@@ -1089,4 +1474,128 @@ fn snapshot_ordering_names_full_version_keys() {
             "{w}"
         );
     }
+}
+
+/// A byte string as long as the ceiling commits one byte past it: refused from its length as its value would be, its
+/// (zeroed, never touched) pages never read or hashed.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_byte_string_as_long_as_the_ceiling_has_no_bytes_hash() {
+    let vt = Vt::new(U64Key::new(8).unwrap()).unwrap();
+    let ceiling = cbor::TooLarge { limit: cbor::MAX_ENCODED_BYTES };
+    let long = vec![0u8; cbor::MAX_ENCODED_BYTES];
+    assert_eq!(vt.bytes_hash(&long), Err(ceiling));
+}
+
+/// A state key of a million characters (`a`, then 500,000 times `/a`), and of eight million, is refused by its size on
+/// a 128 KiB stack: the schema's `state-key` reads its length before its pattern, on encode and on decode, and a delta
+/// or snapshot chunk holding one is malformed by that key's size. The pattern itself reads any length in one pass.
+#[test]
+fn an_over_long_state_key_is_refused_by_its_size_in_constant_stack() {
+    use dilf4s_core::codec::{Codec, Matching, ToCborError};
+    use dilf4s_core::generated::codec_errors::{PathSegment, SchemaReason};
+    use dilf4s_core::generated::versioned_trie::STATE_KEY;
+    use dilf4s_core::{CanonicalError, DecodeFailure};
+
+    fn run() {
+        let many = format!("a{}", "/a".repeat(500_000));
+        let bad_end = format!("{}A", &many[..many.len() - 1]);
+        let past = format!("a{}", "/a".repeat(4_000_000));
+        assert!(TextPattern::StateKey.matches(&many), "a million characters, well formed");
+        assert!(!TextPattern::StateKey.matches(&bad_end), "its last character outside the grammar");
+        assert!(!TextPattern::StateKey.matches(&format!("{many}/")), "an empty last segment");
+        assert!(TextPattern::StateKey.matches(&past), "eight million characters, well formed");
+
+        let pattern = Matching(TextPattern::StateKey);
+        assert_eq!(
+            pattern.decode(&Value::text(bad_end.clone())),
+            Err(DecodeFailure {
+                path: Vec::new(),
+                reason: DecodeReason::PatternMismatch {
+                    pattern: TextPattern::StateKey.profile(),
+                    actual: Preview::of(&bad_end)
+                },
+            }),
+            "the pattern's own codec refuses it whole"
+        );
+
+        let max = u32::try_from(STATE_KEY_MAX_LENGTH).unwrap();
+        for key in [&many, &bad_end, &past] {
+            let actual = u64::try_from(key.len()).unwrap();
+            assert_eq!(
+                STATE_KEY.encode(key),
+                Err(ToCborError::Canonical(CanonicalError::TypeMismatch {
+                    reason: SchemaReason::TextLength { actual, lower: 1, upper: Some(max) }
+                })),
+                "{} characters, encoded",
+                key.len()
+            );
+            assert_eq!(
+                STATE_KEY.decode(&Value::text(key.clone())),
+                Err(DecodeFailure {
+                    path: Vec::new(),
+                    reason: DecodeReason::TextLength { actual, lower: 1, upper: Some(max) }
+                }),
+                "{} characters, decoded",
+                key.len()
+            );
+        }
+
+        let vt = Vt::new(U64Key::new(8).unwrap()).unwrap();
+        let by_size = |path: Vec<PathSegment>, key: &str| {
+            Err::<(), _>(malformed(VtMalformedReason::Value {
+                cause: DecodeRefusal::Decode {
+                    reason: DecodeReason::TextLength {
+                        actual: u64::try_from(key.len()).unwrap(),
+                        lower: 1,
+                        upper: Some(max),
+                    },
+                    depth: u64::try_from(path.len()).unwrap(),
+                    path,
+                },
+            }))
+        };
+        let k = |name: &str| PathSegment::Key { key: Preview::of(name) };
+        let map = |es: Vec<(&str, Value)>| Value::map(es.into_iter().map(|(k, v)| (k.to_string(), v))).unwrap();
+        // the key's size is the delta's shape, refused before the head is read
+        let head = map(vec![
+            ("v", Value::bytes(vec![0, 0, 0, 0, 0, 0, 0, 1])),
+            ("s", Value::bytes(vec![0; 32])),
+            ("h", Value::bytes(vec![0; 32])),
+        ]);
+        let upserting = map(vec![
+            ("head", head.clone()),
+            (
+                "upserts",
+                Value::array(vec![map(vec![("k", Value::text(bad_end.clone())), ("v", Value::int(1))])]).unwrap(),
+            ),
+            ("removes", Value::array(Vec::new()).unwrap()),
+        ]);
+        let removing = map(vec![
+            ("head", head),
+            ("upserts", Value::array(Vec::new()).unwrap()),
+            ("removes", Value::array(vec![Value::text(many.clone())]).unwrap()),
+        ]);
+        assert_eq!(
+            vt.decode_delta(&upserting).map(drop),
+            by_size(vec![k("upserts"), PathSegment::Index { index: 0 }, k("k")], &bad_end),
+            "a delta upserting it"
+        );
+        assert_eq!(
+            vt.decode_delta(&removing).map(drop),
+            by_size(vec![k("removes"), PathSegment::Index { index: 0 }], &many),
+            "a delta removing it"
+        );
+        let chunk = cbor::encode(&map(vec![(
+            "state",
+            Value::array(vec![map(vec![("k", Value::text(bad_end.clone())), ("v", Value::int(1))])]).unwrap(),
+        )]))
+        .unwrap();
+        assert_eq!(
+            vt.decode_chunk(&chunk).map(drop),
+            by_size(vec![k("state"), PathSegment::Index { index: 0 }, k("k")], &bad_end),
+            "a snapshot state chunk holding it"
+        );
+    }
+    std::thread::Builder::new().stack_size(128 * 1024).spawn(run).unwrap().join().unwrap();
 }

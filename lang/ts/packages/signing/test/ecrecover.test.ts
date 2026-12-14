@@ -116,6 +116,9 @@ describe("ecrecover", () => {
     expect(ecrecover("00" as never, sig)).toStrictEqual(notBytes(0));
     expect(ecrecover(digest, [1, 2] as never)).toStrictEqual(notBytes(1));
     expect(ecrecover("00" as never, [1, 2] as never), "both: the digest's").toStrictEqual(notBytes(0));
+    // every argument's type before any width (conformance.md section 5), as in every SDK
+    expect(ecrecover(digest.subarray(1), [1, 2] as never), "a 31-byte digest, a signature not bytes").toStrictEqual(notBytes(1));
+    expect(ecrecover(new Uint8Array(1 << 20), null as never), "a 1 MiB digest, no signature").toStrictEqual(notBytes(1));
     const { proxy, revoke } = Proxy.revocable(new Uint8Array(32), {});
     revoke();
     expect(ecrecover(proxy, sig), "a revoked Proxy").toStrictEqual(notBytes(0));

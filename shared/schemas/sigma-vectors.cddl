@@ -1,6 +1,7 @@
-; Schema of shared/vectors/sigma_v1.json and sigma_dilf4s_v1.json (conformance vectors for docs/specs/sigma.md).
-; sigma_v1.json: proofs made by Ergo's prover; sigma_dilf4s_v1.json: proofs made by ours. Both were produced, with
-; Ergo's verdict on each case, by tools/sigma-vectors over sigmastate 5.0.13. Hex is in the JLVM surface form, 0x-prefixed.
+; Schema of shared/vectors/sigma_v1.json (conformance vectors for docs/specs/sigma.md): proofs made by Ergo's prover,
+; with Ergo's verdict on each case, by tools/sigma-vectors over sigmastate 5.0.13. sigma_dilf4s_v2.json, our prover's
+; proofs, has these cases too: its schema (sigma-dilf4s-vectors.cddl) differs from this one in its version alone. Hex is
+; in the JLVM surface form, 0x-prefixed.
 ;# import limits as limits
 
 sigma-vectors = {

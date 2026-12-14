@@ -1,0 +1,8 @@
+; Scala emitter fixture (not a dilf4s format): a record that holds itself, with fields named as its package's first
+; segment and as `scala`, which are in scope in the record's methods, so what they name is named from the root.
+
+node = {
+  "xyz": bool,
+  "scala": bool,
+  ? "next": node,
+}

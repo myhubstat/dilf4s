@@ -12,7 +12,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use dilf4s_core::Value;
-use dilf4s_core::error::HostType;
+use dilf4s_core::cbor::TooLarge;
+use dilf4s_core::error::{EncodeError, HostType};
 use dilf4s_core::hash::{Digest, HashAlgorithm, HashError, Hasher};
 use dilf4s_proofs::versioned::{
     BytesKey, Delta, Head, Replica, SnapshotBudget, SnapshotChunk, SnapshotError, SnapshotReader, SnapshotResource,
@@ -62,11 +63,13 @@ struct HeadN {
     history_root: Vec<u8>,
 }
 
-/// A failure at the type-erased boundary: the family's refusal, or a version of the other key's type, which no call
-/// gives (each reads its versions as its trie's key's: [`PyVersionedTrie::ver`]). The family's refusal is boxed: it
-/// is large, and every step of a call returns this.
+/// A failure at the type-erased boundary: the family's refusal, a snapshot over the reader's budget (the family's
+/// refusal and the total reached, which it does not carry), or a version of the other key's type, which no call gives
+/// (each reads its versions as its trie's key's: [`PyVersionedTrie::ver`]). The family's refusal is boxed: it is
+/// large, and every step of a call returns this.
 enum VtFail {
     Vt(Box<VersionedTrieError>),
+    OverBudget { resource: SnapshotResource, limit: u64, reached: u64 },
     ForeignVersion,
 }
 
@@ -76,10 +79,13 @@ impl From<VersionedTrieError> for VtFail {
     }
 }
 
-/// Over the reader's budget is the family's `TooLarge` with the budget's limit.
+/// Over the reader's budget keeps the resource, the limit and the total reached; any other refusal is the family's.
 impl From<SnapshotError> for VtFail {
     fn from(e: SnapshotError) -> Self {
-        Self::from(e.into_wire())
+        match e {
+            SnapshotError::OverBudget { resource, limit, reached } => Self::OverBudget { resource, limit, reached },
+            SnapshotError::Refused(e) => Self::from(e),
+        }
     }
 }
 
@@ -94,7 +100,23 @@ type R<T> = Result<T, VtFail>;
 fn fail<'py>(py: Python<'py>) -> impl Fn(VtFail) -> Fail<'py> {
     move |e| match e {
         VtFail::Vt(v) => v.refuse(py),
+        VtFail::OverBudget { resource, limit, reached } => over_budget(py, resource, limit, reached),
         VtFail::ForeignVersion => Fail::Internal(Fault::ForeignVersion),
+    }
+}
+
+/// A snapshot over the reader's budget, as `SnapshotBudgetExceeded`: the family's `TooLarge` of the snapshot's total of
+/// `resource` with the budget's `limit`, and the total `reached`.
+fn over_budget(py: Python<'_>, resource: SnapshotResource, limit: u64, reached: u64) -> Fail<'_> {
+    let wire = SnapshotError::OverBudget { resource, limit, reached }.into_wire();
+    let error = match wire.py(py) {
+        Ok(e) => e,
+        Err(f) => return Fail::Internal(f),
+    };
+    let fields = py_u64(py, reached).map(|r| [("error", error), ("reached", r)]);
+    match fields.and_then(|fs| instance(py, Module::ProofTypes, "SnapshotBudgetExceeded", &fs)) {
+        Ok(e) => Fail::Refused(e),
+        Err(e) => Fail::from(e),
     }
 }
 
@@ -232,8 +254,8 @@ trait Vt: Send + Sync {
     fn version(&self, v: &Asked) -> R<Ver>;
     /// A claimed state root's width, `actual` bytes, before the root is read.
     fn check_state_root(&self, actual: usize) -> R<()>;
-    fn value_hash(&self, v: &Value) -> Vec<u8>;
-    fn bytes_hash(&self, b: &[u8]) -> Vec<u8>;
+    fn value_hash(&self, v: &Value) -> Result<Vec<u8>, TooLarge>;
+    fn bytes_hash(&self, b: &[u8]) -> Result<Vec<u8>, TooLarge>;
     fn decode_head(&self, v: &Value) -> R<HeadN>;
     fn encode_head(&self, h: &HeadN) -> R<Value>;
     fn root(&self, h: &HeadN) -> R<Vec<u8>>;
@@ -475,12 +497,12 @@ where
         Err(VtFail::from(VersionedTrieError::from(reason)))
     }
 
-    fn value_hash(&self, v: &Value) -> Vec<u8> {
-        self.0.value_hash(v).as_bytes().to_vec()
+    fn value_hash(&self, v: &Value) -> Result<Vec<u8>, TooLarge> {
+        self.0.value_hash(v).map(|d| d.as_bytes().to_vec())
     }
 
-    fn bytes_hash(&self, b: &[u8]) -> Vec<u8> {
-        self.0.bytes_hash(b).as_bytes().to_vec()
+    fn bytes_hash(&self, b: &[u8]) -> Result<Vec<u8>, TooLarge> {
+        self.0.bytes_hash(b).map(|d| d.as_bytes().to_vec())
     }
 
     fn decode_head(&self, v: &Value) -> R<HeadN> {
@@ -598,7 +620,7 @@ where
 
     fn restore(&self, trusted: &HeadN, budget: SnapshotBudget) -> R<Box<dyn Restoring + '_>> {
         let head = head_t::<K, H>(trusted)?;
-        Ok(Box::new(Reading { vt: &self.0, reader: self.0.snapshot_reader(head, budget) }))
+        Ok(Box::new(Reading { vt: &self.0, reader: self.0.snapshot_reader(head, budget)? }))
     }
 }
 
@@ -827,14 +849,24 @@ impl PyVersionedTrie {
         let py = value.py();
         call(py, || {
             let v = crate::boundary::value(value, at(0))?;
-            Ok(py_bytes(py, &py.detach(|| self.vt.value_hash(&v))))
+            let h = py.detach(|| self.vt.value_hash(&v));
+            Ok(py_bytes(py, &h.map_err(|e| EncodeError::from(e).refuse(py))?))
         })
     }
 
     /// The hash a trie commits for a byte string (top slots and history entries).
     fn bytes_hash(&self, b: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = b.py();
-        call(py, || Ok(py_bytes(py, &self.vt.bytes_hash(&bytes(b, at(0))?))))
+        call(py, || {
+            // past the ceiling from the argument's own length, before its bytes are copied or hashed
+            let ceiling = dilf4s_core::cbor::MAX_ENCODED_BYTES;
+            if bytes_len(b, at(0))? >= ceiling {
+                return Err(EncodeError::from(TooLarge { limit: ceiling }).refuse(py));
+            }
+            let b = bytes(b, at(0))?;
+            let h = py.detach(|| self.vt.bytes_hash(&b));
+            Ok(py_bytes(py, &h.map_err(|e| EncodeError::from(e).refuse(py))?))
+        })
     }
 
     /// A value every wire format can carry under `key`: at most `MAX_VALUE_DEPTH` deep and `MAX_VALUE_BYTES` long.
@@ -1130,7 +1162,8 @@ impl PyReplica {
 
     /// A replica restored from snapshot chunks (their CBOR, in order: a list, a tuple, or an iterator such as a
     /// generator streaming them), every check of the snapshot reader against `trusted` within a budget of `max_items`
-    /// items and `max_bytes` bytes, and both roots rebuilt. Each chunk is read, decoded and checked before the next is
+    /// items and `max_bytes` bytes (a chunk over it is refused as `SnapshotBudgetExceeded`, with the total it would
+    /// reach), and both roots rebuilt. Each chunk is read, decoded and checked before the next is
     /// taken; none is kept but by the reader, and none is taken after a refusal. An exception an iterator raises is
     /// raised from this call unchanged, never a refusal, except `StopIteration` (or a subclass): the iterator protocol
     /// reads it as the end of the chunks, and a snapshot not complete by then is refused.

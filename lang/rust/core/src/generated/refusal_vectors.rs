@@ -12,9 +12,9 @@ pub struct BuiltCopies {
 }
 
 impl c::Model for BuiltCopies {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("copies", &c::UINT, &self.copies, inner)?,
         ])
     }
@@ -36,10 +36,10 @@ pub enum BuiltStep {
 }
 
 impl c::Model for BuiltStep {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::BuiltWrap(a) => c::Model::to_value_at(a, depth),
-            Self::BuiltCopies(a) => c::Model::to_value_at(a, depth),
+            Self::BuiltWrap(a) => c::Model::to_value_at(a, at),
+            Self::BuiltCopies(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -67,9 +67,9 @@ pub struct BuiltValue {
 }
 
 impl c::Model for BuiltValue {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("leaf", &HEX, &self.leaf, inner)?,
             c::optional_field("steps", &c::VecOf { element: c::ModelOf::<BuiltStep>::NEW, min: 0, max: None }, self.steps.as_ref(), inner)?,
         ])
@@ -93,9 +93,9 @@ pub struct BuiltWrap {
 }
 
 impl c::Model for BuiltWrap {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("template", &HEX, &self.template, inner)?,
             c::field("times", &c::UINT, &self.times, inner)?,
         ])
@@ -123,9 +123,9 @@ pub struct MerkleRefusal {
 }
 
 impl c::Model for MerkleRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("merkle", &c::ModelOf::<super::proofs_errors::MerkleError>::NEW, &self.merkle, inner)?,
         ])
     }
@@ -145,9 +145,9 @@ pub struct PoseidonRefusal {
 }
 
 impl c::Model for PoseidonRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("poseidonMerkle", &c::ModelOf::<super::proofs_errors::PoseidonMerkleError>::NEW, &self.poseidon_merkle, inner)?,
         ])
     }
@@ -165,7 +165,11 @@ impl c::Model for PoseidonRefusal {
 /// those. "input" is the caller's value (a proof, delta or value); "inputs" are deltas a replica applies in order;
 /// "zeros" is a byte input of that many zero bytes, "chunk" one given as hex. "claim" is a claimed value (a Merkle leaf, a trie value; absent
 /// claims absence), "entries" a claimed listing, "batch" the writes of a commit at version 1. "stateKey" is a versioned-trie state key; "key" a trie key; "at" a
-/// version; "size" a Merkle tree size.
+/// version; "size" a trusted Merkle tree head's size and "oldSize" an old head's, each an integer of the `int` range,
+/// -2^64 to 2^64 - 1 (a size outside the tree-index range, 0 to 2^63 - 1, is the head's refusal); "from" and "until" a
+/// trie range's bounds, no "until" being unbounded. "holds" is the verdict of an accepted call of a Boolean check
+/// ("merkle-verify", "merkle-consistency-verify", "trie-verify", "trie-prefix-verify", "trie-range-verify"), present
+/// exactly on those rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefusalCase {
     /// The `name` entry.
@@ -195,23 +199,31 @@ pub struct RefusalCase {
     /// The `at` entry.
     pub at: Option<u64>,
     /// The `size` entry.
-    pub size: Option<u64>,
+    pub size: Option<i128>,
+    /// The `oldSize` entry.
+    pub old_size: Option<i128>,
     /// The `prefix` entry.
     pub prefix: Option<Hex>,
+    /// The `from` entry.
+    pub from: Option<Hex>,
+    /// The `until` entry.
+    pub until: Option<Hex>,
     /// The `claim` entry.
     pub claim: Option<BuiltValue>,
     /// The `entries` entry.
     pub entries: Option<Vec<RefusalEntry>>,
     /// The `batch` entry.
     pub batch: Option<Vec<RefusalUpsert>>,
+    /// The `holds` entry.
+    pub holds: Option<bool>,
     /// The `outcome` entry.
     pub outcome: RefusalOutcome,
 }
 
 impl c::Model for RefusalCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("check", &c::ModelOf::<RefusalCheck>::NEW, &self.check, inner)?,
             c::optional_field("input", &c::ModelOf::<BuiltValue>::NEW, self.input.as_ref(), inner)?,
@@ -225,17 +237,21 @@ impl c::Model for RefusalCase {
             c::optional_field("key", &HEX, self.key.as_ref(), inner)?,
             c::optional_field("stateKey", &c::Text, self.state_key.as_ref(), inner)?,
             c::optional_field("at", &c::UINT, self.at.as_ref(), inner)?,
-            c::optional_field("size", &c::UINT, self.size.as_ref(), inner)?,
+            c::optional_field("size", &c::INT, self.size.as_ref(), inner)?,
+            c::optional_field("oldSize", &c::INT, self.old_size.as_ref(), inner)?,
             c::optional_field("prefix", &HEX, self.prefix.as_ref(), inner)?,
+            c::optional_field("from", &HEX, self.from.as_ref(), inner)?,
+            c::optional_field("until", &HEX, self.until.as_ref(), inner)?,
             c::optional_field("claim", &c::ModelOf::<BuiltValue>::NEW, self.claim.as_ref(), inner)?,
             c::optional_field("entries", &c::VecOf { element: c::ModelOf::<RefusalEntry>::NEW, min: 0, max: None }, self.entries.as_ref(), inner)?,
             c::optional_field("batch", &c::VecOf { element: c::ModelOf::<RefusalUpsert>::NEW, min: 0, max: None }, self.batch.as_ref(), inner)?,
+            c::optional_field("holds", &c::Bool, self.holds.as_ref(), inner)?,
             c::field("outcome", &c::ModelOf::<RefusalOutcome>::NEW, &self.outcome, inner)?,
         ])
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        let fields = c::Fields::of(value, &["name", "check", "input", "inputs", "zeros", "chunk", "mode", "root", "oldRoot", "leafHash", "key", "stateKey", "at", "size", "prefix", "claim", "entries", "batch", "outcome"])?;
+        let fields = c::Fields::of(value, &["name", "check", "input", "inputs", "zeros", "chunk", "mode", "root", "oldRoot", "leafHash", "key", "stateKey", "at", "size", "oldSize", "prefix", "from", "until", "claim", "entries", "batch", "holds", "outcome"])?;
         let f0 = fields.required("name", &c::Text)?;
         let f1 = fields.required("check", &c::ModelOf::<RefusalCheck>::NEW)?;
         let f2 = fields.optional("input", &c::ModelOf::<BuiltValue>::NEW)?;
@@ -249,13 +265,17 @@ impl c::Model for RefusalCase {
         let f10 = fields.optional("key", &HEX)?;
         let f11 = fields.optional("stateKey", &c::Text)?;
         let f12 = fields.optional("at", &c::UINT)?;
-        let f13 = fields.optional("size", &c::UINT)?;
-        let f14 = fields.optional("prefix", &HEX)?;
-        let f15 = fields.optional("claim", &c::ModelOf::<BuiltValue>::NEW)?;
-        let f16 = fields.optional("entries", &c::VecOf { element: c::ModelOf::<RefusalEntry>::NEW, min: 0, max: None })?;
-        let f17 = fields.optional("batch", &c::VecOf { element: c::ModelOf::<RefusalUpsert>::NEW, min: 0, max: None })?;
-        let f18 = fields.required("outcome", &c::ModelOf::<RefusalOutcome>::NEW)?;
-        Ok(Self { name: f0, check: f1, input: f2, inputs: f3, zeros: f4, chunk: f5, mode: f6, root: f7, old_root: f8, leaf_hash: f9, key: f10, state_key: f11, at: f12, size: f13, prefix: f14, claim: f15, entries: f16, batch: f17, outcome: f18 })
+        let f13 = fields.optional("size", &c::INT)?;
+        let f14 = fields.optional("oldSize", &c::INT)?;
+        let f15 = fields.optional("prefix", &HEX)?;
+        let f16 = fields.optional("from", &HEX)?;
+        let f17 = fields.optional("until", &HEX)?;
+        let f18 = fields.optional("claim", &c::ModelOf::<BuiltValue>::NEW)?;
+        let f19 = fields.optional("entries", &c::VecOf { element: c::ModelOf::<RefusalEntry>::NEW, min: 0, max: None })?;
+        let f20 = fields.optional("batch", &c::VecOf { element: c::ModelOf::<RefusalUpsert>::NEW, min: 0, max: None })?;
+        let f21 = fields.optional("holds", &c::Bool)?;
+        let f22 = fields.required("outcome", &c::ModelOf::<RefusalOutcome>::NEW)?;
+        Ok(Self { name: f0, check: f1, input: f2, inputs: f3, zeros: f4, chunk: f5, mode: f6, root: f7, old_root: f8, leaf_hash: f9, key: f10, state_key: f11, at: f12, size: f13, old_size: f14, prefix: f15, from: f16, until: f17, claim: f18, entries: f19, batch: f20, holds: f21, outcome: f22 })
     }
 }
 
@@ -292,31 +312,37 @@ pub enum RefusalCheck {
     TriePrefixVerify,
     /// The text `vt-commit`.
     VtCommit,
+    /// The text `merkle-consistency-verify`.
+    MerkleConsistencyVerify,
+    /// The text `trie-range-verify`.
+    TrieRangeVerify,
 }
 
 impl c::Model for RefusalCheck {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::VtValue => Ok(c::Value::text("vt-value")),
-            Self::VtChunk => Ok(c::Value::text("vt-chunk")),
-            Self::VtDelta => Ok(c::Value::text("vt-delta")),
-            Self::VtProof => Ok(c::Value::text("vt-proof")),
-            Self::VtState => Ok(c::Value::text("vt-state")),
-            Self::VtHistorical => Ok(c::Value::text("vt-historical")),
-            Self::VtReplica => Ok(c::Value::text("vt-replica")),
-            Self::MerkleInclusion => Ok(c::Value::text("merkle-inclusion")),
-            Self::MerkleConsistency => Ok(c::Value::text("merkle-consistency")),
-            Self::TrieLookup => Ok(c::Value::text("trie-lookup")),
-            Self::PoseidonProof => Ok(c::Value::text("poseidon-proof")),
-            Self::MerkleVerify => Ok(c::Value::text("merkle-verify")),
-            Self::TrieVerify => Ok(c::Value::text("trie-verify")),
-            Self::TriePrefixVerify => Ok(c::Value::text("trie-prefix-verify")),
-            Self::VtCommit => Ok(c::Value::text("vt-commit")),
+            Self::VtValue => at.leaf(c::Value::text("vt-value")),
+            Self::VtChunk => at.leaf(c::Value::text("vt-chunk")),
+            Self::VtDelta => at.leaf(c::Value::text("vt-delta")),
+            Self::VtProof => at.leaf(c::Value::text("vt-proof")),
+            Self::VtState => at.leaf(c::Value::text("vt-state")),
+            Self::VtHistorical => at.leaf(c::Value::text("vt-historical")),
+            Self::VtReplica => at.leaf(c::Value::text("vt-replica")),
+            Self::MerkleInclusion => at.leaf(c::Value::text("merkle-inclusion")),
+            Self::MerkleConsistency => at.leaf(c::Value::text("merkle-consistency")),
+            Self::TrieLookup => at.leaf(c::Value::text("trie-lookup")),
+            Self::PoseidonProof => at.leaf(c::Value::text("poseidon-proof")),
+            Self::MerkleVerify => at.leaf(c::Value::text("merkle-verify")),
+            Self::TrieVerify => at.leaf(c::Value::text("trie-verify")),
+            Self::TriePrefixVerify => at.leaf(c::Value::text("trie-prefix-verify")),
+            Self::VtCommit => at.leaf(c::Value::text("vt-commit")),
+            Self::MerkleConsistencyVerify => at.leaf(c::Value::text("merkle-consistency-verify")),
+            Self::TrieRangeVerify => at.leaf(c::Value::text("trie-range-verify")),
         }
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        match c::select_alternative(value, &[], &["vt-value", "vt-chunk", "vt-delta", "vt-proof", "vt-state", "vt-historical", "vt-replica", "merkle-inclusion", "merkle-consistency", "trie-lookup", "poseidon-proof", "merkle-verify", "trie-verify", "trie-prefix-verify", "vt-commit"])? {
+        match c::select_alternative(value, &[], &["vt-value", "vt-chunk", "vt-delta", "vt-proof", "vt-state", "vt-historical", "vt-replica", "merkle-inclusion", "merkle-consistency", "trie-lookup", "poseidon-proof", "merkle-verify", "trie-verify", "trie-prefix-verify", "vt-commit", "merkle-consistency-verify", "trie-range-verify"])? {
             0 => Ok(Self::VtValue),
             1 => Ok(Self::VtChunk),
             2 => Ok(Self::VtDelta),
@@ -331,14 +357,16 @@ impl c::Model for RefusalCheck {
             11 => Ok(Self::MerkleVerify),
             12 => Ok(Self::TrieVerify),
             13 => Ok(Self::TriePrefixVerify),
-            _ => Ok(Self::VtCommit),
+            14 => Ok(Self::VtCommit),
+            15 => Ok(Self::MerkleConsistencyVerify),
+            _ => Ok(Self::TrieRangeVerify),
         }
     }
 }
 
 impl RefusalCheck {
     /// Every alternative, in schema order.
-    pub const ALL: [Self; 15] = [Self::VtValue, Self::VtChunk, Self::VtDelta, Self::VtProof, Self::VtState, Self::VtHistorical, Self::VtReplica, Self::MerkleInclusion, Self::MerkleConsistency, Self::TrieLookup, Self::PoseidonProof, Self::MerkleVerify, Self::TrieVerify, Self::TriePrefixVerify, Self::VtCommit];
+    pub const ALL: [Self; 17] = [Self::VtValue, Self::VtChunk, Self::VtDelta, Self::VtProof, Self::VtState, Self::VtHistorical, Self::VtReplica, Self::MerkleInclusion, Self::MerkleConsistency, Self::TrieLookup, Self::PoseidonProof, Self::MerkleVerify, Self::TrieVerify, Self::TriePrefixVerify, Self::VtCommit, Self::MerkleConsistencyVerify, Self::TrieRangeVerify];
 
     /// This alternative's position in [`Self::ALL`].
     pub const fn index(self) -> usize {
@@ -358,6 +386,8 @@ impl RefusalCheck {
             Self::TrieVerify => 12,
             Self::TriePrefixVerify => 13,
             Self::VtCommit => 14,
+            Self::MerkleConsistencyVerify => 15,
+            Self::TrieRangeVerify => 16,
         }
     }
 }
@@ -380,6 +410,8 @@ impl core::fmt::Display for RefusalCheck {
             Self::TrieVerify => f.write_str("trie-verify"),
             Self::TriePrefixVerify => f.write_str("trie-prefix-verify"),
             Self::VtCommit => f.write_str("vt-commit"),
+            Self::MerkleConsistencyVerify => f.write_str("merkle-consistency-verify"),
+            Self::TrieRangeVerify => f.write_str("trie-range-verify"),
         }
     }
 }
@@ -394,9 +426,9 @@ pub struct RefusalEntry {
 }
 
 impl c::Model for RefusalEntry {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("key", &HEX, &self.key, inner)?,
             c::field("value", &c::ModelOf::<BuiltValue>::NEW, &self.value, inner)?,
         ])
@@ -418,9 +450,9 @@ pub struct RefusalFixedMode {
 }
 
 impl c::Model for RefusalFixedMode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("fixed", &c::UINT, &self.fixed, inner)?,
         ])
     }
@@ -442,10 +474,10 @@ pub enum RefusalMode {
 }
 
 impl c::Model for RefusalMode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::RefusalFixedMode(a) => c::Model::to_value_at(a, depth),
-            Self::RefusalVariableMode(a) => c::Model::to_value_at(a, depth),
+            Self::RefusalFixedMode(a) => c::Model::to_value_at(a, at),
+            Self::RefusalVariableMode(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -463,7 +495,7 @@ impl c::Model for RefusalMode {
 /// field of it normative (conformance.md section 2). A check's family is fixed: "vt-" checks refuse as the versioned
 /// trie, "merkle-" checks as the Merkle tree, "trie-" checks as the trie, and "poseidon-proof" as the Poseidon tree. A
 /// refusal that wraps another (a versioned trie's Trie and Key) holds the inner one whole (conformance.md section 5).
-/// versioned_trie_v2.json's "versionErrors" pin the keys a VersionNotIncreasing or UnknownVersion refusal names at more
+/// versioned_trie_v3.json's "versionErrors" pin the keys a VersionNotIncreasing or UnknownVersion refusal names at more
 /// widths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefusalOutcome {
@@ -480,13 +512,13 @@ pub enum RefusalOutcome {
 }
 
 impl c::Model for RefusalOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::VtRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::MerkleRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::TrieRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::PoseidonRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::Accepted => Ok(c::Value::text("accepted")),
+            Self::VtRefusal(a) => c::Model::to_value_at(a, at),
+            Self::MerkleRefusal(a) => c::Model::to_value_at(a, at),
+            Self::TrieRefusal(a) => c::Model::to_value_at(a, at),
+            Self::PoseidonRefusal(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
         }
     }
 
@@ -518,9 +550,9 @@ pub struct RefusalUpsert {
 }
 
 impl c::Model for RefusalUpsert {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("stateKey", &c::Text, &self.state_key, inner)?,
             c::field("value", &c::ModelOf::<BuiltValue>::NEW, &self.value, inner)?,
         ])
@@ -542,9 +574,9 @@ pub struct RefusalVariableMode {
 }
 
 impl c::Model for RefusalVariableMode {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("variable", &c::UINT, &self.variable, inner)?,
         ])
     }
@@ -564,11 +596,11 @@ pub struct RefusalVectors {
 }
 
 impl c::Model for RefusalVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/conformance.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("hash", &c::LiteralText("SHA-256"), &(), inner)?,
             c::field("cases", &c::VecOf { element: c::ModelOf::<RefusalCase>::NEW, min: 0, max: None }, &self.cases, inner)?,
         ])
@@ -577,7 +609,7 @@ impl c::Model for RefusalVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "hash", "cases"])?;
         fields.required("spec", &c::LiteralText("docs/specs/conformance.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         fields.required("hash", &c::LiteralText("SHA-256"))?;
         let f3 = fields.required("cases", &c::VecOf { element: c::ModelOf::<RefusalCase>::NEW, min: 0, max: None })?;
         Ok(Self { cases: f3 })
@@ -592,9 +624,9 @@ pub struct TrieRefusal {
 }
 
 impl c::Model for TrieRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("trie", &c::ModelOf::<super::proofs_errors::TrieError>::NEW, &self.trie, inner)?,
         ])
     }
@@ -614,9 +646,9 @@ pub struct VtRefusal {
 }
 
 impl c::Model for VtRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("versionedTrie", &c::ModelOf::<super::proofs_errors::VersionedTrieError>::NEW, &self.versioned_trie, inner)?,
         ])
     }

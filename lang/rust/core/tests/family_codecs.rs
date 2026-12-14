@@ -4,7 +4,11 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "tests fail by panicking")]
 
-use dilf4s_core::codec::{Codec, Model, Previewed, enum_case, kind_of, select, select_alternative};
+extern crate alloc;
+
+use dilf4s_core::codec::{
+    Codec, Encoding, Model, Previewed, ToCborError, enum_case, kind_of, select, select_alternative,
+};
 use dilf4s_core::error::{CanonicalErrorKind, CodecMisuse, ProfilePattern};
 use dilf4s_core::error::{
     DecodeReason, DecodeRefusal, IntegerBound, NumberBound, PathSegment, PreviewRefusal, ValueKind,
@@ -85,7 +89,10 @@ fn a_bounded_array_is_held_within_its_bounds() {
         failure(DecodeReason::ArrayLength { actual: 9, lower: 1, upper: Some(8) }, &["expected"])
     );
     let too_many = DecodeReason::ExpectedType { expected: vec![ValueKind::Map; 9], actual: ValueKind::Int };
-    assert!(matches!(too_many.to_value(), Err(CanonicalError::TypeMismatch { .. })), "the encoder refuses it too");
+    assert!(
+        matches!(too_many.to_value(), Err(ToCborError::Canonical(CanonicalError::TypeMismatch { .. }))),
+        "the encoder refuses it too"
+    );
 }
 
 #[test]
@@ -338,7 +345,10 @@ fn a_wide_bound_is_wider_than_any_exact_one() {
         "an end of 128 bits is held exactly, and a bit length is a size at most 2^53 - 1"
     );
     assert!(
-        matches!(IntegerBound::Wide { negative: true, bits: 128 }.to_value(), Err(CanonicalError::TypeMismatch { .. })),
+        matches!(
+            IntegerBound::Wide { negative: true, bits: 128 }.to_value(),
+            Err(ToCborError::Canonical(CanonicalError::TypeMismatch { .. }))
+        ),
         "nor is one encoded"
     );
 }
@@ -409,8 +419,14 @@ fn a_sized_pattern_checks_its_size_before_its_pattern() {
     );
     assert_eq!(codec.decode(&Value::text("abcd")).unwrap(), "abcd");
     assert_eq!(codec.encode(&String::from("abcd")).unwrap(), Value::text("abcd"));
-    assert_eq!(codec.encode(&String::from("zzzzzz")).unwrap_err().kind(), CanonicalErrorKind::TypeMismatch);
-    assert_eq!(codec.encode(&String::from("abc")).unwrap_err().kind(), CanonicalErrorKind::TypeMismatch);
+    assert!(matches!(
+        codec.encode(&String::from("zzzzzz")),
+        Err(ToCborError::Canonical(CanonicalError::TypeMismatch { .. }))
+    ));
+    assert!(matches!(
+        codec.encode(&String::from("abc")),
+        Err(ToCborError::Canonical(CanonicalError::TypeMismatch { .. }))
+    ));
 }
 
 /// `x` reads back from its canonical value, its CBOR and its JSON, exactly.
@@ -425,19 +441,70 @@ fn holds<T: Model + PartialEq + core::fmt::Debug>(x: &T) -> &'static str {
 /// 2^53, one past `Number.MAX_SAFE_INTEGER`: a TypeScript number holds it, but as it holds 2^53 + 1.
 const P: u64 = 1 << 53;
 
+/// The encoding ceiling, which bounds a size bound and a byte limit (`limits.canonical-max-encoded-bytes`).
+const CEILING: u32 = 2_147_483_639;
+
+#[test]
+fn the_integer_rule_a_size_bound_and_a_byte_limit_hold_their_ceiling_and_refuse_one_past_it() {
+    use dilf4s_core::error::{EncodeError, RenderError, SchemaReason};
+    const RENDER: u32 = 536_870_888;
+    let exact = |n: u64| Some(IntegerBound::Exact { value: BigInt::from(n) });
+    assert_eq!(usize::try_from(CEILING).unwrap(), dilf4s_core::cbor::MAX_ENCODED_BYTES);
+    assert_eq!(usize::try_from(RENDER).unwrap(), json::MAX_RENDER_BYTES);
+    holds(&EncodeError::TooLarge { limit: CEILING });
+    holds(&RenderError::TooLarge { limit: RENDER });
+    holds(&SchemaReason::TextLength { actual: 0, lower: CEILING, upper: Some(CEILING) });
+    let range = |bits: u64, upper: u32| DecodeReason::IntegerRange {
+        negative: false,
+        bits,
+        lower: exact(0),
+        upper: exact(u64::from(upper)),
+    };
+    let too_large = |limit: u64| format!(r#"{{"kind":"TooLarge","limit":{limit}}}"#);
+    assert_eq!(
+        EncodeError::from_value(&value(&too_large(u64::from(CEILING) + 1))).unwrap_err(),
+        failure(range(31, CEILING), &["limit"]),
+        "one past the encoding ceiling"
+    );
+    assert_eq!(
+        RenderError::from_value(&value(&too_large(u64::from(RENDER) + 1))).unwrap_err(),
+        failure(range(29, RENDER), &["limit"]),
+        "one past the rendering ceiling"
+    );
+    assert_eq!(
+        DecodeReason::from_value(&value(&format!(
+            r#"{{"kind":"ByteLength","actual":0,"lower":{}}}"#,
+            u64::from(CEILING) + 1
+        )))
+        .unwrap_err(),
+        failure(range(31, CEILING), &["lower"]),
+        "a lower bound one past the ceiling"
+    );
+    assert_eq!(
+        EncodeError::TooLarge { limit: CEILING + 1 }.to_cbor().unwrap_err(),
+        dilf4s_core::codec::ToCborError::Canonical(CanonicalError::TypeMismatch {
+            reason: SchemaReason::IntegerRange {
+                negative: false,
+                bits: 31,
+                lower: exact(0),
+                upper: exact(u64::from(CEILING))
+            }
+        }),
+        "and refuses it when encoded"
+    );
+}
+
 #[test]
 fn the_integer_rule_a_64_bit_field_holds_2_to_the_53_in_each_family_that_has_one() {
-    use dilf4s_core::error::{BuildError, EncodeError, RenderError, SchemaReason};
+    use dilf4s_core::error::{BuildError, SchemaReason};
     use dilf4s_core::generated::{bloom_errors as b, crypto_errors as c, jlvm_errors as j, proofs_errors as p};
     use dilf4s_core::generated::{hash_errors as h, store_errors as s};
     let signed = i64::try_from(P).unwrap();
     let families = [
         holds(&BuildError::TooManyCopies { copies: P, limit: P }),
         holds(&CanonicalError::UnexpectedEnd { offset: P }),
-        holds(&DecodeReason::ByteLength { actual: P, lower: P, upper: Some(i64::MAX.unsigned_abs()) }),
-        holds(&EncodeError::TooLarge { limit: P }),
-        holds(&RenderError::TooLarge { limit: P }),
-        holds(&SchemaReason::ArrayLength { actual: P, lower: P, upper: Some(i64::MAX.unsigned_abs()) }),
+        holds(&DecodeReason::ByteLength { actual: P, lower: 0, upper: Some(CEILING) }),
+        holds(&SchemaReason::ArrayLength { actual: P, lower: 0, upper: Some(CEILING) }),
         holds(&h::HashError::InvalidLength { algorithm: h::HashAlgorithm::Sha256, expected: 32, actual: P }),
         holds(&b::BloomError::ByteLength { expected: 16, actual: P }),
         holds(&c::CryptoEncodingReason::Width { expected: P, actual: P + 1 }),
@@ -472,7 +539,7 @@ fn the_integer_rule_a_64_bit_field_holds_2_to_the_53_in_each_family_that_has_one
         holds(&s::StoreError::NotFound { key_bytes: P, prefix: Preview::of("00") }),
         holds(&j::JlvmCryptoReason::ByteWidth { role: j::JlvmRole::Argument, expected: 32, actual: P }),
     ];
-    assert_eq!(families.len(), 34, "the families with a 64-bit field");
+    assert_eq!(families.len(), 32, "the families with a 64-bit field");
 }
 
 #[test]
@@ -496,14 +563,14 @@ fn the_integer_rule_a_64_bit_field_refuses_2_to_the_63_and_a_bounded_size_2_to_t
     );
     assert_eq!(
         CanonicalError::UnexpectedEnd { offset: 1 << 63 }.to_value().unwrap_err(),
-        CanonicalError::TypeMismatch {
+        ToCborError::Canonical(CanonicalError::TypeMismatch {
             reason: SchemaReason::IntegerRange {
                 negative: false,
                 bits: 64,
                 lower: exact(0),
                 upper: exact(i64::MAX.unsigned_abs())
             }
-        },
+        }),
         "and refused when encoded, never wrapped"
     );
     holds(&HashError::InvalidLength { algorithm: HashAlgorithm::Sha256, expected: P - 1, actual: 1 });
@@ -520,9 +587,9 @@ fn the_integer_rule_a_64_bit_field_refuses_2_to_the_63_and_a_bounded_size_2_to_t
     );
     assert_eq!(
         HashError::InvalidLength { algorithm: HashAlgorithm::Sha256, expected: P, actual: 1 }.to_value().unwrap_err(),
-        CanonicalError::TypeMismatch {
+        ToCborError::Canonical(CanonicalError::TypeMismatch {
             reason: SchemaReason::IntegerRange { negative: false, bits: 54, lower: exact(0), upper: exact(P - 1) }
-        },
+        }),
         "and refuses it when encoded, typed"
     );
     // an array decoded is held in memory, so its length is bounded; one encoded may hold no memory, so is 64-bit
@@ -536,9 +603,9 @@ fn the_integer_rule_a_64_bit_field_refuses_2_to_the_63_and_a_bounded_size_2_to_t
     );
     assert_eq!(
         DecodeReason::ArrayLength { actual: P, lower: 0, upper: None }.to_value().unwrap_err(),
-        CanonicalError::TypeMismatch {
+        ToCborError::Canonical(CanonicalError::TypeMismatch {
             reason: SchemaReason::IntegerRange { negative: false, bits: 54, lower: exact(0), upper: exact(P - 1) }
-        },
+        }),
         "and refuses it when encoded"
     );
 }
@@ -548,12 +615,12 @@ fn the_integer_rule_a_64_bit_field_refuses_2_to_the_63_and_a_bounded_size_2_to_t
 struct Unencodable;
 
 impl Unencodable {
-    const REFUSAL: CanonicalError = CanonicalError::DepthExceeded { limit: 0 };
+    const REFUSAL: ToCborError = ToCborError::Canonical(CanonicalError::DepthExceeded { limit: 0 });
 }
 
 impl Codec for Unencodable {
     type Target = ();
-    fn encode(&self, (): &()) -> Result<Value, CanonicalError> {
+    fn encode_at(&self, (): &(), _: Encoding<'_>) -> Result<Value, ToCborError> {
         Err(Self::REFUSAL)
     }
     fn decode(&self, _: &Value) -> Result<(), DecodeFailure> {
@@ -564,11 +631,14 @@ impl Codec for Unencodable {
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn an_array_of_a_zero_sized_type_is_reported_at_any_length_and_a_bound_past_2_to_the_63_is_the_codecs_misuse() {
-    use dilf4s_core::codec::{LiteralText, MAX_VALUES, SizedBytes, SizedText, VecOf};
+    use dilf4s_core::codec::{DEFAULT_ENCODING_WEIGHT, LiteralText, MAX_VALUES, VecOf};
     use dilf4s_core::error::{HostType, SchemaReason};
     let bounded = VecOf { element: LiteralText("x"), min: 0, max: Some(1) };
     // a zero-sized element takes no memory, so an array of 2^53 of them is built in O(1)
-    let refused = bounded.encode(&vec![(); 1 << 53]).unwrap_err();
+    let refused = match bounded.encode(&vec![(); 1 << 53]).unwrap_err() {
+        ToCborError::Canonical(e) => e,
+        other @ ToCborError::TooLarge(_) => panic!("its length is refused before the budget: {other}"),
+    };
     assert_eq!(
         refused,
         CanonicalError::TypeMismatch { reason: SchemaReason::ArrayLength { actual: P, lower: 0, upper: Some(1) } },
@@ -576,39 +646,148 @@ fn an_array_of_a_zero_sized_type_is_reported_at_any_length_and_a_bound_past_2_to
     );
     holds(&refused);
     let past = vec![(); usize::MAX];
-    let int64 = CanonicalError::TypeMismatch { reason: SchemaReason::ValueType { expected: HostType::Int64 } };
+    let int64 = ToCborError::Canonical(CanonicalError::TypeMismatch {
+        reason: SchemaReason::ValueType { expected: HostType::Int64 },
+    });
     let unbounded = VecOf { element: Unencodable, min: 0, max: None };
     // a length past 2^63 - 1 is no 64-bit size: refused before it is reported or an element is encoded
     assert_eq!(bounded.encode(&past).unwrap_err(), int64, "bounded");
     assert_eq!(unbounded.encode(&past).unwrap_err(), int64, "unbounded");
-    // within 2^63 - 1 but more values than any array of them holds, whatever memory there is: refused before any
-    // element is encoded (the element's own refusal would otherwise come first)
-    let array = CanonicalError::TypeMismatch { reason: SchemaReason::ValueType { expected: HostType::Array } };
-    assert_eq!(MAX_VALUES, isize::MAX.unsigned_abs() / size_of::<Value>(), "the layout's limit");
-    assert_eq!(unbounded.encode(&vec![(); MAX_VALUES + 1]).unwrap_err(), array, "one past the layout's limit");
-    assert_eq!(unbounded.encode(&vec![(); usize::try_from(i64::MAX).unwrap()]).unwrap_err(), array, "2^63 - 1");
-    assert_eq!(unbounded.encode(&vec![(); 2]).unwrap_err(), Unencodable::REFUSAL, "a length it holds encodes each");
-    // within the layout's limit, the values grow as they are built: the first element's refusal comes before any
-    // allocation the whole array would need
-    assert_eq!(unbounded.encode(&vec![(); MAX_VALUES]).unwrap_err(), Unencodable::REFUSAL, "the layout's limit");
-    let max = usize::try_from(i64::MAX).unwrap();
-    let encoding =
-        CanonicalError::TypeMismatch { reason: SchemaReason::Misuse { misuse: CodecMisuse::SchemaSizeBounds } };
-    let decoding = failure(DecodeReason::Misuse { misuse: CodecMisuse::SchemaSizeBounds }, &[]);
-    assert_eq!(SizedBytes { lo: max + 1, hi: None }.encode(&Vec::new()).unwrap_err(), encoding);
-    assert_eq!(SizedBytes { lo: 0, hi: Some(max + 1) }.decode(&Value::Null).unwrap_err(), decoding, "before the value");
-    assert_eq!(SizedText { lo: max + 1, hi: None }.encode(&String::new()).unwrap_err(), encoding);
-    assert_eq!(SizedText { lo: 0, hi: Some(max + 1) }.decode(&Value::Null).unwrap_err(), decoding, "before the value");
-    assert_eq!(VecOf { element: LiteralText("x"), min: max + 1, max: None }.encode(&Vec::new()).unwrap_err(), encoding);
+    // past the budget (each element weighs at least 1, and the array 1 more): TooLarge with the budget as its limit,
+    // before any element is encoded (the element's own refusal would otherwise come first)
+    let budget = usize::try_from(DEFAULT_ENCODING_WEIGHT).unwrap();
+    let too_large = ToCborError::TooLarge(dilf4s_core::cbor::TooLarge { limit: budget });
+    assert_eq!(unbounded.encode(&vec![(); budget]).unwrap_err(), too_large, "as long as the budget");
+    assert_eq!(unbounded.encode(&vec![(); budget - 1]).unwrap_err(), Unencodable::REFUSAL, "within the budget");
     assert_eq!(
-        VecOf { element: LiteralText("x"), min: 0, max: Some(max + 1) }.decode(&Value::Null).unwrap_err(),
-        decoding,
-        "before the value"
+        unbounded.encode_within(&vec![(); 2], 2).unwrap_err(),
+        ToCborError::TooLarge(dilf4s_core::cbor::TooLarge { limit: 2 }),
+        "a caller's budget"
+    );
+    // a budget past the ceiling is applied as the ceiling: an array longer than the ceiling is past it by weight, and
+    // one the ceiling holds by weight but no encoding within it does (each element is at least a byte, after its
+    // head) is refused by the ceiling, both before any element is encoded
+    let ceiling = dilf4s_core::cbor::MAX_ENCODED_BYTES;
+    let past_ceiling = ToCborError::TooLarge(dilf4s_core::cbor::TooLarge { limit: ceiling });
+    assert_eq!(MAX_VALUES, isize::MAX.unsigned_abs() / size_of::<Value>(), "the layout's limit");
+    assert!(MAX_VALUES > ceiling, "on a 64-bit platform, the ceiling is the lower");
+    let all = u64::MAX;
+    // an array of 2^16 or more elements has a 5-byte head, so ceiling - 5 elements of a byte each are the most an
+    // encoding within the ceiling holds; ceiling - 1 are the most its weight (one more) holds
+    assert_eq!(
+        unbounded.encode_within(&vec![(); ceiling - 4], all).unwrap_err(),
+        past_ceiling,
+        "one more than the ceiling holds"
     );
     assert_eq!(
-        SizedBytes { lo: max, hi: None }.decode(&Value::bytes([].as_slice())).unwrap_err(),
-        failure(DecodeReason::ByteLength { actual: 0, lower: i64::MAX.unsigned_abs(), upper: None }, &[]),
-        "2^63 - 1 is a bound, reported exactly"
+        unbounded.encode_within(&vec![(); ceiling - 1], all).unwrap_err(),
+        past_ceiling,
+        "the most the ceiling holds by weight"
+    );
+    assert_eq!(unbounded.encode_within(&vec![(); ceiling], all).unwrap_err(), past_ceiling, "past it by weight");
+    assert_eq!(unbounded.encode_within(&vec![(); ceiling + 1], all).unwrap_err(), past_ceiling, "one past the ceiling");
+    assert_eq!(
+        unbounded.encode_within(&vec![(); MAX_VALUES + 1], all).unwrap_err(),
+        past_ceiling,
+        "one past the layout's limit"
+    );
+    assert_eq!(
+        unbounded.encode_within(&vec![(); usize::try_from(i64::MAX).unwrap()], all).unwrap_err(),
+        past_ceiling,
+        "2^63 - 1"
+    );
+    assert_eq!(unbounded.encode(&vec![(); 2]).unwrap_err(), Unencodable::REFUSAL, "a length it holds encodes each");
+    // within the ceiling, the values grow as they are built: the first element's refusal comes before any allocation
+    // the whole array would need
+    assert_eq!(
+        unbounded.encode_within(&vec![(); ceiling - 5], all).unwrap_err(),
+        Unencodable::REFUSAL,
+        "the most it holds"
+    );
+}
+
+#[test]
+fn a_size_bound_past_the_ceiling_or_below_its_lower_bound_is_the_codecs_misuse_before_any_value() {
+    use alloc::collections::BTreeMap;
+    use dilf4s_core::codec::{
+        Boxed, Fields, FixedBytes, LiteralText, SizedBytes, SizedMatching, SizedText, TextMapOf, TextPattern, VecOf,
+        optional_field,
+    };
+    use dilf4s_core::error::SchemaReason;
+    let ceiling = dilf4s_core::cbor::MAX_ENCODED_BYTES;
+    assert_eq!(ceiling, 2_147_483_639, "2^31 - 9, in every SDK");
+    let encoding = ToCborError::Canonical(CanonicalError::TypeMismatch {
+        reason: SchemaReason::Misuse { misuse: CodecMisuse::SchemaSizeBounds },
+    });
+    let decoding = failure(DecodeReason::Misuse { misuse: CodecMisuse::SchemaSizeBounds }, &[]);
+    // past the ceiling, below the lower bound, or both; Rust's usize rules out a negative bound
+    for (lo, hi) in
+        [(ceiling + 1, None), (0, Some(ceiling + 1)), (2, Some(1)), (ceiling + 1, Some(ceiling)), (usize::MAX, None)]
+    {
+        let at = format!("{lo}..{hi:?}");
+        assert_eq!(SizedBytes { lo, hi }.encode(&Vec::new()).unwrap_err(), encoding, "bytes {at}");
+        assert_eq!(SizedBytes { lo, hi }.decode(&Value::Null).unwrap_err(), decoding, "bytes {at}, before the value");
+        assert_eq!(SizedText { lo, hi }.encode(&String::new()).unwrap_err(), encoding, "text {at}");
+        assert_eq!(SizedText { lo, hi }.decode(&Value::Null).unwrap_err(), decoding, "text {at}, before the value");
+        let matching = SizedMatching { pattern: TextPattern::Hex, lo, hi };
+        assert_eq!(matching.encode(&String::new()).unwrap_err(), encoding, "matching {at}");
+        assert_eq!(matching.decode(&Value::Null).unwrap_err(), decoding, "matching {at}, before the value");
+        let vec = VecOf { element: LiteralText("x"), min: lo, max: hi };
+        assert_eq!(vec.encode(&Vec::new()).unwrap_err(), encoding, "array {at}");
+        assert_eq!(vec.decode(&Value::Null).unwrap_err(), decoding, "array {at}, before the value");
+        // refused before the weight or any value is read, and by every codec built from it, so that no empty array or
+        // map hides it
+        let bytes = SizedBytes { lo, hi };
+        assert_eq!(bytes.decode_within(&Value::Null, 0).unwrap_err(), decoding, "bytes {at}, before the weight");
+        let empty = Value::array(vec![]).unwrap();
+        let of_bytes = VecOf { element: bytes, min: 0, max: None };
+        assert_eq!(of_bytes.encode(&Vec::new()).unwrap_err(), encoding, "an empty array of bytes {at}");
+        assert_eq!(of_bytes.decode(&empty).unwrap_err(), decoding, "an empty array of bytes {at}");
+        let map = TextMapOf(Boxed(bytes));
+        assert_eq!(map.encode(&BTreeMap::new()).unwrap_err(), encoding, "an empty map of bytes {at}");
+        assert_eq!(map.decode_within(&Value::Null, 0).unwrap_err(), decoding, "a map of bytes {at}, before the weight");
+    }
+    // nor does an absent field: a record's field refuses its codec's misuse, at its key, before it is looked up
+    let misused_bytes = SizedBytes { lo: 2, hi: Some(1) };
+    assert_eq!(
+        Encoding::root(1, |at| optional_field("a", &misused_bytes, None, at)).unwrap_err(),
+        encoding,
+        "an absent field"
+    );
+    // and before a budget: within one of 0
+    assert_eq!(misused_bytes.encode_within(&Vec::new(), 0).unwrap_err(), encoding, "before the budget");
+    let empty_map = Value::map(Vec::new()).unwrap();
+    let fields = Fields::of(&empty_map, &["a"]).unwrap();
+    let at_a = failure(DecodeReason::Misuse { misuse: CodecMisuse::SchemaSizeBounds }, &["a"]);
+    assert_eq!(fields.optional("a", &misused_bytes).unwrap_err(), at_a, "an absent optional field");
+    assert_eq!(fields.required("a", &misused_bytes).unwrap_err(), at_a, "an absent required field, before MissingKey");
+    // a fixed size past the ceiling is the same misuse, which its encoder and decoder refuse before the value: never a
+    // build failure (its array, past 2 GiB, is not held here)
+    let past = FixedBytes::<{ dilf4s_core::cbor::MAX_ENCODED_BYTES + 1 }>;
+    assert_eq!(past.misuse(), Some(CodecMisuse::SchemaSizeBounds), "a fixed size past the ceiling");
+    assert_eq!(FixedBytes::<{ dilf4s_core::cbor::MAX_ENCODED_BYTES }>.misuse(), None, "the ceiling is a fixed size");
+    assert_eq!(FixedBytes::<0>.misuse(), None, "0 is a fixed size");
+    // 0 and the ceiling are bounds, reported exactly
+    let bound = u32::try_from(ceiling).unwrap();
+    assert_eq!(SizedBytes { lo: 0, hi: Some(0) }.decode(&Value::bytes([].as_slice())), Ok(Vec::new()), "0..0");
+    assert_eq!(
+        SizedBytes { lo: ceiling, hi: Some(ceiling) }.decode(&Value::bytes([].as_slice())).unwrap_err(),
+        failure(DecodeReason::ByteLength { actual: 0, lower: bound, upper: Some(bound) }, &[]),
+        "the ceiling is a bound"
+    );
+    assert_eq!(
+        SizedText { lo: ceiling, hi: None }.encode(&String::new()).unwrap_err(),
+        ToCborError::Canonical(CanonicalError::TypeMismatch {
+            reason: SchemaReason::TextLength { actual: 0, lower: bound, upper: None }
+        }),
+        "the ceiling is a lower bound with no upper"
+    );
+    assert_eq!(
+        VecOf { element: LiteralText("x"), min: 1, max: Some(ceiling) }
+            .decode(&Value::array(vec![]).unwrap())
+            .unwrap_err(),
+        failure(DecodeReason::ArrayLength { actual: 0, lower: 1, upper: Some(bound) }, &[]),
+        "the ceiling is an upper bound"
     );
 }
 
@@ -627,9 +806,9 @@ fn an_array_past_its_reservation_grows_to_its_length_and_refuses_a_late_element_
     let exact = |n: u64| Some(IntegerBound::Exact { value: BigInt::from(n) });
     assert_eq!(
         small.encode(&late).unwrap_err(),
-        CanonicalError::TypeMismatch {
+        ToCborError::Canonical(CanonicalError::TypeMismatch {
             reason: SchemaReason::IntegerRange { negative: false, bits: 4, lower: exact(0), upper: exact(10) }
-        },
+        }),
         "the last element's own refusal, past two growths"
     );
 }

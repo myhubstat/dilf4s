@@ -16,9 +16,9 @@ pub struct VersionedRecord {
 }
 
 impl c::Model for VersionedRecord {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::optional_field("b", &c::Bytes, self.b.as_ref(), inner)?,
             c::optional_field("a", &c::Bytes, self.a.as_ref(), inner)?,
         ])

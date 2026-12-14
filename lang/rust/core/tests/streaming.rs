@@ -29,14 +29,14 @@ fn tag() -> DomainTag {
 /// commitment's plain hash.
 fn check<H: Hasher>(name: &str, value: &Value) {
     let t = TaggedHash::<H>::new(tag());
-    let encoded = cbor::encode(value);
-    assert_eq!(t.content(value), t.hash(&encoded), "{name}: content hash under {}", H::NAME);
-    let commitment = value_commitment(value);
+    let encoded = cbor::encode(value).unwrap();
+    assert_eq!(t.content(value), Ok(t.hash(&encoded)), "{name}: content hash under {}", H::NAME);
+    let commitment = value_commitment(value).unwrap();
     let mut streamed = t.start();
-    value_commitment_into(&mut streamed, value);
+    assert_eq!(value_commitment_into(&mut streamed, value), Ok(()), "{name}: within the ceiling");
     assert_eq!(streamed.finish(), t.hash(&commitment), "{name}: commitment hash under {}", H::NAME);
     let mut plain = Hashing::<H>::new();
-    plain.update_value(value);
+    assert_eq!(plain.update_value(value), Ok(()), "{name}: within the ceiling");
     assert_eq!(plain.finish().as_bytes(), H::hash_parts(&[&encoded]).as_ref(), "{name}: plain hash under {}", H::NAME);
 }
 
@@ -51,7 +51,7 @@ fn check_all(name: &str, value: &Value) {
     for a in HashAlgorithm::ALL {
         assert_eq!(
             a.content_hash(&tag(), value),
-            a.tagged_hash(&tag(), &cbor::encode(value)),
+            Ok(a.tagged_hash(&tag(), &cbor::encode(value).unwrap())),
             "{name}: content_hash under {}",
             a.name()
         );
@@ -178,4 +178,16 @@ fn generated_values_stream_as_they_buffer() {
         check_all(&format!("generated #{i}"), &v);
     }
     eprintln!("streaming: {n} generated values");
+}
+
+/// A borrowed text streams as its value encodes, at every head width.
+#[test]
+fn an_encodable_text_streams_as_its_value_encodes() {
+    for len in [0, 23, 24, 255, 256, 65_535, 65_536] {
+        let text = "é".repeat(len / 2) + &"a".repeat(len % 2);
+        let mut streamed = Hashing::<Sha256>::new();
+        cbor::encodable_text(&text).unwrap().stream_into(&mut streamed);
+        let encoded = cbor::encode(&Value::text(text.as_str())).unwrap();
+        assert_eq!(streamed.finish().as_bytes(), Sha256::hash_parts(&[&encoded]).as_ref(), "{len} bytes");
+    }
 }

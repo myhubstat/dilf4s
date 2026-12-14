@@ -1,5 +1,5 @@
 //! The binary Patricia Merkle trie (docs/specs/trie.md): key modes, node hashing, proofs (partial tries) and their
-//! verification, a root builder, and the JLVM-shaped verifiers.
+//! verification, a root builder, a prover, and the JLVM-shaped verifiers.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -16,10 +16,15 @@ use crate::tag::Tag;
 mod build;
 mod jlvm;
 mod proof;
+mod prove;
 
 pub use build::{root_from_entries, root_from_sorted};
-pub use jlvm::{root_of, trie_prefix_verify, trie_range_verify, trie_verify};
-pub use proof::{Listing, TrieProof, VerifiedProof};
+pub use jlvm::{
+    ListingClaims, VerifiedListing, check_measured_claims, check_measured_key, root_of, trie_prefix_verify,
+    trie_range_verify, trie_verify,
+};
+pub use proof::{Listing, TrieProof, VerifiedProof, check_proof_weight};
+pub use prove::Trie;
 
 /// The value tag.
 pub const VALUE_TAG: &str = "dilf4s/trie/value/v1";
@@ -131,7 +136,13 @@ impl KeyMode {
 
     /// Checks a key's length against the mode: `InvalidKey`, with the mode's bound and the key's length.
     pub fn check_key(self, key: &[u8]) -> Result<(), TrieError> {
-        let actual = crate::index64(key.len());
+        self.check_len(key.len())
+    }
+
+    /// [`check_key`](Self::check_key) by the key's length alone: a binding measures a caller's buffer and checks it
+    /// here before it copies the key.
+    pub fn check_len(self, len: usize) -> Result<(), TrieError> {
+        let actual = crate::index64(len);
         match self.0 {
             Mode::Fixed(n) if actual != u64::from(n) => {
                 Err(TrieKeyReason::FixedLength { bytes: u64::from(n), actual }.into())
@@ -292,14 +303,16 @@ impl<H: Hasher> TrieHashing<H> {
         self.empty.clone()
     }
 
-    /// `valueHash(b)` over value bytes. Crate-private: the public API commits values by `commit(v)` (`value_of`).
-    pub(crate) fn value(&self, bytes: &[u8]) -> Digest<H> {
-        self.value.hash(&[bytes])
+    /// `valueHash(0x00 || b)`, the commitment of a byte string `b`, streamed: the caller has checked its length.
+    /// Crate-private: the public API commits values by `commit(v)` (`value_of`).
+    pub(crate) fn committed_bytes(&self, bytes: &[u8]) -> Digest<H> {
+        self.value.hash(&[&[dilf4s_core::commitment::BYTES_TAG], bytes])
     }
 
     /// `valueHash(commit(v))`: the hash a trie commits for a canonical value, as a JLVM program claims it.
     /// O([`Value::weight`]), which the JLVM prices before calling (jlvm.md section 7).
-    pub fn value_of(&self, value: &Value) -> Digest<H> {
+    /// A commitment past the encoding ceiling is [`TooLarge`](dilf4s_core::cbor::TooLarge), never a digest.
+    pub fn value_of(&self, value: &Value) -> Result<Digest<H>, dilf4s_core::cbor::TooLarge> {
         self.value.commitment(value)
     }
 

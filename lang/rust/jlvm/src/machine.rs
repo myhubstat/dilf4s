@@ -403,13 +403,14 @@ impl<'a> Machine<'a> {
         data: &'a Value,
         env: &'a BTreeMap<String, Value>,
         limit: Gas,
+        inputs: Gas,
     ) -> Ran {
         let mut m = Machine {
             schedule,
             backend,
             data,
             slots: Vec::new(),
-            meter: Meter { used: Gas::ZERO, limit, warnings: Vec::new() },
+            meter: Meter { used: inputs, limit, warnings: Vec::new() },
         };
         let scope = Scope { bindings: Rc::new(Bindings::Host(env)), frames: None, frame_count: 0, frame_levels: 0 };
         let result = m.drive(root, scope);

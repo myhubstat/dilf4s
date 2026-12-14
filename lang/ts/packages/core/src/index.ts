@@ -1,9 +1,11 @@
 /**
  * dilf4s core: the canonical data model, its deterministic CBOR encoding and JSON mapping, tagged hashing, value
- * commitments, and the wire models generated from `shared/schemas`. The normative specification is
- * `docs/specs/canonical-encoding.md`; the conformance vectors in `shared/vectors` are part of it.
+ * commitments, the Bloom filter (`docs/specs/bloom.md`), and the wire models generated from `shared/schemas`. The
+ * normative specification is `docs/specs/canonical-encoding.md`; the conformance vectors in `shared/vectors` are part of
+ * it.
  */
 export { bitLength } from "./bigint.js";
+export { BLOOM_TAG, BloomFilter, type BloomError } from "./bloom.js";
 export * as cbor from "./cbor-api.js";
 export * as codec from "./codec.js";
 export * as json from "./json.js";

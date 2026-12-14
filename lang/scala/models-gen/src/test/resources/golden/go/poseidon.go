@@ -18,6 +18,22 @@ func DecodeFieldElement(v core.Value) (FieldElement, error) {
 	return core.IntIn{Lo: core.BigBound{Negative: false, Magnitude: ""}, Hi: core.BigBound{Negative: false, Magnitude: "\x30\x64\x4e\x72\xe1\x31\xa0\x29\xb8\x50\x45\xb6\x81\x81\x58\x5d\x28\x33\xe8\x48\x79\xb9\x70\x91\x43\xe1\xf5\x93\xf0\x00\x00\x00"}}.Decode(v)
 }
 
+// FieldElementCodec is FieldElement's codec (EncodeFieldElement, DecodeFieldElement), as composites and entry points take it.
+type FieldElementCodec struct{ core.NoMisuse }
+
+// Encode is EncodeFieldElement.
+func (FieldElementCodec) Encode(x FieldElement, at core.Encoding) (core.Value, error) {
+	return EncodeFieldElement(x, at)
+}
+
+// Decode is DecodeFieldElement.
+func (FieldElementCodec) Decode(v core.Value) (FieldElement, error) {
+	return DecodeFieldElement(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *FieldElementCodec) IsNil() bool { return c == nil }
+
 // PoseidonMerkleProof is `poseidon-merkle-proof` (shared/schemas/poseidon.cddl).
 type PoseidonMerkleProof struct {
 	// Position is the `position` entry.
@@ -37,7 +53,7 @@ func EncodePoseidonMerkleProof(x PoseidonMerkleProof, at core.Encoding) (core.Va
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.VecOf[FieldElement]{Lo: 0, Hi: 256, Enc: EncodeFieldElement, Dec: DecodeFieldElement}.Encode(x.Siblings, inner)
+	f1, err := core.VecOf[FieldElement]{Lo: 0, Hi: core.Some(256), Elem: FieldElementCodec{}}.Encode(x.Siblings, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -50,16 +66,32 @@ func DecodePoseidonMerkleProof(v core.Value) (PoseidonMerkleProof, error) {
 	if err != nil {
 		return PoseidonMerkleProof{}, err
 	}
-	f0, err := core.Required(f, "position", DecodeTreePosition)
+	f0, err := core.Required(f, "position", TreePositionCodec{})
 	if err != nil {
 		return PoseidonMerkleProof{}, err
 	}
-	f1, err := core.Required(f, "siblings", core.VecOf[FieldElement]{Lo: 0, Hi: 256, Enc: EncodeFieldElement, Dec: DecodeFieldElement}.Decode)
+	f1, err := core.Required(f, "siblings", core.VecOf[FieldElement]{Lo: 0, Hi: core.Some(256), Elem: FieldElementCodec{}})
 	if err != nil {
 		return PoseidonMerkleProof{}, err
 	}
 	return PoseidonMerkleProof{Position: f0, Siblings: f1}, nil
 }
+
+// PoseidonMerkleProofCodec is PoseidonMerkleProof's codec (EncodePoseidonMerkleProof, DecodePoseidonMerkleProof), as composites and entry points take it.
+type PoseidonMerkleProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonMerkleProof.
+func (PoseidonMerkleProofCodec) Encode(x PoseidonMerkleProof, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonMerkleProof(x, at)
+}
+
+// Decode is DecodePoseidonMerkleProof.
+func (PoseidonMerkleProofCodec) Decode(v core.Value) (PoseidonMerkleProof, error) {
+	return DecodePoseidonMerkleProof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonMerkleProofCodec) IsNil() bool { return c == nil }
 
 // TreePosition is `tree-position` (shared/schemas/poseidon.cddl).
 type TreePosition = core.Int
@@ -73,3 +105,19 @@ func EncodeTreePosition(x TreePosition, at core.Encoding) (core.Value, error) {
 func DecodeTreePosition(v core.Value) (TreePosition, error) {
 	return core.IntIn{Lo: core.BigBound{Negative: false, Magnitude: ""}, Hi: core.BigBound{Negative: false, Magnitude: "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"}}.Decode(v)
 }
+
+// TreePositionCodec is TreePosition's codec (EncodeTreePosition, DecodeTreePosition), as composites and entry points take it.
+type TreePositionCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTreePosition.
+func (TreePositionCodec) Encode(x TreePosition, at core.Encoding) (core.Value, error) {
+	return EncodeTreePosition(x, at)
+}
+
+// Decode is DecodeTreePosition.
+func (TreePositionCodec) Decode(v core.Value) (TreePosition, error) {
+	return DecodeTreePosition(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TreePositionCodec) IsNil() bool { return c == nil }

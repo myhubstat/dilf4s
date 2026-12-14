@@ -5,8 +5,8 @@
  */
 import { PassThrough, Writable } from "node:stream";
 
-import { json, models, type Result, type TypeMismatch } from "@kd5ujc/dilf4s-core";
-import { compile, DEFAULT_GAS_LIMIT, evaluate as evaluateProgram, MAX_GAS_LIMIT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, toWire, type JlvmError } from "@kd5ujc/dilf4s-jlvm";
+import { json, models, Preview, type Result, type TypeMismatch } from "@kd5ujc/dilf4s-core";
+import { compile, DEFAULT_GAS_LIMIT, evaluate as evaluateProgram, Input, IO_CHARGES_V2, MAX_GAS_LIMIT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, toWire, type JlvmError } from "@kd5ujc/dilf4s-jlvm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { check, createServer, DEFAULT_GAS_CAP, evaluateCall, EXPONENT_CEILING, GAS_CAP_CEILING, MAX_BINDINGS, MAX_BINDINGS_BYTES, MAX_TEXT_BYTES, measure, toCallToolResult, TOOL_NAMES, TOOLS, type ToolResult } from "../src/index.js";
@@ -34,9 +34,9 @@ function jlvmError<T>(r: Result<T, JlvmError | TypeMismatch>, what: string): Jlv
   return r.error;
 }
 
-/** The JLVM error evaluating `text` on null fails with, run by the jlvm package directly. */
-const evaluated = (text: string, gasLimit?: number): JlvmError => {
-  const o = expectOk(evaluateProgram(expectOk(parse(text), text), expectOk(parseValue("null"), "null"), gasLimit === undefined ? {} : { gasLimit }), "evaluates");
+/** The JLVM error evaluating `text` on `data` (null unless given) fails with, each a text read as the server reads it, run by the jlvm package directly. */
+const evaluated = (text: string, gasLimit?: number, data = "null"): JlvmError => {
+  const o = expectOk(evaluateProgram(expectOk(Input.text(text), text), expectOk(Input.text(data), data), gasLimit === undefined ? {} : { gasLimit }), "evaluates");
   return jlvmError(o.result, text);
 };
 
@@ -116,11 +116,35 @@ describe("the tools", { timeout: 60_000 }, () => {
     const out = evaluated(spin, 50);
     if (out.kind !== "OutOfGas") throw new Error(`${spin} runs out of gas at 50`);
     expect(o.structured["outcome"]).toStrictEqual({ error: { error: "OutOfGas", reason: { kind: "OutOfGas", available: 50 }, required: out.required, available: 50 } });
+    // data that does not parse is the evaluation's refusal, after the texts' bytes are charged, and has no statement
     const unparsed = await evaluate({ program: "1", data: "{" });
     expect(unparsed.structured).toStrictEqual({
-      ok: false,
-      refusal: { kind: "Malformed", message: messageOf(jlvmError(parseValue("{"), "{")), where: { argument: "data", offset: 1 }, reason: { kind: "Malformed", reason: { kind: "Canonical", cause: { kind: "JsonSyntax", offset: 1, reason: "expectedMemberName" } } } },
+      ok: true,
+      outcome: { error: { error: "Malformed", reason: { kind: "Malformed", reason: { kind: "Data", cause: { kind: "JsonSyntax", offset: 1, reason: "expectedMemberName" } } }, message: messageOf(evaluated("1", undefined, "{")) } },
+      gasUsed: IO_CHARGES_V2.programByte + IO_CHARGES_V2.dataByte,
+      gasLimit: DEFAULT_GAS_CAP,
+      warnings: [],
+      omitted: { statement: "Unparsed" },
     });
+    // a name that is not text (JSON's \ud800 escape writes one) is the evaluation's BindingName, the first in code-point
+    // order, with no gas, and has no statement
+    const notText = (name: string): JlvmError => ({ kind: "Malformed", reason: { kind: "BindingName", name: Preview.of(name) } });
+    const refusedName = (name: string): Readonly<Record<string, unknown>> => ({
+      ok: true,
+      outcome: { error: { error: "Malformed", ...reasonOf(notText(name)), message: messageOf(notText(name)) } },
+      gasUsed: 0,
+      gasLimit: DEFAULT_GAS_CAP,
+      warnings: [],
+      omitted: { statement: "BindingName" },
+    });
+    expect(reasonOf(notText("\uff00\ud800")), "its wire reason: the name previewed, a lone surrogate as U+FFFD, its WTF-8 length").toStrictEqual({
+      reason: { kind: "Malformed", reason: { kind: "BindingName", name: { head: "\uff00\ufffd", length: 6 } } },
+    });
+    const lone = await evaluate({ program: '{"var": "$a"}', bindings: { a: "1", "\uff00\ud800": "2", "\u{1f600}\ud800": "3" } });
+    expect(lone.structured).toStrictEqual(refusedName("\uff00\ud800"));
+    // before the program is read: a program that does not parse is not reached
+    const first = await evaluate({ program: "{", bindings: { "\ud800": "1" } });
+    expect(first.structured).toStrictEqual(refusedName("\ud800"));
     const binding = await evaluate({ program: "1", bindings: { a: "1", b: "[" } });
     expect(binding.structured).toStrictEqual({
       ok: false,
@@ -132,6 +156,8 @@ describe("the tools", { timeout: 60_000 }, () => {
     const all = await call("jlvm_ops", {});
     expect((all.structured["ops"] as readonly unknown[]).length).toBe(94);
     expect(all.structured["gas"]).toMatchObject({ defaultLimit: DEFAULT_GAS_LIMIT, cap: DEFAULT_GAS_CAP, literal: 10 });
+    const io = IO_CHARGES_V2;
+    expect(all.structured["gas"], "the schedule's input and result charges").toMatchObject({ programByte: io.programByte, dataByte: io.dataByte, resultByte: io.resultByte, literalExponent: io.literalExponent, inputRationalLimbs2: io.inputRationalLimbs2 });
     const one = await call("jlvm_ops", { op: "size" });
     expect((one.structured["ops"] as readonly { readonly op: string }[]).map((e) => e.op)).toEqual(["length"]);
     expect(refusalKind(await call("jlvm_ops", { op: "noop" }))).toBe("InvalidArguments");
@@ -203,7 +229,8 @@ describe("arguments of the wrong type, missing or unknown are structured refusal
     expect([given.structured["gasLimit"], given.structured["gasUsed"], given.structured["outcome"]], "run under the limit given: out of gas at once").toStrictEqual([
       0,
       0,
-      { error: { error: "OutOfGas", reason: { available: 0, kind: "OutOfGas" }, required: 10, available: 0 } },
+      // the program's byte at its rate: none is read past what the limit pays for
+      { error: { error: "OutOfGas", reason: { available: 0, kind: "OutOfGas" }, required: IO_CHARGES_V2.programByte, available: 0 } },
     ]);
     expect(evaluateCall(hidden({ program: "1" }, "extra", 1)), "an unknown field that is not enumerable is no argument").toStrictEqual(evaluateCall({ program: "1" }));
   });
@@ -260,7 +287,11 @@ describe("the size caps", { timeout: 120_000 }, () => {
 
   it("a text measuring the cap is read, and one byte more is refused before it is parsed", async () => {
     expect(measure(textOf(MAX_TEXT_BYTES), MAX_TEXT_BYTES)).toBe(MAX_TEXT_BYTES);
-    expect((await evaluate({ program: '{"length": [{"var": ""}]}', data: textOf(MAX_TEXT_BYTES) })).structured).toMatchObject({ ok: true, outcome: { value: { json: String(MAX_TEXT_BYTES - 2) } } });
+    // its bytes, at the data's rate, are past the default cap: a host raises it
+    const raised = await connected({ gasCap: GAS_CAP_CEILING });
+    const read = await raised.call("jlvm_evaluate", { program: '{"length": [{"var": ""}]}', data: textOf(MAX_TEXT_BYTES), gasLimit: GAS_CAP_CEILING });
+    await raised.close();
+    expect(read.structured).toMatchObject({ ok: true, outcome: { value: { json: String(MAX_TEXT_BYTES - 2) } } });
     const over = await evaluate({ program: "1", data: textOf(MAX_TEXT_BYTES + 1) });
     expect([refusalKind(over), where(over)]).toEqual(["InputTooLarge", { argument: "data" }]);
     expect(refusalKind(await call("jlvm_check", { program: textOf(MAX_TEXT_BYTES + 1) }))).toBe("InputTooLarge");
@@ -280,7 +311,7 @@ describe("the size caps", { timeout: 120_000 }, () => {
     expect(refusalKind(await call("jlvm_check", { program: `{"literal": ${numbers(fits + 1)}}` }))).toBe("InputTooLarge");
     // an exponent past the largest scale is refused by the parser unconverted, so it counts no more than the ceiling
     expect(measure("1e999999999999", MAX_TEXT_BYTES)).toBe(14 + EXPONENT_CEILING);
-    expect(refusalKind(await evaluate({ program: "1", data: "1e999999999999" }))).toBe("Malformed");
+    expect((await evaluate({ program: "1", data: "1e999999999999" })).structured, "the evaluation's refusal of the data").toMatchObject({ ok: true, outcome: { error: { error: "Malformed", reason: { reason: { kind: "Data" } } } } });
   });
 
   it("the bindings are capped in number and in measure together, names included", async () => {
@@ -294,7 +325,7 @@ describe("the size caps", { timeout: 120_000 }, () => {
 
 describe("a typed reason the wire cannot hold", () => {
   it("is left out and said to be NotEncodable: a count past its schema's bound, which no wire view holds", () => {
-    // no input reaches this: every reason the JLVM gives encodes, as jlvm_v2.json's rows show (conformance.test.ts)
+    // no input reaches this: every reason the JLVM gives encodes, as jlvm_v3.json's rows show (conformance.test.ts)
     const e: JlvmError = { kind: "Arity", op: "abs", expected: { kind: "Exactly", count: 1 }, actual: 2 ** 53 };
     expect(models.jlvmErrors.JlvmError.encode({ kind: "Arity", op: "abs", expected: { kind: "Exactly", count: 1 }, actual: 2 ** 53 }), "the codec's refusal").toStrictEqual({
       ok: false,

@@ -185,7 +185,7 @@ func DecodeMerkleDigestSubject(v core.Value) (MerkleDigestSubject, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +195,7 @@ func DecodeMerkleDigestSubject(v core.Value) (MerkleDigestSubject, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -222,6 +222,22 @@ func DecodeMerkleDigestSubject(v core.Value) (MerkleDigestSubject, error) {
 		return MerkleDigestSubjectNewRoot{}, nil
 	}
 }
+
+// MerkleDigestSubjectCodec is MerkleDigestSubject's codec (EncodeMerkleDigestSubject, DecodeMerkleDigestSubject), as composites and entry points take it.
+type MerkleDigestSubjectCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleDigestSubject.
+func (MerkleDigestSubjectCodec) Encode(x MerkleDigestSubject, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleDigestSubject(x, at)
+}
+
+// Decode is DecodeMerkleDigestSubject.
+func (MerkleDigestSubjectCodec) Decode(v core.Value) (MerkleDigestSubject, error) {
+	return DecodeMerkleDigestSubject(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleDigestSubjectCodec) IsNil() bool { return c == nil }
 
 // MerkleDigestSubjectKind is `merkle-digest-subject-kind` (shared/schemas/proofs-errors.cddl).
 type MerkleDigestSubjectKind string
@@ -258,6 +274,15 @@ func AllMerkleDigestSubjectKind() []MerkleDigestSubjectKind {
 	return []MerkleDigestSubjectKind{MerkleDigestSubjectKindPath, MerkleDigestSubjectKindLeafHashes, MerkleDigestSubjectKindLeafHash, MerkleDigestSubjectKindRoot, MerkleDigestSubjectKindOldRoot, MerkleDigestSubjectKindNewRoot}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x MerkleDigestSubjectKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *MerkleDigestSubjectKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[MerkleDigestSubjectKind])(s, depth, x)
+}
+
 // EncodeMerkleDigestSubjectKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeMerkleDigestSubjectKind(x MerkleDigestSubjectKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "MerkleDigestSubjectKind", at)
@@ -267,6 +292,22 @@ func EncodeMerkleDigestSubjectKind(x MerkleDigestSubjectKind, at core.Encoding) 
 func DecodeMerkleDigestSubjectKind(v core.Value) (MerkleDigestSubjectKind, error) {
 	return core.DecodeTextChoice(v, MerkleDigestSubjectKind.Valid)
 }
+
+// MerkleDigestSubjectKindCodec is MerkleDigestSubjectKind's codec (EncodeMerkleDigestSubjectKind, DecodeMerkleDigestSubjectKind), as composites and entry points take it.
+type MerkleDigestSubjectKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleDigestSubjectKind.
+func (MerkleDigestSubjectKindCodec) Encode(x MerkleDigestSubjectKind, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleDigestSubjectKind(x, at)
+}
+
+// Decode is DecodeMerkleDigestSubjectKind.
+func (MerkleDigestSubjectKindCodec) Decode(v core.Value) (MerkleDigestSubjectKind, error) {
+	return DecodeMerkleDigestSubjectKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleDigestSubjectKindCodec) IsNil() bool { return c == nil }
 
 // MerkleEncodingReason is `merkle-encoding-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (MerkleEncodingReasonKind).
 //
@@ -442,7 +483,7 @@ func DecodeMerkleEncodingReason(v core.Value) (MerkleEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "cause", core.DecodeDecodeRefusal)
+		f0, err := core.Required(f, "cause", core.DecodeRefusalCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -452,11 +493,11 @@ func DecodeMerkleEncodingReason(v core.Value) (MerkleEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "subject", DecodeMerkleDigestSubject)
+		f0, err := core.Required(f, "subject", MerkleDigestSubjectCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "error", core.DecodeHashError)
+		f1, err := core.Required(f, "error", core.HashErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -466,7 +507,7 @@ func DecodeMerkleEncodingReason(v core.Value) (MerkleEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "head", DecodeMerkleHead)
+		f0, err := core.Required(f, "head", MerkleHeadCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -476,21 +517,37 @@ func DecodeMerkleEncodingReason(v core.Value) (MerkleEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "head", DecodeMerkleHead)
+		f0, err := core.Required(f, "head", MerkleHeadCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "negative", core.DecodeBool)
+		f1, err := core.Required(f, "negative", core.BoolCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f2, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return MerkleEncodingReasonHeadSize{Head: f0, Negative: f1, Bits: f2}, nil
 	}
 }
+
+// MerkleEncodingReasonCodec is MerkleEncodingReason's codec (EncodeMerkleEncodingReason, DecodeMerkleEncodingReason), as composites and entry points take it.
+type MerkleEncodingReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleEncodingReason.
+func (MerkleEncodingReasonCodec) Encode(x MerkleEncodingReason, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleEncodingReason(x, at)
+}
+
+// Decode is DecodeMerkleEncodingReason.
+func (MerkleEncodingReasonCodec) Decode(v core.Value) (MerkleEncodingReason, error) {
+	return DecodeMerkleEncodingReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleEncodingReasonCodec) IsNil() bool { return c == nil }
 
 // MerkleEncodingReasonKind is `merkle-encoding-reason-kind` (shared/schemas/proofs-errors.cddl).
 type MerkleEncodingReasonKind string
@@ -521,6 +578,15 @@ func AllMerkleEncodingReasonKind() []MerkleEncodingReasonKind {
 	return []MerkleEncodingReasonKind{MerkleEncodingReasonKindValue, MerkleEncodingReasonKindInvalidDigest, MerkleEncodingReasonKindHeadShape, MerkleEncodingReasonKindHeadSize}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x MerkleEncodingReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *MerkleEncodingReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[MerkleEncodingReasonKind])(s, depth, x)
+}
+
 // EncodeMerkleEncodingReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeMerkleEncodingReasonKind(x MerkleEncodingReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "MerkleEncodingReasonKind", at)
@@ -530,6 +596,22 @@ func EncodeMerkleEncodingReasonKind(x MerkleEncodingReasonKind, at core.Encoding
 func DecodeMerkleEncodingReasonKind(v core.Value) (MerkleEncodingReasonKind, error) {
 	return core.DecodeTextChoice(v, MerkleEncodingReasonKind.Valid)
 }
+
+// MerkleEncodingReasonKindCodec is MerkleEncodingReasonKind's codec (EncodeMerkleEncodingReasonKind, DecodeMerkleEncodingReasonKind), as composites and entry points take it.
+type MerkleEncodingReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleEncodingReasonKind.
+func (MerkleEncodingReasonKindCodec) Encode(x MerkleEncodingReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleEncodingReasonKind(x, at)
+}
+
+// Decode is DecodeMerkleEncodingReasonKind.
+func (MerkleEncodingReasonKindCodec) Decode(v core.Value) (MerkleEncodingReasonKind, error) {
+	return DecodeMerkleEncodingReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleEncodingReasonKindCodec) IsNil() bool { return c == nil }
 
 // MerkleError is `merkle-error` (shared/schemas/proofs-errors.cddl): an error family, by kind (MerkleErrorKind).
 //
@@ -755,11 +837,11 @@ func DecodeMerkleError(v core.Value) (MerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", DecodeMerklePosition)
+		f0, err := core.Required(f, "index", MerklePositionCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "size", DecodeMerklePosition)
+		f1, err := core.Required(f, "size", MerklePositionCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -769,11 +851,11 @@ func DecodeMerkleError(v core.Value) (MerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "oldSize", DecodeMerklePosition)
+		f0, err := core.Required(f, "oldSize", MerklePositionCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "newSize", DecodeMerklePosition)
+		f1, err := core.Required(f, "newSize", MerklePositionCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -783,7 +865,7 @@ func DecodeMerkleError(v core.Value) (MerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeMerkleProofReason)
+		f0, err := core.Required(f, "reason", MerkleProofReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -793,11 +875,11 @@ func DecodeMerkleError(v core.Value) (MerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "expected", core.DecodeDigestHex)
+		f0, err := core.Required(f, "expected", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "computed", core.DecodeDigestHex)
+		f1, err := core.Required(f, "computed", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -807,7 +889,7 @@ func DecodeMerkleError(v core.Value) (MerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeMerkleEncodingReason)
+		f0, err := core.Required(f, "reason", MerkleEncodingReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -817,13 +899,29 @@ func DecodeMerkleError(v core.Value) (MerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return MerkleErrorTooLarge{Limit: f0}, nil
 	}
 }
+
+// MerkleErrorCodec is MerkleError's codec (EncodeMerkleError, DecodeMerkleError), as composites and entry points take it.
+type MerkleErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleError.
+func (MerkleErrorCodec) Encode(x MerkleError, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleError(x, at)
+}
+
+// Decode is DecodeMerkleError.
+func (MerkleErrorCodec) Decode(v core.Value) (MerkleError, error) {
+	return DecodeMerkleError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleErrorCodec) IsNil() bool { return c == nil }
 
 // MerkleErrorKind is `merkle-error-kind` (shared/schemas/proofs-errors.cddl).
 //
@@ -862,6 +960,15 @@ func AllMerkleErrorKind() []MerkleErrorKind {
 	return []MerkleErrorKind{MerkleErrorKindIndexOutOfRange, MerkleErrorKindInvalidSizes, MerkleErrorKindInvalidProof, MerkleErrorKindRootMismatch, MerkleErrorKindEncoding, MerkleErrorKindTooLarge}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x MerkleErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *MerkleErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[MerkleErrorKind])(s, depth, x)
+}
+
 // EncodeMerkleErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeMerkleErrorKind(x MerkleErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "MerkleErrorKind", at)
@@ -871,6 +978,22 @@ func EncodeMerkleErrorKind(x MerkleErrorKind, at core.Encoding) (core.Value, err
 func DecodeMerkleErrorKind(v core.Value) (MerkleErrorKind, error) {
 	return core.DecodeTextChoice(v, MerkleErrorKind.Valid)
 }
+
+// MerkleErrorKindCodec is MerkleErrorKind's codec (EncodeMerkleErrorKind, DecodeMerkleErrorKind), as composites and entry points take it.
+type MerkleErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleErrorKind.
+func (MerkleErrorKindCodec) Encode(x MerkleErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleErrorKind(x, at)
+}
+
+// Decode is DecodeMerkleErrorKind.
+func (MerkleErrorKindCodec) Decode(v core.Value) (MerkleErrorKind, error) {
+	return DecodeMerkleErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleErrorKindCodec) IsNil() bool { return c == nil }
 
 // MerkleHead is `merkle-head` (shared/schemas/proofs-errors.cddl).
 //
@@ -900,6 +1023,15 @@ func AllMerkleHead() []MerkleHead {
 	return []MerkleHead{MerkleHeadHead, MerkleHeadOldHead, MerkleHeadNewHead}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x MerkleHead) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *MerkleHead) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[MerkleHead])(s, depth, x)
+}
+
 // EncodeMerkleHead is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeMerkleHead(x MerkleHead, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "MerkleHead", at)
@@ -909,6 +1041,22 @@ func EncodeMerkleHead(x MerkleHead, at core.Encoding) (core.Value, error) {
 func DecodeMerkleHead(v core.Value) (MerkleHead, error) {
 	return core.DecodeTextChoice(v, MerkleHead.Valid)
 }
+
+// MerkleHeadCodec is MerkleHead's codec (EncodeMerkleHead, DecodeMerkleHead), as composites and entry points take it.
+type MerkleHeadCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleHead.
+func (MerkleHeadCodec) Encode(x MerkleHead, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleHead(x, at)
+}
+
+// Decode is DecodeMerkleHead.
+func (MerkleHeadCodec) Decode(v core.Value) (MerkleHead, error) {
+	return DecodeMerkleHead(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleHeadCodec) IsNil() bool { return c == nil }
 
 // MerklePosition is `merkle-position` (shared/schemas/proofs-errors.cddl).
 //
@@ -926,6 +1074,22 @@ func EncodeMerklePosition(x MerklePosition, at core.Encoding) (core.Value, error
 func DecodeMerklePosition(v core.Value) (MerklePosition, error) {
 	return core.DecodeInt(v)
 }
+
+// MerklePositionCodec is MerklePosition's codec (EncodeMerklePosition, DecodeMerklePosition), as composites and entry points take it.
+type MerklePositionCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerklePosition.
+func (MerklePositionCodec) Encode(x MerklePosition, at core.Encoding) (core.Value, error) {
+	return EncodeMerklePosition(x, at)
+}
+
+// Decode is DecodeMerklePosition.
+func (MerklePositionCodec) Decode(v core.Value) (MerklePosition, error) {
+	return DecodeMerklePosition(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerklePositionCodec) IsNil() bool { return c == nil }
 
 // MerkleProofForm is `merkle-proof-form` (shared/schemas/proofs-errors.cddl).
 //
@@ -952,6 +1116,15 @@ func AllMerkleProofForm() []MerkleProofForm {
 	return []MerkleProofForm{MerkleProofFormInclusion, MerkleProofFormConsistency}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x MerkleProofForm) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *MerkleProofForm) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[MerkleProofForm])(s, depth, x)
+}
+
 // EncodeMerkleProofForm is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeMerkleProofForm(x MerkleProofForm, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "MerkleProofForm", at)
@@ -961,6 +1134,22 @@ func EncodeMerkleProofForm(x MerkleProofForm, at core.Encoding) (core.Value, err
 func DecodeMerkleProofForm(v core.Value) (MerkleProofForm, error) {
 	return core.DecodeTextChoice(v, MerkleProofForm.Valid)
 }
+
+// MerkleProofFormCodec is MerkleProofForm's codec (EncodeMerkleProofForm, DecodeMerkleProofForm), as composites and entry points take it.
+type MerkleProofFormCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleProofForm.
+func (MerkleProofFormCodec) Encode(x MerkleProofForm, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleProofForm(x, at)
+}
+
+// Decode is DecodeMerkleProofForm.
+func (MerkleProofFormCodec) Decode(v core.Value) (MerkleProofForm, error) {
+	return DecodeMerkleProofForm(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleProofFormCodec) IsNil() bool { return c == nil }
 
 // MerkleProofReason is `merkle-proof-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (MerkleProofReasonKind).
 //
@@ -1116,7 +1305,7 @@ func DecodeMerkleProofReason(v core.Value) (MerkleProofReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "proof", DecodeMerkleProofForm)
+		f0, err := core.Required(f, "proof", MerkleProofFormCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -1126,7 +1315,7 @@ func DecodeMerkleProofReason(v core.Value) (MerkleProofReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "proof", DecodeMerkleProofForm)
+		f0, err := core.Required(f, "proof", MerkleProofFormCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -1148,6 +1337,22 @@ func DecodeMerkleProofReason(v core.Value) (MerkleProofReason, error) {
 		return MerkleProofReasonEmptyPath{}, nil
 	}
 }
+
+// MerkleProofReasonCodec is MerkleProofReason's codec (EncodeMerkleProofReason, DecodeMerkleProofReason), as composites and entry points take it.
+type MerkleProofReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleProofReason.
+func (MerkleProofReasonCodec) Encode(x MerkleProofReason, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleProofReason(x, at)
+}
+
+// Decode is DecodeMerkleProofReason.
+func (MerkleProofReasonCodec) Decode(v core.Value) (MerkleProofReason, error) {
+	return DecodeMerkleProofReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleProofReasonCodec) IsNil() bool { return c == nil }
 
 // MerkleProofReasonKind is `merkle-proof-reason-kind` (shared/schemas/proofs-errors.cddl).
 type MerkleProofReasonKind string
@@ -1181,6 +1386,15 @@ func AllMerkleProofReasonKind() []MerkleProofReasonKind {
 	return []MerkleProofReasonKind{MerkleProofReasonKindPathTooShort, MerkleProofReasonKindPathTooLong, MerkleProofReasonKindEmptyOldTree, MerkleProofReasonKindEqualSizes, MerkleProofReasonKindEmptyPath}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x MerkleProofReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *MerkleProofReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[MerkleProofReasonKind])(s, depth, x)
+}
+
 // EncodeMerkleProofReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeMerkleProofReasonKind(x MerkleProofReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "MerkleProofReasonKind", at)
@@ -1190,6 +1404,22 @@ func EncodeMerkleProofReasonKind(x MerkleProofReasonKind, at core.Encoding) (cor
 func DecodeMerkleProofReasonKind(v core.Value) (MerkleProofReasonKind, error) {
 	return core.DecodeTextChoice(v, MerkleProofReasonKind.Valid)
 }
+
+// MerkleProofReasonKindCodec is MerkleProofReasonKind's codec (EncodeMerkleProofReasonKind, DecodeMerkleProofReasonKind), as composites and entry points take it.
+type MerkleProofReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleProofReasonKind.
+func (MerkleProofReasonKindCodec) Encode(x MerkleProofReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleProofReasonKind(x, at)
+}
+
+// Decode is DecodeMerkleProofReasonKind.
+func (MerkleProofReasonKindCodec) Decode(v core.Value) (MerkleProofReasonKind, error) {
+	return DecodeMerkleProofReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleProofReasonKindCodec) IsNil() bool { return c == nil }
 
 // PoseidonElementSubject is `poseidon-element-subject` (shared/schemas/proofs-errors.cddl): an error family, by kind (PoseidonElementSubjectKind).
 //
@@ -1324,7 +1554,7 @@ func DecodePoseidonElementSubject(v core.Value) (PoseidonElementSubject, error) 
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -1344,13 +1574,29 @@ func DecodePoseidonElementSubject(v core.Value) (PoseidonElementSubject, error) 
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return PoseidonElementSubjectEntry{Index: f0}, nil
 	}
 }
+
+// PoseidonElementSubjectCodec is PoseidonElementSubject's codec (EncodePoseidonElementSubject, DecodePoseidonElementSubject), as composites and entry points take it.
+type PoseidonElementSubjectCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonElementSubject.
+func (PoseidonElementSubjectCodec) Encode(x PoseidonElementSubject, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonElementSubject(x, at)
+}
+
+// Decode is DecodePoseidonElementSubject.
+func (PoseidonElementSubjectCodec) Decode(v core.Value) (PoseidonElementSubject, error) {
+	return DecodePoseidonElementSubject(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonElementSubjectCodec) IsNil() bool { return c == nil }
 
 // PoseidonElementSubjectKind is `poseidon-element-subject-kind` (shared/schemas/proofs-errors.cddl).
 type PoseidonElementSubjectKind string
@@ -1381,6 +1627,15 @@ func AllPoseidonElementSubjectKind() []PoseidonElementSubjectKind {
 	return []PoseidonElementSubjectKind{PoseidonElementSubjectKindSibling, PoseidonElementSubjectKindLeaf, PoseidonElementSubjectKindRoot, PoseidonElementSubjectKindEntry}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x PoseidonElementSubjectKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *PoseidonElementSubjectKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[PoseidonElementSubjectKind])(s, depth, x)
+}
+
 // EncodePoseidonElementSubjectKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodePoseidonElementSubjectKind(x PoseidonElementSubjectKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "PoseidonElementSubjectKind", at)
@@ -1390,6 +1645,22 @@ func EncodePoseidonElementSubjectKind(x PoseidonElementSubjectKind, at core.Enco
 func DecodePoseidonElementSubjectKind(v core.Value) (PoseidonElementSubjectKind, error) {
 	return core.DecodeTextChoice(v, PoseidonElementSubjectKind.Valid)
 }
+
+// PoseidonElementSubjectKindCodec is PoseidonElementSubjectKind's codec (EncodePoseidonElementSubjectKind, DecodePoseidonElementSubjectKind), as composites and entry points take it.
+type PoseidonElementSubjectKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonElementSubjectKind.
+func (PoseidonElementSubjectKindCodec) Encode(x PoseidonElementSubjectKind, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonElementSubjectKind(x, at)
+}
+
+// Decode is DecodePoseidonElementSubjectKind.
+func (PoseidonElementSubjectKindCodec) Decode(v core.Value) (PoseidonElementSubjectKind, error) {
+	return DecodePoseidonElementSubjectKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonElementSubjectKindCodec) IsNil() bool { return c == nil }
 
 // PoseidonEncodingReason is `poseidon-encoding-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (PoseidonEncodingReasonKind).
 //
@@ -1493,7 +1764,7 @@ func DecodePoseidonEncodingReason(v core.Value) (PoseidonEncodingReason, error) 
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "cause", core.DecodeDecodeRefusal)
+		f0, err := core.Required(f, "cause", core.DecodeRefusalCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -1503,17 +1774,33 @@ func DecodePoseidonEncodingReason(v core.Value) (PoseidonEncodingReason, error) 
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "subject", DecodePoseidonElementSubject)
+		f0, err := core.Required(f, "subject", PoseidonElementSubjectCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "error", DecodePoseidonError)
+		f1, err := core.Required(f, "error", PoseidonErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return PoseidonEncodingReasonElement{Subject: f0, Err: f1}, nil
 	}
 }
+
+// PoseidonEncodingReasonCodec is PoseidonEncodingReason's codec (EncodePoseidonEncodingReason, DecodePoseidonEncodingReason), as composites and entry points take it.
+type PoseidonEncodingReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonEncodingReason.
+func (PoseidonEncodingReasonCodec) Encode(x PoseidonEncodingReason, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonEncodingReason(x, at)
+}
+
+// Decode is DecodePoseidonEncodingReason.
+func (PoseidonEncodingReasonCodec) Decode(v core.Value) (PoseidonEncodingReason, error) {
+	return DecodePoseidonEncodingReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonEncodingReasonCodec) IsNil() bool { return c == nil }
 
 // PoseidonEncodingReasonKind is `poseidon-encoding-reason-kind` (shared/schemas/proofs-errors.cddl).
 type PoseidonEncodingReasonKind string
@@ -1538,6 +1825,15 @@ func AllPoseidonEncodingReasonKind() []PoseidonEncodingReasonKind {
 	return []PoseidonEncodingReasonKind{PoseidonEncodingReasonKindValue, PoseidonEncodingReasonKindElement}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x PoseidonEncodingReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *PoseidonEncodingReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[PoseidonEncodingReasonKind])(s, depth, x)
+}
+
 // EncodePoseidonEncodingReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodePoseidonEncodingReasonKind(x PoseidonEncodingReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "PoseidonEncodingReasonKind", at)
@@ -1547,6 +1843,22 @@ func EncodePoseidonEncodingReasonKind(x PoseidonEncodingReasonKind, at core.Enco
 func DecodePoseidonEncodingReasonKind(v core.Value) (PoseidonEncodingReasonKind, error) {
 	return core.DecodeTextChoice(v, PoseidonEncodingReasonKind.Valid)
 }
+
+// PoseidonEncodingReasonKindCodec is PoseidonEncodingReasonKind's codec (EncodePoseidonEncodingReasonKind, DecodePoseidonEncodingReasonKind), as composites and entry points take it.
+type PoseidonEncodingReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonEncodingReasonKind.
+func (PoseidonEncodingReasonKindCodec) Encode(x PoseidonEncodingReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonEncodingReasonKind(x, at)
+}
+
+// Decode is DecodePoseidonEncodingReasonKind.
+func (PoseidonEncodingReasonKindCodec) Decode(v core.Value) (PoseidonEncodingReasonKind, error) {
+	return DecodePoseidonEncodingReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonEncodingReasonKindCodec) IsNil() bool { return c == nil }
 
 // PoseidonError is `poseidon-error` (shared/schemas/proofs-errors.cddl): an error family, by kind (PoseidonErrorKind).
 //
@@ -1653,11 +1965,11 @@ func DecodePoseidonError(v core.Value) (PoseidonError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "count", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "count", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "max", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "max", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -1667,17 +1979,33 @@ func DecodePoseidonError(v core.Value) (PoseidonError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "negative", core.DecodeBool)
+		f0, err := core.Required(f, "negative", core.BoolCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return PoseidonErrorNonCanonical{Negative: f0, Bits: f1}, nil
 	}
 }
+
+// PoseidonErrorCodec is PoseidonError's codec (EncodePoseidonError, DecodePoseidonError), as composites and entry points take it.
+type PoseidonErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonError.
+func (PoseidonErrorCodec) Encode(x PoseidonError, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonError(x, at)
+}
+
+// Decode is DecodePoseidonError.
+func (PoseidonErrorCodec) Decode(v core.Value) (PoseidonError, error) {
+	return DecodePoseidonError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonErrorCodec) IsNil() bool { return c == nil }
 
 // PoseidonErrorKind is `poseidon-error-kind` (shared/schemas/proofs-errors.cddl).
 //
@@ -1704,6 +2032,15 @@ func AllPoseidonErrorKind() []PoseidonErrorKind {
 	return []PoseidonErrorKind{PoseidonErrorKindInputCount, PoseidonErrorKindNonCanonical}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x PoseidonErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *PoseidonErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[PoseidonErrorKind])(s, depth, x)
+}
+
 // EncodePoseidonErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodePoseidonErrorKind(x PoseidonErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "PoseidonErrorKind", at)
@@ -1713,6 +2050,22 @@ func EncodePoseidonErrorKind(x PoseidonErrorKind, at core.Encoding) (core.Value,
 func DecodePoseidonErrorKind(v core.Value) (PoseidonErrorKind, error) {
 	return core.DecodeTextChoice(v, PoseidonErrorKind.Valid)
 }
+
+// PoseidonErrorKindCodec is PoseidonErrorKind's codec (EncodePoseidonErrorKind, DecodePoseidonErrorKind), as composites and entry points take it.
+type PoseidonErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonErrorKind.
+func (PoseidonErrorKindCodec) Encode(x PoseidonErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonErrorKind(x, at)
+}
+
+// Decode is DecodePoseidonErrorKind.
+func (PoseidonErrorKindCodec) Decode(v core.Value) (PoseidonErrorKind, error) {
+	return DecodePoseidonErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonErrorKindCodec) IsNil() bool { return c == nil }
 
 // PoseidonMerkleError is `poseidon-merkle-error` (shared/schemas/proofs-errors.cddl): an error family, by kind (PoseidonMerkleErrorKind).
 //
@@ -1920,15 +2273,15 @@ func DecodePoseidonMerkleError(v core.Value) (PoseidonMerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "negative", core.DecodeBool)
+		f0, err := core.Required(f, "negative", core.BoolCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "positionBits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "positionBits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "depth", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f2, err := core.Required(f, "depth", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -1938,11 +2291,11 @@ func DecodePoseidonMerkleError(v core.Value) (PoseidonMerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "negative", core.DecodeBool)
+		f0, err := core.Required(f, "negative", core.BoolCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "depthBits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "depthBits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -1952,7 +2305,7 @@ func DecodePoseidonMerkleError(v core.Value) (PoseidonMerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "positionBits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "positionBits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -1962,7 +2315,7 @@ func DecodePoseidonMerkleError(v core.Value) (PoseidonMerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodePoseidonEncodingReason)
+		f0, err := core.Required(f, "reason", PoseidonEncodingReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -1972,17 +2325,33 @@ func DecodePoseidonMerkleError(v core.Value) (PoseidonMerkleError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "expected", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "expected", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 		if err != nil {
 			return nil, err
 		}
 		return PoseidonMerkleErrorDepthMismatch{Expected: f0, Actual: f1}, nil
 	}
 }
+
+// PoseidonMerkleErrorCodec is PoseidonMerkleError's codec (EncodePoseidonMerkleError, DecodePoseidonMerkleError), as composites and entry points take it.
+type PoseidonMerkleErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonMerkleError.
+func (PoseidonMerkleErrorCodec) Encode(x PoseidonMerkleError, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonMerkleError(x, at)
+}
+
+// Decode is DecodePoseidonMerkleError.
+func (PoseidonMerkleErrorCodec) Decode(v core.Value) (PoseidonMerkleError, error) {
+	return DecodePoseidonMerkleError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonMerkleErrorCodec) IsNil() bool { return c == nil }
 
 // PoseidonMerkleErrorKind is `poseidon-merkle-error-kind` (shared/schemas/proofs-errors.cddl).
 //
@@ -2018,6 +2387,15 @@ func AllPoseidonMerkleErrorKind() []PoseidonMerkleErrorKind {
 	return []PoseidonMerkleErrorKind{PoseidonMerkleErrorKindPosition, PoseidonMerkleErrorKindDepth, PoseidonMerkleErrorKindOccupiedPosition, PoseidonMerkleErrorKindEncoding, PoseidonMerkleErrorKindDepthMismatch}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x PoseidonMerkleErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *PoseidonMerkleErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[PoseidonMerkleErrorKind])(s, depth, x)
+}
+
 // EncodePoseidonMerkleErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodePoseidonMerkleErrorKind(x PoseidonMerkleErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "PoseidonMerkleErrorKind", at)
@@ -2027,6 +2405,22 @@ func EncodePoseidonMerkleErrorKind(x PoseidonMerkleErrorKind, at core.Encoding) 
 func DecodePoseidonMerkleErrorKind(v core.Value) (PoseidonMerkleErrorKind, error) {
 	return core.DecodeTextChoice(v, PoseidonMerkleErrorKind.Valid)
 }
+
+// PoseidonMerkleErrorKindCodec is PoseidonMerkleErrorKind's codec (EncodePoseidonMerkleErrorKind, DecodePoseidonMerkleErrorKind), as composites and entry points take it.
+type PoseidonMerkleErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodePoseidonMerkleErrorKind.
+func (PoseidonMerkleErrorKindCodec) Encode(x PoseidonMerkleErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodePoseidonMerkleErrorKind(x, at)
+}
+
+// Decode is DecodePoseidonMerkleErrorKind.
+func (PoseidonMerkleErrorKindCodec) Decode(v core.Value) (PoseidonMerkleErrorKind, error) {
+	return DecodePoseidonMerkleErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *PoseidonMerkleErrorKindCodec) IsNil() bool { return c == nil }
 
 // TrieDigestSubject is `trie-digest-subject` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrieDigestSubjectKind).
 //
@@ -2152,11 +2546,11 @@ func DecodeTrieDigestSubject(v core.Value) (TrieDigestSubject, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "field", DecodeTrieRecordField)
+		f1, err := core.Required(f, "field", TrieRecordFieldCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2166,13 +2560,29 @@ func DecodeTrieDigestSubject(v core.Value) (TrieDigestSubject, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "index", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return TrieDigestSubjectValueHash{Index: f0}, nil
 	}
 }
+
+// TrieDigestSubjectCodec is TrieDigestSubject's codec (EncodeTrieDigestSubject, DecodeTrieDigestSubject), as composites and entry points take it.
+type TrieDigestSubjectCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieDigestSubject.
+func (TrieDigestSubjectCodec) Encode(x TrieDigestSubject, at core.Encoding) (core.Value, error) {
+	return EncodeTrieDigestSubject(x, at)
+}
+
+// Decode is DecodeTrieDigestSubject.
+func (TrieDigestSubjectCodec) Decode(v core.Value) (TrieDigestSubject, error) {
+	return DecodeTrieDigestSubject(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieDigestSubjectCodec) IsNil() bool { return c == nil }
 
 // TrieDigestSubjectKind is `trie-digest-subject-kind` (shared/schemas/proofs-errors.cddl).
 type TrieDigestSubjectKind string
@@ -2200,6 +2610,15 @@ func AllTrieDigestSubjectKind() []TrieDigestSubjectKind {
 	return []TrieDigestSubjectKind{TrieDigestSubjectKindRoot, TrieDigestSubjectKindRecord, TrieDigestSubjectKindValueHash}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieDigestSubjectKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieDigestSubjectKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieDigestSubjectKind])(s, depth, x)
+}
+
 // EncodeTrieDigestSubjectKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieDigestSubjectKind(x TrieDigestSubjectKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieDigestSubjectKind", at)
@@ -2209,6 +2628,22 @@ func EncodeTrieDigestSubjectKind(x TrieDigestSubjectKind, at core.Encoding) (cor
 func DecodeTrieDigestSubjectKind(v core.Value) (TrieDigestSubjectKind, error) {
 	return core.DecodeTextChoice(v, TrieDigestSubjectKind.Valid)
 }
+
+// TrieDigestSubjectKindCodec is TrieDigestSubjectKind's codec (EncodeTrieDigestSubjectKind, DecodeTrieDigestSubjectKind), as composites and entry points take it.
+type TrieDigestSubjectKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieDigestSubjectKind.
+func (TrieDigestSubjectKindCodec) Encode(x TrieDigestSubjectKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrieDigestSubjectKind(x, at)
+}
+
+// Decode is DecodeTrieDigestSubjectKind.
+func (TrieDigestSubjectKindCodec) Decode(v core.Value) (TrieDigestSubjectKind, error) {
+	return DecodeTrieDigestSubjectKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieDigestSubjectKindCodec) IsNil() bool { return c == nil }
 
 // TrieEncodingReason is `trie-encoding-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrieEncodingReasonKind).
 //
@@ -2475,7 +2910,7 @@ func DecodeTrieEncodingReason(v core.Value) (TrieEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "cause", core.DecodeDecodeRefusal)
+		f0, err := core.Required(f, "cause", core.DecodeRefusalCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2485,11 +2920,11 @@ func DecodeTrieEncodingReason(v core.Value) (TrieEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "subject", DecodeTrieDigestSubject)
+		f0, err := core.Required(f, "subject", TrieDigestSubjectCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "error", core.DecodeHashError)
+		f1, err := core.Required(f, "error", core.HashErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2499,11 +2934,11 @@ func DecodeTrieEncodingReason(v core.Value) (TrieEncodingReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bits", core.DecodeUint)
+		f0, err := core.Required(f, "bits", core.UintCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+		f1, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 		if err != nil {
 			return nil, err
 		}
@@ -2540,6 +2975,22 @@ func DecodeTrieEncodingReason(v core.Value) (TrieEncodingReason, error) {
 		return TrieEncodingReasonModeShape{}, nil
 	}
 }
+
+// TrieEncodingReasonCodec is TrieEncodingReason's codec (EncodeTrieEncodingReason, DecodeTrieEncodingReason), as composites and entry points take it.
+type TrieEncodingReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieEncodingReason.
+func (TrieEncodingReasonCodec) Encode(x TrieEncodingReason, at core.Encoding) (core.Value, error) {
+	return EncodeTrieEncodingReason(x, at)
+}
+
+// Decode is DecodeTrieEncodingReason.
+func (TrieEncodingReasonCodec) Decode(v core.Value) (TrieEncodingReason, error) {
+	return DecodeTrieEncodingReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieEncodingReasonCodec) IsNil() bool { return c == nil }
 
 // TrieEncodingReasonKind is `trie-encoding-reason-kind` (shared/schemas/proofs-errors.cddl).
 type TrieEncodingReasonKind string
@@ -2585,6 +3036,15 @@ func AllTrieEncodingReasonKind() []TrieEncodingReasonKind {
 	return []TrieEncodingReasonKind{TrieEncodingReasonKindValue, TrieEncodingReasonKindInvalidDigest, TrieEncodingReasonKindSegmentLength, TrieEncodingReasonKindSegmentPadding, TrieEncodingReasonKindBranchChildren, TrieEncodingReasonKindUnfinishedBranches, TrieEncodingReasonKindTrailingRecords, TrieEncodingReasonKindNullEntryValue, TrieEncodingReasonKindModeShape}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieEncodingReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieEncodingReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieEncodingReasonKind])(s, depth, x)
+}
+
 // EncodeTrieEncodingReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieEncodingReasonKind(x TrieEncodingReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieEncodingReasonKind", at)
@@ -2594,6 +3054,22 @@ func EncodeTrieEncodingReasonKind(x TrieEncodingReasonKind, at core.Encoding) (c
 func DecodeTrieEncodingReasonKind(v core.Value) (TrieEncodingReasonKind, error) {
 	return core.DecodeTextChoice(v, TrieEncodingReasonKind.Valid)
 }
+
+// TrieEncodingReasonKindCodec is TrieEncodingReasonKind's codec (EncodeTrieEncodingReasonKind, DecodeTrieEncodingReasonKind), as composites and entry points take it.
+type TrieEncodingReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieEncodingReasonKind.
+func (TrieEncodingReasonKindCodec) Encode(x TrieEncodingReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrieEncodingReasonKind(x, at)
+}
+
+// Decode is DecodeTrieEncodingReasonKind.
+func (TrieEncodingReasonKindCodec) Decode(v core.Value) (TrieEncodingReasonKind, error) {
+	return DecodeTrieEncodingReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieEncodingReasonKindCodec) IsNil() bool { return c == nil }
 
 // TrieError is `trie-error` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrieErrorKind).
 //
@@ -2862,7 +3338,7 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeTrieKeyReason)
+		f0, err := core.Required(f, "reason", TrieKeyReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2872,7 +3348,7 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "hash", core.DecodeDigestHex)
+		f0, err := core.Required(f, "hash", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2882,7 +3358,7 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeTrieNodeReason)
+		f0, err := core.Required(f, "reason", TrieNodeReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2892,7 +3368,7 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeTrieProofReason)
+		f0, err := core.Required(f, "reason", TrieProofReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2902,11 +3378,11 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "expected", core.DecodeDigestHex)
+		f0, err := core.Required(f, "expected", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "computed", core.DecodeDigestHex)
+		f1, err := core.Required(f, "computed", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2916,7 +3392,7 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeTrieEncodingReason)
+		f0, err := core.Required(f, "reason", TrieEncodingReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2926,7 +3402,7 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "query", DecodeTrieQuery)
+		f0, err := core.Required(f, "query", TrieQueryCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -2936,13 +3412,29 @@ func DecodeTrieError(v core.Value) (TrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return TrieErrorTooLarge{Limit: f0}, nil
 	}
 }
+
+// TrieErrorCodec is TrieError's codec (EncodeTrieError, DecodeTrieError), as composites and entry points take it.
+type TrieErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieError.
+func (TrieErrorCodec) Encode(x TrieError, at core.Encoding) (core.Value, error) {
+	return EncodeTrieError(x, at)
+}
+
+// Decode is DecodeTrieError.
+func (TrieErrorCodec) Decode(v core.Value) (TrieError, error) {
+	return DecodeTrieError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieErrorCodec) IsNil() bool { return c == nil }
 
 // TrieErrorKind is `trie-error-kind` (shared/schemas/proofs-errors.cddl).
 //
@@ -2987,6 +3479,15 @@ func AllTrieErrorKind() []TrieErrorKind {
 	return []TrieErrorKind{TrieErrorKindInvalidKey, TrieErrorKindMissingNode, TrieErrorKindInvalidNode, TrieErrorKindInvalidProof, TrieErrorKindRootMismatch, TrieErrorKindEncoding, TrieErrorKindNotCovered, TrieErrorKindTooLarge}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieErrorKind])(s, depth, x)
+}
+
 // EncodeTrieErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieErrorKind(x TrieErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieErrorKind", at)
@@ -2996,6 +3497,22 @@ func EncodeTrieErrorKind(x TrieErrorKind, at core.Encoding) (core.Value, error) 
 func DecodeTrieErrorKind(v core.Value) (TrieErrorKind, error) {
 	return core.DecodeTextChoice(v, TrieErrorKind.Valid)
 }
+
+// TrieErrorKindCodec is TrieErrorKind's codec (EncodeTrieErrorKind, DecodeTrieErrorKind), as composites and entry points take it.
+type TrieErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieErrorKind.
+func (TrieErrorKindCodec) Encode(x TrieErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrieErrorKind(x, at)
+}
+
+// Decode is DecodeTrieErrorKind.
+func (TrieErrorKindCodec) Decode(v core.Value) (TrieErrorKind, error) {
+	return DecodeTrieErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieErrorKindCodec) IsNil() bool { return c == nil }
 
 // TrieKeyMode is `trie-key-mode` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrieKeyModeKind).
 //
@@ -3087,7 +3604,7 @@ func DecodeTrieKeyMode(v core.Value) (TrieKeyMode, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -3097,13 +3614,29 @@ func DecodeTrieKeyMode(v core.Value) (TrieKeyMode, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "maxBytes", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "maxBytes", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return TrieKeyModeVariable{MaxBytes: f0}, nil
 	}
 }
+
+// TrieKeyModeCodec is TrieKeyMode's codec (EncodeTrieKeyMode, DecodeTrieKeyMode), as composites and entry points take it.
+type TrieKeyModeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieKeyMode.
+func (TrieKeyModeCodec) Encode(x TrieKeyMode, at core.Encoding) (core.Value, error) {
+	return EncodeTrieKeyMode(x, at)
+}
+
+// Decode is DecodeTrieKeyMode.
+func (TrieKeyModeCodec) Decode(v core.Value) (TrieKeyMode, error) {
+	return DecodeTrieKeyMode(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieKeyModeCodec) IsNil() bool { return c == nil }
 
 // TrieKeyModeKind is `trie-key-mode-kind` (shared/schemas/proofs-errors.cddl).
 type TrieKeyModeKind string
@@ -3128,6 +3661,15 @@ func AllTrieKeyModeKind() []TrieKeyModeKind {
 	return []TrieKeyModeKind{TrieKeyModeKindFixed, TrieKeyModeKindVariable}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieKeyModeKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieKeyModeKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieKeyModeKind])(s, depth, x)
+}
+
 // EncodeTrieKeyModeKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieKeyModeKind(x TrieKeyModeKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieKeyModeKind", at)
@@ -3137,6 +3679,22 @@ func EncodeTrieKeyModeKind(x TrieKeyModeKind, at core.Encoding) (core.Value, err
 func DecodeTrieKeyModeKind(v core.Value) (TrieKeyModeKind, error) {
 	return core.DecodeTextChoice(v, TrieKeyModeKind.Valid)
 }
+
+// TrieKeyModeKindCodec is TrieKeyModeKind's codec (EncodeTrieKeyModeKind, DecodeTrieKeyModeKind), as composites and entry points take it.
+type TrieKeyModeKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieKeyModeKind.
+func (TrieKeyModeKindCodec) Encode(x TrieKeyModeKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrieKeyModeKind(x, at)
+}
+
+// Decode is DecodeTrieKeyModeKind.
+func (TrieKeyModeKindCodec) Decode(v core.Value) (TrieKeyModeKind, error) {
+	return DecodeTrieKeyModeKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieKeyModeKindCodec) IsNil() bool { return c == nil }
 
 // TrieKeyReason is `trie-key-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrieKeyReasonKind).
 //
@@ -3354,11 +3912,11 @@ func DecodeTrieKeyReason(v core.Value) (TrieKeyReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 		if err != nil {
 			return nil, err
 		}
@@ -3368,11 +3926,11 @@ func DecodeTrieKeyReason(v core.Value) (TrieKeyReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "maxBytes", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "maxBytes", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 		if err != nil {
 			return nil, err
 		}
@@ -3382,7 +3940,7 @@ func DecodeTrieKeyReason(v core.Value) (TrieKeyReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -3392,7 +3950,7 @@ func DecodeTrieKeyReason(v core.Value) (TrieKeyReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -3402,11 +3960,11 @@ func DecodeTrieKeyReason(v core.Value) (TrieKeyReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "store", DecodeTrieKeyMode)
+		f0, err := core.Required(f, "store", TrieKeyModeCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "trie", DecodeTrieKeyMode)
+		f1, err := core.Required(f, "trie", TrieKeyModeCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -3418,6 +3976,22 @@ func DecodeTrieKeyReason(v core.Value) (TrieKeyReason, error) {
 		return TrieKeyReasonKeyOrder{}, nil
 	}
 }
+
+// TrieKeyReasonCodec is TrieKeyReason's codec (EncodeTrieKeyReason, DecodeTrieKeyReason), as composites and entry points take it.
+type TrieKeyReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieKeyReason.
+func (TrieKeyReasonCodec) Encode(x TrieKeyReason, at core.Encoding) (core.Value, error) {
+	return EncodeTrieKeyReason(x, at)
+}
+
+// Decode is DecodeTrieKeyReason.
+func (TrieKeyReasonCodec) Decode(v core.Value) (TrieKeyReason, error) {
+	return DecodeTrieKeyReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieKeyReasonCodec) IsNil() bool { return c == nil }
 
 // TrieKeyReasonKind is `trie-key-reason-kind` (shared/schemas/proofs-errors.cddl).
 type TrieKeyReasonKind string
@@ -3454,6 +4028,15 @@ func AllTrieKeyReasonKind() []TrieKeyReasonKind {
 	return []TrieKeyReasonKind{TrieKeyReasonKindFixedLength, TrieKeyReasonKindVariableLength, TrieKeyReasonKindFixedWidth, TrieKeyReasonKindVariableWidth, TrieKeyReasonKindStoreMode, TrieKeyReasonKindKeyOrder}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieKeyReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieKeyReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieKeyReasonKind])(s, depth, x)
+}
+
 // EncodeTrieKeyReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieKeyReasonKind(x TrieKeyReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieKeyReasonKind", at)
@@ -3463,6 +4046,22 @@ func EncodeTrieKeyReasonKind(x TrieKeyReasonKind, at core.Encoding) (core.Value,
 func DecodeTrieKeyReasonKind(v core.Value) (TrieKeyReasonKind, error) {
 	return core.DecodeTextChoice(v, TrieKeyReasonKind.Valid)
 }
+
+// TrieKeyReasonKindCodec is TrieKeyReasonKind's codec (EncodeTrieKeyReasonKind, DecodeTrieKeyReasonKind), as composites and entry points take it.
+type TrieKeyReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieKeyReasonKind.
+func (TrieKeyReasonKindCodec) Encode(x TrieKeyReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrieKeyReasonKind(x, at)
+}
+
+// Decode is DecodeTrieKeyReasonKind.
+func (TrieKeyReasonKindCodec) Decode(v core.Value) (TrieKeyReasonKind, error) {
+	return DecodeTrieKeyReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieKeyReasonKindCodec) IsNil() bool { return c == nil }
 
 // TrieNodeReason is `trie-node-reason` (shared/schemas/proofs-errors.cddl).
 //
@@ -3494,6 +4093,15 @@ func AllTrieNodeReason() []TrieNodeReason {
 	return []TrieNodeReason{TrieNodeReasonBranchChildren, TrieNodeReasonBuilderState, TrieNodeReasonReplicaState}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieNodeReason) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieNodeReason) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieNodeReason])(s, depth, x)
+}
+
 // EncodeTrieNodeReason is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieNodeReason(x TrieNodeReason, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieNodeReason", at)
@@ -3503,6 +4111,22 @@ func EncodeTrieNodeReason(x TrieNodeReason, at core.Encoding) (core.Value, error
 func DecodeTrieNodeReason(v core.Value) (TrieNodeReason, error) {
 	return core.DecodeTextChoice(v, TrieNodeReason.Valid)
 }
+
+// TrieNodeReasonCodec is TrieNodeReason's codec (EncodeTrieNodeReason, DecodeTrieNodeReason), as composites and entry points take it.
+type TrieNodeReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieNodeReason.
+func (TrieNodeReasonCodec) Encode(x TrieNodeReason, at core.Encoding) (core.Value, error) {
+	return EncodeTrieNodeReason(x, at)
+}
+
+// Decode is DecodeTrieNodeReason.
+func (TrieNodeReasonCodec) Decode(v core.Value) (TrieNodeReason, error) {
+	return DecodeTrieNodeReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieNodeReasonCodec) IsNil() bool { return c == nil }
 
 // TrieProofReason is `trie-proof-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrieProofReasonKind).
 //
@@ -3688,11 +4312,11 @@ func DecodeTrieProofReason(v core.Value) (TrieProofReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bit", core.DecodeUint)
+		f0, err := core.Required(f, "bit", core.UintCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "mode", DecodeTrieKeyMode)
+		f1, err := core.Required(f, "mode", TrieKeyModeCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -3707,11 +4331,11 @@ func DecodeTrieProofReason(v core.Value) (TrieProofReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bit", core.DecodeUint)
+		f0, err := core.Required(f, "bit", core.UintCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "mode", DecodeTrieKeyMode)
+		f1, err := core.Required(f, "mode", TrieKeyModeCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -3721,11 +4345,11 @@ func DecodeTrieProofReason(v core.Value) (TrieProofReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bit", core.DecodeUint)
+		f0, err := core.Required(f, "bit", core.UintCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "mode", DecodeTrieKeyMode)
+		f1, err := core.Required(f, "mode", TrieKeyModeCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -3737,6 +4361,22 @@ func DecodeTrieProofReason(v core.Value) (TrieProofReason, error) {
 		return TrieProofReasonIncompleteListing{}, nil
 	}
 }
+
+// TrieProofReasonCodec is TrieProofReason's codec (EncodeTrieProofReason, DecodeTrieProofReason), as composites and entry points take it.
+type TrieProofReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieProofReason.
+func (TrieProofReasonCodec) Encode(x TrieProofReason, at core.Encoding) (core.Value, error) {
+	return EncodeTrieProofReason(x, at)
+}
+
+// Decode is DecodeTrieProofReason.
+func (TrieProofReasonCodec) Decode(v core.Value) (TrieProofReason, error) {
+	return DecodeTrieProofReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieProofReasonCodec) IsNil() bool { return c == nil }
 
 // TrieProofReasonKind is `trie-proof-reason-kind` (shared/schemas/proofs-errors.cddl).
 type TrieProofReasonKind string
@@ -3770,6 +4410,15 @@ func AllTrieProofReasonKind() []TrieProofReasonKind {
 	return []TrieProofReasonKind{TrieProofReasonKindLeafEnd, TrieProofReasonKindBranchChildren, TrieProofReasonKindBranchValue, TrieProofReasonKindBranchDepth, TrieProofReasonKindIncompleteListing}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieProofReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieProofReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieProofReasonKind])(s, depth, x)
+}
+
 // EncodeTrieProofReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieProofReasonKind(x TrieProofReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieProofReasonKind", at)
@@ -3779,6 +4428,22 @@ func EncodeTrieProofReasonKind(x TrieProofReasonKind, at core.Encoding) (core.Va
 func DecodeTrieProofReasonKind(v core.Value) (TrieProofReasonKind, error) {
 	return core.DecodeTextChoice(v, TrieProofReasonKind.Valid)
 }
+
+// TrieProofReasonKindCodec is TrieProofReasonKind's codec (EncodeTrieProofReasonKind, DecodeTrieProofReasonKind), as composites and entry points take it.
+type TrieProofReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieProofReasonKind.
+func (TrieProofReasonKindCodec) Encode(x TrieProofReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrieProofReasonKind(x, at)
+}
+
+// Decode is DecodeTrieProofReasonKind.
+func (TrieProofReasonKindCodec) Decode(v core.Value) (TrieProofReasonKind, error) {
+	return DecodeTrieProofReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieProofReasonKindCodec) IsNil() bool { return c == nil }
 
 // TrieQuery is `trie-query` (shared/schemas/proofs-errors.cddl).
 //
@@ -3808,6 +4473,15 @@ func AllTrieQuery() []TrieQuery {
 	return []TrieQuery{TrieQueryKey, TrieQueryPrefix, TrieQueryRange}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieQuery) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieQuery) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieQuery])(s, depth, x)
+}
+
 // EncodeTrieQuery is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieQuery(x TrieQuery, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieQuery", at)
@@ -3817,6 +4491,22 @@ func EncodeTrieQuery(x TrieQuery, at core.Encoding) (core.Value, error) {
 func DecodeTrieQuery(v core.Value) (TrieQuery, error) {
 	return core.DecodeTextChoice(v, TrieQuery.Valid)
 }
+
+// TrieQueryCodec is TrieQuery's codec (EncodeTrieQuery, DecodeTrieQuery), as composites and entry points take it.
+type TrieQueryCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieQuery.
+func (TrieQueryCodec) Encode(x TrieQuery, at core.Encoding) (core.Value, error) {
+	return EncodeTrieQuery(x, at)
+}
+
+// Decode is DecodeTrieQuery.
+func (TrieQueryCodec) Decode(v core.Value) (TrieQuery, error) {
+	return DecodeTrieQuery(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieQueryCodec) IsNil() bool { return c == nil }
 
 // TrieRecordField is `trie-record-field` (shared/schemas/proofs-errors.cddl).
 //
@@ -3846,6 +4536,15 @@ func AllTrieRecordField() []TrieRecordField {
 	return []TrieRecordField{TrieRecordFieldStubHash, TrieRecordFieldLeafValue, TrieRecordFieldBranchValue}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrieRecordField) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrieRecordField) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrieRecordField])(s, depth, x)
+}
+
 // EncodeTrieRecordField is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrieRecordField(x TrieRecordField, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrieRecordField", at)
@@ -3855,6 +4554,22 @@ func EncodeTrieRecordField(x TrieRecordField, at core.Encoding) (core.Value, err
 func DecodeTrieRecordField(v core.Value) (TrieRecordField, error) {
 	return core.DecodeTextChoice(v, TrieRecordField.Valid)
 }
+
+// TrieRecordFieldCodec is TrieRecordField's codec (EncodeTrieRecordField, DecodeTrieRecordField), as composites and entry points take it.
+type TrieRecordFieldCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrieRecordField.
+func (TrieRecordFieldCodec) Encode(x TrieRecordField, at core.Encoding) (core.Value, error) {
+	return EncodeTrieRecordField(x, at)
+}
+
+// Decode is DecodeTrieRecordField.
+func (TrieRecordFieldCodec) Decode(v core.Value) (TrieRecordField, error) {
+	return DecodeTrieRecordField(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrieRecordFieldCodec) IsNil() bool { return c == nil }
 
 // TrustedRoot is `trusted-root` (shared/schemas/proofs-errors.cddl): an error family, by kind (TrustedRootKind).
 //
@@ -3947,7 +4662,7 @@ func DecodeTrustedRoot(v core.Value) (TrustedRoot, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "hex", core.DecodeDigestHex)
+		f0, err := core.Required(f, "hex", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -3957,13 +4672,29 @@ func DecodeTrustedRoot(v core.Value) (TrustedRoot, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "bytes", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
 		return TrustedRootWidth{Bytes: f0}, nil
 	}
 }
+
+// TrustedRootCodec is TrustedRoot's codec (EncodeTrustedRoot, DecodeTrustedRoot), as composites and entry points take it.
+type TrustedRootCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrustedRoot.
+func (TrustedRootCodec) Encode(x TrustedRoot, at core.Encoding) (core.Value, error) {
+	return EncodeTrustedRoot(x, at)
+}
+
+// Decode is DecodeTrustedRoot.
+func (TrustedRootCodec) Decode(v core.Value) (TrustedRoot, error) {
+	return DecodeTrustedRoot(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrustedRootCodec) IsNil() bool { return c == nil }
 
 // TrustedRootKind is `trusted-root-kind` (shared/schemas/proofs-errors.cddl).
 type TrustedRootKind string
@@ -3988,6 +4719,15 @@ func AllTrustedRootKind() []TrustedRootKind {
 	return []TrustedRootKind{TrustedRootKindDigest, TrustedRootKindWidth}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x TrustedRootKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *TrustedRootKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[TrustedRootKind])(s, depth, x)
+}
+
 // EncodeTrustedRootKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeTrustedRootKind(x TrustedRootKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "TrustedRootKind", at)
@@ -3997,6 +4737,22 @@ func EncodeTrustedRootKind(x TrustedRootKind, at core.Encoding) (core.Value, err
 func DecodeTrustedRootKind(v core.Value) (TrustedRootKind, error) {
 	return core.DecodeTextChoice(v, TrustedRootKind.Valid)
 }
+
+// TrustedRootKindCodec is TrustedRootKind's codec (EncodeTrustedRootKind, DecodeTrustedRootKind), as composites and entry points take it.
+type TrustedRootKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTrustedRootKind.
+func (TrustedRootKindCodec) Encode(x TrustedRootKind, at core.Encoding) (core.Value, error) {
+	return EncodeTrustedRootKind(x, at)
+}
+
+// Decode is DecodeTrustedRootKind.
+func (TrustedRootKindCodec) Decode(v core.Value) (TrustedRootKind, error) {
+	return DecodeTrustedRootKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TrustedRootKindCodec) IsNil() bool { return c == nil }
 
 // VersionKeyFormat is `version-key-format` (shared/schemas/proofs-errors.cddl).
 //
@@ -4027,6 +4783,15 @@ func AllVersionKeyFormat() []VersionKeyFormat {
 	return []VersionKeyFormat{VersionKeyFormatConfigured, VersionKeyFormatUnsignedLong, VersionKeyFormatBytes}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VersionKeyFormat) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VersionKeyFormat) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VersionKeyFormat])(s, depth, x)
+}
+
 // EncodeVersionKeyFormat is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVersionKeyFormat(x VersionKeyFormat, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VersionKeyFormat", at)
@@ -4036,6 +4801,22 @@ func EncodeVersionKeyFormat(x VersionKeyFormat, at core.Encoding) (core.Value, e
 func DecodeVersionKeyFormat(v core.Value) (VersionKeyFormat, error) {
 	return core.DecodeTextChoice(v, VersionKeyFormat.Valid)
 }
+
+// VersionKeyFormatCodec is VersionKeyFormat's codec (EncodeVersionKeyFormat, DecodeVersionKeyFormat), as composites and entry points take it.
+type VersionKeyFormatCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionKeyFormat.
+func (VersionKeyFormatCodec) Encode(x VersionKeyFormat, at core.Encoding) (core.Value, error) {
+	return EncodeVersionKeyFormat(x, at)
+}
+
+// Decode is DecodeVersionKeyFormat.
+func (VersionKeyFormatCodec) Decode(v core.Value) (VersionKeyFormat, error) {
+	return DecodeVersionKeyFormat(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionKeyFormatCodec) IsNil() bool { return c == nil }
 
 // VersionKeyHex is `version-key-hex` (shared/schemas/proofs-errors.cddl).
 //
@@ -4047,13 +4828,29 @@ type VersionKeyHex = string
 
 // EncodeVersionKeyHex is the canonical value of x, encoded at at.
 func EncodeVersionKeyHex(x VersionKeyHex, at core.Encoding) (core.Value, error) {
-	return core.SizedMatching{Pattern: core.PatternHex, Lo: 0, Hi: 2048}.Encode(x, at)
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 0, Hi: core.Some(2048)}.Encode(x, at)
 }
 
 // DecodeVersionKeyHex is the VersionKeyHex of v.
 func DecodeVersionKeyHex(v core.Value) (VersionKeyHex, error) {
-	return core.SizedMatching{Pattern: core.PatternHex, Lo: 0, Hi: 2048}.Decode(v)
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 0, Hi: core.Some(2048)}.Decode(v)
 }
+
+// VersionKeyHexCodec is VersionKeyHex's codec (EncodeVersionKeyHex, DecodeVersionKeyHex), as composites and entry points take it.
+type VersionKeyHexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionKeyHex.
+func (VersionKeyHexCodec) Encode(x VersionKeyHex, at core.Encoding) (core.Value, error) {
+	return EncodeVersionKeyHex(x, at)
+}
+
+// Decode is DecodeVersionKeyHex.
+func (VersionKeyHexCodec) Decode(v core.Value) (VersionKeyHex, error) {
+	return DecodeVersionKeyHex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionKeyHexCodec) IsNil() bool { return c == nil }
 
 // VersionRefusal is `version-refusal` (shared/schemas/proofs-errors.cddl): an error family, by kind (VersionRefusalKind).
 //
@@ -4259,11 +5056,11 @@ func DecodeVersionRefusal(v core.Value) (VersionRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "format", DecodeVersionKeyFormat)
+		f0, err := core.Required(f, "format", VersionKeyFormatCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -4273,11 +5070,11 @@ func DecodeVersionRefusal(v core.Value) (VersionRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "expected", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "expected", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 		if err != nil {
 			return nil, err
 		}
@@ -4287,15 +5084,15 @@ func DecodeVersionRefusal(v core.Value) (VersionRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "negative", core.DecodeBool)
+		f0, err := core.Required(f, "negative", core.BoolCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "maximum", core.DecodeUint)
+		f2, err := core.Required(f, "maximum", core.UintCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4305,11 +5102,11 @@ func DecodeVersionRefusal(v core.Value) (VersionRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f0, err := core.Required(f, "bits", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "maximum", core.DecodeUint)
+		f1, err := core.Required(f, "maximum", core.UintCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4321,6 +5118,22 @@ func DecodeVersionRefusal(v core.Value) (VersionRefusal, error) {
 		return VersionRefusalCallerKey{}, nil
 	}
 }
+
+// VersionRefusalCodec is VersionRefusal's codec (EncodeVersionRefusal, DecodeVersionRefusal), as composites and entry points take it.
+type VersionRefusalCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionRefusal.
+func (VersionRefusalCodec) Encode(x VersionRefusal, at core.Encoding) (core.Value, error) {
+	return EncodeVersionRefusal(x, at)
+}
+
+// Decode is DecodeVersionRefusal.
+func (VersionRefusalCodec) Decode(v core.Value) (VersionRefusal, error) {
+	return DecodeVersionRefusal(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionRefusalCodec) IsNil() bool { return c == nil }
 
 // VersionRefusalKind is `version-refusal-kind` (shared/schemas/proofs-errors.cddl).
 type VersionRefusalKind string
@@ -4354,6 +5167,15 @@ func AllVersionRefusalKind() []VersionRefusalKind {
 	return []VersionRefusalKind{VersionRefusalKindWidth, VersionRefusalKindEncodedWidth, VersionRefusalKindValueRange, VersionRefusalKindEncodedRange, VersionRefusalKindCallerKey}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VersionRefusalKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VersionRefusalKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VersionRefusalKind])(s, depth, x)
+}
+
 // EncodeVersionRefusalKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVersionRefusalKind(x VersionRefusalKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VersionRefusalKind", at)
@@ -4363,6 +5185,22 @@ func EncodeVersionRefusalKind(x VersionRefusalKind, at core.Encoding) (core.Valu
 func DecodeVersionRefusalKind(v core.Value) (VersionRefusalKind, error) {
 	return core.DecodeTextChoice(v, VersionRefusalKind.Valid)
 }
+
+// VersionRefusalKindCodec is VersionRefusalKind's codec (EncodeVersionRefusalKind, DecodeVersionRefusalKind), as composites and entry points take it.
+type VersionRefusalKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionRefusalKind.
+func (VersionRefusalKindCodec) Encode(x VersionRefusalKind, at core.Encoding) (core.Value, error) {
+	return EncodeVersionRefusalKind(x, at)
+}
+
+// Decode is DecodeVersionRefusalKind.
+func (VersionRefusalKindCodec) Decode(v core.Value) (VersionRefusalKind, error) {
+	return DecodeVersionRefusalKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionRefusalKindCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieError is `versioned-trie-error` (shared/schemas/proofs-errors.cddl): an error family, by kind (VersionedTrieErrorKind).
 //
@@ -4733,11 +5571,11 @@ func EncodeVersionedTrieError(x VersionedTrieError, at core.Encoding) (core.Valu
 		if err != nil {
 			return core.Value{}, err
 		}
-		f1, err := core.EncodeOptional(e.Expected, inner, EncodeVersionKeyHex)
+		f1, err := core.EncodeOptional(e.Expected, inner, VersionKeyHexCodec{})
 		if err != nil {
 			return core.Value{}, err
 		}
-		f2, err := core.EncodeOptional(e.Actual, inner, EncodeVersionKeyHex)
+		f2, err := core.EncodeOptional(e.Actual, inner, VersionKeyHexCodec{})
 		if err != nil {
 			return core.Value{}, err
 		}
@@ -4781,11 +5619,11 @@ func EncodeVersionedTrieError(x VersionedTrieError, at core.Encoding) (core.Valu
 		if err != nil {
 			return core.Value{}, err
 		}
-		f2, err := core.EncodeOptional(e.Expected, inner, EncodeTrustedRoot)
+		f2, err := core.EncodeOptional(e.Expected, inner, TrustedRootCodec{})
 		if err != nil {
 			return core.Value{}, err
 		}
-		f3, err := core.EncodeOptional(e.Computed, inner, core.EncodeDigestHex)
+		f3, err := core.EncodeOptional(e.Computed, inner, core.DigestHexCodec{})
 		if err != nil {
 			return core.Value{}, err
 		}
@@ -4878,7 +5716,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "error", core.DecodeStateKeyError)
+		f0, err := core.Required(f, "error", core.StateKeyErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4888,7 +5726,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeVersionRefusal)
+		f0, err := core.Required(f, "reason", VersionRefusalCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4903,11 +5741,11 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "head", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "head", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "next", DecodeVersionKeyHex)
+		f1, err := core.Required(f, "next", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4917,11 +5755,11 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.OptionalField(f, "expected", DecodeVersionKeyHex)
+		f0, err := core.OptionalField(f, "expected", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.OptionalField(f, "actual", DecodeVersionKeyHex)
+		f1, err := core.OptionalField(f, "actual", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4931,7 +5769,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4941,7 +5779,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4951,7 +5789,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4961,15 +5799,15 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "component", DecodeVtRootComponent)
+		f0, err := core.Required(f, "component", VtRootComponentCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.OptionalField(f, "expected", DecodeTrustedRoot)
+		f1, err := core.OptionalField(f, "expected", TrustedRootCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.OptionalField(f, "computed", core.DecodeDigestHex)
+		f2, err := core.OptionalField(f, "computed", core.DigestHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4979,7 +5817,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "query", DecodeVtProofQuery)
+		f0, err := core.Required(f, "query", VtProofQueryCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4989,7 +5827,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "reason", DecodeVtMalformedReason)
+		f0, err := core.Required(f, "reason", VtMalformedReasonCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -4999,11 +5837,11 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "subject", DecodeVtLimitSubject)
+		f0, err := core.Required(f, "subject", VtLimitSubjectCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -5013,15 +5851,15 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "subject", DecodeVtLimitSubject)
+		f0, err := core.Required(f, "subject", VtLimitSubjectCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "depth", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "depth", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f2, err := core.Required(f, "limit", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -5031,7 +5869,7 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "error", storeerrors.DecodeStoreError)
+		f0, err := core.Required(f, "error", storeerrors.StoreErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -5041,13 +5879,29 @@ func DecodeVersionedTrieError(v core.Value) (VersionedTrieError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "error", DecodeTrieError)
+		f0, err := core.Required(f, "error", TrieErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return VersionedTrieErrorTrie{Err: f0}, nil
 	}
 }
+
+// VersionedTrieErrorCodec is VersionedTrieError's codec (EncodeVersionedTrieError, DecodeVersionedTrieError), as composites and entry points take it.
+type VersionedTrieErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieError.
+func (VersionedTrieErrorCodec) Encode(x VersionedTrieError, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieError(x, at)
+}
+
+// Decode is DecodeVersionedTrieError.
+func (VersionedTrieErrorCodec) Decode(v core.Value) (VersionedTrieError, error) {
+	return DecodeVersionedTrieError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieErrorCodec) IsNil() bool { return c == nil }
 
 // VersionedTrieErrorKind is `versioned-trie-error-kind` (shared/schemas/proofs-errors.cddl).
 //
@@ -5113,6 +5967,15 @@ func AllVersionedTrieErrorKind() []VersionedTrieErrorKind {
 	return []VersionedTrieErrorKind{VersionedTrieErrorKindKey, VersionedTrieErrorKindInvalidVersion, VersionedTrieErrorKindEmpty, VersionedTrieErrorKindVersionNotIncreasing, VersionedTrieErrorKindVersionConflict, VersionedTrieErrorKindCommitRewrite, VersionedTrieErrorKindNotRetained, VersionedTrieErrorKindUnknownVersion, VersionedTrieErrorKindRootMismatch, VersionedTrieErrorKindNotCovered, VersionedTrieErrorKindMalformed, VersionedTrieErrorKindTooLarge, VersionedTrieErrorKindTooDeep, VersionedTrieErrorKindStore, VersionedTrieErrorKindTrie}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VersionedTrieErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VersionedTrieErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VersionedTrieErrorKind])(s, depth, x)
+}
+
 // EncodeVersionedTrieErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVersionedTrieErrorKind(x VersionedTrieErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VersionedTrieErrorKind", at)
@@ -5122,6 +5985,22 @@ func EncodeVersionedTrieErrorKind(x VersionedTrieErrorKind, at core.Encoding) (c
 func DecodeVersionedTrieErrorKind(v core.Value) (VersionedTrieErrorKind, error) {
 	return core.DecodeTextChoice(v, VersionedTrieErrorKind.Valid)
 }
+
+// VersionedTrieErrorKindCodec is VersionedTrieErrorKind's codec (EncodeVersionedTrieErrorKind, DecodeVersionedTrieErrorKind), as composites and entry points take it.
+type VersionedTrieErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVersionedTrieErrorKind.
+func (VersionedTrieErrorKindCodec) Encode(x VersionedTrieErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodeVersionedTrieErrorKind(x, at)
+}
+
+// Decode is DecodeVersionedTrieErrorKind.
+func (VersionedTrieErrorKindCodec) Decode(v core.Value) (VersionedTrieErrorKind, error) {
+	return DecodeVersionedTrieErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VersionedTrieErrorKindCodec) IsNil() bool { return c == nil }
 
 // VtDigestSubject is `vt-digest-subject` (shared/schemas/proofs-errors.cddl).
 //
@@ -5155,6 +6034,15 @@ func AllVtDigestSubject() []VtDigestSubject {
 	return []VtDigestSubject{VtDigestSubjectEncoded, VtDigestSubjectRoot, VtDigestSubjectStateRoot, VtDigestSubjectHistoryRoot}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtDigestSubject) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtDigestSubject) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtDigestSubject])(s, depth, x)
+}
+
 // EncodeVtDigestSubject is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtDigestSubject(x VtDigestSubject, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtDigestSubject", at)
@@ -5164,6 +6052,22 @@ func EncodeVtDigestSubject(x VtDigestSubject, at core.Encoding) (core.Value, err
 func DecodeVtDigestSubject(v core.Value) (VtDigestSubject, error) {
 	return core.DecodeTextChoice(v, VtDigestSubject.Valid)
 }
+
+// VtDigestSubjectCodec is VtDigestSubject's codec (EncodeVtDigestSubject, DecodeVtDigestSubject), as composites and entry points take it.
+type VtDigestSubjectCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtDigestSubject.
+func (VtDigestSubjectCodec) Encode(x VtDigestSubject, at core.Encoding) (core.Value, error) {
+	return EncodeVtDigestSubject(x, at)
+}
+
+// Decode is DecodeVtDigestSubject.
+func (VtDigestSubjectCodec) Decode(v core.Value) (VtDigestSubject, error) {
+	return DecodeVtDigestSubject(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtDigestSubjectCodec) IsNil() bool { return c == nil }
 
 // VtLimitSubject is `vt-limit-subject` (shared/schemas/proofs-errors.cddl): an error family, by kind (VtLimitSubjectKind).
 //
@@ -5361,7 +6265,7 @@ func DecodeVtLimitSubject(v core.Value) (VtLimitSubject, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "key", core.DecodePreview)
+		f0, err := core.Required(f, "key", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -5371,13 +6275,29 @@ func DecodeVtLimitSubject(v core.Value) (VtLimitSubject, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "resource", DecodeVtSnapshotResource)
+		f0, err := core.Required(f, "resource", VtSnapshotResourceCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return VtLimitSubjectSnapshotTotal{Resource: f0}, nil
 	}
 }
+
+// VtLimitSubjectCodec is VtLimitSubject's codec (EncodeVtLimitSubject, DecodeVtLimitSubject), as composites and entry points take it.
+type VtLimitSubjectCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtLimitSubject.
+func (VtLimitSubjectCodec) Encode(x VtLimitSubject, at core.Encoding) (core.Value, error) {
+	return EncodeVtLimitSubject(x, at)
+}
+
+// Decode is DecodeVtLimitSubject.
+func (VtLimitSubjectCodec) Decode(v core.Value) (VtLimitSubject, error) {
+	return DecodeVtLimitSubject(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtLimitSubjectCodec) IsNil() bool { return c == nil }
 
 // VtLimitSubjectKind is `vt-limit-subject-kind` (shared/schemas/proofs-errors.cddl).
 type VtLimitSubjectKind string
@@ -5414,6 +6334,15 @@ func AllVtLimitSubjectKind() []VtLimitSubjectKind {
 	return []VtLimitSubjectKind{VtLimitSubjectKindProof, VtLimitSubjectKindDelta, VtLimitSubjectKindSnapshotChunk, VtLimitSubjectKindValueCommitment, VtLimitSubjectKindStateValue, VtLimitSubjectKindSnapshotTotal}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtLimitSubjectKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtLimitSubjectKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtLimitSubjectKind])(s, depth, x)
+}
+
 // EncodeVtLimitSubjectKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtLimitSubjectKind(x VtLimitSubjectKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtLimitSubjectKind", at)
@@ -5423,6 +6352,22 @@ func EncodeVtLimitSubjectKind(x VtLimitSubjectKind, at core.Encoding) (core.Valu
 func DecodeVtLimitSubjectKind(v core.Value) (VtLimitSubjectKind, error) {
 	return core.DecodeTextChoice(v, VtLimitSubjectKind.Valid)
 }
+
+// VtLimitSubjectKindCodec is VtLimitSubjectKind's codec (EncodeVtLimitSubjectKind, DecodeVtLimitSubjectKind), as composites and entry points take it.
+type VtLimitSubjectKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtLimitSubjectKind.
+func (VtLimitSubjectKindCodec) Encode(x VtLimitSubjectKind, at core.Encoding) (core.Value, error) {
+	return EncodeVtLimitSubjectKind(x, at)
+}
+
+// Decode is DecodeVtLimitSubjectKind.
+func (VtLimitSubjectKindCodec) Decode(v core.Value) (VtLimitSubjectKind, error) {
+	return DecodeVtLimitSubjectKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtLimitSubjectKindCodec) IsNil() bool { return c == nil }
 
 // VtMalformedReason is `vt-malformed-reason` (shared/schemas/proofs-errors.cddl): an error family, by kind (VtMalformedReasonKind).
 //
@@ -5947,7 +6892,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "cause", core.DecodeDecodeRefusal)
+		f0, err := core.Required(f, "cause", core.DecodeRefusalCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -5957,11 +6902,11 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "subject", DecodeVtDigestSubject)
+		f0, err := core.Required(f, "subject", VtDigestSubjectCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "error", core.DecodeHashError)
+		f1, err := core.Required(f, "error", core.HashErrorCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -5971,7 +6916,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "part", DecodeVtProofPart)
+		f0, err := core.Required(f, "part", VtProofPartCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -5981,7 +6926,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "slot", DecodeVtTopSlot)
+		f0, err := core.Required(f, "slot", VtTopSlotCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6021,11 +6966,11 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "actual", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "actual", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "expected", DecodeVersionKeyHex)
+		f1, err := core.Required(f, "expected", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6035,7 +6980,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6045,7 +6990,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6055,7 +7000,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6065,11 +7010,11 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "answer", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "answer", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "target", DecodeVersionKeyHex)
+		f1, err := core.Required(f, "target", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6079,7 +7024,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "target", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "target", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6089,7 +7034,7 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "key", core.DecodePreview)
+		f0, err := core.Required(f, "key", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6099,13 +7044,29 @@ func DecodeVtMalformedReason(v core.Value) (VtMalformedReason, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "refusal", DecodeVtSnapshotRefusal)
+		f0, err := core.Required(f, "refusal", VtSnapshotRefusalCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return VtMalformedReasonSnapshot{Refusal: f0}, nil
 	}
 }
+
+// VtMalformedReasonCodec is VtMalformedReason's codec (EncodeVtMalformedReason, DecodeVtMalformedReason), as composites and entry points take it.
+type VtMalformedReasonCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtMalformedReason.
+func (VtMalformedReasonCodec) Encode(x VtMalformedReason, at core.Encoding) (core.Value, error) {
+	return EncodeVtMalformedReason(x, at)
+}
+
+// Decode is DecodeVtMalformedReason.
+func (VtMalformedReasonCodec) Decode(v core.Value) (VtMalformedReason, error) {
+	return DecodeVtMalformedReason(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtMalformedReasonCodec) IsNil() bool { return c == nil }
 
 // VtMalformedReasonKind is `vt-malformed-reason-kind` (shared/schemas/proofs-errors.cddl).
 type VtMalformedReasonKind string
@@ -6178,6 +7139,15 @@ func AllVtMalformedReasonKind() []VtMalformedReasonKind {
 	return []VtMalformedReasonKind{VtMalformedReasonKindValue, VtMalformedReasonKindInvalidDigest, VtMalformedReasonKindMissingProof, VtMalformedReasonKindWrongTopSlot, VtMalformedReasonKindMissingVersion, VtMalformedReasonKindInvalidHeadHistory, VtMalformedReasonKindHistoricalProofForCurrent, VtMalformedReasonKindMissingAsOfStateRoot, VtMalformedReasonKindWriteRemoveOverlap, VtMalformedReasonKindDuplicateWrite, VtMalformedReasonKindVersionMismatch, VtMalformedReasonKindWrongHistoricalStateRoot, VtMalformedReasonKindCommittedVersionClaimedAbsent, VtMalformedReasonKindAbsentVersionClaimedPresent, VtMalformedReasonKindAnswerAfterTarget, VtMalformedReasonKindWrongAsOfHistory, VtMalformedReasonKindNullUpsert, VtMalformedReasonKindSnapshot}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtMalformedReasonKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtMalformedReasonKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtMalformedReasonKind])(s, depth, x)
+}
+
 // EncodeVtMalformedReasonKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtMalformedReasonKind(x VtMalformedReasonKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtMalformedReasonKind", at)
@@ -6187,6 +7157,22 @@ func EncodeVtMalformedReasonKind(x VtMalformedReasonKind, at core.Encoding) (cor
 func DecodeVtMalformedReasonKind(v core.Value) (VtMalformedReasonKind, error) {
 	return core.DecodeTextChoice(v, VtMalformedReasonKind.Valid)
 }
+
+// VtMalformedReasonKindCodec is VtMalformedReasonKind's codec (EncodeVtMalformedReasonKind, DecodeVtMalformedReasonKind), as composites and entry points take it.
+type VtMalformedReasonKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtMalformedReasonKind.
+func (VtMalformedReasonKindCodec) Encode(x VtMalformedReasonKind, at core.Encoding) (core.Value, error) {
+	return EncodeVtMalformedReasonKind(x, at)
+}
+
+// Decode is DecodeVtMalformedReasonKind.
+func (VtMalformedReasonKindCodec) Decode(v core.Value) (VtMalformedReasonKind, error) {
+	return DecodeVtMalformedReasonKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtMalformedReasonKindCodec) IsNil() bool { return c == nil }
 
 // VtProofPart is `vt-proof-part` (shared/schemas/proofs-errors.cddl).
 //
@@ -6216,6 +7202,15 @@ func AllVtProofPart() []VtProofPart {
 	return []VtProofPart{VtProofPartTop, VtProofPartState, VtProofPartHistory}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtProofPart) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtProofPart) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtProofPart])(s, depth, x)
+}
+
 // EncodeVtProofPart is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtProofPart(x VtProofPart, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtProofPart", at)
@@ -6225,6 +7220,22 @@ func EncodeVtProofPart(x VtProofPart, at core.Encoding) (core.Value, error) {
 func DecodeVtProofPart(v core.Value) (VtProofPart, error) {
 	return core.DecodeTextChoice(v, VtProofPart.Valid)
 }
+
+// VtProofPartCodec is VtProofPart's codec (EncodeVtProofPart, DecodeVtProofPart), as composites and entry points take it.
+type VtProofPartCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtProofPart.
+func (VtProofPartCodec) Encode(x VtProofPart, at core.Encoding) (core.Value, error) {
+	return EncodeVtProofPart(x, at)
+}
+
+// Decode is DecodeVtProofPart.
+func (VtProofPartCodec) Decode(v core.Value) (VtProofPart, error) {
+	return DecodeVtProofPart(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtProofPartCodec) IsNil() bool { return c == nil }
 
 // VtProofQuery is `vt-proof-query` (shared/schemas/proofs-errors.cddl): an error family, by kind (VtProofQueryKind).
 //
@@ -6422,7 +7433,7 @@ func EncodeVtProofQuery(x VtProofQuery, at core.Encoding) (core.Value, error) {
 		if err != nil {
 			return core.Value{}, err
 		}
-		f2, err := core.EncodeOptional(e.Until, inner, core.EncodePreview)
+		f2, err := core.EncodeOptional(e.Until, inner, core.PreviewCodec{})
 		if err != nil {
 			return core.Value{}, err
 		}
@@ -6462,7 +7473,7 @@ func EncodeVtProofQuery(x VtProofQuery, at core.Encoding) (core.Value, error) {
 		if err != nil {
 			return core.Value{}, err
 		}
-		f2, err := core.EncodeOptional(e.Until, inner, EncodeVersionKeyHex)
+		f2, err := core.EncodeOptional(e.Until, inner, VersionKeyHexCodec{})
 		if err != nil {
 			return core.Value{}, err
 		}
@@ -6493,7 +7504,7 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "key", core.DecodePreview)
+		f0, err := core.Required(f, "key", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6503,7 +7514,7 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "namespace", core.DecodePreview)
+		f0, err := core.Required(f, "namespace", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6513,11 +7524,11 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "from", core.DecodePreview)
+		f0, err := core.Required(f, "from", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.OptionalField(f, "until", core.DecodePreview)
+		f1, err := core.OptionalField(f, "until", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6527,7 +7538,7 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "slot", DecodeVtTopSlot)
+		f0, err := core.Required(f, "slot", VtTopSlotCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6537,7 +7548,7 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6552,11 +7563,11 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "from", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "from", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.OptionalField(f, "until", DecodeVersionKeyHex)
+		f1, err := core.OptionalField(f, "until", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -6566,13 +7577,29 @@ func DecodeVtProofQuery(v core.Value) (VtProofQuery, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return VtProofQueryHistoryThrough{Version: f0}, nil
 	}
 }
+
+// VtProofQueryCodec is VtProofQuery's codec (EncodeVtProofQuery, DecodeVtProofQuery), as composites and entry points take it.
+type VtProofQueryCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtProofQuery.
+func (VtProofQueryCodec) Encode(x VtProofQuery, at core.Encoding) (core.Value, error) {
+	return EncodeVtProofQuery(x, at)
+}
+
+// Decode is DecodeVtProofQuery.
+func (VtProofQueryCodec) Decode(v core.Value) (VtProofQuery, error) {
+	return DecodeVtProofQuery(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtProofQueryCodec) IsNil() bool { return c == nil }
 
 // VtProofQueryKind is `vt-proof-query-kind` (shared/schemas/proofs-errors.cddl).
 type VtProofQueryKind string
@@ -6615,6 +7642,15 @@ func AllVtProofQueryKind() []VtProofQueryKind {
 	return []VtProofQueryKind{VtProofQueryKindKey, VtProofQueryKindNamespace, VtProofQueryKindStateRange, VtProofQueryKindTopSlot, VtProofQueryKindVersion, VtProofQueryKindHistoryFromHead, VtProofQueryKindVersions, VtProofQueryKindHistoryThrough}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtProofQueryKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtProofQueryKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtProofQueryKind])(s, depth, x)
+}
+
 // EncodeVtProofQueryKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtProofQueryKind(x VtProofQueryKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtProofQueryKind", at)
@@ -6624,6 +7660,22 @@ func EncodeVtProofQueryKind(x VtProofQueryKind, at core.Encoding) (core.Value, e
 func DecodeVtProofQueryKind(v core.Value) (VtProofQueryKind, error) {
 	return core.DecodeTextChoice(v, VtProofQueryKind.Valid)
 }
+
+// VtProofQueryKindCodec is VtProofQueryKind's codec (EncodeVtProofQueryKind, DecodeVtProofQueryKind), as composites and entry points take it.
+type VtProofQueryKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtProofQueryKind.
+func (VtProofQueryKindCodec) Encode(x VtProofQueryKind, at core.Encoding) (core.Value, error) {
+	return EncodeVtProofQueryKind(x, at)
+}
+
+// Decode is DecodeVtProofQueryKind.
+func (VtProofQueryKindCodec) Decode(v core.Value) (VtProofQueryKind, error) {
+	return DecodeVtProofQueryKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtProofQueryKindCodec) IsNil() bool { return c == nil }
 
 // VtRootComponent is `vt-root-component` (shared/schemas/proofs-errors.cddl).
 //
@@ -6657,6 +7709,15 @@ func AllVtRootComponent() []VtRootComponent {
 	return []VtRootComponent{VtRootComponentRoot, VtRootComponentState, VtRootComponentHistory, VtRootComponentParent}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtRootComponent) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtRootComponent) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtRootComponent])(s, depth, x)
+}
+
 // EncodeVtRootComponent is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtRootComponent(x VtRootComponent, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtRootComponent", at)
@@ -6666,6 +7727,22 @@ func EncodeVtRootComponent(x VtRootComponent, at core.Encoding) (core.Value, err
 func DecodeVtRootComponent(v core.Value) (VtRootComponent, error) {
 	return core.DecodeTextChoice(v, VtRootComponent.Valid)
 }
+
+// VtRootComponentCodec is VtRootComponent's codec (EncodeVtRootComponent, DecodeVtRootComponent), as composites and entry points take it.
+type VtRootComponentCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtRootComponent.
+func (VtRootComponentCodec) Encode(x VtRootComponent, at core.Encoding) (core.Value, error) {
+	return EncodeVtRootComponent(x, at)
+}
+
+// Decode is DecodeVtRootComponent.
+func (VtRootComponentCodec) Decode(v core.Value) (VtRootComponent, error) {
+	return DecodeVtRootComponent(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtRootComponentCodec) IsNil() bool { return c == nil }
 
 // VtSnapshotPart is `vt-snapshot-part` (shared/schemas/proofs-errors.cddl).
 //
@@ -6692,6 +7769,15 @@ func AllVtSnapshotPart() []VtSnapshotPart {
 	return []VtSnapshotPart{VtSnapshotPartState, VtSnapshotPartHistory}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtSnapshotPart) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtSnapshotPart) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtSnapshotPart])(s, depth, x)
+}
+
 // EncodeVtSnapshotPart is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtSnapshotPart(x VtSnapshotPart, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtSnapshotPart", at)
@@ -6701,6 +7787,22 @@ func EncodeVtSnapshotPart(x VtSnapshotPart, at core.Encoding) (core.Value, error
 func DecodeVtSnapshotPart(v core.Value) (VtSnapshotPart, error) {
 	return core.DecodeTextChoice(v, VtSnapshotPart.Valid)
 }
+
+// VtSnapshotPartCodec is VtSnapshotPart's codec (EncodeVtSnapshotPart, DecodeVtSnapshotPart), as composites and entry points take it.
+type VtSnapshotPartCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtSnapshotPart.
+func (VtSnapshotPartCodec) Encode(x VtSnapshotPart, at core.Encoding) (core.Value, error) {
+	return EncodeVtSnapshotPart(x, at)
+}
+
+// Decode is DecodeVtSnapshotPart.
+func (VtSnapshotPartCodec) Decode(v core.Value) (VtSnapshotPart, error) {
+	return DecodeVtSnapshotPart(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtSnapshotPartCodec) IsNil() bool { return c == nil }
 
 // VtSnapshotRefusal is `vt-snapshot-refusal` (shared/schemas/proofs-errors.cddl): an error family, by kind (VtSnapshotRefusalKind).
 //
@@ -7086,15 +8188,15 @@ func DecodeVtSnapshotRefusal(v core.Value) (VtSnapshotRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "part", DecodeVtSnapshotPart)
+		f0, err := core.Required(f, "part", VtSnapshotPartCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991}.Decode)
+		f2, err := core.Required(f, "maximum", core.Uint64In{Lo: 0, Hi: 9007199254740991})
 		if err != nil {
 			return nil, err
 		}
@@ -7104,7 +8206,7 @@ func DecodeVtSnapshotRefusal(v core.Value) (VtSnapshotRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "key", core.DecodePreview)
+		f0, err := core.Required(f, "key", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -7114,11 +8216,11 @@ func DecodeVtSnapshotRefusal(v core.Value) (VtSnapshotRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "previous", core.DecodePreview)
+		f0, err := core.Required(f, "previous", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "next", core.DecodePreview)
+		f1, err := core.Required(f, "next", core.PreviewCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -7128,11 +8230,11 @@ func DecodeVtSnapshotRefusal(v core.Value) (VtSnapshotRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "previous", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "previous", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "next", DecodeVersionKeyHex)
+		f1, err := core.Required(f, "next", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
@@ -7142,13 +8244,29 @@ func DecodeVtSnapshotRefusal(v core.Value) (VtSnapshotRefusal, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "version", DecodeVersionKeyHex)
+		f0, err := core.Required(f, "version", VersionKeyHexCodec{})
 		if err != nil {
 			return nil, err
 		}
 		return VtSnapshotRefusalVersionAfterHead{Version: f0}, nil
 	}
 }
+
+// VtSnapshotRefusalCodec is VtSnapshotRefusal's codec (EncodeVtSnapshotRefusal, DecodeVtSnapshotRefusal), as composites and entry points take it.
+type VtSnapshotRefusalCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtSnapshotRefusal.
+func (VtSnapshotRefusalCodec) Encode(x VtSnapshotRefusal, at core.Encoding) (core.Value, error) {
+	return EncodeVtSnapshotRefusal(x, at)
+}
+
+// Decode is DecodeVtSnapshotRefusal.
+func (VtSnapshotRefusalCodec) Decode(v core.Value) (VtSnapshotRefusal, error) {
+	return DecodeVtSnapshotRefusal(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtSnapshotRefusalCodec) IsNil() bool { return c == nil }
 
 // VtSnapshotRefusalKind is `vt-snapshot-refusal-kind` (shared/schemas/proofs-errors.cddl).
 type VtSnapshotRefusalKind string
@@ -7203,6 +8321,15 @@ func AllVtSnapshotRefusalKind() []VtSnapshotRefusalKind {
 	return []VtSnapshotRefusalKind{VtSnapshotRefusalKindUntrustedHead, VtSnapshotRefusalKindMissingInitialHead, VtSnapshotRefusalKindRepeatedHead, VtSnapshotRefusalKindAfterHeadVersion, VtSnapshotRefusalKindStateAfterHistory, VtSnapshotRefusalKindWrongHeadStateRoot, VtSnapshotRefusalKindIncompleteHistory, VtSnapshotRefusalKindChunkSize, VtSnapshotRefusalKindNullValue, VtSnapshotRefusalKindKeysOutOfOrder, VtSnapshotRefusalKindVersionsOutOfOrder, VtSnapshotRefusalKindVersionAfterHead}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtSnapshotRefusalKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtSnapshotRefusalKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtSnapshotRefusalKind])(s, depth, x)
+}
+
 // EncodeVtSnapshotRefusalKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtSnapshotRefusalKind(x VtSnapshotRefusalKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtSnapshotRefusalKind", at)
@@ -7212,6 +8339,22 @@ func EncodeVtSnapshotRefusalKind(x VtSnapshotRefusalKind, at core.Encoding) (cor
 func DecodeVtSnapshotRefusalKind(v core.Value) (VtSnapshotRefusalKind, error) {
 	return core.DecodeTextChoice(v, VtSnapshotRefusalKind.Valid)
 }
+
+// VtSnapshotRefusalKindCodec is VtSnapshotRefusalKind's codec (EncodeVtSnapshotRefusalKind, DecodeVtSnapshotRefusalKind), as composites and entry points take it.
+type VtSnapshotRefusalKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtSnapshotRefusalKind.
+func (VtSnapshotRefusalKindCodec) Encode(x VtSnapshotRefusalKind, at core.Encoding) (core.Value, error) {
+	return EncodeVtSnapshotRefusalKind(x, at)
+}
+
+// Decode is DecodeVtSnapshotRefusalKind.
+func (VtSnapshotRefusalKindCodec) Decode(v core.Value) (VtSnapshotRefusalKind, error) {
+	return DecodeVtSnapshotRefusalKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtSnapshotRefusalKindCodec) IsNil() bool { return c == nil }
 
 // VtSnapshotResource is `vt-snapshot-resource` (shared/schemas/proofs-errors.cddl).
 //
@@ -7239,6 +8382,15 @@ func AllVtSnapshotResource() []VtSnapshotResource {
 	return []VtSnapshotResource{VtSnapshotResourceItems, VtSnapshotResourceBytes}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtSnapshotResource) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtSnapshotResource) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtSnapshotResource])(s, depth, x)
+}
+
 // EncodeVtSnapshotResource is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtSnapshotResource(x VtSnapshotResource, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtSnapshotResource", at)
@@ -7248,6 +8400,22 @@ func EncodeVtSnapshotResource(x VtSnapshotResource, at core.Encoding) (core.Valu
 func DecodeVtSnapshotResource(v core.Value) (VtSnapshotResource, error) {
 	return core.DecodeTextChoice(v, VtSnapshotResource.Valid)
 }
+
+// VtSnapshotResourceCodec is VtSnapshotResource's codec (EncodeVtSnapshotResource, DecodeVtSnapshotResource), as composites and entry points take it.
+type VtSnapshotResourceCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtSnapshotResource.
+func (VtSnapshotResourceCodec) Encode(x VtSnapshotResource, at core.Encoding) (core.Value, error) {
+	return EncodeVtSnapshotResource(x, at)
+}
+
+// Decode is DecodeVtSnapshotResource.
+func (VtSnapshotResourceCodec) Decode(v core.Value) (VtSnapshotResource, error) {
+	return DecodeVtSnapshotResource(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtSnapshotResourceCodec) IsNil() bool { return c == nil }
 
 // VtTopSlot is `vt-top-slot` (shared/schemas/proofs-errors.cddl).
 //
@@ -7278,6 +8446,15 @@ func AllVtTopSlot() []VtTopSlot {
 	return []VtTopSlot{VtTopSlotVersion, VtTopSlotStateRoot, VtTopSlotHistoryRoot}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x VtTopSlot) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *VtTopSlot) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[VtTopSlot])(s, depth, x)
+}
+
 // EncodeVtTopSlot is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeVtTopSlot(x VtTopSlot, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "VtTopSlot", at)
@@ -7287,3 +8464,19 @@ func EncodeVtTopSlot(x VtTopSlot, at core.Encoding) (core.Value, error) {
 func DecodeVtTopSlot(v core.Value) (VtTopSlot, error) {
 	return core.DecodeTextChoice(v, VtTopSlot.Valid)
 }
+
+// VtTopSlotCodec is VtTopSlot's codec (EncodeVtTopSlot, DecodeVtTopSlot), as composites and entry points take it.
+type VtTopSlotCodec struct{ core.NoMisuse }
+
+// Encode is EncodeVtTopSlot.
+func (VtTopSlotCodec) Encode(x VtTopSlot, at core.Encoding) (core.Value, error) {
+	return EncodeVtTopSlot(x, at)
+}
+
+// Decode is DecodeVtTopSlot.
+func (VtTopSlotCodec) Decode(v core.Value) (VtTopSlot, error) {
+	return DecodeVtTopSlot(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *VtTopSlotCodec) IsNil() bool { return c == nil }

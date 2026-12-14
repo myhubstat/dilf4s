@@ -137,6 +137,44 @@ object CodePointOrderSuite extends SimpleIOSuite with Checkers {
     }
   }
 
+  test("any keys are taken in the encoded keys' order, the shorter UTF-8 first, each with its value, as far as taken") {
+    val encodedKeys: Ordering[String] = Ordering.by[String, Int](_.getBytes(UTF_8).length).orElse(Utf8Order)
+    forall(Gen.zip(keys, Gen.choose(0, 40))) {
+      case (ks, k) =>
+        val entries = mapOf(ks.distinct)
+        val expected = entries.toVector.sortBy(_._1)(using encodedKeys)
+        expect
+          .same(expected, EncodedOrder.of(entries.iterator).toVector)
+          .and(expect.same(expected.take(k), EncodedOrder.of(entries.iterator).take(k).toVector))
+    }
+  }
+
+  /** A key's WTF-8 bytes, independently: each code point's UTF-8, an unpaired surrogate as the code point it is. */
+  private def wtf8(s: String): Vector[Int] =
+    s.codePoints.toArray.toVector.flatMap { c =>
+      if (c < 0x80) Vector(c)
+      else if (c < 0x800) Vector(0xc0 | c >> 6, 0x80 | c & 0x3f)
+      else if (c < 0x10000) Vector(0xe0 | c >> 12, 0x80 | (c >> 6) & 0x3f, 0x80 | c & 0x3f)
+      else Vector(0xf0 | c >> 18, 0x80 | (c >> 12) & 0x3f, 0x80 | (c >> 6) & 0x3f, 0x80 | c & 0x3f)
+    }
+
+  /** [[keyChar]] and every end of either surrogate range, alone: a caller's key may hold one, though no text can. */
+  private val callerKeys: Gen[List[String]] = {
+    val unit = Gen.oneOf(keyChar, Gen.oneOf("\ud800", "\udbff", "\udc00", "\udfff"))
+    Gen.choose(0, 40).flatMap(n => Gen.listOfN(n, Gen.choose(0, 5).flatMap(l => Gen.listOfN(l, unit).map(_.mkString))))
+  }
+
+  test("a caller's keys, unpaired surrogates too, are taken in the order of their WTF-8 bytes, the shorter first") {
+    val wtf8Order: Ordering[String] =
+      Ordering
+        .by[String, Int](wtf8(_).size)
+        .orElse(Ordering.by[String, Vector[Int]](wtf8)(using Ordering.Implicits.seqOrdering[Vector, Int]))
+    forall(callerKeys) { ks =>
+      val entries = ks.distinct.zipWithIndex.toVector
+      expect.same(entries.sortBy(_._1)(using wtf8Order), EncodedOrder.of(entries.iterator).toVector)
+    }
+  }
+
   test("code-point comparison is the order of the UTF-8 bytes") {
     forall(Gen.zip(keys, keys)) {
       case (a, b) =>

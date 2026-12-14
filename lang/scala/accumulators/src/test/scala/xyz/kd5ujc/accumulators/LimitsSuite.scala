@@ -28,6 +28,10 @@ object LimitsSuite extends FunSuite {
       .and(expect.same(4L * limits.VersionedMaxChunkBytes, limits.MaxProofWeight.toLong))
       .and(expect.same(Long.MaxValue, limits.CanonicalMaxWeight))
       .and(expect.same(Long.MaxValue, limits.MerkleMaxTreeIndex))
+      .and(expect.same(Int.MaxValue.toLong - 8, limits.CanonicalMaxEncodedBytes.toLong))
+      .and(expect.same(limits.CanonicalMaxEncodedBytes.toLong, xyz.kd5ujc.core.canonical.Cbor.MaxEncodedBytes))
+      .and(expect.same(limits.CanonicalMaxRenderBytes.toLong, xyz.kd5ujc.core.canonical.CanonicalJson.MaxRenderBytes))
+      .and(expect.same(BigInt(limits.CanonicalMaxEncodedBytes), Schema.MaxSizeBound))
   }
 
   test("the canonical scale is the digit bound, so every decimal of an accepted scale has a form within it") {

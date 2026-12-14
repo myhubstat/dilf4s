@@ -168,7 +168,8 @@ public final class Signing {
    * @return the key, or the refusal
    */
   public static Result<ExtendedKey, KeyError> slip10Ed25519(byte[] seed, List<ChildIndex> path) {
-    return Args.of(0, BYTES, seed).and(1, ARRAY, path).each(1, CHILD_INDEX, path)
-      .then(KeyError.TypeMismatch::new, () -> Signatures.slip10Derive(seed, List.copyOf(path)));
+    // the list read once, by the bridge: each index as it is taken, then the derivation
+    return Args.of(0, BYTES, seed).and(1, ARRAY, path)
+      .then(KeyError.TypeMismatch::new, () -> Signatures.slip10Derive(seed, path));
   }
 }

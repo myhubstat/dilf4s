@@ -14,7 +14,7 @@ use core::fmt;
 
 use dilf4s_core::cbor::TooLarge;
 use dilf4s_core::codec::MAX_WIRE_PATH;
-use dilf4s_core::generated::codec_errors::NotJson;
+use dilf4s_core::generated::codec_errors::{NotJson, RenderError};
 use dilf4s_core::generated::jlvm_errors as views;
 use dilf4s_core::{CanonicalError, DecodeFailure, Preview, Value};
 use dilf4s_proofs::trie::TrieKeyReason;
@@ -601,11 +601,20 @@ impl fmt::Display for PathRefusal {
 pub enum MalformedReason {
     /// The strict parser or the canonical CBOR decoder refused it.
     Canonical(CanonicalError),
+    /// The strict parser or the canonical CBOR decoder refused the data's text or encoding (jlvm.md section 7, "Inputs
+    /// and results").
+    Data(CanonicalError),
     /// A canonical form that is not a `jlvm-program`, as its generated decoder refuses it: the path is from the form's
     /// root.
     Decode(DecodeFailure),
     /// The surface text is not JSON.
     NotJson,
+    /// A literal or default with no JSON rendering within the rendering bound: a program's surface cannot be written
+    /// ([`crate::render`]).
+    Render(RenderError),
+    /// A literal or default holding text that reads as `0x` hex, which would read back as bytes: a program's surface
+    /// cannot be written ([`crate::render`]).
+    HexTextSurface,
     /// A form's node without its one sub-expression: the evaluator's own fault, never an input's.
     MissingSubexpression,
     /// `object` given other than an object.
@@ -685,12 +694,15 @@ impl MalformedReason {
         use views::JlvmMalformedReason as W;
         match self {
             Self::Canonical(cause) => W::Canonical { cause: cause.clone() },
+            Self::Data(cause) => W::Data { cause: cause.clone() },
             Self::Decode(f) => W::Decode {
                 reason: f.reason.clone(),
                 path: f.path.iter().take(MAX_WIRE_PATH).cloned().collect(),
                 depth: size(f.path.len()),
             },
             Self::NotJson => W::NotJson,
+            Self::Render(cause) => W::Render { cause: cause.clone() },
+            Self::HexTextSurface => W::HexTextSurface,
             Self::MissingSubexpression => W::MissingSubexpression,
             Self::ObjectShape => W::ObjectShape,
             Self::VarPathShape => W::VarPathShape,
@@ -722,10 +734,12 @@ impl MalformedReason {
 
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            Self::Canonical(e) | Self::ObjectKey(e) => Some(e),
+            Self::Canonical(e) | Self::Data(e) | Self::ObjectKey(e) => Some(e),
             Self::Decode(e) => Some(e),
+            Self::Render(e) => Some(e),
             Self::IndexFault(_, e) => Some(e),
             Self::NotJson
+            | Self::HexTextSurface
             | Self::MissingSubexpression
             | Self::ObjectShape
             | Self::VarPathShape
@@ -756,8 +770,13 @@ impl fmt::Display for MalformedReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Canonical(e) => e.fmt(f),
+            Self::Data(e) => write!(f, "the data: {e}"),
             Self::Decode(e) => write!(f, "not a canonical program: {e}"),
             Self::NotJson => f.write_str("not JSON"),
+            Self::Render(e) => write!(f, "a literal has no surface form: {e}"),
+            Self::HexTextSurface => {
+                f.write_str("a literal holding 0x-hex text has no surface form: it would read back as bytes")
+            }
             Self::MissingSubexpression => f.write_str("the form has no sub-expression"),
             Self::ObjectShape => f.write_str("object takes an object: {\"object\": {key: expression, ...}}"),
             Self::VarPathShape => f.write_str("a var path is text, an integer, or an expression computing one"),
@@ -1194,6 +1213,11 @@ pub enum LimitReason {
     CanonicalDepth(u64),
     /// A form heavier than any program's.
     CanonicalWeight(u64),
+    /// A program whose canonical encoding is past the encoding ceiling.
+    ProgramEncoding {
+        /// The encoder's refusal, which holds the ceiling.
+        cause: TooLarge,
+    },
 }
 
 impl LimitReason {
@@ -1213,13 +1237,14 @@ impl LimitReason {
             Self::ProgramDepth(max) => W::ProgramDepth { max: *max },
             Self::CanonicalDepth(max) => W::CanonicalDepth { max: *max },
             Self::CanonicalWeight(max) => W::CanonicalWeight { max: *max },
+            Self::ProgramEncoding { cause } => W::ProgramEncoding { max: size(cause.limit) },
         }
     }
 
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Canonical { cause, .. } => Some(cause),
-            Self::ValueEncoding { cause, .. } => Some(cause),
+            Self::ValueEncoding { cause, .. } | Self::ProgramEncoding { cause } => Some(cause),
             Self::NumberBits { .. }
             | Self::ValueWeight { .. }
             | Self::DedupElements { .. }
@@ -1253,6 +1278,7 @@ impl fmt::Display for LimitReason {
                 write!(f, "the program nests deeper than its canonical form allows ({n} levels)")
             }
             Self::CanonicalWeight(n) => write!(f, "the form weighs more than any program's, {n}"),
+            Self::ProgramEncoding { cause } => write!(f, "the program's encoding: {cause}"),
         }
     }
 }

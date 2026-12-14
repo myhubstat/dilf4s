@@ -1,18 +1,22 @@
-# dilf4s JLVM (language v1, gas schedule v1; schedule v2 in preparation)
+# dilf4s JLVM (language v1, gas schedule v2)
 
 Status: normative. Every operation of language version 1 is specified and available.
-Conformance vectors: `shared/vectors/jlvm_v2.json` (schema `shared/schemas/jlvm-vectors.cddl`). Each case is a program
-and its data, with the outcome (a value's canonical CBOR, or an error's kind and `op`, §3) and the gas used under
-schedule v1. Most are metakit's own test programs, rewritten into this surface and stored as its text. They agree with
-metakit's results, except where §8 says otherwise.
+Conformance vectors: `shared/vectors/jlvm_v3.json` (schema `shared/schemas/jlvm-vectors.cddl`). Each case is a program
+and its data, each given as its text or, where the case says so, its canonical CBOR, with the outcome (a value's
+canonical CBOR, or an error's kind and `op`, §3) and the gas used under schedule v2. Most are metakit's own test
+programs, rewritten into this surface and stored as its text. They agree with metakit's results, except where §8 says
+otherwise.
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
+An informative overview (the machine, what the language can express, and how it compares with the EVM and Untyped
+Plutus Core) is `docs/guides/jlvm.md`.
 
 The JLVM is a strict, metered expression language for ledgers, written in JsonLogic syntax. A result is a function of
-exactly five things:
+exactly six things:
 
-- the program;
-- the input data;
+- the program, as given: its text or its canonical CBOR (§7, "Inputs and results");
+- the input data, as given: its text or its canonical CBOR;
 - the host bindings;
+- the gas limit;
 - the language version;
 - the gas-schedule version.
 
@@ -42,7 +46,7 @@ string's or a number's span is read, so reading costs at most twice the text how
   - Any other single-key object is a parse error.
   - Any other object is a map expression, whose fields are evaluated.
 - **Aliases.** `getKey`, `setKey`, `deleteKey` and `size` are accepted for `get`, `set`, `unset` and `length`. The
-  canonical form records the operation's own name, so an alias never changes a program's identity. `jlvm_v2.json`'s
+  canonical form records the operation's own name, so an alias never changes a program's identity. `jlvm_v3.json`'s
   `aliases` pin each one: the program it writes, the same program with the own name, their one canonical form and
   its identity.
 - **Arrays** are evaluated element-wise. There are no array-form operations.
@@ -67,10 +71,39 @@ Some names read like operations but are not, and are parse errors whose message 
 - `noop`: nothing; omit it.
 
 **Rendering** (`Parser.render`) writes a program's surface text, emitting `{"object": ...}` for each single-key map
-expression. It is exact: parsing the rendered text gives the same program. A literal holding `0x`-hex text, or a
-non-terminating rational, has no surface form and is an error. The value is rendered first and then searched for hex
-text, so a value with both is refused for its rendering (`Malformed` `Render`), and only a value that renders is
-refused for its hex text (`HexTextSurface`).
+expression. It is exact: parsing the rendered text gives the same program, and every program renders.
+
+**Every program has a surface form.** Some canonical values have no JSON surface form:
+- text in `0x`-hex form, anywhere in a value, which would read back as bytes. A map key never reads as bytes, so a key
+  may have that form, and so may text with an uppercase hex digit or an odd number of digits;
+- a rational with no terminating decimal, such as `1/3`;
+- a number past the bounds JSON parsing accepts (`canonical-encoding.md` §3): more than 10,000 significant digits, or
+  more than 10,000 decimal places, such as `1/2^10001`.
+
+A syntax tree whose literal or default holds such a value is not a program (`Malformed`), however it was built, so the
+surface text of every program, and of every identity, can be shown. The check refuses exactly what rendering would
+refuse, and writes nothing:
+- each literal and default is checked for its numbers, then searched for hex text. Its numbers are checked in the
+  order its rendering writes them (an array's items in order, a map's values in code-point order of their keys), and
+  the first with no decimal within the bounds refuses the value (`Render`, holding core's refusal: a `not-json` of
+  `"non-terminating rational"` or `"over-long number"`). So a value with both faults is refused for its numbers, and
+  only a value whose numbers all have a decimal is refused for its hex text (`HexTextSurface`);
+- a number's decimal is never written. Its scale `s` comes from the denominator's factors, as in rendering; past
+  10,000 it has no decimal within the bounds, and otherwise the decimal of `n/d` has at most 10,000 significant digits
+  exactly when `|n|·10^s < d·10^10000`. Bit lengths decide that comparison unless the two sides are within about two
+  bits of each other, and only then are the two products formed. So the check's work on a number grows with the
+  widths of its parts, never with the digits it would write;
+- literals and defaults are checked in the order the text writes them, and the first with no surface form is refused:
+  a computed `var`'s path (and every literal in it) comes before its default, and a map expression's fields come in
+  code-point order of their keys;
+- a literal's rendering is never past core's rendering bound (`Render` `TooLarge`), since a program's size bounds its
+  weight.
+
+Nothing the surface can say is lost: the surface writes no such literal (a `0x`-hex string is bytes, and a JSON number
+is a terminating decimal within the bounds). A program computes hex text or a non-terminating rational where it needs
+one: `{"cat": ["0", "xab"]}` is the text `0xab` (`{"cat": ["0x", "ab"]}` is not: `"0x"` reads as empty bytes, and
+`cat` refuses bytes beside text), and `{"/": [1, 3]}` is 1/3. A number past the JSON bounds is past the number bound
+too (§2): its denominator, or its numerator, is wider than 4096 bits, so no program computes one.
 
 **Canonical form and identity.**
 - A program is the tagged syntax tree of `shared/schemas/jlvm.cddl`, not its JSON text.
@@ -81,15 +114,18 @@ refused for its hex text (`HexTextSurface`).
     segment starts with `$`, or a binding name or segment holding `.` or empty has no text form; such keys are read
     with the exact-segment form `{"var": [[...]]}`;
   - no default is null. Canonical maps drop null, so a null default would encode as no default, which differs for
-    an unbound name (§4.1). The parser reads `{"var": [p, null]}` as no default.
+    an unbound name (§4.1). The parser reads `{"var": [p, null]}` as no default;
+  - every literal and default has a surface form (above), so the canonical form and the surface text are two
+    spellings of one tree: each reads back as the other.
 - **Depth.** A program's canonical form must fit the value depth bound of `canonical-encoding.md`, 256 levels, and
-  so must the JSON text `Parser.render` writes for it, as `CanonicalJson.parse` counts depth. So every program has an
-  identity and an exact rendering. An operation takes two levels (its map and its argument array), so at most 127
-  operations nest, and fewer around deep literals and defaults.
+  so must the JSON text `Parser.render` writes for it, as `CanonicalJson.parse` counts depth: every array and object,
+  an empty one included. So every program has an identity and an exact rendering. An operation takes two levels (its
+  map and its argument array), so at most 127 operations nest, and fewer around deep literals and defaults.
   - Text, structure or canonical form too deep is `Limit`, however the bound is reached.
   - metakit counted evaluated nodes at run time, so an untaken deep branch never counted. Here the program is bounded
     before it runs (§8 #22).
-- **Size.** Compilation uses no gas, so a program's size is bounded before anything else is done: at most 2^18
+- **Size.** Compilation is not metered (a program's bytes are, §7), so a program's size is bounded before it is
+  compiled: at most 2^18
   (`Program.MaxSize`), counting one per expression, plus the weight of each literal and default, plus the length in
   UTF-16 code units of each object key, binding name and path segment, plus one per segment. A larger program is
   `Limit`. `let` carries its scope forward in one pass, in a sorted set of names. Checking the canonical form builds
@@ -113,11 +149,15 @@ that form's CBOR (`Parser.decode`). The refusals come in this order, which is no
    default cannot occur: the canonical form drops a null entry, so `{"var": "a", "default": null}` reads as
    `{"var": "a"}`.
 7. The rendered surface's depth, and the canonical form itself, as for every program.
+8. A literal or default with no surface form is `Malformed` (`Render` or `HexTextSurface`): of several, the first
+   the text writes (above). This is the costliest check, since it factors every rational's denominator (above), so
+   it comes last.
 
-`jlvm_v2.json`'s `decodings` pin the order, each a form built with shared parts.
+`jlvm_v3.json`'s `decodings` pin the order, each a form built with shared parts.
 
 **Compilation.** Before evaluation, a program is checked into its evaluation form. These are parse errors
-(`Malformed`), reported with no gas used:
+(`Malformed`), reported with the gas the inputs' charges took (§7, "The order of an evaluation"); compilation itself is
+not metered:
 - the shape of `if`, `let` and every callback form;
 - binding names, and a plain path naming a `let` binding in scope;
 - an array headed by an operation's name (above);
@@ -235,14 +275,15 @@ An evaluation ends with a value or one of the following errors. **Either way it 
 | `OutOfGas` | The gas limit was reached. |
 
 **What conformance compares** (`conformance.md` §1-3). The whole error, as `shared/schemas/jlvm-errors.cddl` types
-it and `jlvm_v2.json` records it: its kind, and for `Type`, `Arity`, `Arithmetic`, `Domain` and `Crypto` its
+it and `jlvm_v3.json` records it: its kind, and for `Type`, `Arity`, `Arithmetic`, `Domain` and `Crypto` its
 **`op`**: where it arose, the wire name of the operation that refused (its own name, never an alias), or `var` for the
 read of a computed path (§4.1: a path that is neither text nor an array, text that does not parse as a path, or a
 segment of the wrong kind or wider than 64 bits). The innermost operation that refuses names it:
 `{"+": [1, {"abs": "x"}]}` is `Type` with `op` `abs`. Every kind but `OutOfGas` holds a typed **reason**, normative
 wherever a vector records it, and never free text:
 
-- `Malformed`: the text's canonical refusal (`Canonical`), the canonical form's decode refusal with its first 16 path
+- `Malformed`: the program text's canonical refusal (`Canonical`), the data's, as text or canonical CBOR (`Data`),
+  the canonical form's decode refusal with its first 16 path
   steps and depth (`Decode`), a value with no JSON surface (`Render`, `HexTextSurface`), or the surface rule the program
   breaks (a `var` path or default, a spread, a binding, an array headed by a call's name, a form's argument count, a
   removed or unknown operation), each name the caller wrote previewed (`conformance.md` §8);
@@ -264,12 +305,13 @@ wherever a vector records it, and never free text:
   or a gas limit that is negative or over the maximum (`GasRange`, by its bit length).
 
 Every reason, role, construct, path refusal, call name and argument count a program's text or canonical form can
-reach has a row of `jlvm_v2.json`. The other reasons no input reaches, and no row holds them:
+reach has a row of `jlvm_v3.json`. The other reasons no input reaches, and no row holds them:
 - the evaluator's own faults: `NotJson`, `MissingSubexpression` and `UnsupportedOperation` (`Malformed`), which a
   parsed program never reaches, `Unavailable` (`Crypto`), a cryptographic operation the evaluator has no
   implementation of, and `IndexFault` (`Malformed`), an operation's deduplicating index found inconsistent (the Rust
   SDK's, whose lints keep that index fallible);
-- rendering a program's surface (`Render`, `HexTextSurface`), which no evaluation does;
+- a literal's rendering past core's rendering bound (`Render` holding `TooLarge`), which a program's size bound keeps
+  every literal under (§1);
 - programs built through an SDK's API, which neither the surface nor the canonical form reads as: a `var` path with no
   text form (`UnspellablePath`), a null default (`NullDefault`; the canonical form drops null, so a null default reads
   as none), an object key that is not text (`ObjectKey`), a program deeper than the depth bound (`ProgramDepth`; the
@@ -280,11 +322,12 @@ reach has a row of `jlvm_v2.json`. The other reasons no input reaches, and no ro
 
 **Which refusal comes first.** An operation checks its evaluated arguments in a fixed order, and where more than one
 check fails, the first is reported. The order is per operation, and part of the language; in particular (these
-examples are normative, though the vectors do not yet combine both failures in one case):
+examples are normative, and `jlvm_v3.json`'s `dilf4s refusal order` rows pin each):
 - `+`, `-` and `*` check every operand's kind and width, left to right, before any arithmetic, and `-` then checks
   its arity: `{"+": [8e9999, "a"]}` is `Limit` (the first operand is too wide), not `Type`, and
   `{"+": [1e1233, 1e1233, "a"]}` is `Type` (the third operand is refused before the too-wide sum is formed);
-- `!`, `!!` and the equality operations take any kinds, so they check only their arity;
+- `!`, `!!` and the equality operations take any kinds, so they check only their arity (the sweep's rows, `! 2 ×`,
+  `!! 2 ×` and `== 1 ×` each kind, are `Arity`; `== 2 ×` each kind is a value);
 - `unique` checks its arity, then that its argument is an array, then the array's length (§2); `intersect` checks its
   arity, gives `true` for a null first argument and `false` for an array and a null (§5), and otherwise checks that
   both are arrays, first then second, before either length, first then second: `intersect` of an array past 2^22
@@ -389,11 +432,25 @@ path:
   - a callback name: `$current`, `$index` or `$accumulator`.
 - Inner bindings shadow outer ones.
 - An unbound name is `Malformed`, unless a default is given.
+- A name bound to null is bound, whether a host or a `let` binds it: it reads as null, and so does a path into it,
+  and a default replaces that null as it replaces a null in the data. Only a name with no binding at all is
+  `Malformed`. So a host passes a binding to null as it passes any other, never drops it, and `zk-jlvm.md` §2
+  commits it with the rest. The `dilf4s host bindings:` rows of `jlvm_v3.json` pin each case.
 - The host supplies its context this way (decision B): for example, the ottochain adapter binds `ordinal`,
   `epochProgress` and `lastSnapshotHash`, rather than putting them in the data.
 - Host bindings must be identical on every node that evaluates the program: consensus context such as the snapshot
   ordinal, never wall-clock time or any other per-node value. Deadlines are counted in ordinals; a time a caller
   asserts is part of the input data.
+- Host bindings are read as the host gives them, by name, and never merged: no binding is dropped or replaced. Before
+  the program or the data is charged or read, with no gas used, an evaluation refuses, in this order: a gas limit
+  outside its range (`Limit`, §7); a name the host gives twice, two keys of the same text (`Malformed`
+  `DuplicateBinding`); a name that is not text, one holding a lone surrogate (`Malformed` `BindingName`, previewed),
+  the first such name in code-point order with a lone surrogate as its own code point. Only then are the program and
+  the data charged and read and the program compiled (§7, "The order of an evaluation"). The bindings are read once,
+  after the limit, so the names checked are the names bound: an SDK that checks each binding's host type (the Java binding each entry for null, the Python binding each
+  entry's `str` name and `Value`) does so then, before the names; one that need not reads none past the second
+  appearance of a name given twice. A host whose map cannot hold either refusal (a Rust `BTreeMap<String, _>`) never
+  reaches it.
 
 ### 4.2 Lazy forms
 
@@ -690,16 +747,17 @@ A versioned trie (`versioned-trie.md`) is verified with these same trie ops. Its
 
 ## 7. Gas
 
-**Schedules.** A schedule is versioned data (`Gas.scala`, `GasSchedule.V1`). It holds:
+**Schedules.** A schedule is versioned data (`Gas.scala`, `GasSchedule.V2`). It holds:
 - for every operation, a base charge, a per-unit charge and a size unit;
 - optionally, a rate of their own for particular argument positions, and further rates charged on every argument;
 - the scalar charges `literal`, `element`, `varAccess`, `perPathSegment`, `callbackRun` and `rendering`.
-- from schedule v2, the rates for what an evaluation reads and returns (`IoCharges`, "Inputs and results" below).
+- the rates for what an evaluation reads and returns (`IoCharges`, "Inputs and results" below).
 
 **What gas pays for.** Gas meters the work a validating node does to execute a program, on every supported node backend:
 the JVM (the reference, the primary server backend) and Rust (`lang/rust/jlvm`). Prover, SP1-guest and client costs play
-no part. Every charge is at least the work's cost on the **slowest** backend, so no backend is underpaid and no
-operation is cheaper than its work (a denial-of-service vector).
+no part. Every charge is at least the work's cost on the **slowest** backend, within the 5% of measurement tolerance at
+which a rate stays (§7, "Changing a rate"), so no backend is materially underpaid and no operation is cheaper than its
+work (a denial-of-service vector).
 
 **The anchor.** `secp256k1_verify` of an 18-byte message is the unit everything is priced against: its own charge
 (`7200 + weight`, 7,318 gas) is what it costs on each backend. Every other charge is the work's time **as a ratio to
@@ -735,15 +793,17 @@ by `GasRatios export`), through the evaluator on the direct driver:
   CPU with `-Xms4g -Xmx4g -XX:+UseSerialGC -XX:+AlwaysPreTouch` (`GasRatios.Reference`; `tools/gas/calibrate.sh`
   runs the calibration). Before it measures, `GasRatios measure` checks the settings in effect, whatever flags set
   them: Java 21, the HotSpot heap sizes, pre-touch and collector, no `ActiveProcessorCount`, and a CPU affinity of
-  exactly one CPU. It refuses any other configuration and names this one in its output. A capacity measurement may
-  declare another fixed heap, which its output then names instead; such a run is not the reference configuration. The serial collector runs
-  every collection on the measuring core, inside the round of the allocation that caused it, so collection is paid
-  by the work that allocated and no collector thread competes with a round. The heap is fixed and touched in full at
-  start, so it never resizes and no round meets a first-touch page fault. 4 GiB holds the calibration's live set
-  (about 1.4 GiB after each young collection: maps of 2^20 entries, texts of 64,000 units) in the old generation
-  with room, so no full collection runs while rounds are timed. Rust runs the release build, pinned to one CPU. A
-  node that runs the JVM otherwise (another collector, a smaller heap, collector threads sharing its cores) is
-  outside this guarantee: its costs can differ in either direction, and it must measure its own.
+  exactly one CPU. It refuses any other configuration and names this one in its output. A run may declare another
+  fixed heap, which its output then names instead; such a run is not the reference configuration. A capacity
+  measurement does so to find the heap a size needs; a measuring run does so where collections at 4 GiB land inside
+  its baselines (the level-built trees of "Walks"), and its readings are indicative ("Changing a rate", rule 1). The
+  serial collector runs every collection on the measuring core, inside the round of the allocation that caused it, so
+  collection is paid by the work that allocated and no collector thread competes with a round. The heap is fixed and
+  touched in full at start, so it never resizes and no round meets a first-touch page fault. 4 GiB holds the
+  calibration's live set (about 1.4 GiB after each young collection: maps of 2^20 entries, texts of 64,000 units) in the
+  old generation with room, so no full collection runs while rounds are timed. Rust runs the release build, pinned to
+  one CPU. A node that runs the JVM otherwise (another collector, a smaller heap, collector threads sharing its cores)
+  is outside this guarantee: its costs can differ in either direction, and it must measure its own.
 - **Statistics.** A case's ratio in a process is the median over its rounds, with a bootstrap 95% interval, cross-
   checked against `case/reference × reference/anchor`. The JVM runs ten processes and Rust three, more where a
   price-setting case's processes are more than 5% apart. A process's heap and code layout move an operation by up to
@@ -755,9 +815,30 @@ by `GasRatios export`), through the evaluator on the direct driver:
   measurements, for cases added after a full run. A case is converged when its interval is within ±5% and the
   cross-check agrees within 5%.
 - **Pricing.** A base and per-unit rates are fitted to cases at small and large sizes and at adversarial shapes (keys
-  sharing long prefixes, deep maps, worst-case substring searches, long trie keys, ground VRF counters), so that each
-  charge is at least the measured cost. Where the data lie far below a charge, the charge is lowered to within about
-  2× of it. A per-unit rate of 1 is the floor for work that grows with its input.
+  sharing long prefixes, deep maps, trees whose nodes lie scattered in memory, worst-case substring searches, long trie
+  keys, ground VRF counters), so that each charge is at least the measured cost, within the 5% at which a rate stays
+  ("Changing a rate", rule 1). Where even an operation's slowest case lies far below its charge, the charge is lowered
+  to within about 2× of that case ("Changing a rate", rule 4); ordinary inputs may lie much further below. A per-unit
+  rate of 1 is the floor for work that grows with its input.
+- **Changing a rate.** A program's gas budget is set against the rates in force, so rates move only on this evidence,
+  by these rules:
+  1. From 2026-12-13, a rate is raised when, and only when, hosted runs show a case more than 5% above its charge, the
+     tolerance within which a case converges: a converged process, or, on a backend whose processes cannot converge on
+     the case (as the JVM's did not on the level-built trees that priced the walks, whose collections land in the
+     baselines), processes that far above it in two independent runs. Within 5% the rate stays, as `dataByte`'s does
+     (below). Rates set before then stand as recorded (`ed25519_verify_strict`'s base rose on a reading 3.6% above).
+  2. Every operation whose work walks a value's tree node by node keeps cases among `tools/gas/shape.py`'s suites
+     whose trees lie scattered in memory ("Walks" below): a charge sees a value's weight, never where its nodes lie.
+     Operations that share one walk share its cases: `!=`, `===` and `!==` evaluate `==`'s. An operation whose rate is
+     at least ten times the slowest walk measured per unit of weight is exempt: `sigma_verify` walks its proposition
+     at 450 a unit, against about 26 for the slowest walk measured on the code in force (`resultByte`'s chains of
+     nested arrays around a zero, about a byte a unit of weight).
+  3. A raise covers the highest reading of the case in every hosted run of it on the code it prices, at whatever heap
+     it ran, converged or not, rounded up: not only the latest run's. A run of code since replaced prices nothing
+     (`resultByte`'s readings of 2026-12-02 predate its encoder's rewrite of 2026-12-05).
+  4. A rate is lowered only deliberately, several at once from one campaign, never as a side effect of a run. A lower
+     rate breaks no program; a raised one breaks budgets set under the old one, so a raise goes to the highest reading
+     (rule 3) and a lowering stops above it.
 
 **The default limit** is 2^24 = 16,777,216 gas, Ethereum's per-transaction cap (EIP-7825): about 70 ms of work on the
 JVM and 140 ms on Rust on the reference machine. Hosts pass their own limit per evaluation.
@@ -766,9 +847,10 @@ JVM and 140 ms on Rust on the reference machine. Hosts pass their own limit per 
 - A limit at the maximum is metered like any other. Amounts saturate above every limit, so `OutOfGas` can occur at
   any limit, and the gas used is exact.
 - A limit outside that range is `Limit`, with no gas used: a larger one, or a negative one where a host's types can
-  hold it (a host's arithmetic gone below zero is refused, never taken as 0). It is checked once the program, data
-  and bindings are read and before the program is compiled: text that does not read is refused as it would be under
-  any limit, and a program that reads but does not compile is `Limit`.
+  hold it (a host's arithmetic gone below zero is refused, never taken as 0). It is checked first, before the
+  bindings' names and before any byte of the program or the data is charged or read ("The order of an evaluation"
+  below): a program or data that would not read, and a program that would not compile, are `Limit` under such a
+  limit.
 - Hosts cap the limits they accept. "As much gas as possible" means the host's own cap, which the host resolves before
   it evaluates.
 
@@ -817,7 +899,7 @@ a 4096-bit rational result.
 - **Comparisons.** `min` and `max` fold left, keeping the first of equal operands, once every operand is read as a
   number (a non-numeric operand is `Type` before any comparison). Each comparison after the first compares the
   accumulator again, and pays the operation's own rate on it first (`perUnit(op) × weight`, 1 per unit of the
-  accumulator's weight), without the `RationalWeight` and per-operand rates an operand pays ("Provisional prices"
+  accumulator's weight), without the `RationalWeight` and per-operand rates an operand pays ("Campaign prices"
   below has the measurements). The operands are paid by the size charge.
 - **Rendering numbers** (`cat`, `join`): `rendering` per unit of `(6 + ⌊b/64⌋)^2` for each number rendered, where `b`
   bounds the bits of its decimal expansion: the numerator's bits for an integer, and `bits(p) + ⌊(7 bits(q) + 2)/3⌋`
@@ -846,9 +928,9 @@ a 4096-bit rational result.
   checked after the size charge and the kind checks, before any key is built, and the rates cover an array at that
   bound.
   A collection's encoding is built once, within 32 bytes per unit of its weight (no encoding is longer) and never
-  past 2^31 - 9 bytes (the reference's encoding ceiling, `conformance.md` §4): on every backend, a collection whose
+  past 2^31 - 9 bytes (the encoding ceiling, `conformance.md` §4): on every backend, a collection whose
   encoding would be longer is a `Limit`, refused from its weight when the weight is over 2^31 - 9. `intersect` keys
-  its second array whole, then its first only up to the first element missing from the second. `jlvm_v2.json` pins
+  its second array whole, then its first only up to the first element missing from the second. `jlvm_v3.json` pins
   both, past the ceiling.
 
 GasCalibration measures these with the argument `metering`.
@@ -872,7 +954,28 @@ GasCalibration measures these with the argument `metering`.
 | `let` | `base(let) + element × Σ (1 + ⌊len(name)/32⌋)` over the bindings (each binding is an insertion into the scope, and comparing names costs like a path segment), then the bindings and the body. |
 | Callback | `base(op)`, then the collection, then `perUnit(op) × elements`, then for each body run: `callbackRun` plus the body. `map` checks each body's value against the result-weight bound before the next run (§4.3). For `some` with a quorum, `min` is evaluated after the collection. For `reduce`, `initial` is evaluated after the collection. |
 
-A program that does not compile uses no gas.
+**The order of an evaluation.** An evaluation checks, charges and reads in this order. Each refusal reports the gas
+the charges before it took (§3), and `OutOfGas` the whole limit:
+1. the gas limit's range: `Limit`, with no gas used ("The limit's range" below);
+2. the host bindings' names (§4.1): `DuplicateBinding`, then `BindingName`, with no gas used;
+3. `programByte` per byte of the program as given, then `dataByte` per byte of the data as given, each from its length
+   alone, before any byte of either is read: a charge past the limit is `OutOfGas`, whatever the bytes hold;
+4. the program read: its text parsed, each literal's exponent charged as the parser reaches it, or its canonical CBOR
+   decoded, each non-integer rational charged as the decoder reaches it; then §1's checks of the text or of the
+   canonical form. A refusal is `Malformed` or `Limit`;
+5. the data read, the same way: a refusal of its text or of its encoding, its depth included, is `Malformed` `Data`;
+6. the program compiled (§1, "Compilation"): `Malformed`;
+7. the run, each charge before the work it pays for (above);
+8. the result's charge ("Inputs and results").
+
+So a program that does not compile uses the charges of steps 3 to 5, and a program or data that does not read the
+charges taken before its refusal. The data are read before the program is compiled: of data that do not read and a
+program that does not compile, the data's refusal is reported. A compiled program (an SDK's `Compiled`, read once and
+evaluated many times) records the bytes and units its read was charged: an evaluation of it takes its bytes' charge in
+step 3 and its units' charges at once in step 4, and a compiled program reads without refusal, so its outcome and gas
+are those of the same input read again. An input's length, too, need be measured only as far as the gas left pays for
+(a host string's UTF-8 length is not stored), so the gas an `OutOfGas` at a byte charge would have needed is
+informative, as every `required` is (§3).
 
 **`ecvrf_verify`** runs RFC 9381's try-and-increment hash-to-curve before it checks the proof, and an attacker can
 choose `alpha`: one whose first `k` counters fail takes about `2^k` attempts to find, and then serves forever. Its base
@@ -881,72 +984,125 @@ for hashing `alpha` once: an implementation hashes the prefix `suite || 01 || Y 
 that state for each counter, since hashing `alpha` again per counter would make a ground `alpha` cost its weight 64
 times.
 
-**Inputs and results (schedule v2, provisional).** Schedule v1 charges nothing for reading a program or its data, and
-nothing for the size of the encoding a result has, so three costs a validating node pays are unmetered. A canonical
-form of maximal-width rationals costs the JVM about 7 µs a byte to decode (a gcd per rational, `canonical-encoding.md`
-§1), and a 2.1 MB form that evaluates for 10 gas takes seconds; `7e-9999` costs a fraction of a millisecond to convert
-and nothing in gas; and sharing lets a result of weight under the bound (§2) encode to 165 MB for about 3,600 gas.
-Schedule v2 adds five rates, each charged before the work it pays for, from a size known before that work:
-- **Input bytes.** `programByte` per byte of the program as given (its text or canonical form), and `dataByte` per
-  byte of the data's encoding as given. A program's bytes are parsed or decoded and then compiled, which costs the JVM
-  about four times as much a byte as reading data, so each has its own rate. Charged first, from the lengths alone,
-  before any byte is decoded or parsed. Under a schedule with these rates the limit is therefore checked (`Limit`, no
-  gas used) before the inputs are read, not after as in v1.
-- **Rationals.** `inputRationalLimbs2` per unit of `(GcdLimbs + ⌊n/8⌋ + ⌊d/8⌋)^2` for each non-integer rational an
+**Inputs and results.** Schedule v2 charges for what an evaluation reads and returns: without these charges, three
+costs a validating node pays would be unmetered. A canonical form of maximal-width rationals costs the JVM about 7 µs a
+byte to decode (a gcd per rational, `canonical-encoding.md` §1), and a 2.1 MB form that evaluates for 10 gas takes
+seconds; `7e-9999` costs a fraction of a millisecond to convert; and sharing lets a result of weight under the bound
+(§2) encode to 165 MB for about 3,600 gas. Five rates pay for them, each charged before the work it pays for, from a
+size known before that work:
+- **Input bytes.** `programByte` per byte of the program as given (its text or its canonical CBOR), and `dataByte` per
+  byte of the data as given. Text counts its UTF-8 bytes; a host string that can hold a lone surrogate (Scala, Java,
+  TypeScript) counts one as WTF-8 does, 3 bytes. A program's bytes are parsed or decoded and then compiled, which
+  costs the JVM about four times as much a byte as reading data, so each has its own rate. Charged first, from the
+  lengths alone, before any byte is decoded or parsed ("The order of an evaluation").
+- **Rationals.** `inputRationalLimbs2` per unit of `(GcdLimbs + L(n) + L(d))^2` for each non-integer rational an
   input holds, where `n` and `d` are the encoded widths in bytes of its numerator and denominator: a bignum's (tag 2
   or 3) byte-string length, or the head argument's width (0, 1, 2, 4 or 8) for a part of major type 0 or 1, as the
-  encoding states them. Charged when the decoder reaches the rational, before it is built or its gcd taken.
+  encoding states them. `L(w)` is 0 for `w ≤ 8`, a value below 2^64 held in its head, and `⌈w/8⌉` otherwise, a
+  bignum's payload in whole limbs of 8 bytes rounded up: a canonical bignum has at least 9 bytes (a shorter one is
+  `BignumInRange`), so `L` is 2 or more for one, and payloads of `8k + 1` to `8k + 8` bytes count `k + 1`. A part in its
+  head counts no limbs because `GcdLimbs`' fixed 8 covers their gcd at its slowest: on its 64 units,
+  `−(2^64 − 3)/(2^63 + 3)`, whose parts take the JVM's binary gcd 63 iterations (the most for 64-bit parts; a pair
+  taking 33 rather than 32 of them on two-int operands times the same), measures at most 4.12 gas a unit (run
+  48667793456, whose bignum parts measure at most 4.21), `(2^63 + 1)/2^63` 2.40 and `1/3` 1.23. Charged once the decoder
+  has read the rational whole and checked its shape, before its lowest terms are checked and before it is built: its
+  shape's refusals (`RationalNotPair`, `RationalNotInteger`, `BignumNotBytes`, `UnexpectedEnd`, `BignumLeadingZero`,
+  `BignumInRange`, `RationalTooWide`, `RationalDenominator`) come first, with no rational charge, and
+  `RationalNotReduced` after it. A rational in text pays no rational charge: a decimal reduces by its 2s and 5s, a few
+  divisions the byte and exponent rates pay for.
 - **Exponents.** `literalExponent` per unit of each number literal's exponent magnitude in a program's or the data's
   text (the units the JSON exponent budget counts, `canonical-encoding.md` §3). Charged when the parser reaches the
-  literal, before it is converted.
+  literal, after the checks of its form, its digits, its scale and the exponent budget (an `InvalidNumber` of any of
+  them comes first, with no exponent charge) and before it is converted, so `IntegerTooWide` and `RationalTooWide`
+  come after the charge. An encoding pays no exponent charge.
 - **Result bytes.** `resultByte` per byte of the result's canonical encoding, after the result is computed and before
   it is returned; a failed evaluation pays none. Its length is checked against `p = ⌊left / resultByte⌋`, the bytes the
-  gas left pays for, and against 2^31 − 9 bytes (the reference's encoding ceiling, `conformance.md` §4), a cap this
+  gas left pays for, and against 2^31 − 9 bytes (the encoding ceiling, `conformance.md` §4), a cap this
   charge applies whatever a host's encoder can write. The work of that check is bounded by the smaller of the two:
   a weight over it is refused from the cached weight, and otherwise the length is measured in work linear in the
   weight (no encoding is shorter than its value's weight), so a shared structure is paid as the encoding it expands
   to. An encoding longer than either is `OutOfGas` with
   `required` the gas used plus `resultByte × (p + 1)`, and the whole limit used.
-The result charge is in place in all three evaluators, taken only by a schedule that has these rates; the input
-charges are specified here and not yet charged by any implementation, and no published schedule has the rates yet.
-The input charges are a property of the bytes read: a program read once and evaluated many times pays them with every
-evaluation, as a node does that reads the program with each call. They count towards the gas used like any other
-charge; over the limit they are `OutOfGas`, and nothing past the charge is read.
 
-The rates are provisional until schedule v2 activates. They come from the hosted-runner calibration campaign of
-2026-12-02, and `resultByte` from two of 2026-12-05: each case is the node's own work on an input or result of that kind
-(a program parsed or decoded and compiled, data parsed or decoded, a result measured and encoded), timed against the
-anchor as Calibration describes, and each rate is the highest process's gas per unit at the higher backend, rounded up.
-The JVM is the higher backend for every rate: Rust is about 1.7 to 1.8 times lower for exponents and rationals, and
-about 3 to 9 times lower per byte. `programByte` is 100,000 integer literals parsed and compiled, 207.5 a byte (a map
-expression decoded, 192.6); `dataByte` a map of 46,656 short keys parsed, 48.8 a byte (decoded data at most 46.3);
-`inputRationalLimbs2` 64 rationals of 4096-bit parts decoded, 2.89 a unit, and rationals of 256-bit parts net of
-decoding a same-length byte string, 2.98; `literalExponent` 64 `7e-9999` literals in a program, 5.62 a unit (`7e-9`
-measures 12.9 a unit, but that is a fixed cost of about 116 gas a literal, which its 4 bytes pay at `programByte`);
-`resultByte` 1024 chains of 250 nested arrays, built a level at a time, encoded, 26.2 a byte (Xeon 6975P-C). That figure
-is the highest of 360 JVM processes on seven CPU models (runs 47580313205 and 47583292770, 120 jobs of three processes),
-with no model above it. The slowest shape is a deep value whose nodes lie in memory a level at a time, walked depth
-first as the encoding's order requires (likely poor cache locality; the runners expose no cache counters to confirm it):
-the Xeon models measure about 10 to 26 a byte on it and the EPYC models at most 13.9, and every other result shape at
-most 8.2. Schedule v1 is unchanged: its evaluations charge none of these.
+The input charges are a property of the bytes read: a program read once and evaluated many times pays them with every
+evaluation, as a node does that reads the program with each call ("The order of an evaluation", a compiled program).
+They count towards the gas used like any other charge; over the limit they are `OutOfGas`, and nothing past the
+charge is read.
+
+**Inputs given as values.** A host may give the program as a program it holds (parsed, or compiled from one) and the
+data as a value. Each is charged as its canonical CBOR given would be: `programByte` or `dataByte` per byte of its
+canonical encoding, and `inputRationalLimbs2` per unit of each non-integer rational in it, at the widths its encoding
+states; no exponent charge. An evaluation of values therefore has the outcome and the gas of the same evaluation given
+their canonical CBOR. A value's length is measured within the bytes the gas left pays for, so a value built with shared
+parts is never walked past them.
+
+**Host bindings are never charged:** they are the node's own context, given as values, not bytes an evaluation reads.
+
+The rates come from the hosted-runner calibration campaign of
+2026-12-02, `resultByte` from two of 2026-12-05 and `inputRationalLimbs2` from three of 2026-12-10: each case is the
+node's own work on an input or result of that kind (a program parsed or decoded and compiled, data parsed or decoded, a
+result measured and encoded), timed against the anchor as Calibration describes, and each rate is the highest process's
+gas per unit at the higher backend, rounded up. The JVM is the higher backend for every rate: Rust is about 1.7 to 1.8
+times lower for exponents, 1.8 to 3.8 times lower for rationals of bignum parts (more for wider parts) and 1.8 to 10
+times for parts held in their heads (least for their slowest gcd), and about 3 to 9 times lower per byte. `programByte`
+is 100,000 integer literals parsed and compiled, 207.5 a byte (a map expression decoded, 192.6); `dataByte` a map of
+46,656 short keys parsed, 48.8 a byte (decoded data at most 46.3); `inputRationalLimbs2` rationals of consecutive
+Jacobsthal numbers decoded (a worst case of the binary gcd, which the JVM and Rust run on parts this close in length),
+each at the widest parts of its charge, 4.26 a unit at 72-byte parts (Xeon 6975P-C; run 48648228233, 16 JVM jobs of
+three processes). Without that job the highest is 4.23, and each CPU model's highest lies between 4.05 and 4.26; parts
+of 64 to 112 bytes all measure 4.20 to 4.26, wider and narrower ones less. Run 48634846174, which timed parts one byte
+narrower besides the 32- and 512-byte ones, gives 4.07 counted the same way, and run 48667793456, which adds the slowest
+gcd of parts in their heads, 4.21 (80-byte parts, Xeon 6973P-C); `literalExponent` 64 `7e-9999` literals in a program,
+5.62 a unit (`7e-9` measures 12.9 a unit, but that is a fixed cost of about 116 gas a literal, which its 4 bytes pay at
+`programByte`); `resultByte` 1024 chains of 250 nested arrays, built a level at a time, encoded, 26.2 a byte (Xeon
+6975P-C). That figure is the highest of 360 JVM processes on seven CPU models (runs 47580313205 and 47583292770, 120
+jobs of three processes), with no model above it. The slowest shape is a deep value whose nodes lie in memory a level at
+a time, walked depth first as the encoding's order requires (likely poor cache locality; the runners expose no cache
+counters to confirm it): the Xeon models measure about 10 to 26 a byte on it and the EPYC models at most 13.9, and every
+other result shape at most 8.2.
+
+`programByte` was measured again on 2026-12-11, once Scala's typed encoders ran as one loop: runs 48731311574 and
+48756513555 timed 100,000 integer literals parsed and compiled in 192 JVM processes (64 jobs of three processes on seven
+CPU models), and runs 48731309402 and 48756509543 timed the tree before that change the same day (48 jobs). The highest
+converged process is 199.8 a byte (EPYC 9V45). The highest of any, 202.2 (EPYC 9V74), did not converge: of its 61
+rounds, 34 were accepted, at 174.3, and 3 of the 26 rejected by their probes alone agreed within 5% at 202.2, a minority
+mode, which `ratios.py` prices and leaves unconverged; six more jobs on that model measured at most 183.5 and did not
+reproduce it. Priced as Calibration describes, from the highest process, the case gives 203. On the tree before, it
+measures at most 379.2: on each of the six CPU models both trees drew, the highest converged process is 1.84 to 2.59
+times the new tree's and the median of its job medians 2.07 to 2.78 times, and over all models the highest converged
+process is 1.90 times. Job medians vary more on the new tree, 122 to 200 (a factor of 1.63) against 290 to 373 (1.28).
+`programByte` stays 208, which covers every process measured on the new tree, 2.9% above 202.2. The typed encoder loop
+removed the slowdown that walking Scala's generated models on stacks of their own had brought, and against 208, set from
+207.5 before that, a rate from these runs, 203, would save 2.4% (3.8% at the highest converged process's 200), within
+the spread between VMs.
+
+`dataByte` was measured in the same runs. On the new tree its highest process is 51.21 a byte, converged (EPYC 9V45, a
+map of 46,656 short keys parsed), which rounds up to 52; on the tree before, the highest is 50.25 (Xeon 6973P-C, 262,144
+empty texts decoded, unconverged) and the highest converged 49.75 (the map of short keys, EPYC 9V45). `dataByte` stays
+49, about 4% below the slowest model measured (51.21 is 4.5% above 49): a known undercharge, within the 5% at which a
+rate stays ("Changing a rate", rule 1). It also stayed 49 after the re-run of 2026-12-03 (run 47014930836), whose 49.12
+rounded up to 50; this undercharge is larger.
 
 <!-- io-charges: generated from IoCharges.V2 by IoChargesGen; do not edit -->
 
-Schedule v2, inputs and results (provisional): `programByte` 208, `dataByte` 49, `inputRationalLimbs2` 3, `literalExponent` 6, `resultByte` 27.
+Schedule v2, inputs and results: `programByte` 208, `dataByte` 49, `inputRationalLimbs2` 5, `literalExponent` 6, `resultByte` 27.
 
 <!-- io-charges: end -->
 
-**The table.** Every operation's charges in schedule v1 (the charge points above say when each is taken).
+**The table.** Every operation's charges in schedule v2 (the charge points above say when each is taken).
 
-**Provisional prices.** The dedup rates (`unique` and `intersect`: per element plus per unit of weight), `min`'s and
+**Campaign prices.** The dedup rates per element (`unique` and `intersect`), `min`'s and
 `max`'s per-operand rate and accumulator charge, `map`'s per-element rate and `ed25519_verify_strict`'s base come from
 the hosted-runner calibration campaigns of 2026-12-02 (the dedup rates: its 2026-12-03 follow-up at 2^21 to 2^23
 integers), at the highest JVM process (the JVM is the higher backend for each), rounded up:
 - `unique`: 2^22 permuted integers, the bound (§2): 710.1 an element, the per-element rate at which the highest JVM
-  process's gas equals the charge, the base and the weight rate unchanged. The cost per element grows with the
-  array's size: the same figure is 368 at 65,536 integers, 550 at 1,048,575 and 621 at 2^21;
+  process's gas equals the charge with the base unchanged and the weight rate then in force, 2. The cost per element
+  grows with the array's size: the same figure is 368 at 65,536 integers, 550 at 1,048,575 and 621 at 2^21. The
+  weight rate is now 24, priced on trees ("Walks" below); these integers weigh 1 each, so the same rule now gives
+  688.1, and the rate stays 711 until lowered deliberately ("Changing a rate", rule 4);
 - `intersect`: two arrays of 2^22 permuted integers, 461.9 an element over both arrays, by the same rule (288 at
-  65,536 integers each, 444 at 1,048,575 and 433 at 2^21);
+  65,536 integers each, 444 at 1,048,575 and 433 at 2^21); at a weight rate of 24 the rule gives 439.9, and the rate
+  stays 462;
 - `min` and `max`: a spread of 10,000 ones, 52.6 gas an operand for `min` and 52.2 for `max`, net of the baseline that
   reads the array (charged 48.0 an operand before, 53.0 now, on the same basis); a 4096-bit rational accumulator of
   `max` against 999 smaller 4096-bit rationals, 1,436 gas a comparison on average. That case's charge net of its
@@ -956,14 +1112,48 @@ integers), at the highest JVM process (the JVM is the higher backend for each), 
   at most 0.74); the per-element rate also pays the running weight bound;
 - `ed25519_verify_strict`: a ground challenge, 20,835 gas.
 
-Frame search keeps `get`'s rates: every frame shape measured at most 0.24 times its charge. These prices are
-provisional until schedule v2 activates. The dedup rates cover only arrays within the bound: at 2^23 integers the
+Frame search keeps `get`'s rates: every frame shape measured at most 0.24 times its charge. The dedup rates cover only
+arrays within the bound: at 2^23 integers the
 same follow-up measured about 1,770 an element for `unique`, which is why the bound refuses such arrays instead of
 pricing them.
 
-<!-- gas-table: generated from GasSchedule.V1 by GasTableGen; do not edit -->
+**Walks.** `==`, `!=`, `===`, `!==` and `in` compare trees node by node, `unique` and `intersect` encode each
+collection element's key, which visits every node too, and `merkle_verify` and the trie verifications stream a claim's
+encoding into its commitment's hash. A node's cost depends on where the node lies: a tree a program
+builds a level at a time, each parent's children taken from the level below in a shuffled order, walks several times
+slower than the same tree laid out in order, likely because it misses the cache at most nodes (the runners expose no
+cache counters to confirm it). The charge sees the weight, not the layout, so these rates are priced at the
+slowest layout measured (`EqualityCases`' level-built trees, the `layout` suite: depths 14 to 16, in order and
+shuffled; for the proof operations, the `layout-proofs` suite: one depth-16 tree, committed 192 times), at the highest
+process of every hosted run of those cases, the JVM being the higher backend:
+- `==`, `!=`, `===`, `!==`: 12 per unit of weight (from 1). Two depth-16 trees, shuffled, measured at most 11.83 times
+  their charge at 1 (run 49000598006) and 9.05 (run 49011356928), so 0.99 and 0.75 of the charge at 12; in order,
+  4.53 and 3.63 at 1;
+- `in`: 18 per unit of weight (from 1). A depth-14 needle against 16 shuffled copies differing in their last leaf,
+  17.54 and 15.54 at 1, so 0.97 and 0.86 at 18; in order, 8.63 and 7.43 at 1;
+- `unique` and `intersect`: 24 per unit of weight (from 2). Two depth-16 trees, shuffled: `intersect` 11.60 and 8.44
+  times the charge at 2, so 0.97 and 0.70 at 24; `unique` 9.62 and 8.92, so 0.80 and 0.74. `unique`'s own readings
+  give 20; it takes `intersect`'s rate, as both key each element by the same encoding. In order, at most 4.88 at 2;
+- `merkle_verify`: 13 per unit of weight (from 8). Leaf 2 of 16, a depth-16 tree, shuffled, 1.58 and 1.25 times the
+  charge at 8 (runs 49142701645 and 49142701786), so 0.97 and 0.77 at 13; in order, 1.00 at 8. The RFC 6962 profile's
+  byte leaves pay the same rate. The trie verifications commit the same claim within their rates: at most 0.95 for
+  `trie_verify` (15), 0.80 for `trie_prefix_verify` and 0.87 for `trie_range_verify` (17).
 
-Schedule v1. Scalar charges: `literal` 10, `element` 11, `varAccess` 70, `perPathSegment` 4, `callbackRun` 18, `rendering` 2.
+A third run of the `layout` suite at the rates above (run 49142701786) read at most 0.43 (`==`), 0.71 (`in`), 0.42
+(`unique`) and 0.49 (`intersect`) of the charge on the JVM, and at most 0.37 on Rust.
+
+The JVM processes ran with a 12 GiB heap, not the reference configuration's 4 GiB (at 4 GiB, building those trees
+collects inside the baselines). None of the processes behind these rates converged, so their readings are indicative;
+the rates cover the highest of them, as "Changing a rate" requires. (In run 49011356928, 1 to 3 JVM processes converged
+on four lighter rows, `==` at depth 14 and `in` against one copy, at most 2.30 times the former charge.) Rust is lower:
+among run 49011356928's converged processes, at most 2.08 (`==`, at depth 15), 4.72, 2.17 and 2.86 times the former
+charges; for `merkle_verify` at 8, at most 0.97 of any process and 0.31 converged. Values without such layouts pay far
+more than their work: `==` of two arrays of 8000 integers, which lie in memory in the order a walk visits them, measured
+0.54 of its charge at 1, about 0.05 at 12.
+
+<!-- gas-table: generated from GasSchedule.V2 by GasTableGen; do not edit -->
+
+Schedule v2. Scalar charges: `literal` 10, `element` 11, `varAccess` 70, `perPathSegment` 4, `callbackRun` 18, `rendering` 2.
 
 | Operation | Base | Per unit | Other rates |
 |---|---|---|---|
@@ -974,10 +1164,10 @@ Schedule v1. Scalar charges: `literal` 10, `element` 11, `varAccess` 70, `perPat
 | `!!` | 25 |  |  |
 | `default` | 15 |  |  |
 | `let` | 30 |  |  |
-| `==` | 50 | 1 per `Weight` |  |
-| `!=` | 50 | 1 per `Weight` |  |
-| `===` | 50 | 1 per `Weight` |  |
-| `!==` | 50 | 1 per `Weight` |  |
+| `==` | 50 | 12 per `Weight` |  |
+| `!=` | 50 | 12 per `Weight` |  |
+| `===` | 50 | 12 per `Weight` |  |
+| `!==` | 50 | 12 per `Weight` |  |
 | `<` | 65 | 1 per `Weight` | plus 14 per `RationalWeight` |
 | `<=` | 65 | 1 per `Weight` | plus 14 per `RationalWeight` |
 | `>` | 65 | 1 per `Weight` | plus 14 per `RationalWeight` |
@@ -1004,9 +1194,9 @@ Schedule v1. Scalar charges: `literal` 10, `element` 11, `varAccess` 70, `perPat
 | `find` | 40 | 8 per `Elements` |  |
 | `count` | 45 | 2 per `Elements` |  |
 | `merge` | 210 | 8 per `Weight` | merging: 12 per level and entry, 2 per level and weight block |
-| `in` | 70 | 1 per `Weight` | plus 1 per `Elements` |
-| `intersect` | 50 | 462 per `Elements` | plus 2 per `Weight` |
-| `unique` | 60 | 711 per `Elements` | plus 2 per `Weight` |
+| `in` | 70 | 18 per `Weight` | plus 1 per `Elements` |
+| `intersect` | 50 | 462 per `Elements` | plus 24 per `Weight` |
+| `unique` | 60 | 711 per `Elements` | plus 24 per `Weight` |
 | `slice` | 120 | 7 per `Elements` |  |
 | `reverse` | 55 | 12 per `Elements` |  |
 | `flatten` | 70 | 7 per `Weight` |  |
@@ -1056,7 +1246,7 @@ Schedule v1. Scalar charges: `literal` 10, `element` 11, `varAccess` 70, `perPat
 | `bn254_pairing` | 135000 | 470 per `Weight` |  |
 | `schnorr_verify` | 5000 | 450 per `Weight` | argument 1: 1 per `Weight` |
 | `sigma_verify` | 5000 | 450 per `Weight` | argument 2: 1 per `Weight` |
-| `merkle_verify` | 1000 | 8 per `Weight` |  |
+| `merkle_verify` | 1000 | 13 per `Weight` |  |
 | `merkle_consistency_verify` | 500 | 8 per `Weight` |  |
 | `trie_verify` | 500 | 15 per `Weight` |  |
 | `trie_prefix_verify` | 20000 | 17 per `Weight` |  |

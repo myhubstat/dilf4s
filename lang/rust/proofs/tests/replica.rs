@@ -125,11 +125,11 @@ impl Model {
             next.state.insert(k.clone(), v.clone());
         }
         let hashed: Vec<(Vec<u8>, Digest<H>)> =
-            next.state.iter().map(|(k, v)| (k.as_bytes().to_vec(), vt.value_hash(v))).collect();
+            next.state.iter().map(|(k, v)| (k.as_bytes().to_vec(), vt.value_hash(v).unwrap())).collect();
         let state_root =
             root_from_entries(vt.hashing(), vt.state_mode(), hashed.iter().map(|(k, h)| (k.as_slice(), h.clone())))
                 .unwrap();
-        next.history.insert(vt.vkey(&version).unwrap(), vt.bytes_hash(state_root.as_bytes()));
+        next.history.insert(vt.vkey(&version).unwrap(), vt.bytes_hash(state_root.as_bytes()).unwrap());
         let history_root = root_from_entries(
             vt.hashing(),
             vt.history_mode(),

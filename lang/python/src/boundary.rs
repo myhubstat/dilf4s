@@ -14,6 +14,7 @@
 
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -46,8 +47,6 @@ pub(crate) enum Fault {
     /// A Python exception (the interpreter's, a caller's iterator's, or a module of the package failing to import),
     /// raised as itself.
     Raised(PyErr),
-    /// A schema's choice of texts its generated codec gave no text for: each encodes as its literal, so none does.
-    Unencoded(CanonicalError),
     /// A version of one version key's type given to a versioned trie of the other: each trie reads its version
     /// arguments as its own key's, so none is.
     ForeignVersion,
@@ -94,18 +93,28 @@ impl<'py> Fail<'py> {
 }
 
 impl Fault {
-    /// The exception the call raises.
-    fn raised(self) -> PyErr {
+    /// The exception the call raises. A typed cause is kept as the exception's second argument, beside its message:
+    /// the refusal object the boundary builds for it, never only its rendering.
+    fn raised(self, py: Python<'_>) -> PyErr {
+        let with_cause = |message: alloc::string::String, cause: Result<Bound<'_, PyAny>, Fault>| match cause {
+            Ok(c) => pyo3::exceptions::PyRuntimeError::new_err((message, c.unbind())),
+            Err(f) => f.raised(py),
+        };
         match self {
             Self::Raised(e) => e,
-            Self::Unencoded(e) => {
-                pyo3::exceptions::PyRuntimeError::new_err(alloc::format!("a schema text without its encoding: {e}"))
-            }
             Self::ForeignVersion => {
                 pyo3::exceptions::PyRuntimeError::new_err("a version of another version key reached a versioned trie")
             }
             Self::JlvmBackend(e) => {
-                pyo3::exceptions::PyRuntimeError::new_err(alloc::format!("the JLVM backend failed to build: {e}"))
+                let message = alloc::format!("the JLVM backend failed to build: {e}");
+                // each failure's typed form: the family's refusal, or the reason no family gave
+                let cause = match e {
+                    dilf4s_jlvm::CryptoFailure::Refused(c) => c.py(py),
+                    dilf4s_jlvm::CryptoFailure::NoRecoveredKey => {
+                        dilf4s_core::generated::jlvm_errors::JlvmCryptoReason::NoRecoveredKey.py(py)
+                    }
+                };
+                with_cause(message, cause)
             }
         }
     }
@@ -143,8 +152,8 @@ macro_rules! modules {
 }
 
 // the base's modules, then proofs' and store's (L3), then crypto's (L2b), then the codec families' (L1), then the
-// signing families' (L2a), then the JLVM's reasons (L4), then its warning (L5a), then the sigma prover's: no module
-// is numbered, so an appended one needs nothing else
+// signing families' (L2a), then the JLVM's reasons (L4), then its warning (L5a), then the proved-call statement types,
+// then the sigma prover's: no module is numbered, so an appended one needs nothing else
 modules! {
     Result => "dilf4s._result",
     Preview => "dilf4s._preview",
@@ -228,6 +237,7 @@ modules! {
     JlvmConstruct => "dilf4s.errors.jlvm_construct",
     JlvmLimitReason => "dilf4s.errors.jlvm_limit_reason",
     JlvmWarning => "dilf4s.errors.jlvm_warning",
+    ProvedTypes => "dilf4s._proved_types",
     SigmaProver => "dilf4s.errors.sigma_prover",
 }
 
@@ -279,8 +289,8 @@ pub(crate) fn respond(py: Python<'_>, answer: Answer<'_>) -> PyResult<Py<PyAny>>
     let refusal = match answer {
         Ok(v) => return Ok(OK.import(py, Module::Result.name(), "Ok")?.call1((v,))?.unbind()),
         Err(Fail::Refused(e)) => e,
-        Err(Fail::Mismatch(reason)) => CanonicalError::TypeMismatch { reason }.py(py).map_err(Fault::raised)?,
-        Err(Fail::Internal(f)) => return Err(f.raised()),
+        Err(Fail::Mismatch(reason)) => CanonicalError::TypeMismatch { reason }.py(py).map_err(|f| f.raised(py))?,
+        Err(Fail::Internal(f)) => return Err(f.raised(py)),
     };
     Ok(ERR.import(py, Module::Result.name(), "Err")?.call1((refusal,))?.unbind())
 }
@@ -460,6 +470,96 @@ fn surrogates_passed(s: &Bound<'_, PyString>) -> PyResult<Vec<u8>> {
     Ok(encoded.cast::<PyBytes>().map_err(PyErr::from)?.as_bytes().to_vec())
 }
 
+/// A host binding's name as the caller's `str` gives it (jlvm.md section 4.1): its text, or, when it holds a surrogate
+/// code point, which no text holds, its code points in generalized UTF-8 (each surrogate in its 3-byte form, as
+/// `surrogatepass` writes it). Either form's byte order is code-point order, a surrogate its own code point, as every
+/// SDK orders names, and names are equal and ordered by it. A name that is not text holds the bytes `surrogatepass`
+/// gave, shared, never copied, by every clone.
+#[derive(Clone)]
+pub(crate) enum HostName<'a> {
+    Text(&'a str),
+    NotText(Rc<Vec<u8>>),
+}
+
+impl PartialEq for HostName<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.code_points() == other.code_points()
+    }
+}
+
+impl Eq for HostName<'_> {}
+
+impl PartialOrd for HostName<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HostName<'_> {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.code_points().cmp(other.code_points())
+    }
+}
+
+impl HostName<'_> {
+    /// The name's code points, encoded.
+    pub(crate) fn code_points(&self) -> &[u8] {
+        match self {
+            Self::Text(t) => t.as_bytes(),
+            Self::NotText(b) => b,
+        }
+    }
+
+    /// The name previewed: each surrogate as U+FFFD, three UTF-8 bytes, as every SDK previews an unpaired surrogate.
+    pub(crate) fn preview(&self) -> dilf4s_core::Preview {
+        match self {
+            Self::Text(t) => dilf4s_core::Preview::of(t),
+            Self::NotText(b) => dilf4s_core::Preview::of(&from_wtf8(b, |out, _| out.push(char::REPLACEMENT_CHARACTER))),
+        }
+    }
+
+    /// The name's text, if it is text.
+    pub(crate) const fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(t) => Some(t),
+            Self::NotText(_) => None,
+        }
+    }
+}
+
+/// The name a `str` gives, read once with the concrete API.
+pub(crate) fn host_name<'a>(s: &'a Bound<'_, PyString>) -> PyResult<HostName<'a>> {
+    let py = s.py();
+    match s.to_str() {
+        Ok(t) => Ok(HostName::Text(t)),
+        Err(e) if e.is_instance_of::<PyUnicodeEncodeError>(py) => Ok(HostName::NotText(Rc::new(surrogates_passed(s)?))),
+        Err(e) => Err(e),
+    }
+}
+
+/// The names `strs` give, each read once ([`host_name`]), in order, up to the first found again: the same code points as
+/// an earlier one (`Err`, that name), with none past it read. Names are compared, never hashed; a dict holds two keys
+/// of the same text apart only when a `str` subclass's `__eq__` or `__hash__` tells them apart.
+pub(crate) fn distinct_names<'a, 'py: 'a>(
+    strs: impl IntoIterator<Item = &'a Bound<'py, PyString>>,
+) -> PyResult<Result<Vec<HostName<'a>>, HostName<'a>>> {
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut names = Vec::new();
+    for s in strs {
+        let name = host_name(s)?;
+        if !seen.insert(name.clone()) {
+            return Ok(Err(name));
+        }
+        names.push(name);
+    }
+    Ok(Ok(names))
+}
+
+/// The first of `names`, in code-point order, that is not text.
+pub(crate) fn first_not_text<'n, 'a>(names: &'n [HostName<'a>]) -> Option<&'n HostName<'a>> {
+    names.iter().filter(|n| n.text().is_none()).min()
+}
+
 /// JSON text, each surrogate code point (which no Rust text holds) transcribed so the parser refuses it where it
 /// stands, as the TypeScript parser refuses a lone surrogate: inside a string, where it is a character of the string,
 /// as its `\uXXXX` escape (`UnpairedSurrogate`); anywhere else (outside a string, or just after a backslash, where it
@@ -467,13 +567,21 @@ fn surrogates_passed(s: &Bound<'_, PyString>) -> PyResult<Vec<u8>> {
 /// the same UTF-8 offset (both are 3 bytes). The lexical state is tracked across the text, so an escape the input
 /// begins is never completed by the transcription. Anything but a `str` is a `TypeMismatch` (`text`, at `at`).
 pub(crate) fn json_text<'a, 'py>(obj: &'a Bound<'py, PyAny>, at: At) -> Result<Cow<'a, str>, Fail<'py>> {
+    json_text_given(obj, at).map(|(text, _)| text)
+}
+
+/// [`json_text`], with the length of the text as given: its UTF-8, each surrogate code point counted as the 3 bytes of
+/// its generalized UTF-8 form (what a JLVM evaluation charges for it, jlvm.md section 7).
+pub(crate) fn json_text_given<'a, 'py>(obj: &'a Bound<'py, PyAny>, at: At) -> Result<(Cow<'a, str>, u64), Fail<'py>> {
     let py = obj.py();
     let s = obj.cast::<PyString>().map_err(|_| at.refused(HostType::Text))?;
     match s.to_str() {
-        Ok(t) => Ok(Cow::Borrowed(t)),
+        Ok(t) => Ok((Cow::Borrowed(t), u64::try_from(t.len()).unwrap_or(u64::MAX))),
         Err(e) if e.is_instance_of::<PyUnicodeEncodeError>(py) => {
             let mut lexer = JsonLexer::default();
-            Ok(Cow::Owned(from_wtf8(&surrogates_passed(s)?, |out, code| {
+            let wtf8 = surrogates_passed(s)?;
+            let given = u64::try_from(wtf8.len()).unwrap_or(u64::MAX);
+            let text = from_wtf8(&wtf8, |out, code| {
                 lexer.advance(out.as_bytes().get(lexer.seen..).unwrap_or_default());
                 if lexer.in_string && !lexer.escaped {
                     out.push_str("\\u");
@@ -483,7 +591,8 @@ pub(crate) fn json_text<'a, 'py>(obj: &'a Bound<'py, PyAny>, at: At) -> Result<C
                     lexer.escaped = false;
                 }
                 lexer.seen = out.len();
-            })))
+            });
+            Ok((Cow::Owned(text), given))
         }
         Err(e) => Err(e.into()),
     }
@@ -578,6 +687,20 @@ pub(crate) fn gas_limit_arg<'py>(
     Ok(Err(dilf4s_jlvm::LimitReason::GasRange { bits, max }))
 }
 
+/// A byte limit: any int (else a `TypeMismatch`, `integer`), applied as every SDK applies a limit (conformance.md
+/// section 4): a negative one is 0, and one past `usize` is past every encoding, so the ceiling.
+pub(crate) fn byte_limit_arg<'py>(obj: &Bound<'py, PyAny>, at: At) -> Result<usize, Fail<'py>> {
+    let py = obj.py();
+    let n = int(obj).ok_or_else(|| at.refused(HostType::Integer))?;
+    if let Ok(v) = n.extract::<usize>() {
+        return Ok(v);
+    }
+    // the sign from int's own method, never a subclass's override
+    let int_type = INT.get_or_try_init(py, || Ok::<_, PyErr>(py.get_type::<PyInt>().into_any().unbind()))?.bind(py);
+    let negative: bool = int_type.getattr("__lt__")?.call1((n, 0))?.extract()?;
+    Ok(if negative { 0 } else { usize::MAX })
+}
+
 /// An int from 0 to 2**64 - 1, else a `TypeMismatch` (`uint64`).
 pub(crate) fn u64_arg<'py>(obj: &Bound<'py, PyAny>, at: At) -> Result<u64, Fail<'py>> {
     int(obj).and_then(|n| n.extract::<u64>().ok()).ok_or_else(|| at.refused(HostType::Uint64))
@@ -659,6 +782,20 @@ pub(crate) fn items<'py>(obj: &Bound<'py, PyAny>, at: At) -> Result<Vec<Bound<'p
         return Ok(t.iter().collect());
     }
     obj.cast::<PyList>().map(|l| l.iter().collect()).map_err(|_| at.refused(HostType::Array))
+}
+
+/// The items of a sequence argument, each taken as it is reached and none collected, refused as [`count`] refuses: a
+/// caller that checks each as it takes it stops at the first it refuses, taking none past it. Reading a list or tuple
+/// runs no caller code, so the items are the ones [`count`] counted.
+pub(crate) fn each_item<'py>(
+    obj: &Bound<'py, PyAny>,
+    at: At,
+) -> Result<Box<dyn Iterator<Item = Bound<'py, PyAny>> + 'py>, Fail<'py>> {
+    if let Ok(t) = obj.cast::<PyTuple>() {
+        return Ok(Box::new(t.clone().into_iter()));
+    }
+    let list = obj.cast::<PyList>().map_err(|_| at.refused(HostType::Array))?;
+    Ok(Box::new(list.clone().into_iter()))
 }
 
 /// A stream argument's items, each taken when it is wanted, or what taking it raised.

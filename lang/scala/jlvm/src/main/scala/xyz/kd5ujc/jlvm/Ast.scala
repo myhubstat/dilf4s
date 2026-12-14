@@ -2,7 +2,7 @@ package xyz.kd5ujc.jlvm
 
 import scala.annotation.tailrec
 
-import xyz.kd5ujc.core.canonical.{CanonicalValue, Preview}
+import xyz.kd5ujc.core.canonical.{CanonicalValue, CodePointOrder, Preview}
 import xyz.kd5ujc.jlvm.JlvmError._
 
 /**
@@ -149,6 +149,9 @@ object Program {
    * a `var` path is what its text reads back as, and no default is null (the canonical form drops null). Then requires
    * the rendered surface and the canonical form to fit the depth bound, so every program has an identity and an exact
    * rendering: an operation takes two canonical levels, so about 127 nest, fewer around deep literals and defaults.
+   * Last, the costliest: every literal and default must have a JSON surface form (no `0x`-hex text, no rational without
+   * a terminating decimal within the JSON bounds), so the canonical form and the surface are two spellings of one tree
+   * and [[Parser.render]] never refuses a program.
    *
    * Literal byte strings are expected to be arrays or slices of one, as the parser makes them (see `Jlvm.evaluate`).
    */
@@ -167,6 +170,7 @@ object Program {
       )
       program = new Program(expr)
       _ <- Parser.canonical(program)
+      _ <- Parser.surface(expr)
     } yield program
 
   private def unspellable(ref: VarRef): JlvmError =
@@ -176,8 +180,8 @@ object Program {
 
   /**
    * The largest program, in size: one per expression, plus the weight of each literal and default, plus the length of
-   * each object key, binding name and path segment, and one per segment. Compilation is linear in the size and uses no gas, so the bound is
-   * checked first, by a walk that stops as soon as it is exceeded. The largest conformance programs are under 2^14.
+   * each object key, binding name and path segment, and one per segment. Compilation is linear in the size and is not
+   * metered (the program's bytes are), so the bound is checked first, by a walk that stops as soon as it is exceeded. The largest conformance programs are under 2^14.
    */
   val MaxSize: Long = xyz.kd5ujc.models.limits.JlvmMaxProgramSize
 
@@ -202,9 +206,10 @@ object Program {
 
   private def children(e: Expr): Vector[Expr] =
     e match {
-      case Expr.Apply(_, as)            => as
-      case Expr.Arr(is)                 => is
-      case Expr.Obj(fs)                 => fs.values.toVector
+      case Expr.Apply(_, as) => as
+      case Expr.Arr(is)      => is
+      // in code-point order of the keys, as the text writes them, whatever ordering the map was built with
+      case Expr.Obj(fs)                 => CodePointOrder.sorted(fs.toVector).map(_._2)
       case Expr.Spread(_, a)            => Vector(a)
       case Expr.VarAt(p, _)             => Vector(p)
       case Expr.Lit(_) | Expr.Var(_, _) => Vector.empty

@@ -13,24 +13,23 @@ import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalJson, Codec, DecodeFa
 import xyz.kd5ujc.crypto.kes.KesError
 import xyz.kd5ujc.crypto.keys.{KeyError, PathRefusal}
 import xyz.kd5ujc.crypto.sigma.SigmaError
-import xyz.kd5ujc.crypto.signing.CryptoError
+import xyz.kd5ujc.crypto.signing.{CryptoError, Ecrecover}
 import xyz.kd5ujc.crypto.vrf.VrfError
 import xyz.kd5ujc.crypto.zk.{Groth16Error, ZkError}
-import xyz.kd5ujc.models.crypto_errors.{
-  CryptoErrorKind,
-  Groth16ErrorKind,
-  KesErrorKind,
-  KeyErrorKind,
-  SigmaErrorKind,
-  VrfErrorKind,
-  ZkErrorKind
+import xyz.kd5ujc.models.crypto_errors._
+import xyz.kd5ujc.models.{
+  crypto_errors => ce,
+  kes_vectors => kv,
+  sigma_refusal_vectors => sv,
+  signing_vectors => signing,
+  vrf_vectors => vv,
+  zk_vectors => zv
 }
-import xyz.kd5ujc.models.{kes_vectors => kv, sigma_refusal_vectors => sv, signing_vectors => signing, vrf_vectors => vv, zk_vectors => zv}
 
 import weaver.{Expectations, SimpleIOSuite}
 
 /**
- * The coverage gate of docs/specs/conformance.md §6 for the signing, key, VRF, KES, sigma and zk families: every case
+ * The coverage gate of docs/specs/conformance.md §6 for the signing, ecrecover, key, VRF, KES, sigma and zk families: every case
  * of their error types has a vector row pinning it by kind, or an exemption with its reason. The error types are
  * native, with kinds generated from `shared/schemas/crypto-errors.cddl`; their cases come from the compiler
  * (`Mirror.SumOf`), and the path refusals (a choice of texts) from the generated `values`, so a new kind fails this
@@ -49,10 +48,10 @@ object CryptoRefusalCoverageSuite extends SimpleIOSuite {
       CanonicalJson.parse(text).flatMap(codec.decoder.decode(_)).leftMap(ReadFailure(_)).liftTo[IO]
     }
 
-  private val signingRows = read("signing_v2.json", signing.SigningVectors.codec)
+  private val signingRows = read("signing_v3.json", signing.SigningVectors.codec)
   private val vrfRows = read("vrf_v2.json", vv.VrfVectors.codec)
   private val kesRows = read("kes_v2.json", kv.KesVectors.codec)
-  private val sigmaRows = read("sigma_refusals_v2.json", sv.SigmaRefusalVectors.codec)
+  private val sigmaRows = read("sigma_refusals_v3.json", sv.SigmaRefusalVectors.codec)
   private val zkRows = read("zk_v2.json", zv.ZkVectors.codec)
 
   def uncovered[K](all: List[K], pinned: Set[K], exempt: Set[K]): List[K] = all.filterNot(k => pinned(k) || exempt(k))
@@ -92,6 +91,22 @@ object CryptoRefusalCoverageSuite extends SimpleIOSuite {
       .toSet
   )
 
+  /** The ecrecover reasons of the `ecrecover` rows' refusals: its recoveries' and its public keys'. */
+  private val ecrecoverRows: IO[Vector[EcrecoverError]] = signingRows.map { s =>
+    def reason(e: ce.CryptoError): Option[EcrecoverError] = e match {
+      case ce.CryptoError.InvalidEncoding(_, CryptoEncodingReason.Recovery(r)) => Some(r)
+      case ce.CryptoError.InvalidKey(CryptoKeyReason.Recovery(r))              => Some(r)
+      case _                                                                   => None
+    }
+    s.ecrecover.recoveries.flatMap(_.result match {
+      case signing.CryptoRefusal(e)                                       => reason(e)
+      case _: signing.EcrecoverAddress | signing.EcrecoverRecovered.NoKey => None
+    }) ++ s.ecrecover.publicKeys.flatMap(_.result match {
+      case signing.CryptoRefusal(e)    => reason(e)
+      case _: signing.EcrecoverAddress => None
+    })
+  }
+
   val families: List[Gate] = List(
     Family[CryptoErrorKind](
       "signing",
@@ -108,6 +123,22 @@ object CryptoRefusalCoverageSuite extends SimpleIOSuite {
           case signing.VerificationResult.Valid | signing.VerificationResult.Invalid => None
         })).toSet
       }
+    ),
+    Family[EcrecoverErrorKind](
+      "ecrecover",
+      EcrecoverErrorKind.values.toList,
+      _.wire,
+      kinds[Ecrecover.Error],
+      Map.empty,
+      ecrecoverRows.map(_.map(_.kind).toSet)
+    ),
+    Family[EcrecoverKeyFaultKind](
+      "ecrecover key faults",
+      EcrecoverKeyFaultKind.values.toList,
+      _.wire,
+      kinds[Ecrecover.KeyFault],
+      Map.empty,
+      ecrecoverRows.map(_.collect { case EcrecoverError.InvalidPublicKey(f) => f.kind }.toSet)
     ),
     Family[KeyErrorKind](
       "keys",

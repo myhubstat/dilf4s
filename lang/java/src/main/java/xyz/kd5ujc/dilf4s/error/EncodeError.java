@@ -17,9 +17,9 @@ public sealed interface EncodeError permits EncodeError.TooLarge, EncodeError.Ty
    * {@code TooLarge}: an encoding longer than a byte limit, by the limit as applied, never how far past it the output
    * would go ({@code docs/specs/conformance.md} section 3).
    *
-   * @param limit the limit, in bytes
+   * @param limit the limit, in bytes: at most the encoding ceiling, 2^31 - 9, which a larger limit is applied as
    */
-  record TooLarge(long limit) implements EncodeError {
+  record TooLarge(int limit) implements EncodeError {
     @Override
     public Kind kind() {
       return Kind.TOO_LARGE;

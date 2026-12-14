@@ -68,14 +68,15 @@ object BloomError {
  */
 final case class BloomFilter[H] private (params: BloomParams, bits: BitVector) {
 
-  private def indices(item: ByteVector)(implicit H: Hasher[H]): List[Long] = indicesOf(BloomFilter.tagged[H].apply(item))
+  private[bloom] def indices(item: ByteVector)(implicit H: Hasher[H]): List[Long] = indicesOf(BloomFilter.tagged[H].apply(item))
 
   /**
    * A value's indices: the tagged hash of its canonical encoding, streamed into the hash, as `add(Cbor.encode(v))`, so an
-   * encoding past `Cbor.MaxEncodedBytes` is `TooLarge`, as `Cbor.encode` refuses it.
+   * encoding past `Cbor.MaxEncodedBytes` is `TooLarge`, as `Cbor.encode` refuses it: before the tagged hash is built,
+   * so nothing is hashed, not even the tag.
    */
   private def valueIndices(v: CanonicalValue)(implicit H: Hasher[H]): Either[Cbor.TooLarge, List[Long]] =
-    BloomFilter.tagged[H].value(v).map(indicesOf)
+    Cbor.source(v).map(s => indicesOf(BloomFilter.tagged[H].of(s)))
 
   private def indicesOf(digest: Digest[H]): List[Long] = {
     val d = digest.bytes
@@ -105,7 +106,10 @@ final case class BloomFilter[H] private (params: BloomParams, bits: BitVector) {
   def union(that: BloomFilter[H]): Either[BloomError, BloomFilter[H]] =
     Either.cond(params == that.params, copy(bits = bits | that.bits), BloomError.Mismatch(params, that.params))
 
-  /** A filter at least as precise as the filter of the intersection (bitwise AND). */
+  /**
+   * The bitwise AND: it accepts every item both filters hold and only what both accept, but may accept more than the
+   * filter built from the items both hold.
+   */
   def intersect(that: BloomFilter[H]): Either[BloomError, BloomFilter[H]] =
     Either.cond(params == that.params, copy(bits = bits & that.bits), BloomError.Mismatch(params, that.params))
 
@@ -137,8 +141,9 @@ object BloomFilter {
         (m.get("m"), m.get("k"), m.get("b")) match {
           case (Some(CInt(bits)), Some(CInt(k)), Some(CBytes(b))) if bits.isValidInt && k.isValidInt =>
             BloomParams(bits.toInt, k.toInt).flatMap { p =>
+              // the byte count itself against m / 8 (m is a power of two of at least 64): `b.size * 8` overflows a Long
               Either.cond(
-                b.size * 8 == p.bits.toLong,
+                b.size == p.bits.toLong / 8,
                 new BloomFilter[H](p, b.bits),
                 BloomError.ByteLength(p.bits / 8, b.size)
               )

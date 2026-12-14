@@ -33,13 +33,23 @@ func Encode(v Value) ([]byte, error) { return EncodeWithin(v, MaxEncodedBytes) }
 // EncodeWithin is the canonical encoding of v, if it is at most maxBytes long, and otherwise TooLarge with the limit as
 // applied: a negative limit is 0, one past MaxEncodedBytes is MaxEncodedBytes. O(min(weight, limit)), never holding
 // more than the limit: no encoding is shorter than its value's weight, so a weight over the limit is refused at once,
-// and each node writes a byte before its children, so the walk stops within limit + 1 nodes.
+// and each node writes a byte before its children, so the walk stops within limit + 1 nodes. An encoding whose length
+// the weight does not settle (encodingPerWeight) is measured first and then built at that length, so a refused value
+// is refused before a byte is written.
 func EncodeWithin(v Value, maxBytes int) ([]byte, error) {
 	limit := byteLimit(maxBytes, MaxEncodedBytes)
 	if v.Weight() > uint64(limit) {
 		return nil, TooLarge{Limit: limit}
 	}
-	out := &budget{max: limit, out: make([]byte, 0, min(limit, 64)), writing: true}
+	capacity := min(limit, 64)
+	if v.Weight() > uint64(limit)/encodingPerWeight {
+		n, err := EncodedLengthWithin(v, limit)
+		if err != nil {
+			return nil, err
+		}
+		capacity = n
+	}
+	out := &budget{max: limit, out: make([]byte, 0, capacity), writing: true}
 	if !writeValue(out, v) {
 		return nil, TooLarge{Limit: limit}
 	}
@@ -59,6 +69,12 @@ func EncodedLengthWithin(v Value, maxBytes int) (int, error) {
 	}
 	return out.len, nil
 }
+
+// encodingPerWeight bounds an encoding by its value's weight: no encoding is longer than this many bytes per unit of
+// weight. A node's head takes at most 9 bytes for a weight of at least 1, a text or byte string adds its length (which
+// its weight counts), and a number of l whole limbs takes at most 8 (l + 1) bytes and its tags' heads, for a weight of
+// at least 1 + l. Rust's ENCODING_PER_WEIGHT, Scala's EncodingPerWeight.
+const encodingPerWeight = 32
 
 // byteLimit is maxBytes as applied: a negative limit is 0, and none is above ceiling.
 func byteLimit(maxBytes, ceiling int) int { return max(0, min(maxBytes, ceiling)) }

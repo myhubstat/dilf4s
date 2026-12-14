@@ -246,15 +246,15 @@ func DecodeBloomError(v core.Value) (BloomError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "actual", core.Int32In{Lo: -2147483648, Hi: 2147483647}.Decode)
+		f0, err := core.Required(f, "actual", core.Int32In{Lo: -2147483648, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "minimum", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f1, err := core.Required(f, "minimum", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "maximum", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f2, err := core.Required(f, "maximum", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
@@ -264,11 +264,11 @@ func DecodeBloomError(v core.Value) (BloomError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "actual", core.Int32In{Lo: -2147483648, Hi: 2147483647}.Decode)
+		f0, err := core.Required(f, "actual", core.Int32In{Lo: -2147483648, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "maximum", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f1, err := core.Required(f, "maximum", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
@@ -278,19 +278,19 @@ func DecodeBloomError(v core.Value) (BloomError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "leftBits", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f0, err := core.Required(f, "leftBits", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "leftHashes", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f1, err := core.Required(f, "leftHashes", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f2, err := core.Required(f, "rightBits", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f2, err := core.Required(f, "rightBits", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f3, err := core.Required(f, "rightHashes", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f3, err := core.Required(f, "rightHashes", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
@@ -300,11 +300,11 @@ func DecodeBloomError(v core.Value) (BloomError, error) {
 		if err != nil {
 			return nil, err
 		}
-		f0, err := core.Required(f, "expected", core.Uint32In{Lo: 0, Hi: 2147483647}.Decode)
+		f0, err := core.Required(f, "expected", core.Uint32In{Lo: 0, Hi: 2147483647})
 		if err != nil {
 			return nil, err
 		}
-		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode)
+		f1, err := core.Required(f, "actual", core.Uint64In{Lo: 0, Hi: 9223372036854775807})
 		if err != nil {
 			return nil, err
 		}
@@ -321,6 +321,22 @@ func DecodeBloomError(v core.Value) (BloomError, error) {
 		return BloomErrorInvalidShape{}, nil
 	}
 }
+
+// BloomErrorCodec is BloomError's codec (EncodeBloomError, DecodeBloomError), as composites and entry points take it.
+type BloomErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBloomError.
+func (BloomErrorCodec) Encode(x BloomError, at core.Encoding) (core.Value, error) {
+	return EncodeBloomError(x, at)
+}
+
+// Decode is DecodeBloomError.
+func (BloomErrorCodec) Decode(v core.Value) (BloomError, error) {
+	return DecodeBloomError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BloomErrorCodec) IsNil() bool { return c == nil }
 
 // BloomErrorKind is `bloom-error-kind` (shared/schemas/bloom-errors.cddl).
 //
@@ -359,6 +375,15 @@ func AllBloomErrorKind() []BloomErrorKind {
 	return []BloomErrorKind{BloomErrorKindInvalidBits, BloomErrorKindInvalidHashes, BloomErrorKindMismatch, BloomErrorKindByteLength, BloomErrorKindInvalidFields, BloomErrorKindInvalidShape}
 }
 
+// ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller
+// may build one of any length, which a recursive model holding it would otherwise format whole.
+func (x BloomErrorKind) ShowAt(s *core.Show, _ int) { s.Text(string(x)) }
+
+// ShowPointer shows the text x points to, depth levels in, or "nil": a nil one is never followed (core.Show).
+func (x *BloomErrorKind) ShowPointer(s *core.Show, depth int) {
+	core.ShowPointerOf(core.ShowValue[BloomErrorKind])(s, depth, x)
+}
+
 // EncodeBloomErrorKind is the canonical value of x; a value that is not a member is a TypeMismatch.
 func EncodeBloomErrorKind(x BloomErrorKind, at core.Encoding) (core.Value, error) {
 	return core.EncodeTextChoice(x, x.Valid(), "BloomErrorKind", at)
@@ -368,3 +393,19 @@ func EncodeBloomErrorKind(x BloomErrorKind, at core.Encoding) (core.Value, error
 func DecodeBloomErrorKind(v core.Value) (BloomErrorKind, error) {
 	return core.DecodeTextChoice(v, BloomErrorKind.Valid)
 }
+
+// BloomErrorKindCodec is BloomErrorKind's codec (EncodeBloomErrorKind, DecodeBloomErrorKind), as composites and entry points take it.
+type BloomErrorKindCodec struct{ core.NoMisuse }
+
+// Encode is EncodeBloomErrorKind.
+func (BloomErrorKindCodec) Encode(x BloomErrorKind, at core.Encoding) (core.Value, error) {
+	return EncodeBloomErrorKind(x, at)
+}
+
+// Decode is DecodeBloomErrorKind.
+func (BloomErrorKindCodec) Decode(v core.Value) (BloomErrorKind, error) {
+	return DecodeBloomErrorKind(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *BloomErrorKindCodec) IsNil() bool { return c == nil }

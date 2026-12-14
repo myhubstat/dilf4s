@@ -24,3 +24,17 @@ class Outcome:
     gas_used: int
     result: Result[Value, JlvmError]
     warnings: tuple[JlvmWarning, ...]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Refused:
+    """A read of a program as given that `compile` refused, with the gas its charges took (jlvm.md section 7).
+
+    Attributes:
+        error: The refusal: the gas limit's, a charge past the limit (`OutOfGas`), or the program's.
+        gas_used: The gas the charges before the refusal took; out of gas, the whole limit.
+    """
+
+    error: JlvmError
+    gas_used: int

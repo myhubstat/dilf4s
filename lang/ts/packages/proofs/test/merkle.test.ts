@@ -5,7 +5,7 @@ import { cbor, models, Value, valueCommitment } from "@kd5ujc/dilf4s-core";
 import { MAX_PROOF_WEIGHT, merkle } from "../src/index.js";
 import { argMismatch, bytes, bytesValue, expectErr, expectOk, loadVectors, valueOf, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("merkle_v2.json", models.merkleVectors.MerkleVectors);
+const vectors = loadVectors("merkle_v3.json", models.merkleVectors.MerkleVectors);
 const tagged = expectOk(merkle.TaggedMerkleHashing.of("SHA-256"), "TaggedMerkleHashing.of");
 const rfc = expectOk(merkle.Rfc6962MerkleHashing.of("SHA-256"), "Rfc6962MerkleHashing.of");
 const leaves = vectors.leaves.map(bytes);
@@ -30,7 +30,7 @@ const rfcRoot = (n: number): Uint8Array =>
   );
 
 
-describe("merkle_v2.json", () => {
+describe("merkle_v3.json", () => {
   it("the empty roots", () => {
     expect(hexOf(taggedRoot(0))).toBe(vectors.trees[0]?.root);
     expect(hexOf(rfc.empty)).toBe(vectors.trees[0]?.rfc6962Root);
@@ -214,8 +214,8 @@ describe("JLVM merkle_verify", () => {
   });
 });
 
-describe("merkle_v2.json malformed proofs", () => {
-  it("has 12 rows", () => {
+describe("merkle_v3.json malformed proofs", () => {
+  it("has 13 rows", () => {
     expect(vectors.malformed.length, "the rows").toBe(13);
   });
 

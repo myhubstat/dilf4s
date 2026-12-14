@@ -15,9 +15,9 @@ pub struct MerkleConsistency {
 }
 
 impl c::Model for MerkleConsistency {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("old", &TREE_INDEX, &self.old, inner)?,
             c::field("new", &TREE_INDEX, &self.new, inner)?,
             c::field("path", &c::VecOf { element: c::Bytes, min: 0, max: None }, &self.path, inner)?,
@@ -45,9 +45,9 @@ pub struct MerkleInclusion {
 }
 
 impl c::Model for MerkleInclusion {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("index", &TREE_INDEX, &self.index, inner)?,
             c::field("size", &TREE_INDEX, &self.size, inner)?,
             c::field("path", &c::VecOf { element: c::Bytes, min: 0, max: None }, &self.path, inner)?,
@@ -76,9 +76,9 @@ pub struct MerkleLogState {
 }
 
 impl c::Model for MerkleLogState {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("size", &TREE_INDEX, &self.size, inner)?,
             c::field("generation", &TREE_INDEX, &self.generation, inner)?,
         ])

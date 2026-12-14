@@ -17,13 +17,13 @@ import scodec.bits.{ByteVector, hex}
 import weaver.SimpleIOSuite
 
 /**
- * `shared/vectors/sigma_refusals_v2.json` (docs/specs/sigma.md §6): calls to `sigma_verify` with the reference's
+ * `shared/vectors/sigma_refusals_v3.json` (docs/specs/sigma.md §6): calls to `sigma_verify` with the reference's
  * outcome, a refusal as its [[SigmaError]]'s whole wire view; and our outcome on every case of the two Ergo-checked vector files,
  * whose tamperings record only Ergo's verdict.
  */
 object SigmaRefusalVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "sigma_refusals_v2.json")
+  val path: Path = Paths.get("shared", "vectors", "sigma_refusals_v3.json")
 
   /** An outcome: the whole refusal, or `accepted` / `rejected`. */
   type Outcome = Either[SigmaError, SigmaOutcome.Literal]
@@ -179,7 +179,7 @@ object SigmaRefusalVectors {
       Json
         .obj(
           "spec"        -> "docs/specs/sigma.md".asJson,
-          "version"     -> 2.asJson,
+          "version"     -> 3.asJson,
           "cases"       -> cases.asJson,
           "ergoCases"   -> ergo.asJson,
           "dilf4sCases" -> dilf4s.asJson

@@ -5,7 +5,7 @@
  *
  * **Public data only**: the arithmetic is variable time. Never hash secrets here.
  */
-import { codec, err, models, ok, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
+import { ArrayValue, codec, err, IntValue, MapValue, models, ok, type CanonicalError, type Result, type TypeMismatch, type Value } from "@kd5ujc/dilf4s-core";
 
 import { argumentType, isArrayLength, isReadableArray, mint, readGuarded } from "@kd5ujc/dilf4s-core/internal";
 
@@ -245,10 +245,28 @@ export class PoseidonMerkleProof {
     return merkleProofOf(w.value.position, siblings);
   }
 
-  /** The canonical value. */
+  /**
+   * The canonical value. The type bounds it (a position below 2^256 and at most `MAX_DEPTH` siblings, each a field
+   * element, about a thousand of weight in all), so it is built from its parts with no weight budget, which it could
+   * not exceed: its only refusal is the data model's, as `Encoding` keeping it.
+   */
   encode(): Result<Value, PoseidonMerkleError> {
-    const v = models.poseidon.PoseidonMerkleProof.encode({ position: this.position, siblings: this.#siblings.map((s) => s.value) });
-    return v.ok ? v : err(valueRefusal({ kind: "Canonical", cause: v.error }));
+    const canonical = (cause: CanonicalError): Result<never, PoseidonMerkleError> => err(valueRefusal({ kind: "Canonical", cause }));
+    const position = IntValue.of(this.position);
+    if (!position.ok) return canonical(position.error);
+    const siblings: Value[] = [];
+    for (const s of this.#siblings) {
+      const v = IntValue.of(s.value);
+      if (!v.ok) return canonical(v.error);
+      siblings.push(v.value);
+    }
+    const array = ArrayValue.of(siblings);
+    if (!array.ok) return canonical(array.error);
+    const map = MapValue.of([
+      ["position", position.value],
+      ["siblings", array.value],
+    ]);
+    return map.ok ? map : canonical(map.error);
   }
 }
 Object.freeze(PoseidonMerkleProof);

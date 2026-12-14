@@ -130,6 +130,7 @@ JlvmRemovedOp: TypeAlias = Literal[
 
 JlvmMalformedReasonKind: TypeAlias = Literal[
     "Canonical",
+    "Data",
     "Render",
     "Decode",
     "NotJson",
@@ -164,8 +165,8 @@ JlvmMalformedReasonKind: TypeAlias = Literal[
 @final
 @dataclass(frozen=True, slots=True)
 class Canonical:
-    """The strict JSON parser refused the text, or the CBOR decoder the encoding (a depth past the bound is Limit
-    CanonicalDepth instead).
+    """The strict JSON parser refused the program's text, or the CBOR decoder its encoding (a depth past the bound is
+    Limit CanonicalDepth instead).
 
     Attributes:
         cause: The refusal.
@@ -173,6 +174,20 @@ class Canonical:
 
     cause: canonical.CanonicalError
     kind: Literal["Canonical"] = field(default="Canonical", init=False)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Data:
+    """The strict JSON parser refused the data's text, or the CBOR decoder its encoding, a depth past the bound too
+    (docs/specs/jlvm.md section 7, "Inputs and results").
+
+    Attributes:
+        cause: The refusal.
+    """
+
+    cause: canonical.CanonicalError
+    kind: Literal["Data"] = field(default="Data", init=False)
 
 
 @final
@@ -501,6 +516,7 @@ class UnknownOperation:
 
 JlvmMalformedReason: TypeAlias = (
     Canonical
+    | Data
     | Render
     | Decode
     | NotJson
@@ -533,6 +549,7 @@ JlvmMalformedReason: TypeAlias = (
 
 CLASSES: Final = (
     Canonical,
+    Data,
     Render,
     Decode,
     NotJson,

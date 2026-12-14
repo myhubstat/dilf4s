@@ -89,6 +89,168 @@ export const CryptoRefusal: c.Codec<CryptoRefusal> = c.record<CryptoRefusal>({
   error: c.required("error", c.defer(() => cryptoErrors.CryptoError)),
 });
 
+/**
+ * `ecrecover-address` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * An Ethereum address: the last 20 bytes of Keccak-256 over the uncompressed key's `x || y`.
+ */
+export interface EcrecoverAddress {
+  readonly address: Hex;
+}
+
+export const EcrecoverAddress: c.Codec<EcrecoverAddress> = c.record<EcrecoverAddress>({
+  address: c.required("address", c.defer(() => Hex)),
+});
+
+/** `ecrecover-key-result` (`shared/schemas/signing-vectors.cddl`). */
+export type EcrecoverKeyResult = EcrecoverAddress | CryptoRefusal;
+
+export const EcrecoverKeyResult: c.Codec<EcrecoverKeyResult> = c.union<EcrecoverKeyResult>("EcrecoverKeyResult", [
+  c.alternative(c.defer(() => EcrecoverAddress), [["address"], ["address"]], [["address"], ["address"]]),
+  c.alternative(c.defer(() => CryptoRefusal), [["error"], ["error"]], [["error"], ["error"]]),
+], []);
+
+/**
+ * `ecrecover-public-key` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * The address of "publicKey", SEC1's compressed (33 bytes, `02` or `03`) or uncompressed (65 bytes, `04`) form of a
+ * point of the curve, or its refusal: InvalidKey whose ecrecover-error is InvalidPublicKey with the key's fault.
+ */
+export interface EcrecoverPublicKey {
+  readonly name: string;
+  readonly publicKey: Hex;
+  readonly result: EcrecoverKeyResult;
+}
+
+export const EcrecoverPublicKey: c.Codec<EcrecoverPublicKey> = c.record<EcrecoverPublicKey>({
+  name: c.required("name", c.text),
+  publicKey: c.required("publicKey", c.defer(() => Hex)),
+  result: c.required("result", c.defer(() => EcrecoverKeyResult)),
+});
+
+/** `ecrecover-recovered` (`shared/schemas/signing-vectors.cddl`). */
+export type EcrecoverRecovered = EcrecoverAddress | CryptoRefusal | "noKey";
+
+export const EcrecoverRecovered: c.Codec<EcrecoverRecovered> = c.union<EcrecoverRecovered>("EcrecoverRecovered", [
+  c.alternative(c.defer(() => EcrecoverAddress), [["address"], ["address"]], [["address"], ["address"]]),
+  c.alternative(c.defer(() => CryptoRefusal), [["error"], ["error"]], [["error"], ["error"]]),
+], ["noKey"]);
+
+/**
+ * `ecrecover-recovery` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * The address of the key that made "signature" (`r || s || v`, `v` in {27, 28} or {0, 1}) over the 32-byte "digest".
+ * A well-formed signature that recovers no key is "noKey": `r` or `s` zero or not below n, an `s` above n/2, an `r` that
+ * is no point's x-coordinate, or a recovered identity. A call with several faults is refused for the first of the
+ * digest's length, the signature's length, then `v`.
+ */
+export interface EcrecoverRecovery {
+  readonly name: string;
+  readonly digest: Hex;
+  readonly signature: Hex;
+  readonly result: EcrecoverRecovered;
+}
+
+export const EcrecoverRecovery: c.Codec<EcrecoverRecovery> = c.record<EcrecoverRecovery>({
+  name: c.required("name", c.text),
+  digest: c.required("digest", c.defer(() => Hex)),
+  signature: c.required("signature", c.defer(() => Hex)),
+  result: c.required("result", c.defer(() => EcrecoverRecovered)),
+});
+
+/**
+ * `ecrecover-vectors` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * ecrecover (jlvm.md section 6): Ethereum's signer recovery over secp256k1, and the address of a public key. A refusal is
+ * the whole CryptoError, its reason an ecrecover-error (crypto-errors.cddl): a digest's length is InvalidEncoding of
+ * EcrecoverDigest, a signature's length or recovery ID InvalidEncoding of EcrecoverSignature, a public key InvalidKey.
+ */
+export interface EcrecoverVectors {
+  readonly recoveries: readonly EcrecoverRecovery[];
+  readonly publicKeys: readonly EcrecoverPublicKey[];
+}
+
+export const EcrecoverVectors: c.Codec<EcrecoverVectors> = c.record<EcrecoverVectors>({
+  recoveries: c.required("recoveries", c.vector(c.defer(() => EcrecoverRecovery), 0, null)),
+  publicKeys: c.required("publicKeys", c.vector(c.defer(() => EcrecoverPublicKey), 0, null)),
+});
+
+/**
+ * `eip2333-case` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * derive_master_SK of "seed" is "masterKey", and derive_child_SK of that key at "childIndex" is "childKey". Keys are
+ * I2OSP(SK, 32), 32 bytes big-endian; the EIP writes them as decimal integers.
+ */
+export interface Eip2333Case {
+  readonly seed: Hex;
+  readonly masterKey: Hex;
+  readonly childIndex: bigint;
+  readonly childKey: Hex;
+}
+
+export const Eip2333Case: c.Codec<Eip2333Case> = c.record<Eip2333Case>({
+  seed: c.required("seed", c.defer(() => Hex)),
+  masterKey: c.required("masterKey", c.defer(() => Hex)),
+  childIndex: c.required("childIndex", c.intRange(0n, 4294967295n)),
+  childKey: c.required("childKey", c.defer(() => Hex)),
+});
+
+/**
+ * `eip2333-child-refusal` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * derive_child_SK of "parentKey" at a "childIndex" outside [0, 2^32), negative or not below 2^32: InvalidKey
+ * Eip2333Index. An SDK whose index type holds only 32-bit unsigned integers (Rust's u32) cannot make the call, and
+ * accounts for each such row by its index and its refusal.
+ */
+export interface Eip2333ChildRefusal {
+  readonly name: string;
+  readonly parentKey: Hex;
+  readonly childIndex: bigint;
+  readonly error: cryptoErrors.CryptoError;
+}
+
+export const Eip2333ChildRefusal: c.Codec<Eip2333ChildRefusal> = c.record<Eip2333ChildRefusal>({
+  name: c.required("name", c.text),
+  parentKey: c.required("parentKey", c.defer(() => Hex)),
+  childIndex: c.required("childIndex", c.intRange(-9223372036854775808n, 9223372036854775807n)),
+  error: c.required("error", c.defer(() => cryptoErrors.CryptoError)),
+});
+
+/**
+ * `eip2333-master-refusal` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * derive_master_SK of a "seed" shorter than 32 bytes: InvalidKey Eip2333SeedLength, with its length.
+ */
+export interface Eip2333MasterRefusal {
+  readonly name: string;
+  readonly seed: Hex;
+  readonly error: cryptoErrors.CryptoError;
+}
+
+export const Eip2333MasterRefusal: c.Codec<Eip2333MasterRefusal> = c.record<Eip2333MasterRefusal>({
+  name: c.required("name", c.text),
+  seed: c.required("seed", c.defer(() => Hex)),
+  error: c.required("error", c.defer(() => cryptoErrors.CryptoError)),
+});
+
+/**
+ * `eip2333-vectors` (`shared/schemas/signing-vectors.cddl`).
+ *
+ * EIP-2333 (signing.md section 1.6). "cases" are the EIP's published test cases, in its order; "masterRefusals" and
+ * "childRefusals" are derivations the spec refuses, each with its whole CryptoError.
+ */
+export interface Eip2333Vectors {
+  readonly cases: readonly Eip2333Case[];
+  readonly masterRefusals: readonly Eip2333MasterRefusal[];
+  readonly childRefusals: readonly Eip2333ChildRefusal[];
+}
+
+export const Eip2333Vectors: c.Codec<Eip2333Vectors> = c.record<Eip2333Vectors>({
+  cases: c.required("cases", c.vector(c.defer(() => Eip2333Case), 0, null)),
+  masterRefusals: c.required("masterRefusals", c.vector(c.defer(() => Eip2333MasterRefusal), 0, null)),
+  childRefusals: c.required("childRefusals", c.vector(c.defer(() => Eip2333ChildRefusal), 0, null)),
+});
+
 /** `extended-key` (`shared/schemas/signing-vectors.cddl`). */
 export interface ExtendedKey {
   readonly key: Hex;
@@ -301,7 +463,7 @@ export const SigningScheme: c.Codec<SigningScheme> = c.record<SigningScheme>({
 /** `signing-vectors` (`shared/schemas/signing-vectors.cddl`). */
 export interface SigningVectors {
   readonly spec: "docs/specs/signing.md";
-  readonly version: 2n;
+  readonly version: 3n;
   readonly randomness: Hex;
   readonly signing: readonly SigningScheme[];
   readonly bip39: readonly Bip39Vector[];
@@ -313,11 +475,13 @@ export interface SigningVectors {
   readonly keyDecoding: readonly KeyDecodingCase[];
   readonly paths: readonly PathCase[];
   readonly keyRefusals: readonly KeyRefusal[];
+  readonly ecrecover: EcrecoverVectors;
+  readonly eip2333: Eip2333Vectors;
 }
 
 export const SigningVectors: c.Codec<SigningVectors> = c.record<SigningVectors>({
   spec: c.required("spec", c.literalText("docs/specs/signing.md")),
-  version: c.required("version", c.literalInt(2n)),
+  version: c.required("version", c.literalInt(3n)),
   randomness: c.required("randomness", c.defer(() => Hex)),
   signing: c.required("signing", c.vector(c.defer(() => SigningScheme), 0, null)),
   bip39: c.required("bip39", c.vector(c.defer(() => Bip39Vector), 0, null)),
@@ -329,6 +493,8 @@ export const SigningVectors: c.Codec<SigningVectors> = c.record<SigningVectors>(
   keyDecoding: c.required("keyDecoding", c.vector(c.defer(() => KeyDecodingCase), 0, null)),
   paths: c.required("paths", c.vector(c.defer(() => PathCase), 0, null)),
   keyRefusals: c.required("keyRefusals", c.vector(c.defer(() => KeyRefusal), 0, null)),
+  ecrecover: c.required("ecrecover", c.defer(() => EcrecoverVectors)),
+  eip2333: c.required("eip2333", c.defer(() => Eip2333Vectors)),
 });
 
 /** `slip10-vector` (`shared/schemas/signing-vectors.cddl`). */

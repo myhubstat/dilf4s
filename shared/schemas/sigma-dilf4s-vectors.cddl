@@ -1,0 +1,12 @@
+; Schema of shared/vectors/sigma_dilf4s_v2.json (conformance vectors for docs/specs/sigma.md): proofs made by our
+; prover, with Ergo's verdict on each case, by tools/sigma-vectors over sigmastate 5.0.13. Its cases are
+; sigma-vectors.cddl's, sigma_v1.json's shape; the file is version 2 since its proofs were made again under the framed
+; prover key (sigma.md section 7), while sigma_v1.json stays version 1.
+;# import sigma-vectors as sigma
+
+sigma-dilf4s-vectors = {
+  "spec": "docs/specs/sigma.md",
+  "version": 2,
+  "source": text,
+  "cases": [* sigma.sigma-case],
+}

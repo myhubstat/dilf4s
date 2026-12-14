@@ -12,6 +12,8 @@ import weaver.SimpleIOSuite
  */
 object FamilyCodecSuite extends SimpleIOSuite {
 
+  private final case class Tree(children: Vector[Tree])
+
   private def txt(s:       String): CanonicalValue = CanonicalValue.text(s).fixture
   private def map(entries: (String, CanonicalValue)*): CanonicalValue = CanonicalValue.map(entries.toList).fixture
   private def int(n:       BigInt): CanonicalValue = CanonicalValue.int(n).fixture
@@ -233,6 +235,21 @@ object FamilyCodecSuite extends SimpleIOSuite {
     }
   }
 
+  pureTest("a choice's misuse is a decoder's built from it, refused before any value is read, so no empty array hides it") {
+    val names = Left(DecodeFailure(Nil, DecodeReason.Misuse(wire.CodecMisuse.SchemaNames)))
+    val bounds = Left(DecodeFailure(Nil, DecodeReason.Misuse(wire.CodecMisuse.SchemaSizeBounds)))
+    val nothing = Codec.choice[Int](Nil)
+    // a misused alternative is the choice's misuse, after its own: a choice of nothing is refused first
+    val misusedAlternative = Codec.choice[Int](List((Set("a"), Set("a"), CanonicalDecoder.misused[Int](wire.CodecMisuse.SchemaSizeBounds))))
+    val empty = CanonicalValue.array(Vector()).fixture
+    expect
+      .same(Some(wire.CodecMisuse.SchemaNames), nothing.misuse)
+      .and(expect.same(Some(wire.CodecMisuse.SchemaSizeBounds), misusedAlternative.misuse))
+      .and(expect.same(names, CanonicalDecoder.vector(0, None)(using nothing).decode(empty)))
+      .and(expect.same(bounds, CanonicalDecoder.vector(0, None)(using misusedAlternative).decode(empty)))
+      .and(expect.same(bounds, misusedAlternative.decode(map("a" -> int(1)))))
+  }
+
   pureTest("a negative size bound, which no refusal holds, is the codec's misuse, refused before any value is read") {
     import scodec.bits.ByteVector
     val decoded = Left(DecodeFailure(Nil, DecodeReason.Misuse(wire.CodecMisuse.SchemaSizeBounds)))
@@ -255,6 +272,114 @@ object FamilyCodecSuite extends SimpleIOSuite {
       .and(expect.same(encoded, Codec.vector(Codec.int, 0, Some(-1)).encode(Vector.empty)))
       // a bound of 0 is a size: the empty value meets it
       .and(expect.same(Right(CanonicalValue.CBytes(ByteVector.empty)), Codec.sizedBytes(0L, Some(0L)).encode(ByteVector.empty)))
+  }
+
+  pureTest("a size bound past the ceiling or below its lower bound is the codec's misuse; 0 and the ceiling are bounds") {
+    import scodec.bits.ByteVector
+    val ceiling = Cbor.MaxEncodedBytes
+    val decoded = Left(DecodeFailure(Nil, DecodeReason.Misuse(wire.CodecMisuse.SchemaSizeBounds)))
+    val encoded = Left(CanonicalError.TypeMismatch(SchemaReason.Misuse(wire.CodecMisuse.SchemaSizeBounds)))
+    val value = CanonicalValue.CNull
+    val misused = List[(Int, Option[Int])](
+      (ceiling + 1, None),
+      (0, Some(ceiling + 1)),
+      (2, Some(1)),
+      (ceiling + 1, Some(ceiling)),
+      (-2, Some(-1))
+    )
+    val each = misused.map {
+      case (lo, hi) =>
+        expect
+          .same(decoded, Codec.sizedBytes(lo.toLong, hi.map(_.toLong)).decoder.decode(value))
+          .and(expect.same(encoded, Codec.sizedBytes(lo.toLong, hi.map(_.toLong)).encode(ByteVector.empty)))
+          .and(expect.same(decoded, Codec.sizedText(lo, hi).decoder.decode(value)))
+          .and(expect.same(encoded, Codec.sizedText(lo, hi).encode("")))
+          .and(expect.same(decoded, Codec.sizedMatching(TextPattern.Hex, lo, hi).decoder.decode(value)))
+          .and(expect.same(encoded, Codec.sizedMatching(TextPattern.Hex, lo, hi).encode("")))
+          .and(expect.same(decoded, Codec.vector(Codec.int, lo, hi).decoder.decode(value)))
+          .and(expect.same(encoded, Codec.vector(Codec.int, lo, hi).encode(Vector.empty)))
+    }
+    // a 64-bit bound past the ceiling is the same misuse
+    val wide = expect
+      .same(decoded, Codec.sizedBytes(Long.MaxValue, None).decoder.decode(value))
+      .and(expect.same(decoded, Codec.sizedBytes(0L, Some(ceiling.toLong + 1)).decoder.decode(value)))
+    val bounds = expect
+      .same(
+        Left(DecodeFailure(Nil, DecodeReason.ByteLength(0L, ceiling, Some(ceiling)))),
+        Codec.sizedBytes(ceiling.toLong, Some(ceiling.toLong)).decoder.decode(CanonicalValue.CBytes(ByteVector.empty))
+      )
+      .and(
+        expect
+          .same(Left(CanonicalError.TypeMismatch(SchemaReason.TextLength(0L, ceiling, None))), Codec.sizedText(ceiling, None).encode(""))
+      )
+      .and(
+        expect.same(
+          Left(DecodeFailure(Nil, DecodeReason.ArrayLength(0, 1, Some(ceiling)))),
+          Codec.vector(Codec.int, 1, Some(ceiling)).decoder.decode(CanonicalValue.array(Vector.empty).fixture)
+        )
+      )
+    // a codec or decoder built from a misused one is misused as it is, so no empty array or map hides it
+    val misusedBytes = Codec.sizedBytes(-1L, None)
+    val empty = CanonicalValue.array(Vector.empty).fixture
+    val composed = expect
+      .same(Some(wire.CodecMisuse.SchemaSizeBounds), misusedBytes.misuse)
+      .and(expect.same(encoded, Codec.vector(misusedBytes, 0, None).encode(Vector.empty)))
+      .and(expect.same(decoded, Codec.vector(misusedBytes, 0, None).decoder.decode(empty)))
+      .and(expect.same(encoded, Codec.textMap(misusedBytes).encode(CanonicalEntries.empty[ByteVector])))
+      .and(expect.same(decoded, Codec.textMap(misusedBytes).decoder.decode(CanonicalValue.CNull)))
+      .and(expect.same(encoded, misusedBytes.imap(_.size)(ByteVector.fill(_)(0)).encode(0L)))
+      .and(expect.same(decoded, CanonicalDecoder.vector(0, None)(using misusedBytes.decoder.map(_.size)).decode(empty)))
+      .and(expect.same(None, Codec.vector(Codec.sizedBytes(0L, Some(ceiling.toLong)), 0, Some(ceiling)).misuse))
+    // nor a kind the value does not name, an absent field or an unchosen alternative
+    val misusedFamily = CanonicalDecoder.family("Other" -> CanonicalDecoder.bytes, "Sized" -> misusedBytes.decoder)
+    val atA = Left(DecodeFailure(List(PathSegment.Key(Preview.of("a"))), DecodeReason.Misuse(wire.CodecMisuse.SchemaSizeBounds)))
+    val absent = CanonicalDecoder.record(List("a"))(_.optional[ByteVector]("a")(using misusedBytes.decoder))
+    val required = CanonicalDecoder.record(List("a"))(_.required[ByteVector]("a")(using misusedBytes.decoder))
+    val emptyMap = CanonicalValue.map(Nil).fixture
+    val chosen = expect
+      .same(Some(wire.CodecMisuse.SchemaSizeBounds), misusedFamily.misuse)
+      .and(expect.same(decoded, misusedFamily.decode(CanonicalValue.map(List("kind" -> txt("Other"))).fixture)))
+      .and(expect.same(decoded, CanonicalDecoder.vector(0, None)(using misusedFamily).decode(empty)))
+      .and(expect.same(Some(wire.CodecMisuse.SchemaCases), CanonicalDecoder.family[ByteVector]().misuse))
+      .and(
+        expect
+          .same(encoded, Codec.run(Codec.Level.Root)(Codec.record(_)(inner => List(Codec.optionalField("a", misusedBytes, None, inner)))))
+      )
+      .and(expect.same(atA, absent.decode(emptyMap)))
+      .and(expect.same(atA, required.decode(emptyMap)))
+      .and(
+        expect.same(
+          decoded,
+          Codec.selectAlternative(emptyMap, List((List.empty[String], List.empty[String], misusedBytes.decoder)))
+        )
+      )
+    // nor a reference: found when the codec is first used, built before the reference was followed or after, and a
+    // recursive codec's search ends
+    val reference = Codec.defer(Codec.sizedBytes(2L, Some(1L)))
+    val early = Codec.vector(Codec.defer(misusedBytes), 0, None)
+    lazy val tree: Codec[Tree] = Codec.vector(Codec.defer(tree), 0, None).imap(Tree(_))(_.children)
+    val leaves = CanonicalValue.array(Vector(empty, empty)).fixture
+    val referenced = expect
+      .same(Some(wire.CodecMisuse.SchemaSizeBounds), reference.misuse)
+      .and(expect.same(encoded, Codec.vector(reference, 0, None).encode(Vector.empty)))
+      .and(expect.same(encoded, early.encode(Vector.empty)))
+      .and(expect.same(decoded, early.decoder.decode(empty)))
+      .and(expect.same(None, tree.misuse))
+      .and(expect.same(Right(Tree(Vector(Tree(Vector.empty), Tree(Vector.empty)))), tree.decoder.decode(leaves)))
+    // a codec built by hand from a misused decoder refuses on encode too, directly, as a typeclass and through a reference
+    val byHand = Codec[ByteVector](b => Right(CanonicalValue.CBytes(b)), CanonicalDecoder.sizedBytes(2L, Some(1L)))
+    val handBuilt = expect
+      .same(encoded, byHand.encode(ByteVector(1)))
+      .and(expect.same(encoded, byHand.canonical.canonical(ByteVector(1))))
+      .and(expect.same(encoded, Codec.defer(byHand).encode(ByteVector(1))))
+      // and no product element hands out the unchecked encoder
+      .and(expect((byHand: Any) match { case _: Product => false; case _ => true }))
+    // a long chain of mapped codecs, each link reading the next unchecked, decodes and encodes
+    val chain = (1 to 2000).foldLeft(Codec.vector(Codec.bytes, 0, None))((c, _) => c.imap(identity)(identity))
+    val chained = expect
+      .same(Right(Vector.empty[ByteVector]), chain.decoder.decode(empty))
+      .and(expect.same(Right(empty), chain.encode(Vector.empty)))
+    each.foldLeft(wide.and(bounds).and(composed).and(chosen).and(referenced).and(handBuilt).and(chained))(_ and _)
   }
 
   pureTest("a wide end is wider than 128 bits on the wire too") {
@@ -288,10 +413,8 @@ object FamilyCodecSuite extends SimpleIOSuite {
     val families = Vector(
       holds(wire.BuildError.codec, wire.BuildError.TooManyCopies(BigInt(P), BigInt(P))),
       holds(wire.CanonicalError.codec, wire.CanonicalError.UnexpectedEnd(P)),
-      holds(wire.DecodeReason.codec, wire.DecodeReason.ByteLength(P, P, Some(Long.MaxValue))),
-      holds(wire.EncodeError.codec, wire.EncodeError.TooLarge(P)),
-      holds(wire.RenderError.codec, wire.RenderError.TooLarge(P)),
-      holds(wire.SchemaReason.codec, wire.SchemaReason.ArrayLength(P, P, Some(Long.MaxValue))),
+      holds(wire.DecodeReason.codec, wire.DecodeReason.ByteLength(P, 0, Some(Cbor.MaxEncodedBytes))),
+      holds(wire.SchemaReason.codec, wire.SchemaReason.ArrayLength(P, 0, Some(Cbor.MaxEncodedBytes))),
       holds(h.HashError.codec, h.HashError.InvalidLength(h.HashAlgorithm.Sha256, 32L, P)),
       holds(b.BloomError.codec, b.BloomError.ByteLength(16, P)),
       holds(c.CryptoEncodingReason.codec, c.CryptoEncodingReason.Width(P, P + 1)),
@@ -321,7 +444,7 @@ object FamilyCodecSuite extends SimpleIOSuite {
       holds(s.StoreError.codec, s.StoreError.NotFound(P, Preview.of("00"))),
       holds(j.JlvmCryptoReason.codec, j.JlvmCryptoReason.ByteWidth(j.JlvmRole.Argument, 32L, P))
     )
-    expect.same(34, families.size).and(families.reduce(_ and _))
+    expect.same(32, families.size).and(families.reduce(_ and _))
   }
 
   pureTest("the integer rule: a 64-bit field refuses 2^63 and a bounded size 2^53, typed, both ways, never wrapped") {
@@ -356,7 +479,36 @@ object FamilyCodecSuite extends SimpleIOSuite {
           wire.DecodeReason.codec.decoder.decode(map("kind" -> txt("ArrayLength"), "actual" -> int(BigInt(P)), "lower" -> int(0)))
         )
       )
-      .and(expect.same(Left(mismatch(false, 54, MaxSafe)), wire.DecodeReason.codec.encode(wire.DecodeReason.ArrayLength(P, 0L, None))))
+      .and(expect.same(Left(mismatch(false, 54, MaxSafe)), wire.DecodeReason.codec.encode(wire.DecodeReason.ArrayLength(P, 0, None))))
+  }
+
+  pureTest("the integer rule: a size bound and a byte limit hold their ceiling and refuse one past it, typed, both ways") {
+    def range(bits: Int, upper: BigInt) =
+      DecodeReason.IntegerRange(false, bits, Some(IntegerBound.of(BigInt(0))), Some(IntegerBound.of(upper)))
+    def mismatch(bits: Int, upper: BigInt) =
+      CanonicalError.TypeMismatch(SchemaReason.IntegerRange(false, bits, Some(IntegerBound.of(BigInt(0))), Some(IntegerBound.of(upper))))
+    val at = (k: String) => List(PathSegment.Key(Preview.of(k)))
+    val encoding = BigInt(Cbor.MaxEncodedBytes)
+    val rendering = BigInt(CanonicalJson.MaxRenderBytes)
+    val tooLarge = (limit: BigInt) => map("kind" -> txt("TooLarge"), "limit" -> int(limit))
+    val byteLength = (lower: BigInt) => map("kind" -> txt("ByteLength"), "actual" -> int(0), "lower" -> int(lower))
+    holds(wire.EncodeError.codec, wire.EncodeError.TooLarge(Cbor.MaxEncodedBytes))
+      .and(holds(wire.RenderError.codec, wire.RenderError.TooLarge(CanonicalJson.MaxRenderBytes)))
+      .and(holds(wire.SchemaReason.codec, wire.SchemaReason.TextLength(0L, Cbor.MaxEncodedBytes, Some(Cbor.MaxEncodedBytes))))
+      .and(
+        expect.same(Left(DecodeFailure(at("limit"), range(31, encoding))), wire.EncodeError.codec.decoder.decode(tooLarge(encoding + 1)))
+      )
+      .and(
+        expect.same(Left(DecodeFailure(at("limit"), range(29, rendering))), wire.RenderError.codec.decoder.decode(tooLarge(rendering + 1)))
+      )
+      .and(
+        expect.same(Left(DecodeFailure(at("lower"), range(31, encoding))), wire.DecodeReason.codec.decoder.decode(byteLength(encoding + 1)))
+      )
+      .and(expect.same(Left(mismatch(31, encoding)), wire.EncodeError.codec.encode(wire.EncodeError.TooLarge(Int.MaxValue))))
+      .and(
+        expect
+          .same(Left(mismatch(29, rendering)), wire.RenderError.codec.encode(wire.RenderError.TooLarge(CanonicalJson.MaxRenderBytes + 1)))
+      )
   }
 
   /** A closed native type of the test's own, projected case by case: no case falls into another's projection. */

@@ -2,10 +2,15 @@
 import * as c from "../codec.js";
 import * as trie from "./trie.js";
 
-/** `state-key` (`shared/schemas/versioned-trie.cddl`). */
+/**
+ * `state-key` (`shared/schemas/versioned-trie.cddl`).
+ *
+ * A state key: its length, 1 to 256 UTF-8 bytes, then the grammar of versioned-trie.md section 2 without its segment
+ * limits, which the domain checks. The length is checked first, so no pattern reads an over-long key.
+ */
 export type StateKey = string;
 
-export const StateKey: c.Codec<StateKey> = c.matching("[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*");
+export const StateKey: c.Codec<StateKey> = c.sizedMatching("[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*", 1, 256);
 
 /** `versioned-trie-at` (`shared/schemas/versioned-trie.cddl`). */
 export interface VersionedTrieAt {

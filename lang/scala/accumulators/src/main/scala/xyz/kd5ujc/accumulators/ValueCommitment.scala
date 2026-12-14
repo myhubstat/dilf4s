@@ -2,7 +2,7 @@ package xyz.kd5ujc.accumulators
 
 import cats.syntax.bifunctor._
 
-import xyz.kd5ujc.core.canonical.{ByteSink, ByteSource, CanonicalValue, Cbor, FlatBytes}
+import xyz.kd5ujc.core.canonical.{ByteSource, CanonicalValue, Cbor, FlatBytes}
 
 import scodec.bits.ByteVector
 
@@ -36,12 +36,12 @@ object ValueCommitment {
    * [[bytesWithin]]: checked before the source exists, from the weight first.
    */
   def sourceWithin(v: CanonicalValue, maxBytes: Long): Either[Cbor.TooLarge, ByteSource] = {
-    val limit = maxBytes.max(0L).min(Cbor.MaxEncodedBytes)
+    val limit = Cbor.budget(maxBytes)
     val refused = Cbor.TooLarge(limit)
     v match {
       case CanonicalValue.CBytes(b) => Either.cond(b.size < limit, ofBytes(b), refused)
       case other =>
-        if (limit == 0L) Left(refused)
+        if (limit == 0) Left(refused)
         else Cbor.sourceWithin(other, limit - 1).bimap(_ => refused, ByteSource.byte(CborTag.toInt) ++ _)
     }
   }
@@ -58,14 +58,11 @@ object ValueCommitment {
    * names the limit as applied. A byte string's commitment is its bytes and the tag; any other value's body is budgeted
    * a byte short, for the tag.
    */
-  def bytesWithin(v: CanonicalValue, maxBytes: Long): Either[Cbor.TooLarge, ByteVector] = {
-    val limit = maxBytes.max(0L).min(Cbor.MaxEncodedBytes)
-    val refused = Cbor.TooLarge(limit)
+  def bytesWithin(v: CanonicalValue, maxBytes: Long): Either[Cbor.TooLarge, ByteVector] =
     v match {
-      case CanonicalValue.CBytes(b) => Either.cond(b.size < limit, FlatBytes(ByteVector(BytesTag) ++ b), refused)
-      case other =>
-        if (limit == 0L) Left(refused)
-        else Cbor.encodeInto(other, limit - 1, ByteSink.emptyBuffer :+ CborTag).bimap(_ => refused, FlatBytes(_))
+      case CanonicalValue.CBytes(b) =>
+        val limit = Cbor.budget(maxBytes)
+        Either.cond(b.size < limit, FlatBytes(ByteVector(BytesTag) ++ b), Cbor.TooLarge(limit))
+      case other => Cbor.encodeAfter(CborTag.toInt, other, maxBytes)
     }
-  }
 }

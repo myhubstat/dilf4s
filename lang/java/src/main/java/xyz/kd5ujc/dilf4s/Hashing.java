@@ -202,8 +202,7 @@ public final class Hashing {
 
   /**
    * {@code tag}, if it matches {@code ^[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)*\/v[0-9]+$}; else {@code InvalidDomainTag}. The
-   * reference checks it with a regex that recurses once per segment: cold, a tag of about 1,245 segments (about 2,500
-   * characters) overflows a 1 MB stack, so bound an untrusted tag's length first (the README's "Thread stacks").
+   * reference checks it in one pass over its {@code /}-separated parts, at any length (the README's "Thread stacks").
    *
    * @param tag the tag
    * @return the tag, or the refusal

@@ -45,7 +45,8 @@ async function observe(): Promise<unknown> {
   };
 }
 
-const expected = { unknownOp: "Malformed", version2: "Malformed", version1: "program", parsedUnknown: "Malformed", ops: 94, knowsEvil: undefined, evaluated: [148, true] };
+// the operations' 148, then the program's 36-byte encoding at 208, the null data's byte at 49 and the result's at 27
+const expected = { unknownOp: "Malformed", version2: "Malformed", version1: "program", parsedUnknown: "Malformed", ops: 94, knowsEvil: undefined, evaluated: [148 + 208 * 36 + 49 + 27, true] };
 
 describe("core's generated models, changed before or after the JLVM loads, change nothing it does", () => {
   it("changed before the JLVM is imported", async () => {

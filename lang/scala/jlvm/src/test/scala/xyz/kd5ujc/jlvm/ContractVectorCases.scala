@@ -1,17 +1,16 @@
 package xyz.kd5ujc.jlvm
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Paths}
+import java.nio.file.{Files, Path, Paths}
 
-import cats.effect.std.SecureRandom
 import cats.effect.{ExitCode, IO, IOApp}
 import cats.syntax.all._
 
 import xyz.kd5ujc.accumulators.merkle.{MerkleCodec, MerkleTree}
-import xyz.kd5ujc.core.canonical.CanonicalValue
 import xyz.kd5ujc.core.canonical.CanonicalValue.{CBytes, CInt}
+import xyz.kd5ujc.core.canonical.{CanonicalValue, Cbor}
 import xyz.kd5ujc.core.hash.{Blake2b256, Hasher, Sha256}
-import xyz.kd5ujc.crypto.sigma.{Secp256k1Group, SigmaProp, SigmaProver}
+import xyz.kd5ujc.crypto.sigma.{FixedSeedProver, Secp256k1Group, SigmaProp, SigmaProver}
 import xyz.kd5ujc.test.fixture
 
 import io.circe.Json
@@ -22,11 +21,15 @@ import ContractHarness._
 
 /**
  * Writes `vectors/jlvm_contract_cases.json`: calls on the example contracts (successes, rejections and errors) and gas
- * limit boundaries, as vector inputs. Sigma proofs are randomised, so the file is generated once and committed:
+ * limit boundaries, as vector inputs. Each Sigma proof is made under a fixed seed named for it ([[seed]]), so the file
+ * regenerates identically (`GeneratedInputsSuite` checks it):
  * `tools/sbt "jlvm/Test/runMain xyz.kd5ujc.jlvm.ContractVectorCases"`, then `JlvmVectorGen`.
  */
 object ContractVectorCases extends IOApp {
 
+  val path: Path = Paths.get("lang", "scala", "jlvm", "src", "test", "resources", "vectors", "jlvm_contract_cases.json")
+
+  /** `encoded`: the row gives the evaluation the program's and the data's canonical encodings, not their text. */
   final case class Case(
     name:     String,
     program:  String,
@@ -34,8 +37,12 @@ object ContractVectorCases extends IOApp {
     call:     String,
     env:      List[(String, CanonicalValue)],
     gasLimit: Option[Long] = None,
-    inputs:   List[(String, CanonicalValue)] = Nil
+    inputs:   List[(String, CanonicalValue)] = Nil,
+    encoded:  Boolean = false
   )
+
+  private def programEncoding(text: String): ByteVector = Parser.parse(text).flatMap(Parser.encode).fixture
+  private def dataEncoding(v:       CanonicalValue): ByteVector = Cbor.encode(v).fixture
 
   private def programText(name: String): IO[String] =
     IO.blocking(
@@ -51,25 +58,29 @@ object ContractVectorCases extends IOApp {
   private val tx = ByteVector.fill(32)(0x51)
   private val txb = "txHash" -> CBytes(tx)
 
-  private def prove(r: SecureRandom[IO], prop: SigmaProp, secrets: Vector[BigInt], message: ByteVector): IO[ByteVector] =
-    SigmaProver.prove[IO](prop, secrets, message)(using summon, r).flatMap(e => e.leftMap(SigmaProver.Failure(_)).liftTo[IO])
+  /** A proof's seed: fixed, and named for the proof, so a regeneration makes the same proof. */
+  private def seed(label: String): ByteVector = ByteVector.view(s"dilf4s contract vector: $label".getBytes(UTF_8))
+
+  private def prove(label: String, prop: SigmaProp, secrets: Vector[BigInt], message: ByteVector): IO[ByteVector] =
+    FixedSeedProver.prove(prop, secrets, message, seed(label)).leftMap(SigmaProver.Failure(_)).liftTo[IO]
 
   private val pool = value("""{"reserve0": 1000000, "reserve1": 4000000, "totalSupply": 1000000, "lp": {"lp1": 1000000}}""")
   private val swap = """{"method": "swap", "zeroForOne": true, "amountIn": 10000, "minOut": 0}"""
 
-  /** The exact gas a call uses suffices; one less does not. */
+  /** The exact gas a call uses, run as its row runs it (the program's and the data's text), suffices; one less does not. */
   private def boundary(jlvm: Jlvm): IO[List[Case]] =
-    load("uniswap_v2").map { p =>
-      val used = Contract(jlvm, p).run(pool, swap, s("trader")).gasUsed.value
+    programText("uniswap_v2").map { p =>
+      val used = jlvm.evaluate(Input.Text(p), Input.Text(render(data(pool, swap, Nil))), Map(s("trader")), Config()).gasUsed.value
       List(
         Case("swap with exactly the gas it uses", "uniswap_v2", pool, swap, List(s("trader")), Some(used)),
         Case("swap with one gas too few", "uniswap_v2", pool, swap, List(s("trader")), Some(used - 1))
       )
     }
 
-  private def cases(jlvm: Jlvm, random: SecureRandom[IO]): IO[List[Case]] =
+  private def cases(jlvm: Jlvm): IO[List[Case]] =
     for {
       // ---- Ethereum
+      erc721Text <- programText("erc721")
       erc721 <- IO.pure {
         val nft0 = value("""{"minter": "mint", "owners": {}, "approvals": {}, "operators": {}, "balances": {}}""")
         val s1 =
@@ -91,14 +102,13 @@ object ContractVectorCases extends IOApp {
             """{"method": "transferFrom", "from": "bob", "to": "carol", "tokenId": "7"}""",
             List(s("bob"))
           ),
-          Case(
-            "mint with too little gas",
-            "erc721",
-            nft0,
-            """{"method": "mint", "tokenId": "7", "to": "alice"}""",
-            List(s("mint")),
-            Some(500L)
-          )
+          // given as encodings, as a proved call is charged for it (zk-jlvm.md section 1), 500 gas into its run past their
+          // input charges: where it ran out before inputs were charged, here and as a proved call
+          {
+            val mint = """{"method": "mint", "tokenId": "7", "to": "alice"}"""
+            val charges = InputChargesOf(Input.Cbor(programEncoding(erc721Text)), Input.Cbor(dataEncoding(data(nft0, mint, Nil))))
+            Case("mint with too little gas", "erc721", nft0, mint, List(s("mint")), Some(500L + charges.value), encoded = true)
+          }
         )
       }
       wallet <- IO.pure {
@@ -223,7 +233,10 @@ object ContractVectorCases extends IOApp {
         )
       }
       // ---- Ergo
-      crowd <- (prove(random, dlog(11), Vector(BigInt(11)), tx), prove(random, dlog(21), Vector(BigInt(21)), tx)).mapN { (pp, p1) =>
+      crowd <- (
+        prove("crowdfunding: the project", dlog(11), Vector(BigInt(11)), tx),
+        prove("crowdfunding: a backer", dlog(21), Vector(BigInt(21)), tx)
+      ).mapN { (pp, p1) =>
         val funded = value(
           s"""{"project": ${h(pk(11))}, "goal": 100, "deadline": 50, "pledges": {${h(pk(21))}: 60, ${h(pk(22))}: 50}, "claimed": false}"""
         )
@@ -252,7 +265,12 @@ object ContractVectorCases extends IOApp {
         val otherPool = ByteVector.fill(32)(0x0b)
         def points(pool: ByteVector) = List(31 -> 100, 32 -> 102, 33 -> 98, 34 -> 105).traverse {
           case (w, v) =>
-            prove(random, dlog(w), Vector(BigInt(w)), ExampleMessages.oracleDatapoint(pool, 1, v).fixture)
+            prove(
+              s"oracle_pool: oracle $w, pool ${pool.toHex}",
+              dlog(w),
+              Vector(BigInt(w)),
+              ExampleMessages.oracleDatapoint(pool, 1, v).fixture
+            )
               .map(p => s"""{"oracle": ${h(pk(w))}, "value": $v, "proof": ${h(p)}}""")
         }
         (points(pool), points(otherPool)).mapN { (ps, others) =>
@@ -327,7 +345,7 @@ object ContractVectorCases extends IOApp {
         val bh = u * r
         val bu = g * (y * r)
         val bv = u * (y * r)
-        prove(random, SigmaProp.dhTuple(bg, bh, bu, bv).fixture, Vector(y), tx).map { p =>
+        prove("stealth_address: the receiver", SigmaProp.dhTuple(bg, bh, bu, bv).fixture, Vector(y), tx).map { p =>
           val call = s"""{"method": "spend", "box": {"g": ${h(bg.bytes)}, "h": ${h(bh.bytes)}, "u": ${h(bu.bytes)}, "v": ${h(
               bv.bytes
             )}}, "proof": ${h(p)}}"""
@@ -343,7 +361,7 @@ object ContractVectorCases extends IOApp {
           )
         }
       }
-      house <- prove(random, dlog(42), Vector(BigInt(42)), tx).map { pa =>
+      house <- prove("auction_house: a bid", dlog(42), Vector(BigInt(42)), tx).map { pa =>
         val start = value(
           s"""{"seller": ${h(
               pk(41)
@@ -373,7 +391,7 @@ object ContractVectorCases extends IOApp {
         val treasury = ByteVector.fill(8)(0x7e)
         val to = ByteVector.fill(20)(0x0c)
         val msg = Hasher[Blake2b256].digest(treasury ++ be(0, 8) ++ to ++ be(40, 32)).bytes
-        prove(random, SigmaProp.threshold(2, ws.map(dlog)).fixture, ws.take(2), msg).map { p =>
+        prove("threshold_treasury: 2 of 3", SigmaProp.threshold(2, ws.map(dlog)).fixture, ws.take(2), msg).map { p =>
           def state(n: Int) =
             value(s"""{"treasury": ${h(treasury)}, "signers": [${ws.map(w => h(pk(w))).mkString(", ")}], "k": 2, "nonce": $n}""")
           List(
@@ -398,32 +416,35 @@ object ContractVectorCases extends IOApp {
     } yield
       erc721 ++ wallet ++ amm ++ vesting ++ airdrop ++ auction ++ dao ++ crowd ++ oracle ++ bank ++ stealth ++ house ++ treasury ++ edges
 
-  def run(args: List[String]): IO[ExitCode] =
-    (Jlvm.load[IO], SecureRandom.javaSecuritySecureRandom[IO])
-      .flatMapN(cases)
-      .flatMap { cs =>
-        cs.traverse { c =>
-          programText(c.program).map { program =>
-            val data = render(ContractHarness.data(c.state, c.call, c.inputs))
-            val env = c.env.map { case (k, v) => k -> render(v) }
-            Json.fromFields(
-              List("name" -> s"contract ${c.program}: ${c.name}".asJson, "program" -> program.asJson, "data" -> data.asJson) ++
-              Option.when(env.nonEmpty)("env" -> Json.fromFields(env.map { case (k, v) => k -> v.asJson })) ++
-              c.gasLimit.map(l => "gasLimit" -> l.asJson)
-            )
-          }
-        }.flatMap { rows =>
-          val json = Json.obj(
+  /** The file's exact bytes, as this generator writes them. */
+  def rendered(jlvm: Jlvm): IO[String] =
+    cases(jlvm).flatMap { cs =>
+      cs.traverse { c =>
+        programText(c.program).map { program =>
+          val value = ContractHarness.data(c.state, c.call, c.inputs)
+          val env = c.env.map { case (k, v) => k -> render(v) }
+          Json.fromFields(
+            List("name" -> s"contract ${c.program}: ${c.name}".asJson, "program" -> program.asJson, "data" -> render(value).asJson) ++
+            Option.when(env.nonEmpty)("env" -> Json.fromFields(env.map { case (k, v) => k -> v.asJson })) ++
+            c.gasLimit.map(l => "gasLimit" -> l.asJson) ++
+            Option.when(c.encoded)("programCbor" -> programEncoding(program).toHex.asJson) ++
+            Option.when(c.encoded)("dataCbor" -> dataEncoding(value).toHex.asJson)
+          )
+        }
+      }.map { rows =>
+        Json
+          .obj(
             "source" -> "dilf4s example contracts (lang/scala/jlvm/src/test/resources/programs), generated by ContractVectorCases".asJson,
             "cases"  -> rows.asJson
           )
-          IO.blocking(
-            Files.write(
-              Paths.get("lang", "scala", "jlvm", "src", "test", "resources", "vectors", "jlvm_contract_cases.json"),
-              (json.spaces2 + "\n").getBytes(UTF_8)
-            )
-          )
-        }
+          .spaces2 + "\n"
       }
+    }
+
+  def run(args: List[String]): IO[ExitCode] =
+    Jlvm
+      .load[IO]
+      .flatMap(rendered)
+      .flatMap(text => IO.blocking(Files.write(path, text.getBytes(UTF_8))))
       .as(ExitCode.Success)
 }

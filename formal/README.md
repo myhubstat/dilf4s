@@ -16,19 +16,20 @@ lake exe vectorcheck ../shared/vectors  # runs the vectors (exit code 1 on any m
 |---|---|
 | `Jlvm/Value.lean` | The canonical value model (canonical-encoding.md section 1): null, booleans, one exact number kind (`Rat`), text, bytes, arrays, maps in canonical key order. Weight (saturating), depth, elements, truthiness, kinds, and the data model's invariants (`WF`). |
 | `Jlvm/Cbor.lean` | The canonical CBOR encoder (section 2), and the strict decoder with the normative refusal order. The decoder recurses on the depth it still allows, so it needs no fuel. |
-| `Jlvm/Json.lean` | The strict JSON parser (section 3), refusal order included: digit, exponent and scale bounds counted on the text, a repeated member name refused as it is read, unpaired surrogates refused (a member name's when its object closes), depth 256. Then the JLVM's surface values (`0x`-hex strings are bytes). `Lean.Json` is not used: it keeps the last of repeated names, bounds neither depth nor digits, and loses member order. |
+| `Jlvm/Json.lean` | The strict JSON parser (section 3), refusal order included: digit, exponent and scale bounds counted on the text, a repeated member name refused as it is read, unpaired surrogates refused (a member name's when its object closes), depth 256. A parse reports the exponent units its literals spent, a refusal's included (each literal's charge comes after its budget check and before its width check).  Then the JLVM's surface values (`0x`-hex strings are bytes). `Lean.Json` is not used: it keeps the last of repeated names, bounds neither depth nor digits, and loses member order. |
 | `Jlvm/Program.lean` | The operations as a closed type (`Op`, the rules of `jlvm-op` in `shared/schemas/jlvm.cddl`, in its order), read from text only at the surface: a name or an alias becomes an `Op` there, and `Op.ofWire_wire` proves each wire name reads back as its own operation. The slice is defined once, by an exhaustive match (`Op.form`), with its own closed types for the strict, logic and callback operations; an error names its site as the schema does (`Site`: an operation, or `var`). The program surface (jlvm.md section 1) for every operation name, keyword, alias and removed name; the size, nesting and canonical-depth bounds; compilation, with the shapes of `if` and the callbacks. |
-| `Jlvm/Eval.lean` | Metered evaluation (sections 2, 4, 5 and 7) of the slice: literals, arrays and map expressions, `var` (data paths, bindings, defaults, computed paths, callback frames and `AmbiguousPath` warnings), `if`, `and`, `or`, `default`, `!`, `!!`, `==`, `!=`, `===`, `!==`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*` (exact rationals, with their gas), `cat` (text, numbers rendered as exact decimals, arrays, bytes), `merge`, `map` and `all`. Gas schedule v1 for these. |
+| `Jlvm/Eval.lean` | Metered evaluation (sections 2, 4, 5 and 7) of the slice: literals, arrays and map expressions, `var` (data paths, bindings, defaults, computed paths, callback frames and `AmbiguousPath` warnings), `if`, `and`, `or`, `default`, `!`, `!!`, `==`, `!=`, `===`, `!==`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*` (exact rationals, with their gas), `cat` (text, numbers rendered as exact decimals, arrays, bytes), `merge`, `map` and `all`. Gas schedule v2 for these, and an evaluation of a program and data given as text (`evaluateText`) in the order of section 7: the limit, each input's bytes, the program read and then the data, each literal's exponent charged, compilation, the run, and the result's charge per byte of its canonical CBOR. |
 | `Jlvm/Theorems.lean` | The theorems. |
 | `VectorCheck.lean` | The vector run. |
 
 Not modelled: every other operation, `let`, the depth of the rendered surface (`Parser.surfaceDepth`), program
-rendering and identity, and decoding a program's canonical form.
+rendering and identity, decoding a program's canonical form, and so an input given as canonical CBOR and its
+rational charges.
 
 ## Theorems
 
 No `sorry`, and no axiom beyond Lean's standard three (`propext`, `Classical.choice`, `Quot.sound`). `lake build`
-prints each theorem's axioms, and CI checks both.
+prints each theorem's axioms, and CI checks all three theorems.
 
 - **Termination.** The evaluator is defined by well-founded recursion on the program, with no `partial` and no fuel.
   The measure is the size of the node, then the elements a callback has left: a callback runs its body, a subterm,
@@ -36,7 +37,8 @@ prints each theorem's axioms, and CI checks both.
   terminates. The JSON parser alone takes fuel, twice its input's length.
 - **Theorem 1, gas within the limit** (`gas_within_limit`). Take any program, data, bindings and gas limit. The gas
   an evaluation uses never exceeds the limit, and an evaluation that runs out of gas reports the whole limit as used
-  (jlvm.md section 7, zk-jlvm.md section 2).
+  (jlvm.md section 7, zk-jlvm.md section 2). `gas_within_limit_text` states the same of an evaluation of a program and
+  data given as text, its input and result charges included: they are charged as everything else is.
 - **Theorem 2, gas bounds paid work** (`steps_bounded_by_gas`). `steps` counts the node evaluations that paid their
   charge, each at least 10 gas, so there are at most `gasUsed / 10` of them, and so at most `limit / 10`, whatever
   the program and its data. Every node pays before it evaluates any part, except a computed path (`{"var": e}`),
@@ -59,21 +61,24 @@ accepted limit lies below the saturation point. So both theorems hold for every 
 
 `vectorcheck` reads the vector files with the model's own strict JSON parser, then checks two files.
 
-**`canonical_encoding_v2.json`:**
+**`canonical_encoding_v3.json`:**
 - every `json` row: parse, then encode to canonical CBOR, or refuse with the kind of the error the row holds whole;
 - every accepted row's encoding, decoded back to the value;
 - every `cborRejections` row, refused with its error's kind.
 
-**`jlvm_v2.json`**, every case in scope:
+**`jlvm_v3.json`**, every case in scope, run as every harness runs it: each binding's text first, the first refusal
+the outcome with no gas, then one evaluation of the program and the data as text (`evaluateText`):
 - the outcome: the result's canonical CBOR, or the error's kind and `op` (its typed reason is not modelled), the
   row's kind and `op` read into the model's closed types, so an unknown kind or site is a failure;
 - the gas used and every warning’s kind, preview text and full UTF-8 length, in order.
 
-A case is in scope when it has no `built` binding and its program text names only the slice's operations. Every key
+A case is in scope when it has no `built` binding, gives its program and data as text (no `programCbor` or
+`dataCbor`), and its program text names only the slice's operations. Every key
 of a single-key object outside a `{"literal": ...}` is checked, aliases included. The test reads the program's text,
 never its expected outcome. A program whose text is not JSON is in scope, since its outcome is the parser's alone.
 
 Current shared-corpus checks:
 - encoding: 289 of 289 checks pass;
-- `jlvm_v2.json`: 3490 cases, 876 in scope, 2614 excluded by the operation/binding scope filter. Of those, 468 expect a value and 408 an error, 10 of them `OutOfGas`.
-  All 876 pass.
+- `jlvm_v3.json`: 3563 cases, 914 in scope; 22 given as canonical CBOR, exactly the set `givenAsCborCases` names, and
+  2627 excluded by the operation/binding scope filter. Of those in scope, 485 expect a value and 429 an error, 18 of
+  them `OutOfGas`. All 914 pass.

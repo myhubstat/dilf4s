@@ -364,6 +364,39 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
       .and(expect.same(ok(i(3)), run(Op.Count, a(i(1), CNull, False))))
   }
 
+  pureTest("in finds an array or a map only where an element equals it, whatever near-equal elements come first") {
+    val needle = a(i(1), a(i(2)))
+    // equal to the needle but in one place each, or of another kind
+    val nearArrays =
+      List(a(i(1), a(i(3))), a(i(1), a(i(2), CNull)), a(a(i(1), a(i(2)))), a(i(1)), a(i(1), a(t("2"))), m("0" -> i(1), "1" -> a(i(2))))
+    val keyed = m("a" -> i(1), "b" -> a(t("x")))
+    val nearMaps = List(
+      m("a" -> i(1), "b" -> a(t("y"))),
+      m("a" -> i(1)),
+      m("a" -> i(1), "b" -> t("x")),
+      m("a" -> i(1), "B" -> a(t("x"))),
+      m("a" -> i(1), "b" -> a(t("x")), "c" -> i(2)),
+      a(t("a"), i(1), t("b"), a(t("x")))
+    )
+    // past the 32 elements compared by index
+    val long = a((0 until 40).map(n => i(n.toLong))*)
+    val nearLong = a((0 until 40).map(n => i(if (n == 39) -1L else n.toLong))*)
+    expect
+      .same(ok(False), run(Op.In, needle, a(nearArrays*)))
+      .and(expect.same(ok(True), run(Op.In, needle, a((nearArrays :+ a(i(1), a(i(2))))*))))
+      // 4/2 is the integer 2
+      .and(expect.same(ok(True), run(Op.In, needle, a(i(3), a(i(1), a(q(4, 2)))))))
+      .and(expect.same(ok(False), run(Op.In, keyed, a(nearMaps*))))
+      .and(expect.same(ok(True), run(Op.In, keyed, a((nearMaps :+ m("b" -> a(t("x")), "a" -> i(1)))*))))
+      // a null value is no entry
+      .and(expect.same(ok(True), run(Op.In, keyed, a(m("a" -> i(1), "b" -> a(t("x")), "c" -> CNull)))))
+      .and(expect.same(ok(False), run(Op.In, long, a(nearLong, a()))))
+      .and(expect.same(ok(True), run(Op.In, long, a(nearLong, a((0 until 40).map(n => i(n.toLong))*)))))
+      .and(expect.same(ok(False), run(Op.In, a(), a(m(), CNull))))
+      .and(expect.same(ok(True), run(Op.In, m(), a(a(), m()))))
+      .and(expect(isType(run(Op.In, needle, t("[1,[2]]"))), "an array is not looked for in text"))
+  }
+
   // ---- objects
 
   pureTest("keys, values and entries in code-point order; null is absent") {

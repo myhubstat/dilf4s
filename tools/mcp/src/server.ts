@@ -22,7 +22,7 @@ import { callTool, type ToolResult } from "./tools.js";
 export const SERVER_INFO = { name: "dilf4s-jlvm", version: "0.1.0" } as const;
 
 const INSTRUCTIONS =
-  "Tools for the dilf4s JLVM, a strict, deterministic, gas-metered JSON expression language for ledger contracts (language 1, gas schedule 1). Call jlvm_ops for the operations and their argument kinds, jlvm_check to parse and compile a program, and jlvm_evaluate to run it on data and host bindings within a gas limit. Programs and values are JSON surface text: \"0x\" + lowercase hex strings are bytes. Results are deterministic and bounded.";
+  "Tools for the dilf4s JLVM, a strict, deterministic, gas-metered JSON expression language for ledger contracts (language 1, gas schedule 2). Call jlvm_ops for the operations and their argument kinds, jlvm_check to parse and compile a program, and jlvm_evaluate to run it on data and host bindings within a gas limit. Programs and values are JSON surface text: \"0x\" + lowercase hex strings are bytes. Results are deterministic and bounded.";
 
 /** How a server is made. */
 export interface ServerOptions {

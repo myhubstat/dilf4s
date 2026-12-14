@@ -90,6 +90,14 @@ object BuiltValues {
     (decoded(m.leaf), steps).mapN(Built(_, _))
   }
 
+  /**
+   * The value of a limit row (canonical-vectors.cddl's limit case, merkle-vectors.cddl's commitment limit): its leaf's
+   * canonical CBOR, then each wrap's template and number of times.
+   */
+  def limitValue(leaf: String, wraps: Vector[(String, BigInt)]): Either[ReadError, CanonicalValue] =
+    fromModel(BuiltValue(leaf, Option.when(wraps.nonEmpty)(wraps.map { case (t, n) => BuiltWrap(t, n) })))
+      .flatMap(build(_).leftMap(ReadError.Canonical(_)))
+
   /** A recipe from a vector file's `built-value`, read by the canonical parser. */
   def fromValue(v: CanonicalValue): Either[ReadError, Built] =
     BuiltValue.codec.decoder.decode(v).leftMap(ReadError.Decode(_)).flatMap(fromModel)

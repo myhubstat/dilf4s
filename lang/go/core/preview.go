@@ -143,11 +143,11 @@ func DecodePreview(v Value) (Preview, error) {
 	if err != nil {
 		return Preview{}, err
 	}
-	head, err := Required(f, "head", DecodeText)
+	head, err := Required(f, "head", TextCodec{})
 	if err != nil {
 		return Preview{}, err
 	}
-	length, err := Required(f, "length", Uint64In{Lo: 0, Hi: MaxDecodedPreviewLength}.Decode)
+	length, err := Required(f, "length", Uint64In{Lo: 0, Hi: MaxDecodedPreviewLength})
 	if err != nil {
 		return Preview{}, err
 	}

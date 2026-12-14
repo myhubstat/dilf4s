@@ -30,10 +30,19 @@ func (o Optional[T]) OrElse(d T) T {
 	return d
 }
 
-// String is the value's own form when present, else "none".
-func (o Optional[T]) String() string {
-	if !o.ok {
-		return "none"
-	}
-	return fmt.Sprint(o.value)
+// ShowAt shows the value when present, else "none" (Show): a value that shows itself (a recursive model's record) at
+// depth, anything else by ShowValue. An Optional holds a value of any type, so one holding a slice of records shows
+// the slice as fmt formats it, each record within its own bound, as fmt formats any slice of them.
+func (o Optional[T]) ShowAt(s *Show, depth int) { ShowOptionalOf(ShowValue[T])(s, depth, o) }
+
+// ShowPointer shows the Optional o points to, depth levels in, or "nil": a nil one is never followed (PointerShower).
+func (o *Optional[T]) ShowPointer(s *Show, depth int) {
+	ShowPointerOf(ShowValue[Optional[T]])(s, depth, o)
 }
+
+// String is the value's own form when present, else "none", within DebugBudget bytes (ShowOf).
+func (o Optional[T]) String() string { return ShowOf(o) }
+
+// Format writes String under verb as fmt formats a string, so that no verb has fmt walk the value's unexported field,
+// which would bypass a recursive model's own bounded Format.
+func (o Optional[T]) Format(f fmt.State, verb rune) { FormatShown(f, verb, o) }

@@ -136,8 +136,8 @@ public final class Merkle {
     return Args.of(0, MERKLE_HASHING, profile)
       .and(1, HASH_ALGORITHM, algorithm)
       .and(2, ARRAY, leafHashes)
-      .each(2, BYTES, leafHashes)
-      .then(MerkleError.TypeMismatch::new, () -> Proofs.merkleRoot(tagged(profile), algorithm, List.copyOf(leafHashes)));
+      // the list read once, by the bridge: each element as it is taken, then every width, then the copies
+      .then(MerkleError.TypeMismatch::new, () -> Proofs.merkleRoot(tagged(profile), algorithm, 2, leafHashes));
   }
 
   /**
@@ -154,8 +154,8 @@ public final class Merkle {
       .and(1, HASH_ALGORITHM, algorithm)
       .and(2, ARRAY, leafHashes)
       .then(MerkleError.TypeMismatch::new, () -> Proofs.inclusionIndexFits(leafHashes.size(), index))
-      .flatMap(fits -> Args.present().each(2, BYTES, leafHashes)
-        .then(MerkleError.TypeMismatch::new, () -> Proofs.inclusionProof(tagged(profile), algorithm, List.copyOf(leafHashes), index)));
+      // the list read once, by the bridge: each element as it is taken, then every width, then the copies
+      .flatMap(fits -> Proofs.inclusionProof(tagged(profile), algorithm, 2, leafHashes, index));
   }
 
   /**
@@ -172,8 +172,8 @@ public final class Merkle {
       .and(1, HASH_ALGORITHM, algorithm)
       .and(2, ARRAY, leafHashes)
       .then(MerkleError.TypeMismatch::new, () -> Proofs.consistencySizeFits(leafHashes.size(), oldSize))
-      .flatMap(fits -> Args.present().each(2, BYTES, leafHashes)
-        .then(MerkleError.TypeMismatch::new, () -> Proofs.consistencyProof(tagged(profile), algorithm, List.copyOf(leafHashes), oldSize)));
+      // the list read once, by the bridge: each element as it is taken, then every width, then the copies
+      .flatMap(fits -> Proofs.consistencyProof(tagged(profile), algorithm, 2, leafHashes, oldSize));
   }
 
   /**

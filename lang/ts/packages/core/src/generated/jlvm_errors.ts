@@ -591,11 +591,20 @@ export const JlvmLimitReasonKind: c.Codec<JlvmLimitReasonKind> = c.union<JlvmLim
  */
 export type JlvmMalformedReason =
   /**
-   * The strict JSON parser refused the text, or the CBOR decoder the encoding (a depth past the bound is Limit
-   * CanonicalDepth instead).
+   * The strict JSON parser refused the program's text, or the CBOR decoder its encoding (a depth past the bound is
+   * Limit CanonicalDepth instead).
    */
   | {
       readonly kind: "Canonical";
+      /** The refusal. */
+      readonly cause: codecErrors.CanonicalError;
+    }
+  /**
+   * The strict JSON parser refused the data's text, or the CBOR decoder its encoding, a depth past the bound too
+   * (docs/specs/jlvm.md section 7, "Inputs and results").
+   */
+  | {
+      readonly kind: "Data";
       /** The refusal. */
       readonly cause: codecErrors.CanonicalError;
     }
@@ -743,6 +752,7 @@ export type JlvmMalformedReason =
 
 export const JlvmMalformedReason: c.Codec<JlvmMalformedReason> = c.family<JlvmMalformedReason>("JlvmMalformedReason", {
   Canonical: c.record<Extract<JlvmMalformedReason, { readonly kind: "Canonical" }>>({ kind: c.required("kind", c.literalText("Canonical")), cause: c.required("cause", c.defer(() => codecErrors.CanonicalError)) }),
+  Data: c.record<Extract<JlvmMalformedReason, { readonly kind: "Data" }>>({ kind: c.required("kind", c.literalText("Data")), cause: c.required("cause", c.defer(() => codecErrors.CanonicalError)) }),
   Render: c.record<Extract<JlvmMalformedReason, { readonly kind: "Render" }>>({ kind: c.required("kind", c.literalText("Render")), cause: c.required("cause", c.defer(() => codecErrors.RenderError)) }),
   Decode: c.record<Extract<JlvmMalformedReason, { readonly kind: "Decode" }>>({ kind: c.required("kind", c.literalText("Decode")), reason: c.required("reason", c.defer(() => codecErrors.DecodeReason)), path: c.required("path", c.vector(c.defer(() => codecErrors.PathSegment), 0, 16)), depth: c.required("depth", c.safeInteger(0n, 9007199254740991n)) }),
   NotJson: c.record<Extract<JlvmMalformedReason, { readonly kind: "NotJson" }>>({ kind: c.required("kind", c.literalText("NotJson")) }),
@@ -774,9 +784,9 @@ export const JlvmMalformedReason: c.Codec<JlvmMalformedReason> = c.family<JlvmMa
 });
 
 /** `jlvm-malformed-reason-kind` (`shared/schemas/jlvm-errors.cddl`). */
-export type JlvmMalformedReasonKind = "Canonical" | "Render" | "Decode" | "NotJson" | "HexTextSurface" | "MissingSubexpression" | "ObjectShape" | "VarPathShape" | "VarArguments" | "UnquotedDefault" | "VarPath" | "UnspellablePath" | "NullDefault" | "SpreadUnsupported" | "SpreadArgumentList" | "SpreadKind" | "BindingShadow" | "ObjectKey" | "FormArguments" | "BindingName" | "BindingShape" | "BindingsShape" | "DuplicateBinding" | "UnboundBinding" | "UnsupportedOperation" | "IndexFault" | "ArrayCall" | "RemovedOperation" | "UnknownOperation";
+export type JlvmMalformedReasonKind = "Canonical" | "Data" | "Render" | "Decode" | "NotJson" | "HexTextSurface" | "MissingSubexpression" | "ObjectShape" | "VarPathShape" | "VarArguments" | "UnquotedDefault" | "VarPath" | "UnspellablePath" | "NullDefault" | "SpreadUnsupported" | "SpreadArgumentList" | "SpreadKind" | "BindingShadow" | "ObjectKey" | "FormArguments" | "BindingName" | "BindingShape" | "BindingsShape" | "DuplicateBinding" | "UnboundBinding" | "UnsupportedOperation" | "IndexFault" | "ArrayCall" | "RemovedOperation" | "UnknownOperation";
 
-export const JlvmMalformedReasonKind: c.Codec<JlvmMalformedReasonKind> = c.union<JlvmMalformedReasonKind>("JlvmMalformedReasonKind", [], ["Canonical", "Render", "Decode", "NotJson", "HexTextSurface", "MissingSubexpression", "ObjectShape", "VarPathShape", "VarArguments", "UnquotedDefault", "VarPath", "UnspellablePath", "NullDefault", "SpreadUnsupported", "SpreadArgumentList", "SpreadKind", "BindingShadow", "ObjectKey", "FormArguments", "BindingName", "BindingShape", "BindingsShape", "DuplicateBinding", "UnboundBinding", "UnsupportedOperation", "IndexFault", "ArrayCall", "RemovedOperation", "UnknownOperation"]);
+export const JlvmMalformedReasonKind: c.Codec<JlvmMalformedReasonKind> = c.union<JlvmMalformedReasonKind>("JlvmMalformedReasonKind", [], ["Canonical", "Data", "Render", "Decode", "NotJson", "HexTextSurface", "MissingSubexpression", "ObjectShape", "VarPathShape", "VarArguments", "UnquotedDefault", "VarPath", "UnspellablePath", "NullDefault", "SpreadUnsupported", "SpreadArgumentList", "SpreadKind", "BindingShadow", "ObjectKey", "FormArguments", "BindingName", "BindingShape", "BindingsShape", "DuplicateBinding", "UnboundBinding", "UnsupportedOperation", "IndexFault", "ArrayCall", "RemovedOperation", "UnknownOperation"]);
 
 /**
  * `jlvm-operation-form` (`shared/schemas/jlvm-errors.cddl`).

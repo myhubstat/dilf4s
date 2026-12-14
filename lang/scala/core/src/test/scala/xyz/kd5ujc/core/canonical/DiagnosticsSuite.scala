@@ -117,7 +117,7 @@ object DiagnosticsSuite extends SimpleIOSuite {
   }
 
   pureTest("unknown keys are counted and the first, in canonical order, previewed; never listed") {
-    val record = CanonicalDecoder.record[Unit](Set("a"))(_ => ().asRight)
+    val record = CanonicalDecoder.record[Unit](Set("a"))(_ => CanonicalDecoder.decoded(()))
     val small = CanonicalValue.map(List("a" -> CInt(1), "zz" -> CInt(1), "é" -> CInt(1), "aaa" -> CInt(1), "b" -> CInt(1)))
     val many = CanonicalValue.map((0 until 4096).map(i => s"${"u" * 256}$i" -> CInt(i)))
     val refused = record.decode(small.fixture)

@@ -10,6 +10,137 @@ pub type Hex = String;
 /// The codec of [`Hex`].
 pub const HEX: c::Matching = c::Matching(c::TextPattern::Hex);
 
+/// `merkle-built-wrap` (`shared/schemas/merkle-vectors.cddl`).
+///
+/// A step of a built value: replaces, "times" times over, every text "$" in the canonical value "template" by the value
+/// so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MerkleBuiltWrap {
+    /// The `template` entry.
+    pub template: Hex,
+    /// The `times` entry.
+    pub times: u64,
+}
+
+impl c::Model for MerkleBuiltWrap {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("template", &HEX, &self.template, inner)?,
+            c::field("times", &c::UINT, &self.times, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["template", "times"])?;
+        let f0 = fields.required("template", &HEX)?;
+        let f1 = fields.required("times", &c::UINT)?;
+        Ok(Self { template: f0, times: f1 })
+    }
+}
+
+/// `merkle-commitment-limit` (`shared/schemas/merkle-vectors.cddl`).
+///
+/// The value commitment within a limit (section 2; canonical-encoding.md section 4): its tag byte and then a byte
+/// string's raw bytes or any other value's encoding count against "maxBytes". "value" is canonical CBOR; with "steps",
+/// it is the leaf a value is built from with shared parts, as canonical-vectors.cddl's limit case builds it, so a value
+/// past the ceiling fits in the file. A limit past the ceiling is applied as it, and the commitment without a limit
+/// gives the outcome at the ceiling. "commitment" is its hex, exactly when it is accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MerkleCommitmentLimit {
+    /// The `name` entry.
+    pub name: String,
+    /// The `value` entry.
+    pub value: Hex,
+    /// The `steps` entry.
+    pub steps: Option<Vec<MerkleBuiltWrap>>,
+    /// The `maxBytes` entry.
+    pub max_bytes: u64,
+    /// The `outcome` entry.
+    pub outcome: MerkleCommitmentOutcome,
+    /// The `commitment` entry.
+    pub commitment: Option<Hex>,
+}
+
+impl c::Model for MerkleCommitmentLimit {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("name", &c::Text, &self.name, inner)?,
+            c::field("value", &HEX, &self.value, inner)?,
+            c::optional_field("steps", &c::VecOf { element: c::ModelOf::<MerkleBuiltWrap>::NEW, min: 0, max: None }, self.steps.as_ref(), inner)?,
+            c::field("maxBytes", &c::UINT, &self.max_bytes, inner)?,
+            c::field("outcome", &c::ModelOf::<MerkleCommitmentOutcome>::NEW, &self.outcome, inner)?,
+            c::optional_field("commitment", &HEX, self.commitment.as_ref(), inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["name", "value", "steps", "maxBytes", "outcome", "commitment"])?;
+        let f0 = fields.required("name", &c::Text)?;
+        let f1 = fields.required("value", &HEX)?;
+        let f2 = fields.optional("steps", &c::VecOf { element: c::ModelOf::<MerkleBuiltWrap>::NEW, min: 0, max: None })?;
+        let f3 = fields.required("maxBytes", &c::UINT)?;
+        let f4 = fields.required("outcome", &c::ModelOf::<MerkleCommitmentOutcome>::NEW)?;
+        let f5 = fields.optional("commitment", &HEX)?;
+        Ok(Self { name: f0, value: f1, steps: f2, max_bytes: f3, outcome: f4, commitment: f5 })
+    }
+}
+
+/// `merkle-commitment-outcome` (`shared/schemas/merkle-vectors.cddl`).
+///
+/// "accepted", or the whole refusal: the encoder's error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MerkleCommitmentOutcome {
+    /// A [`MerkleCommitmentRefusal`].
+    MerkleCommitmentRefusal(MerkleCommitmentRefusal),
+    /// The text `accepted`.
+    Accepted,
+}
+
+impl c::Model for MerkleCommitmentOutcome {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        match self {
+            Self::MerkleCommitmentRefusal(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
+        }
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        match c::select_alternative(value, &[(&["encodeError"], &["encodeError"])], &["accepted"])? {
+            0 => <MerkleCommitmentRefusal as c::Model>::from_value(value).map(Self::MerkleCommitmentRefusal),
+            _ => Ok(Self::Accepted),
+        }
+    }
+}
+
+impl MerkleCommitmentOutcome {
+    /// Every text alternative (not the records), in schema order.
+    pub const TEXTS: [Self; 1] = [Self::Accepted];
+}
+
+/// `merkle-commitment-refusal` (`shared/schemas/merkle-vectors.cddl`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MerkleCommitmentRefusal {
+    /// The `encodeError` entry.
+    pub encode_error: super::codec_errors::EncodeError,
+}
+
+impl c::Model for MerkleCommitmentRefusal {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("encodeError", &c::ModelOf::<super::codec_errors::EncodeError>::NEW, &self.encode_error, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["encodeError"])?;
+        let f0 = fields.required("encodeError", &c::ModelOf::<super::codec_errors::EncodeError>::NEW)?;
+        Ok(Self { encode_error: f0 })
+    }
+}
+
 /// `merkle-malformed` (`shared/schemas/merkle-vectors.cddl`).
 ///
 /// A proof (canonical CBOR) the decoder refuses, and its error: an inclusion index not below the size is
@@ -29,9 +160,9 @@ pub struct MerkleMalformed {
 }
 
 impl c::Model for MerkleMalformed {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("kind", &c::ModelOf::<MerkleProofKind>::NEW, &self.kind, inner)?,
             c::field("cbor", &HEX, &self.cbor, inner)?,
@@ -59,10 +190,10 @@ pub enum MerkleProofKind {
 }
 
 impl c::Model for MerkleProofKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Inclusion => Ok(c::Value::text("inclusion")),
-            Self::Consistency => Ok(c::Value::text("consistency")),
+            Self::Inclusion => at.leaf(c::Value::text("inclusion")),
+            Self::Consistency => at.leaf(c::Value::text("consistency")),
         }
     }
 
@@ -110,9 +241,9 @@ pub struct MerkleValueCommitment {
 }
 
 impl c::Model for MerkleValueCommitment {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("cbor", &HEX, &self.cbor, inner)?,
             c::field("commitment", &HEX, &self.commitment, inner)?,
             c::field("leafHash", &HEX, &self.leaf_hash, inner)?,
@@ -152,9 +283,9 @@ pub struct MerkleVectorTree {
 }
 
 impl c::Model for MerkleVectorTree {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("size", &c::UINT, &self.size, inner)?,
             c::field("root", &HEX, &self.root, inner)?,
             c::field("rfc6962Root", &HEX, &self.rfc6962_root, inner)?,
@@ -189,35 +320,39 @@ pub struct MerkleVectors {
     pub trees: Vec<MerkleVectorTree>,
     /// The `valueCommitments` entry.
     pub value_commitments: Vec<MerkleValueCommitment>,
+    /// The `commitmentLimits` entry.
+    pub commitment_limits: Vec<MerkleCommitmentLimit>,
     /// The `malformed` entry.
     pub malformed: Vec<MerkleMalformed>,
 }
 
 impl c::Model for MerkleVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/merkle.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("hash", &c::LiteralText("SHA-256"), &(), inner)?,
             c::field("leaves", &c::VecOf { element: HEX, min: 0, max: None }, &self.leaves, inner)?,
             c::field("leafHashes", &c::VecOf { element: HEX, min: 0, max: None }, &self.leaf_hashes, inner)?,
             c::field("trees", &c::VecOf { element: c::ModelOf::<MerkleVectorTree>::NEW, min: 0, max: None }, &self.trees, inner)?,
             c::field("valueCommitments", &c::VecOf { element: c::ModelOf::<MerkleValueCommitment>::NEW, min: 0, max: None }, &self.value_commitments, inner)?,
+            c::field("commitmentLimits", &c::VecOf { element: c::ModelOf::<MerkleCommitmentLimit>::NEW, min: 0, max: None }, &self.commitment_limits, inner)?,
             c::field("malformed", &c::VecOf { element: c::ModelOf::<MerkleMalformed>::NEW, min: 0, max: None }, &self.malformed, inner)?,
         ])
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        let fields = c::Fields::of(value, &["spec", "version", "hash", "leaves", "leafHashes", "trees", "valueCommitments", "malformed"])?;
+        let fields = c::Fields::of(value, &["spec", "version", "hash", "leaves", "leafHashes", "trees", "valueCommitments", "commitmentLimits", "malformed"])?;
         fields.required("spec", &c::LiteralText("docs/specs/merkle.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         fields.required("hash", &c::LiteralText("SHA-256"))?;
         let f3 = fields.required("leaves", &c::VecOf { element: HEX, min: 0, max: None })?;
         let f4 = fields.required("leafHashes", &c::VecOf { element: HEX, min: 0, max: None })?;
         let f5 = fields.required("trees", &c::VecOf { element: c::ModelOf::<MerkleVectorTree>::NEW, min: 0, max: None })?;
         let f6 = fields.required("valueCommitments", &c::VecOf { element: c::ModelOf::<MerkleValueCommitment>::NEW, min: 0, max: None })?;
-        let f7 = fields.required("malformed", &c::VecOf { element: c::ModelOf::<MerkleMalformed>::NEW, min: 0, max: None })?;
-        Ok(Self { leaves: f3, leaf_hashes: f4, trees: f5, value_commitments: f6, malformed: f7 })
+        let f7 = fields.required("commitmentLimits", &c::VecOf { element: c::ModelOf::<MerkleCommitmentLimit>::NEW, min: 0, max: None })?;
+        let f8 = fields.required("malformed", &c::VecOf { element: c::ModelOf::<MerkleMalformed>::NEW, min: 0, max: None })?;
+        Ok(Self { leaves: f3, leaf_hashes: f4, trees: f5, value_commitments: f6, commitment_limits: f7, malformed: f8 })
     }
 }

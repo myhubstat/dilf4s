@@ -14,6 +14,7 @@ use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero, pow};
 
 use crate::error::{CanonicalError, JsonSyntaxReason, NotJson, NumberBound, size};
+use crate::metering::{Allowance, InputCharge, Stopped, Unlimited};
 use crate::preview::Preview;
 use crate::value::{Array, MAX_DEPTH, Map, Rational, Text, Value};
 
@@ -47,7 +48,20 @@ pub fn parse_with_max_scale(text: &str, max_scale: u32) -> Result<Value, Canonic
             },
         });
     }
-    Parser { text, bytes: text.as_bytes(), max_scale, spent: Cell::new(0) }.run()
+    crate::metering::unlimited(
+        Parser { text, bytes: text.as_bytes(), max_scale, spent: Cell::new(0), allowance: &mut Unlimited }.run(),
+    )
+}
+
+/// [`parse`], taking each number's exponent charge ([`InputCharge::Exponent`], its magnitude in the budget's units)
+/// from `allowance` once the number's text has passed its checks and before it is converted: the first charge it
+/// refuses stops the read there (docs/specs/jlvm.md section 7, "Inputs and results"). A number with no exponent, or
+/// an exponent of 0, asks for none.
+///
+/// # Errors
+/// The text is refused ([`Stopped::Refused`]), or a charge is ([`Stopped::Exhausted`]).
+pub fn parse_metered<A: Allowance>(text: &str, allowance: &mut A) -> Result<Value, Stopped<A::Stop>> {
+    Parser { text, bytes: text.as_bytes(), max_scale: DEFAULT_MAX_SCALE, spent: Cell::new(0), allowance }.run()
 }
 
 /// A text kept as generalised UTF-8 (WTF-8) while parsing: `\u` escapes may leave an unpaired surrogate, which is
@@ -70,19 +84,32 @@ enum Delivered {
     Done(Value),
 }
 
-struct Parser<'a> {
+struct Parser<'a, S> {
     text: &'a str,
     bytes: &'a [u8],
     max_scale: u32,
     /// What the numbers read so far have spent on their exponents.
     spent: Cell<u64>,
+    allowance: &'a mut dyn Allowance<Stop = S>,
+}
+
+/// A number's text, checked, not yet converted: its digits, sign and scale, where it starts and ends, and its
+/// exponent's magnitude in the budget's units.
+struct Checked<'t> {
+    int_digits: &'t str,
+    frac_digits: &'t str,
+    negative: bool,
+    scale: i128,
+    start: usize,
+    end: usize,
+    units: u64,
 }
 
 fn syntax(offset: usize, reason: JsonSyntaxReason) -> CanonicalError {
     CanonicalError::JsonSyntax { offset: size(offset), reason }
 }
 
-impl Parser<'_> {
+impl<'a, S> Parser<'a, S> {
     fn at(&self, i: usize) -> Option<u8> {
         self.bytes.get(i).copied()
     }
@@ -101,7 +128,7 @@ impl Parser<'_> {
         i
     }
 
-    fn run(&self) -> Result<Value, CanonicalError> {
+    fn run(&mut self) -> Result<Value, Stopped<S>> {
         let mut stack: Vec<Frame> = Vec::new();
         let mut pos = 0usize;
         let mut state = State::ExpectValue;
@@ -117,13 +144,13 @@ impl Parser<'_> {
         }
     }
 
-    fn expect_value(&self, stack: &mut Vec<Frame>, pos: usize) -> Result<(State, usize), CanonicalError> {
+    fn expect_value(&mut self, stack: &mut Vec<Frame>, pos: usize) -> Result<(State, usize), Stopped<S>> {
         let p = self.skip_ws(pos);
         match self.at(p) {
             // a container opened inside MAX_DEPTH open ones is refused at its bracket, an empty one too
             // (canonical-encoding.md section 3): the first fault in reading order
             Some(b'{' | b'[') if stack.len() >= MAX_DEPTH => {
-                Err(CanonicalError::DepthExceeded { limit: size(MAX_DEPTH) })
+                Err(CanonicalError::DepthExceeded { limit: size(MAX_DEPTH) }.into())
             }
             Some(open @ (b'{' | b'[')) => {
                 let q = self.skip_ws(p.saturating_add(1));
@@ -143,8 +170,19 @@ impl Parser<'_> {
                     Ok((State::ExpectValue, q))
                 }
             }
-            Some(_) => self.scalar(p).map(|(v, next)| (State::Deliver(v), next)),
-            None => Err(syntax(p, JsonSyntaxReason::ExpectedValue)),
+            Some(c) if c == b'-' || c.is_ascii_digit() => {
+                let checked = self.number(p)?;
+                // the exponent's charge after the number's text checks and before it is converted (jlvm.md section 7)
+                if checked.units > 0 {
+                    self.allowance
+                        .take(InputCharge::Exponent { magnitude: checked.units })
+                        .map_err(Stopped::Exhausted)?;
+                }
+                let end = checked.end;
+                Ok((State::Deliver(Self::converted(&checked)?), end))
+            }
+            Some(_) => Ok(self.scalar(p).map(|(v, next)| (State::Deliver(v), next))?),
+            None => Err(syntax(p, JsonSyntaxReason::ExpectedValue).into()),
         }
     }
 
@@ -213,15 +251,15 @@ impl Parser<'_> {
             Some(b't') if rest.starts_with("true") => Ok((Value::Bool(true), p.saturating_add(4))),
             Some(b'f') if rest.starts_with("false") => Ok((Value::Bool(false), p.saturating_add(5))),
             Some(b'n') if rest.starts_with("null") => Ok((Value::Null, p.saturating_add(4))),
-            Some(c) if c == b'-' || c.is_ascii_digit() => self.number(p),
             _ => Err(syntax(p, JsonSyntaxReason::ExpectedValue)),
         }
     }
 
-    /// `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, converted exactly. Its digits are counted, then its
-    /// scale checked, then its exponent charged to the text's budget ([`MAX_JSON_EXPONENTS`]), before any conversion.
-    /// A refusal describes the number by its length and byte offset, never its text, whose size the caller chose.
-    fn number(&self, p: usize) -> Result<(Value, usize), CanonicalError> {
+    /// `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, checked before any conversion: its digits counted, then
+    /// its scale checked, then its exponent charged to the text's budget ([`MAX_JSON_EXPONENTS`]). A refusal describes
+    /// the number by its length and byte offset, never its text, whose size the caller chose.
+    fn number(&self, p: usize) -> Result<Checked<'a>, CanonicalError> {
+        let text: &'a str = self.text;
         let negative = self.at(p) == Some(b'-');
         let int_start = if negative { p.saturating_add(1) } else { p };
         let int_end = self.digits(int_start);
@@ -235,7 +273,7 @@ impl Parser<'_> {
             frac_end.saturating_add(1)
         };
         let end = if has_exp { self.digits(exp_start) } else { frac_end };
-        let slice = |a: usize, b: usize| self.text.get(a..b).unwrap_or("");
+        let slice = |a: usize, b: usize| text.get(a..b).unwrap_or("");
         let invalid = |bound| CanonicalError::InvalidNumber {
             length: Some(size(end.saturating_sub(p))),
             offset: Some(size(p)),
@@ -282,20 +320,29 @@ impl Parser<'_> {
             return Err(bounded(NumberBound::Exponents { exponents: total, limit: MAX_JSON_EXPONENTS }));
         }
         self.spent.set(total);
-        let mut all_digits = String::with_capacity(int_digits.len().saturating_add(frac_digits.len()));
-        all_digits.push_str(int_digits);
-        all_digits.push_str(frac_digits);
-        let unscaled = BigInt::parse_bytes(all_digits.as_bytes(), 10).ok_or_else(|| invalid(None))?;
-        let unscaled = if negative { -unscaled } else { unscaled };
-        let magnitude = usize::try_from(scale.unsigned_abs()).map_err(|_| invalid(None))?;
+        Ok(Checked { int_digits, frac_digits, negative, scale, start: p, end, units: cost })
+    }
+
+    /// A checked number, converted exactly.
+    fn converted(n: &Checked<'_>) -> Result<Value, CanonicalError> {
+        let invalid = || CanonicalError::InvalidNumber {
+            length: Some(size(n.end.saturating_sub(n.start))),
+            offset: Some(size(n.start)),
+            bound: None,
+        };
+        let mut all_digits = String::with_capacity(n.int_digits.len().saturating_add(n.frac_digits.len()));
+        all_digits.push_str(n.int_digits);
+        all_digits.push_str(n.frac_digits);
+        let unscaled = BigInt::parse_bytes(all_digits.as_bytes(), 10).ok_or_else(invalid)?;
+        let unscaled = if n.negative { -unscaled } else { unscaled };
+        let magnitude = usize::try_from(n.scale.unsigned_abs()).map_err(|_| invalid())?;
         // a decimal's denominator is 10^scale: reduced by its primes 2 and 5 alone, never by a general gcd
-        let value = if scale >= 0 {
-            Value::decimal(&unscaled, magnitude)?
+        if n.scale >= 0 {
+            Ok(Value::decimal(&unscaled, magnitude)?)
         } else {
             // a positive exponent can take an integer past MAX_INTEGER_BITS (9e9999): refused, as every producer does
-            Value::integer(unscaled * pow(BigInt::from(10u8), magnitude))?
-        };
-        Ok((value, end))
+            Ok(Value::integer(unscaled * pow(BigInt::from(10u8), magnitude))?)
+        }
     }
 
     /// A JSON string from its opening quote, as WTF-8, and the offset after the closing quote.
@@ -426,7 +473,12 @@ fn object(entries: Vec<(Wtf8, Value)>) -> Result<Map, CanonicalError> {
 /// JSON is longer than the limit (`TooLarge`: the limit alone, nothing measured).
 pub use crate::error::RenderError;
 
-/// Compact JSON with object members in code-point order of their names, if it is at most `max_bytes` long in UTF-8.
+/// The longest JSON rendering, 2^29 - 24 UTF-8 bytes (`canonical-max-render-bytes`, conformance.md section 4), in every
+/// SDK: a caller's larger limit is applied as it.
+pub const MAX_RENDER_BYTES: usize = crate::generated::limits::as_usize::CANONICAL_MAX_RENDER_BYTES;
+
+/// Compact JSON with object members in code-point order of their names, if it is at most `max_bytes` long in UTF-8 (a
+/// limit past [`MAX_RENDER_BYTES`] is the ceiling).
 /// Fails for bytes, non-terminating rationals and over-long numbers, and with `TooLarge` at the first part found past
 /// the limit, whichever comes first. Never recursive: its explicit stack holds at most [`MAX_DEPTH`] open containers.
 ///
@@ -437,7 +489,7 @@ pub use crate::error::RenderError;
 /// ([`Map::code_point_entries`](crate::Map::code_point_entries)), and only an object that fits is opened. There is no
 /// render without a limit.
 pub fn render_within(value: &Value, max_bytes: usize) -> Result<String, RenderError> {
-    let mut out = Budget { out: String::new(), used: 0, max: crate::cbor::applied(max_bytes) };
+    let mut out = Budget { out: String::new(), used: 0, max: max_bytes.min(MAX_RENDER_BYTES) };
     write_json(&mut out, value)?;
     Ok(out.out)
 }
@@ -462,7 +514,7 @@ struct Budget<O> {
 
 impl<O: TextOut> Budget<O> {
     fn refused(&self) -> RenderError {
-        RenderError::TooLarge { limit: crate::error::size(self.max) }
+        RenderError::TooLarge { limit: crate::error::ceilinged(self.max) }
     }
 
     fn left(&self) -> usize {
@@ -697,6 +749,53 @@ pub fn decimal(r: &Rational) -> Result<String, NotJson> {
     within(alloc::format!("{sign}{int_part}.{frac_part}")).ok_or(NotJson::OverLongNumber)
 }
 
+/// `log2(10)` in millionths, rounded down and up: the bits per decimal digit, bracketed.
+const MICRO_BITS_PER_DIGIT: (u64, u64) = (3_321_928, 3_321_929);
+
+/// Whether [`decimal`] writes `r`, decided without writing a digit: the refusal it gives, or none. The scale comes from
+/// the denominator's factors ([`twos_and_fives`]), as in [`decimal`]; the digits of the decimal of `n/d` at scale `s`
+/// are those of `|n| 10^s / d`, at most [`MAX_DIGITS`] exactly when `|n| 10^s < d 10^MAX_DIGITS`, which bit lengths
+/// decide unless the two sides are within about two bits of each other, and one product of powers of ten decides
+/// otherwise. So a value's numbers can be checked for a JSON form in time that never grows with the digits they would
+/// write.
+pub fn has_decimal(r: &Rational) -> Result<(), NotJson> {
+    let (twos, fives) = twos_and_fives(r.denominator()).0.ok_or(NotJson::NonTerminatingRational)?;
+    let scale = twos.max(fives);
+    if scale > u64::from(DEFAULT_MAX_SCALE) {
+        return Err(NotJson::OverLongNumber);
+    }
+    let digits = u64::try_from(MAX_DIGITS).unwrap_or(u64::MAX);
+    let common = scale.min(digits);
+    let (n, d) = (r.numerator().magnitude(), r.denominator().magnitude());
+    if below_scaled(n, scale.saturating_sub(common), d, digits.saturating_sub(common)) {
+        Ok(())
+    } else {
+        Err(NotJson::OverLongNumber)
+    }
+}
+
+/// Whether `a 10^i < b 10^j`, for positive `a` and `b`. `log2(x 10^k)` lies in `[bits(x) - 1 + k log2 10, bits(x) + k
+/// log2 10)`, so the bit lengths decide it unless those ranges overlap; then the products are compared.
+fn below_scaled(a: &num_bigint::BigUint, i: u64, b: &num_bigint::BigUint, j: u64) -> bool {
+    let (per_digit_low, per_digit_high) = MICRO_BITS_PER_DIGIT;
+    let low = |x: &num_bigint::BigUint, k: u64| {
+        x.bits().saturating_sub(1).saturating_mul(1_000_000).saturating_add(k.saturating_mul(per_digit_low))
+    };
+    let high = |x: &num_bigint::BigUint, k: u64| {
+        x.bits().saturating_mul(1_000_000).saturating_add(k.saturating_mul(per_digit_high))
+    };
+    if high(a, i) <= low(b, j) {
+        return true;
+    }
+    if low(a, i) >= high(b, j) {
+        return false;
+    }
+    let scaled = |x: &num_bigint::BigUint, k: u64| {
+        x * pow(num_bigint::BigUint::from(10u8), usize::try_from(k).unwrap_or(usize::MAX))
+    };
+    scaled(a, i) < scaled(b, j)
+}
+
 #[cfg(test)]
 mod tests {
     use num_bigint::BigInt;
@@ -798,5 +897,246 @@ mod tests {
             let Ok(crate::Value::Rational(r)) = crate::Value::number(&BigInt::one(), &d) else { panic!("a rational") };
             assert_eq!(super::decimal(&r), Err(crate::error::NotJson::OverLongNumber), "{} bits", d.bits());
         }
+    }
+
+    /// [`super::has_decimal`] refuses what [`super::decimal`] refuses, for the same reason, and nothing else: at the
+    /// digit bound (every numerator within two of `d 10^(10000 - s)` and of the powers of two either side of it, of
+    /// either sign), at the scale bound, and for denominators of every kind.
+    #[test]
+    fn a_decimal_is_found_without_writing_it_as_writing_it_finds() {
+        use crate::error::NotJson;
+        let (two, five, ten) = (BigInt::from(2u8), BigInt::from(5u8), BigInt::from(10u8));
+        let denominators = [
+            two.clone(),
+            five.clone(),
+            ten.clone(),
+            BigInt::from(3u8),
+            BigInt::from(7u8) * pow(two.clone(), 10),
+            pow(two.clone(), 4_000),
+            pow(five.clone(), 4_000),
+            pow(two.clone(), 3) * pow(five.clone(), 9_997),
+            pow(two.clone(), 9_999) * 5u8,
+            pow(two.clone(), 10_000),
+            pow(five.clone(), 10_000),
+            pow(two.clone(), 10_001),
+        ];
+        let (mut written, mut over_long, mut non_terminating) = (0u32, 0u32, 0u32);
+        for d in &denominators {
+            let scale = twos_and_fives(d).0.map_or(0, |(a, b)| a.max(b));
+            let at_bound = d * pow(ten.clone(), usize::try_from(10_000u64.saturating_sub(scale)).unwrap());
+            let centres = [at_bound.clone(), BigInt::one() << at_bound.bits(), BigInt::one() << (at_bound.bits() - 1)];
+            let near = centres.iter().flat_map(|c| (-2i8..=2).map(move |delta| c + delta));
+            for n in near.chain([BigInt::one(), BigInt::from(3u8)]).flat_map(|n| [-n.clone(), n]) {
+                let Ok(Value::Rational(r)) = Value::number(&n, d) else { continue };
+                let expected = super::decimal(&r).map(|_| ());
+                assert_eq!(super::has_decimal(&r), expected, "{} bits over {} bits", n.bits(), d.bits());
+                match expected {
+                    Ok(()) => written += 1,
+                    Err(NotJson::OverLongNumber) => over_long += 1,
+                    Err(NotJson::NonTerminatingRational) => non_terminating += 1,
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
+        }
+        assert_eq!((written, over_long, non_terminating), (170, 102, 6));
+    }
+
+    /// The seeded cases the Scala, Rust and TypeScript cores draw alike (splitmix64 from `0x6a6c766d`), so that each
+    /// one's check is held to its own renderer on the same rationals, and the outcomes pinned below are the same three
+    /// times over. A case is a denominator `2^twos 5^fives`, one time in twenty times 3, 7, 9, 11, 13 or `2^61 - 1`, over
+    /// a numerator near the digit bound for it (`d 10^(10000 - max(twos, fives))`), near a power of two there, or of any
+    /// width.
+    struct DecimalCases(u64);
+
+    /// A numerator over `2^twos 5^fives extra`.
+    struct DecimalCase {
+        numerator: BigInt,
+        twos: u64,
+        fives: u64,
+        extra: u64,
+    }
+
+    fn size(n: u64) -> usize {
+        usize::try_from(n).unwrap()
+    }
+
+    fn denominator(twos: u64, fives: u64, extra: u64) -> BigInt {
+        (BigInt::one() << twos) * pow(BigInt::from(5u8), size(fives)) * BigInt::from(extra)
+    }
+
+    impl DecimalCases {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            mixed ^ (mixed >> 31)
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next().checked_rem(bound).unwrap()
+        }
+
+        /// A number exactly `width` bits wide: `ceil(width / 64)` draws, most significant first, cut to `width` bits,
+        /// its top bit set.
+        fn bits(&mut self, width: u64) -> BigInt {
+            let drawn = (0..width.div_ceil(64)).fold(BigInt::ZERO, |acc, _| (acc << 64u32) | BigInt::from(self.next()));
+            let top = width.checked_sub(1).unwrap();
+            (drawn & ((BigInt::one() << width) - BigInt::one())) | (BigInt::one() << top)
+        }
+
+        fn pick(&mut self, small: u64, near: u64, wide: u64) -> u64 {
+            match self.below(3) {
+                0 => self.below(small),
+                1 => near.checked_add(self.below(21)).unwrap(),
+                _ => self.below(wide),
+            }
+        }
+
+        fn case(&mut self) -> DecimalCase {
+            let (twos, fives, extra, over) = loop {
+                let kind = self.below(10);
+                let (twos, fives) = if kind < 4 {
+                    let twos = self.pick(41, 9990, 14_001);
+                    (twos, self.pick(41, 9990, 14_307))
+                } else if kind < 7 {
+                    let scale = match self.below(3) {
+                        0 => self.below(10_000).checked_add(1).unwrap(),
+                        1 => self.below(6).checked_add(9995).unwrap(),
+                        _ => self.below(30).checked_add(1).unwrap(),
+                    };
+                    let other = |cases: &mut Self| cases.below(scale.checked_add(1).unwrap());
+                    if self.below(2) == 0 { (scale, other(self)) } else { (other(self), scale) }
+                } else {
+                    let twos = self.below(3001);
+                    (twos, self.below(3001))
+                };
+                let extra =
+                    if self.below(20) == 0 { [3, 7, 9, 11, 13, 0x1FFF_FFFF_FFFF_FFFF][size(self.below(6))] } else { 1 };
+                let over = denominator(twos, fives, extra);
+                if over > BigInt::one() && over.bits() <= crate::MAX_RATIONAL_BITS {
+                    break (twos, fives, extra, over);
+                }
+            };
+            let bound = over * pow(BigInt::from(10u8), 10_000usize.saturating_sub(size(twos.max(fives))));
+            let numerator = match self.below(20) {
+                0..8 => bound + BigInt::from(self.below(101)) - BigInt::from(50u8),
+                8..14 => {
+                    let width = bound.bits().saturating_add(self.below(9)).saturating_sub(4).max(1);
+                    self.bits(width)
+                }
+                14..17 => {
+                    let exponent = bound.bits().saturating_add(self.below(7)).saturating_sub(3);
+                    (BigInt::one() << exponent) + BigInt::from(self.below(7)) - BigInt::from(3u8)
+                }
+                _ => {
+                    let width = self.below(crate::MAX_RATIONAL_BITS).checked_add(1).unwrap();
+                    self.bits(width)
+                }
+            };
+            let numerator = if self.below(2) == 0 { -numerator } else { numerator };
+            DecimalCase { numerator, twos, fives, extra }
+        }
+    }
+
+    /// What became of a seeded case: written, refused as over-long or as non-terminating, or skipped.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum DecimalOutcome {
+        Written,
+        OverLong,
+        NonTerminating,
+        Skipped,
+    }
+
+    impl DecimalOutcome {
+        /// The tag the digest folds in, the same in every core.
+        fn tag(self) -> u64 {
+            match self {
+                Self::Written => 0,
+                Self::OverLong => 1,
+                Self::NonTerminating => 2,
+                Self::Skipped => 3,
+            }
+        }
+    }
+
+    /// The case's rational, or `None` when its numerator is 0 or too wide, or it reduces to an integer. Over `2^twos
+    /// 5^fives` it is reduced as a decimal (twos and fives only), so no general gcd of the wide parts runs.
+    fn decimal_case(c: &DecimalCase) -> Option<crate::value::Rational> {
+        use crate::value::{Rational, Reduced};
+        if c.numerator == BigInt::ZERO || c.numerator.bits() > crate::MAX_RATIONAL_BITS {
+            return None;
+        }
+        if c.extra == 1 {
+            let scale = c.twos.max(c.fives);
+            let unscaled = (c.numerator.clone() << scale.checked_sub(c.twos).unwrap())
+                * pow(BigInt::from(5u8), size(scale.checked_sub(c.fives).unwrap()));
+            match Rational::reduce_decimal(&unscaled, size(scale)) {
+                Some(Reduced::Fraction(r)) => Some(r),
+                Some(Reduced::Integer(_)) => None,
+                None => panic!("{} bits over 2^{} 5^{} reduce within the bounds", c.numerator.bits(), c.twos, c.fives),
+            }
+        } else {
+            match Value::number(&c.numerator, &denominator(c.twos, c.fives, c.extra)) {
+                Ok(Value::Rational(r)) => Some(r),
+                Ok(_) => None,
+                Err(e) => panic!("{} bits over 2^{} 5^{} {}: {e:?}", c.numerator.bits(), c.twos, c.fives, c.extra),
+            }
+        }
+    }
+
+    /// [`super::has_decimal`] refuses what [`super::decimal`] refuses, for the same reason, and nothing else, on 320
+    /// seeded cases at the digit and scale bounds. Each case, in order, folds into an FNV-1a digest: its sign, the low 64
+    /// bits of its numerator's magnitude and of its denominator, and its outcome's tag. The Scala and TypeScript cores pin
+    /// the same counts, digest and final generator state, so the three draw the same cases and reach the same outcomes.
+    /// The pins were computed independently from `canonical-encoding.md`'s rule: the reduced `n/d` is written when its
+    /// scale `s` is at most 10000 and `|n| 10^s < d 10^10000`.
+    #[test]
+    fn a_decimal_is_found_without_writing_it_on_the_shared_seeded_cases() {
+        use crate::error::NotJson;
+        let mut cases = DecimalCases(0x6A6C_766D);
+        let outcomes: alloc::vec::Vec<(DecimalCase, DecimalOutcome)> = (0..320)
+            .map(|_| {
+                let c = cases.case();
+                let outcome = decimal_case(&c).map_or(DecimalOutcome::Skipped, |r| {
+                    let expected = super::decimal(&r).map(|_| ());
+                    assert_eq!(
+                        super::has_decimal(&r),
+                        expected,
+                        "{} bits over 2^{} 5^{} {}",
+                        c.numerator.bits(),
+                        c.twos,
+                        c.fives,
+                        c.extra
+                    );
+                    match expected {
+                        Ok(()) => DecimalOutcome::Written,
+                        Err(NotJson::OverLongNumber) => DecimalOutcome::OverLong,
+                        Err(NotJson::NonTerminatingRational) => DecimalOutcome::NonTerminating,
+                        Err(other) => panic!("{other:?}"),
+                    }
+                });
+                (c, outcome)
+            })
+            .collect();
+        let count = |o: DecimalOutcome| outcomes.iter().filter(|(_, x)| *x == o).count();
+        let counts = [
+            DecimalOutcome::Written,
+            DecimalOutcome::OverLong,
+            DecimalOutcome::NonTerminating,
+            DecimalOutcome::Skipped,
+        ]
+        .map(count);
+        let low = |x: &BigInt| x.magnitude().iter_u64_digits().next().unwrap_or(0).to_le_bytes();
+        let digest = outcomes.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, (c, o)| {
+            let sign = u8::from(c.numerator < BigInt::ZERO);
+            let d = denominator(c.twos, c.fives, c.extra);
+            [&[sign][..], &low(&c.numerator), &low(&d), &o.tag().to_le_bytes()[..1]]
+                .concat()
+                .iter()
+                .fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3))
+        });
+        assert_eq!(counts, [185, 111, 15, 9], "written, over-long, non-terminating, skipped");
+        assert_eq!(digest, 0xFEDF_2B59_E4C1_68FA, "the cases and their outcomes in order");
+        assert_eq!(cases.0, 0x7C97_32A4_44CD_8830, "the generator's state after the cases");
     }
 }

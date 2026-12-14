@@ -78,7 +78,7 @@ object StoreErrorAdapterSuite extends SimpleIOSuite {
       EncodingReason.Canonical(duplicate)                  -> new JStoreError.EncodingReason.Canonical(jduplicate),
       EncodingReason.Decode(missing)                       -> new JStoreError.EncodingReason.Decode(jmissing),
       EncodingReason.Hash(short)                           -> new JStoreError.EncodingReason.Hash(jshort),
-      EncodingReason.EncodedSize(Cbor.TooLarge(1024L))     -> new JStoreError.EncodingReason.EncodedSize(new JEncode.TooLarge(1024L)),
+      EncodingReason.EncodedSize(Cbor.TooLarge(1024))      -> new JStoreError.EncodingReason.EncodedSize(new JEncode.TooLarge(1024)),
       EncodingReason.StateKey(StateKeyError.TooLong(256L)) -> new JStoreError.EncodingReason.StateKey(new JStateKey.TooLong(256L)),
       EncodingReason.NamespaceCharacters(300, 255)         -> new JStoreError.EncodingReason.NamespaceCharacters(300, 255),
       EncodingReason.NamespaceBytes(Preview.of(""), 1, 255) ->

@@ -16,9 +16,9 @@ pub struct CanonicalAlgorithm {
 }
 
 impl c::Model for CanonicalAlgorithm {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("outcome", &c::ModelOf::<HashOutcome>::NEW, &self.outcome, inner)?,
         ])
@@ -29,6 +29,35 @@ impl c::Model for CanonicalAlgorithm {
         let f0 = fields.required("name", &c::Text)?;
         let f1 = fields.required("outcome", &c::ModelOf::<HashOutcome>::NEW)?;
         Ok(Self { name: f0, outcome: f1 })
+    }
+}
+
+/// `canonical-built-wrap` (`shared/schemas/canonical-vectors.cddl`).
+///
+/// A step of a built value (refusal-vectors.cddl's built-wrap): replaces, "times" times over, every text "$" in the
+/// canonical value "template" by the value so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalBuiltWrap {
+    /// The `template` entry.
+    pub template: Hex,
+    /// The `times` entry.
+    pub times: u64,
+}
+
+impl c::Model for CanonicalBuiltWrap {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("template", &HEX, &self.template, inner)?,
+            c::field("times", &c::UINT, &self.times, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["template", "times"])?;
+        let f0 = fields.required("template", &HEX)?;
+        let f1 = fields.required("times", &c::UINT)?;
+        Ok(Self { template: f0, times: f1 })
     }
 }
 
@@ -44,9 +73,9 @@ pub struct CanonicalCborRejection {
 }
 
 impl c::Model for CanonicalCborRejection {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("cbor", &HEX, &self.cbor, inner)?,
             c::field("error", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, &self.error, inner)?,
         ])
@@ -74,9 +103,9 @@ pub struct CanonicalDigest {
 }
 
 impl c::Model for CanonicalDigest {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("algorithm", &c::Text, &self.algorithm, inner)?,
             c::field("message", &HEX, &self.message, inner)?,
             c::field("digest", &HEX, &self.digest, inner)?,
@@ -109,9 +138,9 @@ pub struct CanonicalDigestHex {
 }
 
 impl c::Model for CanonicalDigestHex {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("algorithm", &c::Text, &self.algorithm, inner)?,
             c::field("hex", &c::Text, &self.hex, inner)?,
             c::field("outcome", &c::ModelOf::<HashOutcome>::NEW, &self.outcome, inner)?,
@@ -141,9 +170,9 @@ pub struct CanonicalDomainTag {
 }
 
 impl c::Model for CanonicalDomainTag {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("tag", &c::Text, &self.tag, inner)?,
             c::field("outcome", &c::ModelOf::<HashOutcome>::NEW, &self.outcome, inner)?,
         ])
@@ -180,9 +209,9 @@ pub struct CanonicalExpansion {
 }
 
 impl c::Model for CanonicalExpansion {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("algorithm", &c::Text, &self.algorithm, inner)?,
             c::field("message", &HEX, &self.message, inner)?,
             c::field("dst", &HEX, &self.dst, inner)?,
@@ -222,9 +251,9 @@ pub struct CanonicalJsonAccepted {
 }
 
 impl c::Model for CanonicalJsonAccepted {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("json", &c::Text, &self.json, inner)?,
             c::field("cbor", &HEX, &self.cbor, inner)?,
             c::field("contentHash", &HEX, &self.content_hash, inner)?,
@@ -252,10 +281,10 @@ pub enum CanonicalJsonCase {
 }
 
 impl c::Model for CanonicalJsonCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::CanonicalJsonAccepted(a) => c::Model::to_value_at(a, depth),
-            Self::CanonicalJsonRejected(a) => c::Model::to_value_at(a, depth),
+            Self::CanonicalJsonAccepted(a) => c::Model::to_value_at(a, at),
+            Self::CanonicalJsonRejected(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -280,9 +309,9 @@ pub struct CanonicalJsonRejected {
 }
 
 impl c::Model for CanonicalJsonRejected {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("json", &c::Text, &self.json, inner)?,
             c::field("error", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, &self.error, inner)?,
         ])
@@ -298,9 +327,14 @@ impl c::Model for CanonicalJsonRejected {
 
 /// `canonical-limit-case` (`shared/schemas/canonical-vectors.cddl`).
 ///
-/// A budgeted call (sections 2 and 3): cbor.encodeWithin ("cbor") or json.renderWithin ("json") of "value" (its
-/// canonical CBOR) within "maxBytes". "output" is its result, exactly when it is accepted: the encoding's hex, or the
-/// JSON text.
+/// A budgeted call (sections 2, 3 and 4) of "value" within "maxBytes": cbor.encodeWithin ("cbor"), json.renderWithin
+/// ("json"), or the content hash within a limit under "contentHashTag" and "contentHashAlgorithm" ("contentHash", the
+/// encoding counted against the limit). merkle-vectors.cddl's commitment-limit is the value commitment's. "value" is
+/// canonical CBOR; with "steps", it is the leaf a value is built from with shared parts, as refusal-vectors.cddl's
+/// built-value is, so a value past a ceiling fits in the file: a loader builds it with sharing and never encodes it whole.
+/// A limit past a ceiling (conformance.md section 4) is applied as it, and a form without a limit (cbor.encode, the
+/// content hash, and a render without a limit where an SDK has one) gives the outcome at the ceiling. "output" is the
+/// result, exactly when it is accepted: the encoding's hex, the JSON text, or the digest's hex.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalLimitCase {
     /// The `name` entry.
@@ -309,6 +343,8 @@ pub struct CanonicalLimitCase {
     pub encoding: CanonicalLimitEncoding,
     /// The `value` entry.
     pub value: Hex,
+    /// The `steps` entry.
+    pub steps: Option<Vec<CanonicalBuiltWrap>>,
     /// The `maxBytes` entry.
     pub max_bytes: u64,
     /// The `outcome` entry.
@@ -318,12 +354,13 @@ pub struct CanonicalLimitCase {
 }
 
 impl c::Model for CanonicalLimitCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("encoding", &c::ModelOf::<CanonicalLimitEncoding>::NEW, &self.encoding, inner)?,
             c::field("value", &HEX, &self.value, inner)?,
+            c::optional_field("steps", &c::VecOf { element: c::ModelOf::<CanonicalBuiltWrap>::NEW, min: 0, max: None }, self.steps.as_ref(), inner)?,
             c::field("maxBytes", &c::UINT, &self.max_bytes, inner)?,
             c::field("outcome", &c::ModelOf::<CanonicalLimitOutcome>::NEW, &self.outcome, inner)?,
             c::optional_field("output", &c::Text, self.output.as_ref(), inner)?,
@@ -331,14 +368,15 @@ impl c::Model for CanonicalLimitCase {
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        let fields = c::Fields::of(value, &["name", "encoding", "value", "maxBytes", "outcome", "output"])?;
+        let fields = c::Fields::of(value, &["name", "encoding", "value", "steps", "maxBytes", "outcome", "output"])?;
         let f0 = fields.required("name", &c::Text)?;
         let f1 = fields.required("encoding", &c::ModelOf::<CanonicalLimitEncoding>::NEW)?;
         let f2 = fields.required("value", &HEX)?;
-        let f3 = fields.required("maxBytes", &c::UINT)?;
-        let f4 = fields.required("outcome", &c::ModelOf::<CanonicalLimitOutcome>::NEW)?;
-        let f5 = fields.optional("output", &c::Text)?;
-        Ok(Self { name: f0, encoding: f1, value: f2, max_bytes: f3, outcome: f4, output: f5 })
+        let f3 = fields.optional("steps", &c::VecOf { element: c::ModelOf::<CanonicalBuiltWrap>::NEW, min: 0, max: None })?;
+        let f4 = fields.required("maxBytes", &c::UINT)?;
+        let f5 = fields.required("outcome", &c::ModelOf::<CanonicalLimitOutcome>::NEW)?;
+        let f6 = fields.optional("output", &c::Text)?;
+        Ok(Self { name: f0, encoding: f1, value: f2, steps: f3, max_bytes: f4, outcome: f5, output: f6 })
     }
 }
 
@@ -350,9 +388,9 @@ pub struct CanonicalLimitEncodeRefusal {
 }
 
 impl c::Model for CanonicalLimitEncodeRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("encodeError", &c::ModelOf::<super::codec_errors::EncodeError>::NEW, &self.encode_error, inner)?,
         ])
     }
@@ -371,33 +409,38 @@ pub enum CanonicalLimitEncoding {
     Cbor,
     /// The text `json`.
     Json,
+    /// The text `contentHash`.
+    ContentHash,
 }
 
 impl c::Model for CanonicalLimitEncoding {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Cbor => Ok(c::Value::text("cbor")),
-            Self::Json => Ok(c::Value::text("json")),
+            Self::Cbor => at.leaf(c::Value::text("cbor")),
+            Self::Json => at.leaf(c::Value::text("json")),
+            Self::ContentHash => at.leaf(c::Value::text("contentHash")),
         }
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        match c::select_alternative(value, &[], &["cbor", "json"])? {
+        match c::select_alternative(value, &[], &["cbor", "json", "contentHash"])? {
             0 => Ok(Self::Cbor),
-            _ => Ok(Self::Json),
+            1 => Ok(Self::Json),
+            _ => Ok(Self::ContentHash),
         }
     }
 }
 
 impl CanonicalLimitEncoding {
     /// Every alternative, in schema order.
-    pub const ALL: [Self; 2] = [Self::Cbor, Self::Json];
+    pub const ALL: [Self; 3] = [Self::Cbor, Self::Json, Self::ContentHash];
 
     /// This alternative's position in [`Self::ALL`].
     pub const fn index(self) -> usize {
         match self {
             Self::Cbor => 0,
             Self::Json => 1,
+            Self::ContentHash => 2,
         }
     }
 }
@@ -407,13 +450,14 @@ impl core::fmt::Display for CanonicalLimitEncoding {
         match self {
             Self::Cbor => f.write_str("cbor"),
             Self::Json => f.write_str("json"),
+            Self::ContentHash => f.write_str("contentHash"),
         }
     }
 }
 
 /// `canonical-limit-outcome` (`shared/schemas/canonical-vectors.cddl`).
 ///
-/// "accepted", or the whole refusal: cbor.encodeWithin's error for "cbor", json.renderWithin's for "json".
+/// "accepted", or the whole refusal: the encoder's error for "cbor" and "contentHash", json.renderWithin's for "json".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonicalLimitOutcome {
     /// A [`CanonicalLimitEncodeRefusal`].
@@ -425,11 +469,11 @@ pub enum CanonicalLimitOutcome {
 }
 
 impl c::Model for CanonicalLimitOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::CanonicalLimitEncodeRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::CanonicalLimitRenderRefusal(a) => c::Model::to_value_at(a, depth),
-            Self::Accepted => Ok(c::Value::text("accepted")),
+            Self::CanonicalLimitEncodeRefusal(a) => c::Model::to_value_at(a, at),
+            Self::CanonicalLimitRenderRefusal(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
         }
     }
 
@@ -455,9 +499,9 @@ pub struct CanonicalLimitRenderRefusal {
 }
 
 impl c::Model for CanonicalLimitRenderRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("renderError", &c::ModelOf::<super::codec_errors::RenderError>::NEW, &self.render_error, inner)?,
         ])
     }
@@ -481,9 +525,9 @@ pub struct CanonicalModelCase {
 }
 
 impl c::Model for CanonicalModelCase {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("value", &c::Text, &self.value, inner)?,
             c::field("cbor", &HEX, &self.cbor, inner)?,
             c::field("contentHash", &HEX, &self.content_hash, inner)?,
@@ -511,9 +555,9 @@ pub struct CanonicalRenderRejection {
 }
 
 impl c::Model for CanonicalRenderRejection {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("cbor", &HEX, &self.cbor, inner)?,
             c::field("error", &c::ModelOf::<super::codec_errors::RenderError>::NEW, &self.error, inner)?,
         ])
@@ -524,6 +568,34 @@ impl c::Model for CanonicalRenderRejection {
         let f0 = fields.required("cbor", &HEX)?;
         let f1 = fields.required("error", &c::ModelOf::<super::codec_errors::RenderError>::NEW)?;
         Ok(Self { cbor: f0, error: f1 })
+    }
+}
+
+/// `canonical-repeated-text` (`shared/schemas/canonical-vectors.cddl`).
+///
+/// "text" written "times" times over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalRepeatedText {
+    /// The `text` entry.
+    pub text: String,
+    /// The `times` entry.
+    pub times: u64,
+}
+
+impl c::Model for CanonicalRepeatedText {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("text", &c::Text, &self.text, inner)?,
+            c::field("times", &c::UINT, &self.times, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["text", "times"])?;
+        let f0 = fields.required("text", &c::Text)?;
+        let f1 = fields.required("times", &c::UINT)?;
+        Ok(Self { text: f0, times: f1 })
     }
 }
 
@@ -541,9 +613,9 @@ pub struct CanonicalTaggedHash {
 }
 
 impl c::Model for CanonicalTaggedHash {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("algorithm", &c::Text, &self.algorithm, inner)?,
             c::field("tag", &c::Text, &self.tag, inner)?,
             c::field("message", &HEX, &self.message, inner)?,
@@ -558,6 +630,238 @@ impl c::Model for CanonicalTaggedHash {
         let f2 = fields.required("message", &HEX)?;
         let f3 = fields.required("digest", &HEX)?;
         Ok(Self { algorithm: f0, tag: f1, message: f2, digest: f3 })
+    }
+}
+
+/// `canonical-typed-map-case` (`shared/schemas/canonical-vectors.cddl`).
+///
+/// A typed encoder's text-keyed map (section 2) of integers in 0..0, CDDL `{ * text => 0..0 }` (each SDK's text map of
+/// its integer range codec, bounds 0 and 0), encoded within the weight budget "budget". "entries" is the caller's map
+/// in the order a caller gives it, to an SDK whose map takes its caller's order; one whose map keeps an order of its
+/// own holds them in that. Whatever either order, the values are taken in the canonical order of the encoded keys, so
+/// the outcome is the first refusal in it: a value outside 0..0 (the typed encoder's whole CanonicalError, a
+/// TypeMismatch whose IntegerRange bit length names the value), or the budget passed at a value or at a key (TooLarge,
+/// the budget, as an encode error). "output" is the encoding's hex, exactly when it is accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalTypedMapCase {
+    /// The `name` entry.
+    pub name: String,
+    /// The `entries` entry.
+    pub entries: Vec<CanonicalTypedMapEntry>,
+    /// The `budget` entry.
+    pub budget: u64,
+    /// The `outcome` entry.
+    pub outcome: CanonicalTypedMapOutcome,
+    /// The `output` entry.
+    pub output: Option<Hex>,
+}
+
+impl c::Model for CanonicalTypedMapCase {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("name", &c::Text, &self.name, inner)?,
+            c::field("entries", &c::VecOf { element: c::ModelOf::<CanonicalTypedMapEntry>::NEW, min: 0, max: None }, &self.entries, inner)?,
+            c::field("budget", &c::UINT, &self.budget, inner)?,
+            c::field("outcome", &c::ModelOf::<CanonicalTypedMapOutcome>::NEW, &self.outcome, inner)?,
+            c::optional_field("output", &HEX, self.output.as_ref(), inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["name", "entries", "budget", "outcome", "output"])?;
+        let f0 = fields.required("name", &c::Text)?;
+        let f1 = fields.required("entries", &c::VecOf { element: c::ModelOf::<CanonicalTypedMapEntry>::NEW, min: 0, max: None })?;
+        let f2 = fields.required("budget", &c::UINT)?;
+        let f3 = fields.required("outcome", &c::ModelOf::<CanonicalTypedMapOutcome>::NEW)?;
+        let f4 = fields.optional("output", &HEX)?;
+        Ok(Self { name: f0, entries: f1, budget: f2, outcome: f3, output: f4 })
+    }
+}
+
+/// `canonical-typed-map-entry` (`shared/schemas/canonical-vectors.cddl`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalTypedMapEntry {
+    /// The `key` entry.
+    pub key: String,
+    /// The `value` entry.
+    pub value: u64,
+}
+
+impl c::Model for CanonicalTypedMapEntry {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("key", &c::Text, &self.key, inner)?,
+            c::field("value", &c::UINT, &self.value, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["key", "value"])?;
+        let f0 = fields.required("key", &c::Text)?;
+        let f1 = fields.required("value", &c::UINT)?;
+        Ok(Self { key: f0, value: f1 })
+    }
+}
+
+/// `canonical-typed-map-outcome` (`shared/schemas/canonical-vectors.cddl`).
+///
+/// "accepted", or the typed encoder's whole refusal: a CanonicalError, or TooLarge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanonicalTypedMapOutcome {
+    /// A [`CanonicalTypedMapRefusal`].
+    CanonicalTypedMapRefusal(CanonicalTypedMapRefusal),
+    /// A [`CanonicalLimitEncodeRefusal`].
+    CanonicalLimitEncodeRefusal(CanonicalLimitEncodeRefusal),
+    /// The text `accepted`.
+    Accepted,
+}
+
+impl c::Model for CanonicalTypedMapOutcome {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        match self {
+            Self::CanonicalTypedMapRefusal(a) => c::Model::to_value_at(a, at),
+            Self::CanonicalLimitEncodeRefusal(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
+        }
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        match c::select_alternative(value, &[(&["error"], &["error"]), (&["encodeError"], &["encodeError"])], &["accepted"])? {
+            0 => <CanonicalTypedMapRefusal as c::Model>::from_value(value).map(Self::CanonicalTypedMapRefusal),
+            1 => <CanonicalLimitEncodeRefusal as c::Model>::from_value(value).map(Self::CanonicalLimitEncodeRefusal),
+            _ => Ok(Self::Accepted),
+        }
+    }
+}
+
+impl CanonicalTypedMapOutcome {
+    /// Every text alternative (not the records), in schema order.
+    pub const TEXTS: [Self; 1] = [Self::Accepted];
+}
+
+/// `canonical-typed-map-refusal` (`shared/schemas/canonical-vectors.cddl`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalTypedMapRefusal {
+    /// The `error` entry.
+    pub error: super::codec_errors::CanonicalError,
+}
+
+impl c::Model for CanonicalTypedMapRefusal {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("error", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, &self.error, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["error"])?;
+        let f0 = fields.required("error", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW)?;
+        Ok(Self { error: f0 })
+    }
+}
+
+/// `canonical-typed-map-row` (`shared/schemas/canonical-vectors.cddl`).
+///
+/// A typed encoder's text-keyed map (section 2): a text map of integers in 0..0, or a text map of text maps whose values
+/// are all null.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanonicalTypedMapRow {
+    /// A [`CanonicalTypedMapCase`].
+    CanonicalTypedMapCase(CanonicalTypedMapCase),
+    /// A [`CanonicalTypedNullMapsCase`].
+    CanonicalTypedNullMapsCase(CanonicalTypedNullMapsCase),
+}
+
+impl c::Model for CanonicalTypedMapRow {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        match self {
+            Self::CanonicalTypedMapCase(a) => c::Model::to_value_at(a, at),
+            Self::CanonicalTypedNullMapsCase(a) => c::Model::to_value_at(a, at),
+        }
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        match c::select_alternative(value, &[(&["budget", "entries", "name", "outcome"], &["budget", "entries", "name", "outcome", "output"]), (&["budget", "maps", "name", "outcome"], &["budget", "maps", "name", "outcome", "output"])], &[])? {
+            0 => <CanonicalTypedMapCase as c::Model>::from_value(value).map(Self::CanonicalTypedMapCase),
+            _ => <CanonicalTypedNullMapsCase as c::Model>::from_value(value).map(Self::CanonicalTypedNullMapsCase),
+        }
+    }
+}
+
+/// `canonical-typed-null-map` (`shared/schemas/canonical-vectors.cddl`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalTypedNullMap {
+    /// The `key` entry.
+    pub key: String,
+    /// The `nulls` entry.
+    pub nulls: Vec<CanonicalRepeatedText>,
+}
+
+impl c::Model for CanonicalTypedNullMap {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("key", &c::Text, &self.key, inner)?,
+            c::field("nulls", &c::VecOf { element: c::ModelOf::<CanonicalRepeatedText>::NEW, min: 0, max: None }, &self.nulls, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["key", "nulls"])?;
+        let f0 = fields.required("key", &c::Text)?;
+        let f1 = fields.required("nulls", &c::VecOf { element: c::ModelOf::<CanonicalRepeatedText>::NEW, min: 0, max: None })?;
+        Ok(Self { key: f0, nulls: f1 })
+    }
+}
+
+/// `canonical-typed-null-maps-case` (`shared/schemas/canonical-vectors.cddl`).
+///
+/// A typed encoder's text map of text maps of any, CDDL `{ * text => { * text => any } }` (each SDK's text map of its
+/// text map of its any codec), encoded within the weight budget "budget", whose inner maps' values are all null: each
+/// inner entry is dropped, charged with its key against the allowance (section 2). "maps" is the outer map, each entry
+/// its key and its inner map's keys, given in the order a caller gives them, as "entries" are. An inner key is "text"
+/// written "times" times over, so a key as long as the allowance fits in the file. Each map is refused by its count as
+/// it opens, past what the budget and allowance it has left hold at 2 an entry, so an inner map after a long dropped key
+/// is refused by a small count. The outcome is that refusal (TooLarge, the budget), the first refusal in the encoded
+/// keys' order (TooLarge, the budget or the allowance), or "accepted", and "output" is the encoding's hex, exactly when
+/// it is accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalTypedNullMapsCase {
+    /// The `name` entry.
+    pub name: String,
+    /// The `maps` entry.
+    pub maps: Vec<CanonicalTypedNullMap>,
+    /// The `budget` entry.
+    pub budget: u64,
+    /// The `outcome` entry.
+    pub outcome: CanonicalTypedMapOutcome,
+    /// The `output` entry.
+    pub output: Option<Hex>,
+}
+
+impl c::Model for CanonicalTypedNullMapsCase {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("name", &c::Text, &self.name, inner)?,
+            c::field("maps", &c::VecOf { element: c::ModelOf::<CanonicalTypedNullMap>::NEW, min: 0, max: None }, &self.maps, inner)?,
+            c::field("budget", &c::UINT, &self.budget, inner)?,
+            c::field("outcome", &c::ModelOf::<CanonicalTypedMapOutcome>::NEW, &self.outcome, inner)?,
+            c::optional_field("output", &HEX, self.output.as_ref(), inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["name", "maps", "budget", "outcome", "output"])?;
+        let f0 = fields.required("name", &c::Text)?;
+        let f1 = fields.required("maps", &c::VecOf { element: c::ModelOf::<CanonicalTypedNullMap>::NEW, min: 0, max: None })?;
+        let f2 = fields.required("budget", &c::UINT)?;
+        let f3 = fields.required("outcome", &c::ModelOf::<CanonicalTypedMapOutcome>::NEW)?;
+        let f4 = fields.optional("output", &HEX)?;
+        Ok(Self { name: f0, maps: f1, budget: f2, outcome: f3, output: f4 })
     }
 }
 
@@ -576,6 +880,8 @@ pub struct CanonicalVectors {
     pub render_rejections: Vec<CanonicalRenderRejection>,
     /// The `limits` entry.
     pub limits: Vec<CanonicalLimitCase>,
+    /// The `typedMaps` entry.
+    pub typed_maps: Vec<CanonicalTypedMapRow>,
     /// The `cborRejections` entry.
     pub cbor_rejections: Vec<CanonicalCborRejection>,
     /// The `taggedHash` entry.
@@ -593,17 +899,18 @@ pub struct CanonicalVectors {
 }
 
 impl c::Model for CanonicalVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/canonical-encoding.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("contentHashTag", &c::Text, &self.content_hash_tag, inner)?,
             c::field("contentHashAlgorithm", &c::Text, &self.content_hash_algorithm, inner)?,
             c::field("json", &c::VecOf { element: c::ModelOf::<CanonicalJsonCase>::NEW, min: 0, max: None }, &self.json, inner)?,
             c::field("model", &c::VecOf { element: c::ModelOf::<CanonicalModelCase>::NEW, min: 0, max: None }, &self.model, inner)?,
             c::field("renderRejections", &c::VecOf { element: c::ModelOf::<CanonicalRenderRejection>::NEW, min: 0, max: None }, &self.render_rejections, inner)?,
             c::field("limits", &c::VecOf { element: c::ModelOf::<CanonicalLimitCase>::NEW, min: 0, max: None }, &self.limits, inner)?,
+            c::field("typedMaps", &c::VecOf { element: c::ModelOf::<CanonicalTypedMapRow>::NEW, min: 0, max: None }, &self.typed_maps, inner)?,
             c::field("cborRejections", &c::VecOf { element: c::ModelOf::<CanonicalCborRejection>::NEW, min: 0, max: None }, &self.cbor_rejections, inner)?,
             c::field("taggedHash", &c::VecOf { element: c::ModelOf::<CanonicalTaggedHash>::NEW, min: 0, max: None }, &self.tagged_hash, inner)?,
             c::field("digests", &c::VecOf { element: c::ModelOf::<CanonicalDigest>::NEW, min: 0, max: None }, &self.digests, inner)?,
@@ -615,23 +922,24 @@ impl c::Model for CanonicalVectors {
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        let fields = c::Fields::of(value, &["spec", "version", "contentHashTag", "contentHashAlgorithm", "json", "model", "renderRejections", "limits", "cborRejections", "taggedHash", "digests", "domainTags", "algorithms", "digestHex", "expansions"])?;
+        let fields = c::Fields::of(value, &["spec", "version", "contentHashTag", "contentHashAlgorithm", "json", "model", "renderRejections", "limits", "typedMaps", "cborRejections", "taggedHash", "digests", "domainTags", "algorithms", "digestHex", "expansions"])?;
         fields.required("spec", &c::LiteralText("docs/specs/canonical-encoding.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         let f2 = fields.required("contentHashTag", &c::Text)?;
         let f3 = fields.required("contentHashAlgorithm", &c::Text)?;
         let f4 = fields.required("json", &c::VecOf { element: c::ModelOf::<CanonicalJsonCase>::NEW, min: 0, max: None })?;
         let f5 = fields.required("model", &c::VecOf { element: c::ModelOf::<CanonicalModelCase>::NEW, min: 0, max: None })?;
         let f6 = fields.required("renderRejections", &c::VecOf { element: c::ModelOf::<CanonicalRenderRejection>::NEW, min: 0, max: None })?;
         let f7 = fields.required("limits", &c::VecOf { element: c::ModelOf::<CanonicalLimitCase>::NEW, min: 0, max: None })?;
-        let f8 = fields.required("cborRejections", &c::VecOf { element: c::ModelOf::<CanonicalCborRejection>::NEW, min: 0, max: None })?;
-        let f9 = fields.required("taggedHash", &c::VecOf { element: c::ModelOf::<CanonicalTaggedHash>::NEW, min: 0, max: None })?;
-        let f10 = fields.required("digests", &c::VecOf { element: c::ModelOf::<CanonicalDigest>::NEW, min: 0, max: None })?;
-        let f11 = fields.required("domainTags", &c::VecOf { element: c::ModelOf::<CanonicalDomainTag>::NEW, min: 0, max: None })?;
-        let f12 = fields.required("algorithms", &c::VecOf { element: c::ModelOf::<CanonicalAlgorithm>::NEW, min: 0, max: None })?;
-        let f13 = fields.required("digestHex", &c::VecOf { element: c::ModelOf::<CanonicalDigestHex>::NEW, min: 0, max: None })?;
-        let f14 = fields.required("expansions", &c::VecOf { element: c::ModelOf::<CanonicalExpansion>::NEW, min: 0, max: None })?;
-        Ok(Self { content_hash_tag: f2, content_hash_algorithm: f3, json: f4, model: f5, render_rejections: f6, limits: f7, cbor_rejections: f8, tagged_hash: f9, digests: f10, domain_tags: f11, algorithms: f12, digest_hex: f13, expansions: f14 })
+        let f8 = fields.required("typedMaps", &c::VecOf { element: c::ModelOf::<CanonicalTypedMapRow>::NEW, min: 0, max: None })?;
+        let f9 = fields.required("cborRejections", &c::VecOf { element: c::ModelOf::<CanonicalCborRejection>::NEW, min: 0, max: None })?;
+        let f10 = fields.required("taggedHash", &c::VecOf { element: c::ModelOf::<CanonicalTaggedHash>::NEW, min: 0, max: None })?;
+        let f11 = fields.required("digests", &c::VecOf { element: c::ModelOf::<CanonicalDigest>::NEW, min: 0, max: None })?;
+        let f12 = fields.required("domainTags", &c::VecOf { element: c::ModelOf::<CanonicalDomainTag>::NEW, min: 0, max: None })?;
+        let f13 = fields.required("algorithms", &c::VecOf { element: c::ModelOf::<CanonicalAlgorithm>::NEW, min: 0, max: None })?;
+        let f14 = fields.required("digestHex", &c::VecOf { element: c::ModelOf::<CanonicalDigestHex>::NEW, min: 0, max: None })?;
+        let f15 = fields.required("expansions", &c::VecOf { element: c::ModelOf::<CanonicalExpansion>::NEW, min: 0, max: None })?;
+        Ok(Self { content_hash_tag: f2, content_hash_algorithm: f3, json: f4, model: f5, render_rejections: f6, limits: f7, typed_maps: f8, cbor_rejections: f9, tagged_hash: f10, digests: f11, domain_tags: f12, algorithms: f13, digest_hex: f14, expansions: f15 })
     }
 }
 
@@ -647,10 +955,10 @@ pub enum HashOutcome {
 }
 
 impl c::Model for HashOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Accepted => Ok(c::Value::text("accepted")),
-            Self::HashErrorKind(a) => c::Model::to_value_at(a, depth),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
+            Self::HashErrorKind(a) => c::Model::to_value_at(a, at),
         }
     }
 

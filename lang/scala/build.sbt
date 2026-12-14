@@ -286,7 +286,32 @@ lazy val modelsGen = project.in(file("models-gen"))
       Libraries.cats,
       Libraries.catsEffect,
       Libraries.catsParse
-    )
+    ),
+    // the emitter's fixtures (lang/rust/fixtures/schemas, package xyz.kd5ujc.fixtures) and Scala's own
+    // (models-gen/src/test/cddl, package xyz.kd5ujc.walkfixtures), generated as Scala and compiled with the tests, which
+    // run the walks of the models that hold themselves in each place a field can
+    Test / sourceGenerators += Def.task {
+      val log = streams.value.log
+      val root = (ThisBuild / repositoryRoot).value
+      val sets = Seq(
+        (root / "lang" / "rust" / "fixtures" / "schemas", "dilf4s-fixtures", "xyz.kd5ujc.fixtures"),
+        (baseDirectory.value / "src" / "test" / "cddl", "walk-fixtures", "xyz.kd5ujc.walkfixtures")
+      )
+      val cp = (Compile / fullClasspath).value.files
+      val genRunner = (Compile / runner).value
+      val generatorClasses = ((Compile / classDirectory).value ** "*.class").get
+      val inputs = (sets.flatMap(set => (set._1 ** "*.cddl").get) ++ generatorClasses).toSet
+      val outs = sets.map(set => (Test / sourceManaged).value / set._2)
+      val cached = FileFunction.cached(streams.value.cacheDirectory / "fixtures-gen", FilesInfo.hash) { _ =>
+        outs.foreach(IO.delete)
+        sets.zip(outs).foreach {
+          case ((schemas, _, pkg), out) =>
+            genRunner.run("xyz.kd5ujc.modelsgen.Main", cp, Seq(schemas.getAbsolutePath, out.getAbsolutePath, pkg), log).get
+        }
+        outs.flatMap(out => (out ** "*.scala").get).toSet
+      }
+      cached(inputs).toSeq.sortBy(_.getAbsolutePath)
+    }.taskValue
   )
   .dependsOn(core % Test, sharedTest % Test)
 
@@ -305,7 +330,14 @@ lazy val jlvm = project.in(file("jlvm"))
       Libraries.circeParser % Test
     )
   )
-  .dependsOn(core % "compile->compile;test->test", crypto, accumulators, circeInterop % Test, sharedTest % Test)
+  // crypto's tests: the fixed-seed Sigma prover, so the contract vector generator's proofs regenerate identically
+  .dependsOn(
+    core   % "compile->compile;test->test",
+    crypto % "compile->compile;test->test",
+    accumulators,
+    circeInterop % Test,
+    sharedTest   % Test
+  )
 
 // ─── Java API: records, sealed families and Result over core, crypto, accumulators and jlvm (lang/java/README.md) ───
 // Its public API is Java (src/main/java). The conversions from the reference's types are Scala (src/main/scala,
@@ -335,8 +367,8 @@ lazy val javaApi = project.in(file("java-api"))
     libraryDependencies ++= Seq(Libraries.jupiterInterface % Test, Libraries.junitJupiterApi % Test),
     testFrameworks += new TestFramework("com.github.sbt.junit.jupiter.api.JupiterFramework"),
     // each suite in a fresh JVM (so its first calls run cold, unwarmed by the others) at the JVM's default 1 MB thread
-    // stack, the stack lang/java/README.md's guarantee names: lang/scala/.jvmopts gives sbt 32 MB stacks, which hide recursion as deep
-    // as its input (the reference's PBKDF2 and JLVM parser; see lang/java/README.md, "Thread stacks")
+    // stack: lang/scala/.jvmopts gives sbt 32 MB stacks, which would hide recursion as deep as its input
+    // (lang/java/README.md, "Thread stacks")
     Test / fork := true,
     Test / javaOptions ++= Seq(
       "-Xss1m",

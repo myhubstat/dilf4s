@@ -66,7 +66,7 @@ fn every_short_byte_string() {
 
 #[test]
 fn canonical_vectors() {
-    let v: CanonicalVectors = load("canonical_encoding_v2.json");
+    let v: CanonicalVectors = load("canonical_encoding_v3.json");
     let mut accepted = 0;
     for case in &v.json {
         let text = match case {
@@ -103,10 +103,10 @@ fn canonical_vectors() {
 
 #[test]
 fn jlvm_vectors() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../shared/vectors/jlvm_v2.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../shared/vectors/jlvm_v3.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let value = json::parse(&text).unwrap_or_else(|e| panic!("jlvm_v2.json: {e}"));
-    let v = JlvmVectors::from_value(&value).unwrap_or_else(|e| panic!("jlvm_v2.json: {e}"));
+    let value = json::parse(&text).unwrap_or_else(|e| panic!("jlvm_v3.json: {e}"));
+    let v = JlvmVectors::from_value(&value).unwrap_or_else(|e| panic!("jlvm_v3.json: {e}"));
     let mut parsed = 0;
     for case in &v.cases {
         check("program_parse", &case.name, program::program_parse(&case.program));
@@ -196,7 +196,7 @@ fn gas_edges() {
 /// agrees with that on every pair of values here.
 #[test]
 fn encodings_are_identity() {
-    let v: CanonicalVectors = load("canonical_encoding_v2.json");
+    let v: CanonicalVectors = load("canonical_encoding_v3.json");
     let values: Vec<Value> = v
         .json
         .iter()

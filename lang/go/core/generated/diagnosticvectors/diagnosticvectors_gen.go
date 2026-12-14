@@ -51,24 +51,40 @@ func DecodeDiagnosticPreview(v core.Value) (DiagnosticPreview, error) {
 	if err != nil {
 		return DiagnosticPreview{}, err
 	}
-	f0, err := core.Required(f, "json", core.DecodeText)
+	f0, err := core.Required(f, "json", core.TextCodec{})
 	if err != nil {
 		return DiagnosticPreview{}, err
 	}
-	f1, err := core.Required(f, "head", core.DecodeText)
+	f1, err := core.Required(f, "head", core.TextCodec{})
 	if err != nil {
 		return DiagnosticPreview{}, err
 	}
-	f2, err := core.Required(f, "length", core.DecodeUint)
+	f2, err := core.Required(f, "length", core.UintCodec{})
 	if err != nil {
 		return DiagnosticPreview{}, err
 	}
-	f3, err := core.Required(f, "truncated", core.DecodeBool)
+	f3, err := core.Required(f, "truncated", core.BoolCodec{})
 	if err != nil {
 		return DiagnosticPreview{}, err
 	}
 	return DiagnosticPreview{Json: f0, Head: f1, Length: f2, Truncated: f3}, nil
 }
+
+// DiagnosticPreviewCodec is DiagnosticPreview's codec (EncodeDiagnosticPreview, DecodeDiagnosticPreview), as composites and entry points take it.
+type DiagnosticPreviewCodec struct{ core.NoMisuse }
+
+// Encode is EncodeDiagnosticPreview.
+func (DiagnosticPreviewCodec) Encode(x DiagnosticPreview, at core.Encoding) (core.Value, error) {
+	return EncodeDiagnosticPreview(x, at)
+}
+
+// Decode is DecodeDiagnosticPreview.
+func (DiagnosticPreviewCodec) Decode(v core.Value) (DiagnosticPreview, error) {
+	return DecodeDiagnosticPreview(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *DiagnosticPreviewCodec) IsNil() bool { return c == nil }
 
 // DiagnosticVectors is `diagnostic-vectors` (shared/schemas/diagnostic-vectors.cddl).
 type DiagnosticVectors struct {
@@ -90,7 +106,7 @@ func EncodeDiagnosticVectors(x DiagnosticVectors, at core.Encoding) (core.Value,
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[DiagnosticPreview]{Lo: 0, Hi: -1, Enc: EncodeDiagnosticPreview, Dec: DecodeDiagnosticPreview}.Encode(x.Previews, inner)
+	f2, err := core.VecOf[DiagnosticPreview]{Lo: 0, Hi: core.None[int](), Elem: DiagnosticPreviewCodec{}}.Encode(x.Previews, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -103,15 +119,31 @@ func DecodeDiagnosticVectors(v core.Value) (DiagnosticVectors, error) {
 	if err != nil {
 		return DiagnosticVectors{}, err
 	}
-	if _, err := core.Required(f, "spec", core.LiteralText("docs/specs/conformance.md")); err != nil {
+	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/conformance.md"}); err != nil {
 		return DiagnosticVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 1}); err != nil {
 		return DiagnosticVectors{}, err
 	}
-	f2, err := core.Required(f, "previews", core.VecOf[DiagnosticPreview]{Lo: 0, Hi: -1, Enc: EncodeDiagnosticPreview, Dec: DecodeDiagnosticPreview}.Decode)
+	f2, err := core.Required(f, "previews", core.VecOf[DiagnosticPreview]{Lo: 0, Hi: core.None[int](), Elem: DiagnosticPreviewCodec{}})
 	if err != nil {
 		return DiagnosticVectors{}, err
 	}
 	return DiagnosticVectors{Previews: f2}, nil
 }
+
+// DiagnosticVectorsCodec is DiagnosticVectors's codec (EncodeDiagnosticVectors, DecodeDiagnosticVectors), as composites and entry points take it.
+type DiagnosticVectorsCodec struct{ core.NoMisuse }
+
+// Encode is EncodeDiagnosticVectors.
+func (DiagnosticVectorsCodec) Encode(x DiagnosticVectors, at core.Encoding) (core.Value, error) {
+	return EncodeDiagnosticVectors(x, at)
+}
+
+// Decode is DecodeDiagnosticVectors.
+func (DiagnosticVectorsCodec) Decode(v core.Value) (DiagnosticVectors, error) {
+	return DecodeDiagnosticVectors(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *DiagnosticVectorsCodec) IsNil() bool { return c == nil }

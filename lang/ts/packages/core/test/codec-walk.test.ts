@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { codec, describeFailure, json, MAX_DEPTH, Preview, Value, type HostType, type Result, type SchemaReason } from "../src/index.js";
+import { cbor, codec, describeFailure, json, MapValue, MAX_DEPTH, Preview, Value, type HostType, type Result, type SchemaReason } from "../src/index.js";
 import type { Codec } from "../src/codec.js";
 import { boolValue, expectOk, int } from "./vectors.js";
 
@@ -11,6 +11,8 @@ const { defer, leaf, optional, record, required, textMap, uint, union, alternati
 const mismatched = (reason: SchemaReason): unknown => ({ ok: false, error: { kind: "TypeMismatch", reason } });
 /** A part of the value encoded that is not `expected`, the host type its codec takes. */
 const notA = (expected: HostType): unknown => mismatched({ kind: "ValueType", expected });
+/** `uint`'s refusal of -1. */
+const belowZero = mismatched({ kind: "IntegerRange", negative: true, bits: 1, lower: { kind: "Exact", value: 0n }, upper: { kind: "Exact", value: (1n << 64n) - 1n } });
 
 const stackDepth = (): number => (new Error().stack ?? "").split("\n").length;
 
@@ -167,8 +169,8 @@ describe("what the walks read and refuse", () => {
     expect(Inner.encode({ x: -1n, y: -2n })).toStrictEqual(mismatched({ kind: "IntegerRange", negative: true, bits: 1, ...uintEnds }));
     expect(Inner.encode({ x: 1n, y: -2n })).toStrictEqual(mismatched({ kind: "IntegerRange", negative: true, bits: 2, ...uintEnds }));
     // the vector's size, before its third element is read
-    expect(Outer.encode({ list: [{ x: 1n }, { x: 2n }, { x: -1n }], byName: new Map() })).toStrictEqual(mismatched({ kind: "ArrayLength", actual: 3n, lower: 0n, upper: 2n }));
-    expect(record<{ readonly l: readonly bigint[] }>({ l: required("l", vector(uint, 2, null)) }).encode({ l: [1n] })).toStrictEqual(mismatched({ kind: "ArrayLength", actual: 1n, lower: 2n }));
+    expect(Outer.encode({ list: [{ x: 1n }, { x: 2n }, { x: -1n }], byName: new Map() })).toStrictEqual(mismatched({ kind: "ArrayLength", actual: 3n, lower: 0, upper: 2 }));
+    expect(record<{ readonly l: readonly bigint[] }>({ l: required("l", vector(uint, 2, null)) }).encode({ l: [1n] })).toStrictEqual(mismatched({ kind: "ArrayLength", actual: 1n, lower: 2 }));
   });
 
   it("a union tells its alternatives apart, and refuses what fits none without throwing", () => {
@@ -225,7 +227,7 @@ describe("what the walks read and refuse", () => {
     expect(read).toEqual(["a", "b", "z", "a", "b", "z", "a", "b"]);
   });
 
-  it("a map is read entry by entry from its iterator, each entry's key and value as it is read", () => {
+  it("a map's entries are read from its iterator, each entry's key and value as it is read, all before any value", () => {
     const shared: [string, bigint] = ["", 0n];
     const reused: ReadonlyMap<string, bigint> = {
       *[Symbol.iterator]() {
@@ -241,17 +243,183 @@ describe("what the walks read and refuse", () => {
       ["a", int(1n)],
       ["b", int(2n)],
     ]);
-    // a refused entry stops the reading: nothing after it is read
+    // the values are taken in the encoded keys' order, which only every key decides: a refused value stops the
+    // encoding, never the reading, which has ended
     let after = false;
-    const stops: ReadonlyMap<string, bigint> = {
+    const read: ReadonlyMap<string, bigint> = {
       *[Symbol.iterator]() {
         yield ["a", -1n];
         after = true;
         yield ["b", 1n];
       },
     } as unknown as ReadonlyMap<string, bigint>;
-    expect(textMap(uint).encode(stops).ok).toBe(false);
-    expect(after).toBe(false);
+    expect(textMap(uint).encode(read)).toStrictEqual(belowZero);
+    expect(after).toBe(true);
+    // an entry refused as it is read comes before any value: the reading, then the values
+    const late: ReadonlyMap<string, bigint> = {
+      *[Symbol.iterator]() {
+        yield ["a", -1n];
+        yield [1, 1n];
+      },
+    } as unknown as ReadonlyMap<string, bigint>;
+    expect(textMap(uint).encode(late)).toStrictEqual(notA("text"));
+  });
+
+  it("a map's values are taken in the canonical order of the encoded keys, whatever order its iterator gives them in", () => {
+    const zeros = textMap(codec.intRange(0n, 0n));
+    const outside = (bits: number): unknown => mismatched({ kind: "IntegerRange", negative: false, bits, lower: { kind: "Exact", value: 0n }, upper: { kind: "Exact", value: 0n } });
+    // "z"'s encoding is shorter than "aa"'s, so it is written first, and its value taken first, in either order given
+    const both: readonly (readonly [string, bigint])[] = [
+      ["aa", 1n],
+      ["z", 5n],
+    ];
+    expect(zeros.encode(new Map(both)), "the shorter key's first").toStrictEqual(outside(3));
+    expect(zeros.encode(new Map([...both].reverse())), "given the other way").toStrictEqual(outside(3));
+    // the map's own node (1), then "z"'s value (1) and key (2), before "aa"'s value is taken
+    const first = new Map([
+      ["aa", 1n],
+      ["z", 0n],
+    ]);
+    expect(codec.encodeWithin(zeros, first, 1n), "at the shorter key's value").toStrictEqual({ ok: false, error: { kind: "TooLarge", limit: 1 } });
+    expect(codec.encodeWithin(zeros, first, 3n), "at the shorter key").toStrictEqual({ ok: false, error: { kind: "TooLarge", limit: 3 } });
+    expect(codec.encodeWithin(zeros, first, 4n), "then the longer key's value").toStrictEqual(outside(1));
+    expect(
+      codec.encodeWithin(
+        zeros,
+        new Map([
+          ["aa", 0n],
+          ["z", 5n],
+        ]),
+        3n,
+      ),
+      "a refused value at the shorter key before the longer passes the budget",
+    ).toStrictEqual(outside(3));
+    // one UTF-8 length in code-point order; the UTF-8 length, never the UTF-16 one; code-point order, never UTF-16
+    // order, where a supplementary code point meets one in U+E000..U+FFFF; and an unpaired surrogate as its own code
+    // point, three bytes long, refused once every value is encoded
+    const pairs: readonly (readonly [readonly (readonly [string, bigint])[], unknown])[] = [
+      [
+        [
+          ["b", 1n],
+          ["a", 5n],
+        ],
+        outside(3),
+      ],
+      [
+        [
+          ["\u{1F600}", 5n],
+          ["abc", 1n],
+        ],
+        outside(1),
+      ],
+      [
+        [
+          ["\u{10000}", 5n],
+          ["\uE000a", 1n],
+        ],
+        outside(1),
+      ],
+      [
+        [
+          ["abcd", 1n],
+          ["\uD800", 5n],
+          ["ab", 0n],
+        ],
+        outside(3),
+      ],
+      [
+        [
+          ["\uE000", 1n],
+          ["\uD800", 5n],
+        ],
+        outside(3),
+      ],
+      [
+        [
+          ["\uD800", 0n],
+          ["a", 0n],
+        ],
+        { ok: false, error: { kind: "UnpairedSurrogate" } },
+      ],
+    ];
+    for (const [entries, refused] of pairs) expect(zeros.encode(new Map(entries)), JSON.stringify(entries.map(([k]) => k))).toStrictEqual(refused);
+    // every value within it: the encoding, its keys in that order, at its weight and one under
+    const fits = new Map([
+      ["aa", 0n],
+      ["z", 0n],
+    ]);
+    const written = expectOk(MapValue.of([["z", int(0n)], ["aa", int(0n)]]), "the map");
+    expect(cbor.encode(expectOk(codec.encodeWithin(zeros, fits, 8n), "at its weight")), "its encoding").toStrictEqual(cbor.encode(written));
+    expect(codec.encodeWithin(zeros, fits, 7n), "the longer key past it").toStrictEqual({ ok: false, error: { kind: "TooLarge", limit: 7 } });
+  });
+
+  it("a map's refusal at its close is the first in the encoded keys' order: a repeated key, or an unpaired surrogate", () => {
+    const zeros = textMap(codec.intRange(0n, 0n));
+    const given = (entries: readonly (readonly [string, bigint])[]): ReadonlyMap<string, bigint> =>
+      ({ [Symbol.iterator]: () => entries[Symbol.iterator]() }) as unknown as ReadonlyMap<string, bigint>;
+    const repeated = { ok: false, error: { kind: "DuplicateKey", key: Preview.of("a") } };
+    // "bb" repeats first as given, "a" first in the encoded keys' order
+    const twice: readonly (readonly [string, bigint])[] = [
+      ["bb", 0n],
+      ["a", 0n],
+      ["bb", 0n],
+      ["a", 0n],
+    ];
+    expect(zeros.encode(given(twice)), "two repeated keys").toStrictEqual(repeated);
+    // the unpaired surrogate's key, three bytes, comes after "a" and its repeat
+    const lone: readonly (readonly [string, bigint])[] = [
+      ["\ud800", 0n],
+      ["a", 0n],
+      ["a", 0n],
+    ];
+    expect(zeros.encode(given(lone)), "a repeated key and an unpaired surrogate").toStrictEqual(repeated);
+  });
+
+  it("a map's iterable is read no further than the entries the map could encode, every SDK's count: an endless one is refused, and closed", () => {
+    const nested = textMap(textMap(codec.any));
+    // "a"'s map drops a null under a key of 2^24 - 12 bytes, which leaves the allowance 10: room for 5 dropped entries
+    // at 2 each. Within a budget of 20, "b"'s map opens with 15 left: room for 7 kept ones. So 12 entries in all
+    const spent = new Map([["k".repeat(Number(codec.DEFAULT_ENCODING_WEIGHT) - 12), Value.null]]);
+    const log: string[] = [];
+    const counted = (entry: (i: number) => readonly [string, unknown] | undefined): ReadonlyMap<string, Value> =>
+      ({
+        [Symbol.iterator]: () => {
+          let i = 0;
+          return {
+            next: () => {
+              log.push("next");
+              const e = entry(i++);
+              return e === undefined ? { done: true, value: undefined } : { done: false, value: e };
+            },
+            return: () => {
+              log.push("return");
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      }) as unknown as ReadonlyMap<string, Value>;
+    const within = (b: ReadonlyMap<string, Value>): unknown =>
+      codec.encodeWithin(
+        nested,
+        new Map([
+          ["a", spent],
+          ["b", b],
+        ]),
+        20n,
+      );
+    const reads = (n: number): readonly string[] => Array.from({ length: n }, () => "next");
+    const tooLarge = { ok: false, error: { kind: "TooLarge", limit: 20 } };
+    // 12 entries are read whole: the first in the encoded keys' order ("k10", given last) is refused, not the count
+    const keyed = (count: number) => (i: number): readonly [string, unknown] | undefined =>
+      i < count ? [`k${String(9 + count - i)}`, i === count - 1 ? "not a value" : int(0n)] : undefined;
+    expect(within(counted(keyed(12))), "12 entries, the most it could encode").toStrictEqual(notA("value"));
+    expect(log, "read to their end").toStrictEqual(reads(13));
+    log.length = 0;
+    expect(within(counted(keyed(13))), "13 entries").toStrictEqual(tooLarge);
+    expect(log, "the 13th refused before its key and value are read, and the iterator closed").toStrictEqual([...reads(13), "return"]);
+    log.length = 0;
+    expect(within(counted(() => ["k", int(0n)])), "an endless iterable").toStrictEqual(tooLarge);
+    expect(log, "read as far as the 13th").toStrictEqual([...reads(13), "return"]);
   });
 
   it("a codec made by hand keeps its own checks wherever it is composed", () => {
@@ -288,7 +456,7 @@ describe("what the walks read and refuse", () => {
     expect(reads).toBe(1);
   });
 
-  it("a refusal closes the iterators of the containers still open, innermost first", () => {
+  it("a refused value leaves no iterator to close: each map's is read to its end, the outer before the inner", () => {
     const closed: string[] = [];
     function* entries(name: string, items: readonly (readonly [string, unknown])[]): Generator<readonly [string, unknown]> {
       try {
@@ -299,8 +467,8 @@ describe("what the walks read and refuse", () => {
     }
     const inner = { [Symbol.iterator]: () => entries("inner", [["x", -1n]]) } as unknown as ReadonlyMap<string, bigint>;
     const outer = { [Symbol.iterator]: () => entries("outer", [["m", inner]]) } as unknown as ReadonlyMap<string, ReadonlyMap<string, bigint>>;
-    expect(textMap(textMap(uint)).encode(outer).ok).toBe(false);
-    expect(closed).toEqual(["inner", "outer"]);
+    expect(textMap(textMap(uint)).encode(outer)).toStrictEqual(belowZero);
+    expect(closed).toEqual(["outer", "inner"]);
   });
 
   it("a chain of 10,000 references resolves each reference once, for good, whichever way it is first walked", () => {
@@ -368,8 +536,8 @@ describe("what the walks read and refuse", () => {
     expect(codec.safeInteger(0n, 10n).encode(bad(1.5))).toStrictEqual(notA("wholeNumber"));
     expect(codec.safeInteger(0n, 10n).encode(11)).toStrictEqual(mismatched({ kind: "IntegerRange", negative: false, bits: 4, lower: { kind: "Exact", value: 0n }, upper: { kind: "Exact", value: 10n } }));
     expect(codec.preview.encode(bad("a"))).toStrictEqual(notA("preview"));
-    expect(codec.sizedBytes(2, 3).encode(Uint8Array.of(1))).toStrictEqual(mismatched({ kind: "ByteLength", actual: 1n, lower: 2n, upper: 3n }));
-    expect(codec.sizedText(0, 1).encode("é")).toStrictEqual(mismatched({ kind: "TextLength", actual: 2, lower: 0n, upper: 1n }));
+    expect(codec.sizedBytes(2, 3).encode(Uint8Array.of(1))).toStrictEqual(mismatched({ kind: "ByteLength", actual: 1n, lower: 2, upper: 3 }));
+    expect(codec.sizedText(0, 1).encode("é")).toStrictEqual(mismatched({ kind: "TextLength", actual: 2, lower: 0, upper: 1 }));
     expect(codec.matching("0|[1-9][0-9]*").encode("01")).toStrictEqual(mismatched({ kind: "PatternMismatch", pattern: "0|[1-9][0-9]*", actual: Preview.of("01") }));
     // the encoder's payload is the decoder's for the same text, the text previewed
     const decodedPattern = codec.matching("0|[1-9][0-9]*").decode(expectOk(Value.text("01"), "text"));
@@ -402,7 +570,7 @@ describe("what the walks read and refuse", () => {
     expect(log).toEqual(["return-keys"]);
   });
 
-  it("when caller code throws mid-walk, every iterator still open is closed, innermost first, and the error propagates", () => {
+  it("when caller code throws as a value is encoded, the error propagates, and no iterator is open: each was read to its end", () => {
     const closed: string[] = [];
     function* items(name: string, xs: readonly unknown[]): Generator {
       try {
@@ -424,7 +592,7 @@ describe("what the walks read and refuse", () => {
     const outer = { [Symbol.iterator]: () => items("outer", [["x", inner], ["y", inner]]) } as unknown as ReadonlyMap<string, ReadonlyMap<string, bigint>>;
     const nested = textMap(textMap(boom));
     expect(() => nested.encode(outer)).toThrow("caller code threw");
-    expect(closed).toEqual(["inner", "outer"]);
+    expect(closed).toEqual(["outer", "inner"]);
   });
 });
 
@@ -461,7 +629,7 @@ describe("closing iterators as for...of does", () => {
   /** A map read through the iterator `it` makes. */
   const iterable = <T>(it: () => Iterator<unknown>): ReadonlyMap<string, T> => ({ [Symbol.iterator]: it }) as unknown as ReadonlyMap<string, T>;
 
-  it("normal completion closes nothing; a finished sibling is not closed; nothing is closed twice", () => {
+  it("an iterator read to its end is never closed: not on completion, nor for a value refused or thrown after", () => {
     const log: string[] = [];
     const a = iterable<bigint>(() => logged("a", [["k", 1n]], log));
     const b = iterable<bigint>(() => logged("b", [["k", 1n], ["l", 3n]], log));
@@ -471,30 +639,31 @@ describe("closing iterators as for...of does", () => {
     const a2 = iterable<bigint>(() => logged("a", [["k", 1n]], thrown));
     const b2 = iterable<bigint>(() => logged("b", [["k", 1n], ["l", 2n]], thrown));
     expect(() => nested(throwsOnTwo).encode(iterable(() => logged("outer", [["a", a2], ["b", b2]], thrown)))).toThrow("E1");
-    expect(thrown).toEqual(["return-b", "return-outer"]);
+    expect(thrown).toEqual([]);
     const refused: string[] = [];
     const a3 = iterable<bigint>(() => logged("a", [["k", 1n]], refused));
     const b3 = iterable<bigint>(() => logged("b", [["k", 1n], ["l", -1n]], refused));
-    expect(nested(uint).encode(iterable(() => logged("outer", [["a", a3], ["b", b3]], refused))).ok).toBe(false);
-    expect(refused).toEqual(["return-b", "return-outer"]);
+    expect(nested(uint).encode(iterable(() => logged("outer", [["a", a3], ["b", b3]], refused)))).toStrictEqual(belowZero);
+    expect(refused).toEqual([]);
   });
 
-  it("a throwing return() still lets the outer iterators close, and its error is the one that surfaces", () => {
+  it("an entry refused as it is read closes its iterator, and a return() that throws surfaces its error, the outer read already", () => {
     const log: string[] = [];
-    const inner = iterable<bigint>(() => logged("inner", [["k", 1n], ["l", 2n]], log, { returnThrows: "E2" }));
-    expect(() => nested(throwsOnTwo).encode(iterable(() => logged("outer", [["i", inner]], log)))).toThrow("E2");
-    expect(log).toEqual(["return-inner", "return-outer"]);
+    const inner = iterable<bigint>(() => logged("inner", [["k", 1n], [1, 2n]], log, { returnThrows: "E2" }));
+    expect(() => nested(uint).encode(iterable(() => logged("outer", [["i", inner]], log)))).toThrow("E2");
+    expect(log).toEqual(["return-inner"]);
+    // a value the reading never reaches: the return() before it
     const both: string[] = [];
-    const inner2 = iterable<bigint>(() => logged("inner", [["k", 1n], ["l", -1n]], both, { returnThrows: "E2" }));
-    expect(() => nested(uint).encode(iterable(() => logged("outer", [["i", inner2]], both, { returnThrows: "E3" })))).toThrow("E3");
-    expect(both).toEqual(["return-inner", "return-outer"]);
+    const inner2 = iterable<bigint>(() => logged("inner", [["k", -1n], [1, 2n]], both, { returnThrows: "E2" }));
+    expect(() => nested(uint).encode(iterable(() => logged("outer", [["i", inner2]], both, { returnThrows: "E3" })))).toThrow("E2");
+    expect(both).toEqual(["return-inner"]);
   });
 
-  it("an iterator whose next() threw is not closed; the ones around it are", () => {
+  it("an iterator whose next() threw is not closed, and none around it is open", () => {
     const log: string[] = [];
     const inner = iterable<bigint>(() => logged("inner", [["k", 1n], ["l", 3n]], log, { nextThrowsAt: 1 }));
     expect(() => nested(uint).encode(iterable(() => logged("outer", [["i", inner]], log)))).toThrow("next-inner");
-    expect(log).toEqual(["return-outer"]);
+    expect(log).toEqual([]);
   });
 
   it("a map entry that is not an array is refused, never destructured, and closes its iterator", () => {
@@ -593,7 +762,7 @@ describe("closing iterators as for...of does", () => {
     expect(log).toEqual([]);
   });
 
-  it("an iterator result that is not an object is refused, that iterator left open and the ones around it closed", () => {
+  it("an iterator result that is not an object is refused, that iterator left open and none around it open", () => {
     for (const result of [7, null, undefined, "x"]) {
       const log: string[] = [];
       const bad: Iterator<unknown> = {
@@ -605,7 +774,7 @@ describe("closing iterators as for...of does", () => {
       };
       const inner = iterable<bigint>(() => bad);
       expect(nested(uint).encode(iterable(() => logged("outer", [["i", inner]], log))), String(result)).toStrictEqual(notA("iteratorResult"));
-      expect(log).toEqual(["return-outer"]);
+      expect(log).toEqual([]);
     }
   });
 });

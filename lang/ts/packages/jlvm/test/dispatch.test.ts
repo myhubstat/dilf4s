@@ -8,7 +8,7 @@ import { models, Value } from "@kd5ujc/dilf4s-core";
 import { describe, expect, it } from "vitest";
 
 import { CRYPTO } from "../src/crypto.js";
-import { ALL_OPS, committedError, CRYPTO_OPS, evaluate, FORM_OPS, isCrypto, isForm, isStrict, NOT_A_JLVM_ERROR, opFromWire, opNamed, parse, SCHEDULE_V1, siteOf, type JlvmOp, type OpCost, type Rate, type SizeUnit } from "../src/index.js";
+import { ALL_OPS, committedError, CRYPTO_OPS, evaluate, FORM_OPS, isCrypto, isForm, isStrict, NOT_A_JLVM_ERROR, opFromWire, opNamed, parse, SCHEDULE_V2, siteOf, type JlvmOp, type OpCost, type Rate, type SizeUnit } from "../src/index.js";
 import { STRICT } from "../src/ops.js";
 import { readRepoFile } from "./vectors.js";
 
@@ -18,7 +18,7 @@ describe("dispatch", () => {
     expect(shape.kind).toBe("union");
     expect(ALL_OPS).toEqual(shape.kind === "union" ? shape.texts : []);
     // the schedule is a record over the generated type, so its keys are every operation the compiler knows
-    expect([...ALL_OPS].sort()).toEqual(Object.keys(SCHEDULE_V1.costs).sort());
+    expect([...ALL_OPS].sort()).toEqual(Object.keys(SCHEDULE_V2.costs).sort());
     expect(new Set(ALL_OPS).size).toBe(ALL_OPS.length);
     for (const op of ALL_OPS) {
       const classes = [isForm(op), isStrict(op), isCrypto(op)].filter(Boolean).length;
@@ -60,7 +60,7 @@ describe("dispatch", () => {
   });
 });
 
-const BEGIN = "<!-- gas-table: generated from GasSchedule.V1 by GasTableGen; do not edit -->";
+const BEGIN = "<!-- gas-table: generated from GasSchedule.V2 by GasTableGen; do not edit -->";
 const END = "<!-- gas-table: end -->";
 
 const unit = (u: SizeUnit): string => (u === "None" ? "none" : `\`${u}\``);
@@ -77,7 +77,7 @@ function row(op: JlvmOp, c: OpCost): string {
 }
 
 function render(): string {
-  const s = SCHEDULE_V1;
+  const s = SCHEDULE_V2;
   const scalars = (
     [
       ["literal", s.literal],
@@ -124,7 +124,7 @@ describe("the published schedule", () => {
   it("is frozen throughout, so no assignment, strict or sloppy, changes an outcome", () => {
     const before = run(120);
     expect(before).toBe("OutOfGas");
-    const cost = SCHEDULE_V1.costs["+"];
+    const cost = SCHEDULE_V2.costs["+"];
     // strict code (a module's): every assignment throws, and nothing changes
     expect(() => {
       (cost as { base: number }).base = 0;
@@ -136,7 +136,7 @@ describe("the published schedule", () => {
       (cost.extra[0] as { perUnit: number }).perUnit = 0;
     }).toThrow(TypeError);
     expect(() => {
-      (SCHEDULE_V1 as { literal: number }).literal = 0;
+      (SCHEDULE_V2 as { literal: number }).literal = 0;
     }).toThrow(TypeError);
     // sloppy code: every assignment is silently ignored
     // eslint-disable-next-line @typescript-eslint/no-implied-eval -- sloppy-mode code, which only a Function body is
@@ -144,22 +144,22 @@ describe("the published schedule", () => {
       "s",
       "s.costs['+'].base = 0; s.costs['+'].extra[0].perUnit = 0; s.costs.get.search.perLevel = 0; s.costs.merge.merging.perLevel = 0; s.costs.schnorr_verify.byArgument[1].perUnit = 0; s.literal = 0;",
     ) as (s: unknown) => void;
-    sloppy(SCHEDULE_V1);
-    expect(SCHEDULE_V1.costs["+"].base).toBe(40);
-    expect(SCHEDULE_V1.costs.get.search?.perLevel).toBe(3);
-    expect(SCHEDULE_V1.costs.merge.merging?.perLevel).toBe(12);
-    expect(SCHEDULE_V1.costs.schnorr_verify.byArgument?.[1].perUnit).toBe(1);
+    sloppy(SCHEDULE_V2);
+    expect(SCHEDULE_V2.costs["+"].base).toBe(40);
+    expect(SCHEDULE_V2.costs.get.search?.perLevel).toBe(3);
+    expect(SCHEDULE_V2.costs.merge.merging?.perLevel).toBe(12);
+    expect(SCHEDULE_V2.costs.schnorr_verify.byArgument?.[1].perUnit).toBe(1);
     expect(run(120)).toBe(before);
-    expect(Object.isFrozen(SCHEDULE_V1.costs) && Object.isFrozen(SCHEDULE_V1.costs["+"].extra)).toBe(true);
+    expect(Object.isFrozen(SCHEDULE_V2.costs) && Object.isFrozen(SCHEDULE_V2.costs["+"].extra)).toBe(true);
   });
 
   it("is the only schedule evaluate takes: one a caller builds or copies, however alike, is refused", () => {
     const p = parse("1");
     if (!p.ok) throw new Error("parses", { cause: p.error });
-    for (const schedule of [{ ...SCHEDULE_V1 }, { ...SCHEDULE_V1, costs: { ...SCHEDULE_V1.costs } }, Object.create(SCHEDULE_V1) as typeof SCHEDULE_V1]) {
+    for (const schedule of [{ ...SCHEDULE_V2 }, { ...SCHEDULE_V2, costs: { ...SCHEDULE_V2.costs } }, Object.create(SCHEDULE_V2) as typeof SCHEDULE_V2]) {
       expect(evaluate(p.value, Value.null, { schedule })).toStrictEqual({ ok: false, error: { kind: "TypeMismatch", reason: { kind: "ArgumentType", expected: "gasSchedule", position: 2 } } });
     }
-    expect(evaluate(p.value, Value.null, { schedule: SCHEDULE_V1 }).ok).toBe(true);
+    expect(evaluate(p.value, Value.null, { schedule: SCHEDULE_V2 }).ok).toBe(true);
   });
 });
 

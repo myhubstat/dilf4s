@@ -22,8 +22,8 @@ sealed trait Bip340
 
 /**
  * dilf4s Schnorr over secp256k1: BIP-340 applied to the tagged hash `dilf4s/sig/bip340/v1` of a message of any length
- * (BIP-340's recommendation for domain separation). Keys share the [[Bip340]] encodings, but a signature of one scheme
- * never verifies under the other, and the types keep them apart.
+ * (BIP-340's recommendation for domain separation). Keys share the [[Bip340]] encodings and the types keep the schemes
+ * apart; a signature of `m` here is a [[Bip340]] signature of its tagged hash (`signing.md` section 1.4).
  */
 sealed trait Secp256k1TaggedSchnorr
 

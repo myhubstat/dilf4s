@@ -24,12 +24,14 @@ case must have exactly its declared rounds and its clean batches, each numbered 
 - rounds are clustered by probe time into two clusters (performance and efficiency cores), when the clusters' centres
   differ by more than 10%; within each cluster, rounds whose probe is more than 3 MADs from its median are rejected;
 - a round is rejected when, in any of its occurrences, the two baselines differ by more than 5% of that unit's median
-  program time in the process, over the rounds its probes keep (a batch carried work that is not its own; program
-  time, unlike a net, cannot be moved by the baselines it judges), or the lower of them exceeds the unit's clean
-  baseline by as much (both carried the same work), and when a collection ran anywhere but in the case's own program
-  batches (the serial collector runs in whichever batch triggers it, after the batch that left the garbage). A unit's
-  clean baseline in a cluster is the median cost (+ settle / n_base) of its clean batches that ran no collection (nor
-  did their row outside its batches) and whose row's probe the rounds' classifier places in that cluster (the same cut, cluster medians and MAD test),
+  cost against its lower baseline in the process, over the rounds its probes keep, or of the occurrence's own cost
+  against its lower baseline where that is less (a batch carried work that is not its own; against the lower baseline,
+  work a batch did not own only ever adds time, so the baseline it judges cannot inflate the scale), or the lower of
+  them exceeds the unit's clean baseline by as much (both carried the same work), and when a collection ran anywhere
+  but in the case's own program batches (the serial collector runs in whichever batch triggers it, after the batch
+  that left the garbage). A unit's clean baseline in a cluster is the median cost (+ settle / n_base) of its clean
+  batches that ran no collection (nor did their row outside its batches) and whose row's probe the rounds' classifier
+  places in that cluster (the same cut, cluster medians and MAD test),
   recorded before the case's first round, so no round can move it, and no level is carried from one speed to
   another. A round's level is that, capped at the lowest of the unit's occurrences' median lower baselines over the
   case's rounds in its cluster, so the clean phase never makes the check laxer than any occurrence's own level. A
@@ -694,8 +696,8 @@ def process(path):
         return (Rejection.PROBE, None) if cluster is None else (None, cluster)
 
     probed = {idx: [by_probe(r) for r in rs] for idx, rs in raw.rounds.items()}
-    # each unit's median program time over the rounds its probes accept: the scale its baselines must agree within,
-    # which no round its probes reject can move (nor the baselines it judges, as a net could be moved)
+    # each unit's median cost against its lower baseline over the rounds its probes accept: the scale its baselines
+    # must agree within, which no round its probes reject can move and a baseline carrying foreign work cannot inflate
     accepted = [r for idx, rs in raw.rounds.items() for r, (why, _) in zip(rs, probed[idx]) if why is None] or \
                [r for rs in raw.rounds.values() for r in rs]
     anchor_scale = median([clean(r, k, (an, anb)) for r in accepted for k in (0, 1)]) if accepted else 1.0

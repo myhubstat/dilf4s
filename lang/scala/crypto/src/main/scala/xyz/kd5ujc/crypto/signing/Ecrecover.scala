@@ -100,16 +100,7 @@ object Ecrecover {
    */
   def recover(digest: ByteVector, signature: ByteVector): Either[Error, Option[ByteVector]] =
     for {
-      _ <- Either.cond(
-        digest.size == DigestSize.toLong,
-        (),
-        Error.DigestLength(digest.size)
-      )
-      _ <- Either.cond(
-        signature.size == SignatureSize.toLong,
-        (),
-        Error.SignatureLength(signature.size)
-      )
+      _ <- widths(digest.size, signature.size)
       v = signature(64) & 0xff
       parity <- v match {
         case 0 | 27 => 0.asRight
@@ -133,6 +124,21 @@ object Ecrecover {
         .filterNot(_.isInfinity)
         .map(addressOf)
     }
+
+  /**
+   * [[recover]]'s width checks, on the lengths alone: the digest's, then the signature's. A binding that takes a
+   * caller's buffers measures them with this before it copies either, so a call refused for a width copies nothing.
+   */
+  def widths(digest: Long, signature: Long): Either[Error, Unit] =
+    Either.cond(digest == DigestSize.toLong, (), Error.DigestLength(digest)) >>
+    Either.cond(signature == SignatureSize.toLong, (), Error.SignatureLength(signature))
+
+  /**
+   * [[address]]'s first check, on the length alone: 33 or 65 bytes. A binding that takes a caller's buffer measures it
+   * with this before it copies it, so a key refused for its length is never copied.
+   */
+  def keyLength(length: Long): Either[Error, Unit] =
+    Either.cond(length == CompressedKeySize || length == UncompressedKeySize, (), Error.InvalidPublicKey(KeyFault.Length(length)))
 
   /** The point with x-coordinate `r` and the given y parity, if there is one. */
   private def point(r: BigInt, parity: Int): Option[ECPoint] =

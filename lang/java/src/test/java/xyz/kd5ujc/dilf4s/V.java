@@ -192,6 +192,11 @@ final class V {
     return big(get(m, key)).longValueExact();
   }
 
+  /** A byte limit (a uint): one past a long is past the ceiling, so it is saturated, never wrapped or refused. */
+  static long limit(Value.Map m, String key) {
+    return big(get(m, key)).min(BigInteger.valueOf(Long.MAX_VALUE)).longValueExact();
+  }
+
   static boolean bool(Value.Map m, String key) {
     return get(m, key) instanceof Value.Bool b ? b.value() : fail("expected a boolean at " + key);
   }
@@ -238,8 +243,12 @@ final class V {
   private static final Value HOLE = textValue("$");
 
   static Value built(Value recipe) {
-    final Value.Map r = map(recipe);
-    final Value leaf = cbor(str(r, "leaf"));
+    return built(map(recipe), "leaf");
+  }
+
+  /** The value a row holds as a leaf at {@code leafKey} and optional {@code steps}, built with shared parts. */
+  static Value built(Value.Map r, String leafKey) {
+    final Value leaf = cbor(str(r, leafKey));
     final List<Value.Map> steps = opt(r, "steps").map(V::items).orElse(List.of()).stream().map(V::map).toList();
     return steps.stream().reduce(leaf, (v, step) -> step(v, step), (a, b) -> b);
   }

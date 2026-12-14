@@ -15,11 +15,13 @@ import xyz.kd5ujc.dilf4s.error.{
   DecodeFailure => JDecodeFailure,
   DecodeReason => JDecodeReason,
   HashError => JHash,
+  HostType => JHostType,
   MerkleError => JMerkle,
   PathSegment => JPathSegment,
   PoseidonError => JPoseidon,
   PoseidonMerkleError => JPoseidonMerkle,
   Preview => JPreview,
+  SchemaReason => JSchemaReason,
   TrieError => JTrie
 }
 import xyz.kd5ujc.dilf4s.{Merkle, Poseidon, Result, Value}
@@ -88,11 +90,11 @@ object ProofErrorAdapterSuite extends SimpleIOSuite {
       EncodingReason.Decode(missing)      -> new JMerkle.EncodingReason.Decode(jmissing),
       EncodingReason.InvalidDigest(DigestSubject.Path(0), short(33L)) ->
       new JMerkle.EncodingReason.InvalidDigest(new JMerkle.DigestSubject.Path(0), jshort(33L)),
-      EncodingReason.ProofWeight(16777216L)         -> new JMerkle.EncodingReason.ProofWeight(16777216L),
-      EncodingReason.HeadSize(MerkleHead.Head, -1L) -> new JMerkle.EncodingReason.HeadSize(JMerkle.Head.HEAD, -1L)
+      EncodingReason.ProofWeight(16777216L)              -> new JMerkle.EncodingReason.ProofWeight(16777216L),
+      EncodingReason.HeadSize(MerkleHead.Head, true, 1L) -> new JMerkle.EncodingReason.HeadSize(JMerkle.Head.HEAD, true, 1L)
     )
     val withSubjects = subjects.map(s => EncodingReason.InvalidDigest(s._1, short(31L)))
-    val withHeads = heads.map(h => EncodingReason.HeadSize(h._1, Long.MinValue))
+    val withHeads = heads.map(h => EncodingReason.HeadSize(h._1, false, 64L))
     expect
       .same(Vector(0, 1, 2, 3, 4), proof.map(_._1.ordinal).distinct.sorted)
       .and(expect.same(proof.map(p => new JMerkle.InvalidProof(p._2)), proof.map(p => Errors.merkleError(MerkleError.InvalidProof(p._1)))))
@@ -110,7 +112,7 @@ object ProofErrorAdapterSuite extends SimpleIOSuite {
       .and(expect.same(heads.map(_._1.wire), heads.map(_._2.wire)))
       .and(
         expect.same(
-          heads.map(h => new JMerkle.Encoding(new JMerkle.EncodingReason.HeadSize(h._2, Long.MinValue))),
+          heads.map(h => new JMerkle.Encoding(new JMerkle.EncodingReason.HeadSize(h._2, false, 64L))),
           withHeads.map(r => Errors.merkleError(MerkleError.Encoding(r)))
         )
       )
@@ -306,6 +308,12 @@ object ProofErrorAdapterSuite extends SimpleIOSuite {
     def get(index: Int): A = if (index == 0) first else throw ReadPastRefusal(index)
   }
 
+  /** A list none of whose elements may be read: reading one stops the test with that index. */
+  private def unread[A]: java.util.List[A] = new java.util.AbstractList[A] {
+    def size: Int = 1000000
+    def get(index: Int): A = throw ReadPastRefusal(index)
+  }
+
   private def err[A, E](result: Result[A, E]): Option[E] = result match {
     case e: Result.Err[A, E] => Some(e.error())
     case _                   => None
@@ -317,20 +325,47 @@ object ProofErrorAdapterSuite extends SimpleIOSuite {
   private def trieDigest(subject: JTrie.DigestSubject, actual: Long): Option[JTrie] =
     Some(new JTrie.Encoding(new JTrie.EncodingReason.InvalidDigest(subject, jshort(actual))))
 
+  /** A null element, or one holding a null, of the list at `position`, by its host type and index. */
+  private def trieNull(element: JHostType, position: Long, index: Long): Option[JTrie] =
+    Some(new JTrie.TypeMismatch(new JSchemaReason.ArgumentType(element, position, java.util.OptionalLong.of(index))))
+
   private def element(subject: JPoseidonMerkle.ElementSubject, negative: Boolean, bits: Long): Option[JPoseidonMerkle] =
     Some(new JPoseidonMerkle.Encoding(new JPoseidonMerkle.EncodingReason.Element(subject, new JPoseidon.NonCanonical(negative, bits))))
 
   pureTest("a refusal of the first element of a caller's list reads nothing past it") {
-    val entry: java.util.Map.Entry[Array[Byte], Array[Byte]] = new java.util.AbstractMap.SimpleEntry(Array[Byte](0), new Array[Byte](31))
+    // a Merkle producer reads every leaf hash's host type before any width (conformance.md section 5): its first
+    // element's refusal that stops the read is a null
+    val notBytes: JMerkle =
+      new JMerkle.TypeMismatch(new JSchemaReason.ArgumentType(JHostType.BYTES, 2L, java.util.OptionalLong.of(0L)))
+    expect.same(Some(notBytes), err(Proofs.merkleRoot(true, Algorithm.SHA_256, 2, onlyFirst[Array[Byte]](null))))
+  }
+
+  pureTest("the trie builders read each list once, in parameter order: a null element stops the read there") {
+    val fixed1 = KeyMode.fixed(1).toOption.get
+    val sha = Algorithm.SHA_256
+    val noEntry: java.util.Map.Entry[Array[Byte], Array[Byte]] = null
+    val noBytes: Array[Byte] = null
+    val noRange: java.util.Map.Entry[Array[Byte], java.util.Optional[Array[Byte]]] = null
+    // a value hash of another width and a key the mode refuses: refused only once every list has been read
+    val refused =
+      java.util.List.of[java.util.Map.Entry[Array[Byte], Array[Byte]]](java.util.Map.entry(Array[Byte](0, 1), new Array[Byte](31)))
+    val badKey = java.util.List.of[Array[Byte]](Array[Byte](0, 1))
     expect
-      .same(
-        merkleDigest(new JMerkle.DigestSubject.LeafHashes(0), 31L),
-        err(Proofs.merkleRoot(true, Algorithm.SHA_256, onlyFirst(new Array[Byte](31))))
+      .same(trieNull(JHostType.KEY_VALUE_HASH, 2, 0), err(Proofs.trieRoot(sha, fixed1, onlyFirst(noEntry))))
+      .and(expect.same(trieDigest(new JTrie.DigestSubject.ValueHash(0), 31L), err(Proofs.trieRoot(sha, fixed1, refused))))
+      .and(
+        expect
+          .same(trieNull(JHostType.KEY_VALUE_HASH, 2, 0), err(Proofs.trieProve(sha, fixed1, onlyFirst(noEntry), unread, unread, unread)))
+      )
+      .and(expect.same(trieNull(JHostType.BYTES, 3, 0), err(Proofs.trieProve(sha, fixed1, refused, onlyFirst(noBytes), unread, unread))))
+      .and(expect.same(trieNull(JHostType.BYTES, 4, 0), err(Proofs.trieProve(sha, fixed1, refused, badKey, onlyFirst(noBytes), unread))))
+      .and(
+        expect.same(trieNull(JHostType.MAP_ENTRY, 5, 0), err(Proofs.trieProve(sha, fixed1, refused, badKey, badKey, onlyFirst(noRange))))
       )
       .and(
         expect.same(
           trieDigest(new JTrie.DigestSubject.ValueHash(0), 31L),
-          err(Proofs.trieRoot(Algorithm.SHA_256, KeyMode.fixed(1).toOption.get, onlyFirst(entry)))
+          err(Proofs.trieProve(sha, fixed1, refused, badKey, badKey, java.util.List.of()))
         )
       )
   }
@@ -344,10 +379,11 @@ object ProofErrorAdapterSuite extends SimpleIOSuite {
         refused,
         err(Proofs.trieVerify(Algorithm.SHA_256, fixed1, new Array[Byte](33), Array[Byte](0), java.util.Optional.empty(), proof))
       )
+      .and(expect.same(refused, err(Proofs.triePrefixQuery(Algorithm.SHA_256, fixed1, new Array[Byte](33), Array.emptyByteArray))))
       .and(
         expect.same(
-          refused,
-          err(Proofs.triePrefixVerify(Algorithm.SHA_256, fixed1, new Array[Byte](33), Array.emptyByteArray, java.util.List.of(), proof))
+          trieDigest(new JTrie.DigestSubject.Root(), 31L),
+          err(Proofs.trieRangeQuery(Algorithm.SHA_256, fixed1, new Array[Byte](31), Array.emptyByteArray, java.util.Optional.empty()))
         )
       )
   }
@@ -459,7 +495,7 @@ object ProofErrorAdapterSuite extends SimpleIOSuite {
       .and(
         expect.same(
           merkleDigest(new JMerkle.DigestSubject.LeafHashes(1), 31L),
-          err(Proofs.merkleRoot(true, Algorithm.SHA_256, List(new Array[Byte](32), new Array[Byte](31)).asJava))
+          err(Proofs.merkleRoot(true, Algorithm.SHA_256, 2, List(new Array[Byte](32), new Array[Byte](31)).asJava))
         )
       )
   }

@@ -3,7 +3,7 @@
 // paths must be absolute, since the run forks:
 //   sbt "run generate <repo>/shared/vectors/sigma_v1.json"
 //   (root) tools/sbt "crypto/Test/runMain xyz.kd5ujc.crypto.sigma.SigmaProofsGen"
-//   sbt "run check <repo>/target/sigma_dilf4s_proofs.json <repo>/shared/vectors/sigma_dilf4s_v1.json"
+//   sbt "run check <repo>/target/sigma_dilf4s_proofs.json <repo>/shared/vectors/sigma_dilf4s_v2.json"
 ThisBuild / scalaVersion := "2.13.11"
 
 lazy val root = project

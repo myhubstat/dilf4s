@@ -6,9 +6,11 @@ A shape is written as a token. `dedup:<kind>:<count>:<order>:<op>` is one unique
 is a compact recipe both harnesses generate (`DedupInputs`): the baseline is one `a0` lookup, and `repeated` unique
 looks up `a2` (its exact first occurrences) instead. `suite:<name>` is a fixed list of named cases of the export
 (`SUITES`), each by its exact name, timed one after another in each process, in that order: every name must occur in
-the export exactly once.
+the export exactly once. Each case names the outcome its job's check must print for it (`--outcomes`, one line per line
+of the cases file): `ok`, or `false` for a case whose answer is false by design (a comparison with a near-copy).
 
-usage: shape.py <all cases> <out cases> <shape> | shape.py --verify <all cases> | shape.py --selftest
+usage: shape.py <all cases> <out cases> <shape> | shape.py --outcomes <shape> | shape.py --verify <all cases> |
+  shape.py --selftest
 """
 import enum
 import json
@@ -35,7 +37,8 @@ class Operation(enum.Enum):
 
 
 class Suite(enum.Enum):
-    """A named list of cases of the export: the shapes behind schedule v2's provisional prices (docs/specs/jlvm.md §7)."""
+    """A named list of cases of the export: the shapes behind schedule v2's campaign prices and input and result rates
+    (docs/specs/jlvm.md §7)."""
     IO_DECODE = 'io-decode'
     IO_PARSE = 'io-parse'
     IO_RATIONAL = 'io-rational'
@@ -45,6 +48,25 @@ class Suite(enum.Enum):
     FRAMES = 'frames'
     MAP_BOUND = 'map-bound'
     ED25519 = 'ed25519'
+    EQUALITY = 'equality'
+    MEMBERSHIP = 'membership'
+    DEDUP_NESTED = 'dedup-nested'
+    WALK_ORDER = 'walk-order'
+    HELD_REPEATED = 'held-repeated'
+    LAYOUT = 'layout'
+    LAYOUT_RESULT = 'layout-result'
+    LAYOUT_PROOFS = 'layout-proofs'
+    PROOFS = 'proofs'
+
+
+class Proof(enum.Enum):
+    """A Merkle or trie verification operation, as a case's group names it: the proofs and layout-proofs suites hold
+    every case of each that the export holds (`verify`). `pmt_verify`, the Poseidon Merkle tree's, is not one of them."""
+    MERKLE = 'merkle_verify'
+    MERKLE_CONSISTENCY = 'merkle_consistency_verify'
+    TRIE = 'trie_verify'
+    TRIE_PREFIX = 'trie_prefix_verify'
+    TRIE_RANGE = 'trie_range_verify'
 
 
 class Work(enum.Enum):
@@ -57,6 +79,14 @@ class Work(enum.Enum):
     ENCODE_RESULT = 'encode-result'
 
 
+class Outcome(enum.Enum):
+    """What a case's evaluation gives, as both harnesses' `check` prints it (`GasRatios.Shown`): any value but false, or
+    false. A comparison that finds its difference only in the last leaf walks every element in full and answers false;
+    an error never times the work a case names, so no case expects one."""
+    OK = 'ok'
+    FALSE = 'false'
+
+
 @dataclass(frozen=True)
 class Case:
     """A case's identity in a cases file: its exact name, its group (an operation, or the rate it is charged at) and its
@@ -66,9 +96,18 @@ class Case:
     work: Work
 
 
+@dataclass(frozen=True)
+class Expected:
+    """A case a cases file holds, and the outcome its job's check must print for it (a line does not show it)."""
+    case: Case
+    outcome: Outcome
+
+
 # the export's first two cases, the units every case is timed against (GasCases.AnchorName, GasCases.ReferenceName)
 ANCHOR = Case('anchor: secp256k1_verify, 18-byte message', 'anchor', Work.EVALUATE)
 REFERENCE = Case('reference: sha256, 1024 bytes', 'reference', Work.EVALUATE)
+# every cases file's first two lines, each expected to print ok
+UNITS = (Expected(ANCHOR, Outcome.OK), Expected(REFERENCE, Outcome.OK))
 
 # the ordinary values `IoCases` decodes, parses and encodes
 ORDINARY = ('a map of 46,656 3-character keys', 'a map of 1024 keys sharing a 1024-character prefix', '262,144 empty arrays',
@@ -82,8 +121,57 @@ FRAME_SHAPES = ((8, 1, 1), (8, 4096, 1), (1024, 1, 1), (1024, 1, 4), (65536, 1, 
 GROUND = 'a ground challenge (99 Euclidean steps)'
 
 
+def ok(cases):
+    """Cases each expected to print ok."""
+    return tuple(Expected(c, Outcome.OK) for c in cases)
+
+
 def named(group, work, names):
-    return tuple(Case(n, group, work) for n in names)
+    return ok(Case(n, group, work) for n in names)
+
+
+def evaluated(*cases):
+    """Evaluation cases, each `(group, description)` (ok) or `(group, description, outcome)`: named
+    `<group>: <description>`."""
+    return tuple(Expected(Case(f'{c[0]}: {c[1]}', c[0], Work.EVALUATE), *(c[2:] or (Outcome.OK,))) for c in cases)
+
+
+# a needle against k near-copies (each equal to it but its last leaf): every element walked in full, and no match
+SWEEP = (1, 2, 4, 8, 16)
+
+
+def copies(k, adjective=''):
+    return f'1 {adjective}copy' if k == 1 else f'{k} {adjective}copies'
+
+
+class Layout(enum.Enum):
+    """How a program building a tree a level at a time takes each parent's children from the level below
+    (`EqualityCases.Layout`), as a case's name gives it."""
+    SHUFFLED = 'in a shuffled order'
+    IN_ORDER = 'in order'
+
+
+def built(depth, layout, what='binary trees'):
+    return f'{what} of depth {depth} built a level at a time, children taken {layout.value}'
+
+
+# the layout suite's evaluations of each operation (`EqualityCases.layouts`): `==` by depth, `in` by its near-copies
+LAYOUT_COMPARISONS = ((14, 512), (15, 512), (16, 384))
+LAYOUT_MEMBERSHIPS = ((1, 512), (4, 256), (16, 192))
+LAYOUT_DEDUPLICATIONS = 192
+
+# the proof cases' shapes (`GasCases.merkle`, `tries`, `listings`, `trieChains`): Merkle trees' leaf counts, the widths
+# of 16 keys that share all but their last two bytes, the entries of tries under 32-byte keys, and chains of `n`
+# branches every `step` bytes along one key
+MERKLE_LEAVES = (16, 65536)
+TRIE_WIDTHS = (32, 1024, 16384, 65535)
+# the layout-proofs suite's claims (`EqualityCases.commitments`): what each operation commits, and its evaluations
+LAYOUT_COMMITMENTS = ((Proof.MERKLE, 'leaf 2 of 16,'), (Proof.TRIE, 'present, 32-byte keys, its value'),
+                      (Proof.TRIE_PREFIX, '1 entry, 32-byte keys, its value'),
+                      (Proof.TRIE_RANGE, '1 entry, 32-byte keys, its value'))
+LAYOUT_COMMITTED = 192
+TRIE_LISTINGS = (64, 512, 2048)
+TRIE_CHAINS = ((64, 16), (2048, 16), (256, 255))
 
 
 SUITES = {
@@ -91,17 +179,31 @@ SUITES = {
     + named('programByte', Work.DECODE_PROGRAM, (f'decode program: {p}' for p in PROGRAMS)),
     Suite.IO_PARSE: named('dataByte', Work.PARSE_DATA, (f'parse data: {v}' for v in ORDINARY))
     + named('programByte', Work.PARSE_PROGRAM, (f'parse program: {p}' for p in PROGRAMS)),
+    # each width's Fibonacci pair (Euclid's worst case) beside its Jacobsthal pair (a worst case of the binary gcd's,
+    # which the JVM and Rust run on parts this close in length); the charge counts each part's bytes in whole limbs of
+    # 8, rounded up, so the Jacobsthal parts of 520, 512 and 112 down to 24 bytes are the widest at their charge, and
+    # the 33-byte and 33,219-bit (4153-byte) parts the narrowest; parts held in their heads are charged the gcd limbs
+    # alone: (2^64 - 3)/(2^63 + 3), and its negation, take the JVM's binary gcd 63 iterations
     Suite.IO_RATIONAL: named('inputRationalLimbs2', Work.DECODE_DATA, (f'decode rationals: {r}' for r in (
-        'one Fibonacci rational of 33,219-bit parts', 'one hashed rational of 33,219-bit parts',
-        '64 Fibonacci rationals of 4096-bit parts', '4096 Fibonacci rationals of 256-bit parts',
-        '4096 rationals of 64-bit parts', '65,536 rationals 1/3'))),
+        'one Fibonacci rational of 33,219-bit parts', 'one Jacobsthal rational of 33,219-bit parts',
+        'one hashed rational of 33,219-bit parts', '64 Jacobsthal rationals of 4160-bit parts',
+        '64 Fibonacci rationals of 4096-bit parts', '64 Jacobsthal rationals of 4096-bit parts',
+        '768 Jacobsthal rationals of 896-bit parts', '896 Jacobsthal rationals of 832-bit parts',
+        '1024 Jacobsthal rationals of 768-bit parts', '1152 Jacobsthal rationals of 704-bit parts',
+        '1280 Jacobsthal rationals of 640-bit parts', '1536 Jacobsthal rationals of 576-bit parts',
+        '1792 Jacobsthal rationals of 512-bit parts', '2048 Jacobsthal rationals of 448-bit parts',
+        '2560 Jacobsthal rationals of 384-bit parts', '3072 Jacobsthal rationals of 320-bit parts',
+        '3072 Jacobsthal rationals of 258-bit parts', '4096 Fibonacci rationals of 256-bit parts',
+        '4096 Jacobsthal rationals of 256-bit parts', '5120 Jacobsthal rationals of 192-bit parts',
+        '4096 rationals of 64-bit parts', '4096 rationals (2^64 - 3)/(2^63 + 3)',
+        '4096 rationals -(2^64 - 3)/(2^63 + 3)', '65,536 rationals 1/3'))),
     Suite.IO_EXPONENT: named('literalExponent', Work.PARSE_PROGRAM, (f'parse program: 64 literals {x}' for x in (
         '7e-9999', '7e-999', '7e-99', '7e-9', '8e9999')))
     + named('literalExponent', Work.PARSE_DATA, ('parse data: 64 literals 7e-9999',)),
     Suite.IO_RESULT: named('resultByte', Work.ENCODE_RESULT, tuple(f'encode result: 60 rationals doubled {d} times' for d in (10, 15, 17))
                            + ('encode result: an integer doubled 18 times',) + tuple(f'encode result: {v}' for v in ORDINARY)
                            + ('encode result: 1024 chains of 250 nested arrays, built a level at a time',)),
-    Suite.EXTREMA: tuple(Case(f'{op}: {what}', op, Work.EVALUATE) for op, what in (
+    Suite.EXTREMA: ok(Case(f'{op}: {what}', op, Work.EVALUATE) for op, what in (
         ('max', 'a 4096-bit rational accumulator over 999 ones'), ('min', 'a 4096-bit rational accumulator over 999 ones'),
         ('max', 'a 4096-bit integer accumulator over 999 ones'),
         ('max', 'a 4096-bit rational accumulator over 999 smaller 4096-bit rationals'),
@@ -112,9 +214,120 @@ SUITES = {
         for n, p, d in FRAME_SHAPES)),
     Suite.MAP_BOUND: named('map', Work.EVALUATE, ('map: 1000 bodies returning a 16,001-weight array',
                                                   'map: 1000 bodies returning an integer', 'map: 4000 elements, a literal body')),
-    Suite.ED25519: tuple(Case(f'{op}: {what}', op, Work.EVALUATE) for op in ('ed25519_verify_strict', 'ed25519_verify')
-                         for what in ('18-byte message', '64000-byte message', GROUND)),
+    Suite.ED25519: ok(Case(f'{op}: {what}', op, Work.EVALUATE) for op in ('ed25519_verify_strict', 'ed25519_verify')
+                      for what in ('18-byte message', '64000-byte message', GROUND)),
+    # A suite's first two cases settle the process (a JVM's probe is slower over them while it compiles): the
+    # calibration's flat rows, timed elsewhere too.
+    # Structural equality on nested values (EqualityCases): R7's DAGs and the shapes that do the most work per gas,
+    # values decoded from the data (unshared), and the ownership patterns Rust's memo is sensitive to
+    Suite.EQUALITY: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        *(('==', f'[acc, acc] x{d} from [1], built twice') for d in (12, 20, 21)),
+        ('!=', '[acc, acc] x20 from [1], built twice', Outcome.FALSE), ('===', '[acc, acc] x20 from [1], built twice'),
+        ('==', '[acc, acc] x20 against one differing in the last leaf', Outcome.FALSE),
+        ('==', '[acc x16] x5 from [1], built twice'), ('==', '[acc, acc] x20 from [[]], built twice'),
+        ('==', '[acc, acc] x20 from a literal one-text array, built twice'), ('==', '{a: acc, b: acc} x19 from [1], built twice'),
+        ('==', 'data binary trees of depth 17, unshared'), ('==', 'data maps of 16,384 short keys, unshared'),
+        ('==', 'data map trees of depth 15, unshared'),
+        ('==', 'data [a0] and [a1], binary trees of depth 17 the data still holds'),
+        ('==', 'data map trees of depth 15, each given a new key while the data holds it'),
+        ('==', '64 brooms of 255 arrays over a 65,535-byte text, built twice, compared 64 times'),
+        ('==', '64 brooms of 240 arrays over one tree of depth 15 per side, built twice'),
+        ('==', '16 brooms of 240 arrays over their own trees of depth 15 from the data, built twice'),
+        ('==', 'a spine of 250 arrays a list also holds, node by node, compared 4096 times')),
+    # array membership: R7's `x in [y]`, and a needle against 1 to 16 near-copies from a program (shared parts) and from
+    # the data (unshared), whose charge is (k + 1)/k a node pair
+    Suite.MEMBERSHIP: evaluated(
+        ('in', 'array membership, 8000', Outcome.FALSE), ('in', 'substring, size 64000', Outcome.FALSE),
+        *(('in', f'[acc, acc] x{d} in [it, built again]') for d in (12, 20, 21)),
+        ('in', '[acc, acc] x19 against 8 copies differing in the last leaf', Outcome.FALSE),
+        *(('in', f'[acc, acc] x18 against {copies(k)} differing in the last leaf', Outcome.FALSE) for k in SWEEP),
+        *(('in', f'data tree of depth 14 against {copies(k, "unshared ")} differing in the last leaf', Outcome.FALSE)
+          for k in SWEEP)),
+    # unique and intersect key each element by its canonical encoding: nested values built by a program (shared parts)
+    # and decoded from the data
+    Suite.DEDUP_NESTED: evaluated(
+        ('unique', 'size 8000'), ('intersect', 'size 4000, twice'),
+        ('unique', '[x, y], [acc, acc] x18, built twice'), ('intersect', '[x] in [y], [acc, acc] x18, built twice'),
+        ('unique', 'data [x, y], binary trees of depth 16, unshared'),
+        ('intersect', 'data [x] in [y], binary trees of depth 16, unshared'),
+        ('unique', '[x, y], {a: acc, b: acc} x17, built twice'), ('unique', 'data [x, y], map trees of depth 14, unshared'),
+        ('unique', '[x, y], [acc x16] x5, built twice'), ('unique', '[x, y], [acc, acc] x18 from [[]], built twice'),
+        ('unique', '[x, y], [acc, acc] x17 from a one-text array, built twice'),
+        ('unique', 'x16 and 8 copies differing in the last leaf'),
+        ('intersect', '[x16] in 8 copies differing in the last leaf', Outcome.FALSE),
+        ('unique', 'data tree d13 and 8 unshared copies differing in the last leaf'),
+        ('unique', 'data [x, y], maps of 16,384 keys of 1-3 characters, unshared'),
+        ('unique', 'data [x, y], map trees {aa, b} of depth 14, unshared'),
+        ('unique', '[x, y], {aa: acc, b: acc} x17, built twice'), ('unique', 'data [x, y], 256 4096-bit integers each')),
+    # equal unshared trees laid out three ways: decoded from the data (a walk's own order), and built by a program a
+    # level at a time with each parent's children taken in order or in a shuffled order (no spatial locality). Rust's
+    # jobs are the evidence; the JVM's are indicative only. Its trees must be built fresh in every evaluation (its
+    # copying collector re-lays whatever survives, data included, in its own order), so each baseline allocates what its
+    # program does, and the young collections land in the baselines in a share of rounds that more rounds do not lower:
+    # locally all 16 of 16 at the reference heap, and 10 or 11 of 16 at 12 GiB, so ratios.py flags the rows unconverged
+    # at any heap a runner has. A collection inside a program batch also copies the trees it finds in its own order, so
+    # the JVM's shuffled ratio may read low
+    Suite.WALK_ORDER: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'), ('==', 'data binary trees of depth 17, unshared'),
+        *(('==', f'{built(17, how)}, compared 64 times') for how in (Layout.IN_ORDER, Layout.SHUFFLED))),
+    # the two held rows whose one comparison is too little to time against building their arguments, which the
+    # baseline builds too: each now compares them many times
+    Suite.HELD_REPEATED: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        ('==', '64 brooms of 255 arrays over a 65,535-byte text, built twice, compared 64 times'),
+        ('==', 'a spine of 250 arrays a list also holds, node by node, compared 4096 times')),
+    # the walk-order layouts at depths 14 to 16 and under `in` (the needle's walk again for every near-copy), `unique`
+    # and `intersect` (an encoding of every element), each laid out in order and shuffled, its operation evaluated over
+    # trees the baseline builds too, as many times as puts its net in order at 7 to 10 times that baseline on Rust
+    # locally, its value the last evaluation's (so the `in` rows print false). Rust's jobs are the evidence; the JVM's
+    # are indicative only, as walk-order's are: every evaluation builds its trees, and their young collections land in
+    # the baselines
+    Suite.LAYOUT: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        *(('==', f'{built(d, how)}, compared {n} times') for d, n in LAYOUT_COMPARISONS for how in Layout),
+        *(('in', f'{built(14, how, "binary tree")}, against {copies(k)} differing in the last leaf, {n} times',
+           Outcome.FALSE) for k, n in LAYOUT_MEMBERSHIPS for how in Layout),
+        *(('unique', f'[x, y], {built(16, how)}, {LAYOUT_DEDUPLICATIONS} times') for how in Layout),
+        *(('intersect', f'[x] in [y], {built(16, how)}, {LAYOUT_DEDUPLICATIONS} times') for how in Layout)),
+    # one value encoded as a node returns it, laid out three ways: a binary tree of depth 17 a program builds a level at
+    # a time, its children in order or shuffled, beside the nested arrays resultByte was priced on (1024 chains of 250,
+    # decoded and built a level at a time), after two flat rows that settle the process. Neither backend converges on
+    # it under the current protocol: on Rust the reference's baseline after its nested rows rises above its clean
+    # level, so many processes accept no round of them (5 to 28 of 48 a row in hosted run 49000598006); the JVM prices
+    # them but flags them unconverged, and its copying collector re-lays the tree, which survives from its one
+    # evaluation to its encodings, in its own order
+    Suite.LAYOUT_RESULT: named('resultByte', Work.ENCODE_RESULT, tuple(f'encode result: {v}' for v in (
+        '262,144 small integers', '262,144 nulls', '1024 chains of 250 nested arrays',
+        '1024 chains of 250 nested arrays, built a level at a time',
+        *(built(17, how, 'a binary tree') for how in Layout)))),
+    # the Merkle and trie verifications committing a level-built tree of depth 16, each laid out shuffled and in order,
+    # under proofs that verify, after the two flat rows that settle the process: each streams the claim's encoding into
+    # its hash, the walk the result encoding takes. Indicative on the JVM, as the layout suite is
+    Suite.LAYOUT_PROOFS: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        *((op.value, f'{what} {built(16, how, "a binary tree")}, {LAYOUT_COMMITTED} times')
+          for how in Layout for op, what in LAYOUT_COMMITMENTS)),
+    # every case of the proof-verification operations, in the export's order, after the two flat rows that settle the
+    # process: Merkle inclusion and consistency, a present key and the 16 entries under a prefix and in a range by key
+    # width, the whole trie by the empty prefix and its middle half by a range, and chains of branches along one key
+    Suite.PROOFS: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        *(c for n in MERKLE_LEAVES for c in ((Proof.MERKLE.value, f'leaf 2 of {n}'),
+                                             (Proof.MERKLE_CONSISTENCY.value, f'{n // 2 + 1} to {n}'))),
+        *(c for w in TRIE_WIDTHS for c in ((Proof.TRIE.value, f'present, {w}-byte keys'),
+                                           (Proof.TRIE_PREFIX.value, f'16 entries, {w}-byte keys'),
+                                           (Proof.TRIE_RANGE.value, f'16 entries, {w}-byte keys'))),
+        *(c for n in TRIE_LISTINGS for c in (
+            (Proof.TRIE_PREFIX.value, f'all {n} entries, 32-byte keys'),
+            (Proof.TRIE_RANGE.value, f'the middle {n // 2} of {n} entries, 32-byte keys'))),
+        *((Proof.TRIE.value, f'present, a chain of {n} branches every {step} bytes') for n, step in TRIE_CHAINS)),
 }
+
+
+# the suites that hold the Merkle and trie verifications' cases: `proofs` every one priced on byte-string claims,
+# `layout-proofs` those committing level-built trees; between them every such case of the export (`verify`)
+PROOF_SUITES = (Suite.PROOFS, Suite.LAYOUT_PROOFS)
 
 
 class ShapeError(Exception):
@@ -156,6 +369,20 @@ class RepeatedCase(ShapeError):
     name: str
 
 
+@dataclass
+class UncoveredCase(ShapeError):
+    """A case of a Merkle or trie verification operation (`proof`) the export holds and no suite of `PROOF_SUITES`
+    names."""
+    proof: Proof
+    name: str
+
+
+@dataclass
+class MalformedLine(ShapeError):
+    """An export line after the anchor and the reference that is not a case: not seven fields, or naming no work."""
+    name: str
+
+
 @dataclass(frozen=True)
 class Dedup:
     """One unique/intersect host-input case."""
@@ -172,11 +399,12 @@ class Dedup:
 
     def cases(self):
         """The names of the cases this shape times, in order: `shape.py` writes the one recipe case."""
-        return [c.name for c in self.expected()]
+        return [e.case.name for e in self.expected()]
 
     def expected(self):
-        """The cases this shape times, in order, each with its group and work."""
-        return [Case(f'dedup/{self.render()}', self.op.value, Work.EVALUATE)]
+        """The cases this shape times, in order, each with its group, work and outcome: unique gives its first
+        occurrences, intersect true."""
+        return [Expected(Case(f'dedup/{self.render()}', self.op.value, Work.EVALUATE), Outcome.OK)]
 
 
 @dataclass(frozen=True)
@@ -191,7 +419,7 @@ class Named:
         return f'suite:{self.suite.value}'
 
     def cases(self):
-        return [c.name for c in self.expected()]
+        return [e.case.name for e in self.expected()]
 
     def expected(self):
         return list(SUITES[self.suite])
@@ -230,8 +458,8 @@ def row(shape):
 
 
 def identity(line):
-    """A case line's identity: its name, group and work (the first, second and seventh of its seven fields), or None
-    for a line that is not seven fields or names no work."""
+    """A case line's identity: its name, group and work (the first, second and seventh of its seven fields), or None for
+    a line that is not seven fields or names no work."""
     f = line.split('\t')
     try:
         return Case(f[0], f[1], Work(f[6])) if len(f) == 7 else None
@@ -253,13 +481,10 @@ def index(lines):
 def lines(all_cases, shape):
     """The cases file's lines: the anchor, the reference, then the shape's cases, each the export's exactly as the
     shape names it (its name, group and work)."""
-    for unit, line in zip((ANCHOR, REFERENCE), all_cases[:2] + [''] * 2):
-        if identity(line) != unit:
-            raise MismatchedCase(unit.name)
-    units, by_name = all_cases[:2], index(all_cases[2:])
+    units, by_name = checked_units(all_cases), index(all_cases[2:])
     if isinstance(shape, Dedup):
         return units + [row(shape)]
-    expected = shape.expected()
+    expected = [e.case for e in shape.expected()]
     for case in expected:
         if [c.name for c in expected].count(case.name) > 1:
             raise RepeatedCase(case.name[:64])
@@ -270,14 +495,56 @@ def lines(all_cases, shape):
     return units + [by_name[c.name] for c in expected]
 
 
+def checked_units(all_cases):
+    """The export's first two lines, if they are the anchor and the reference exactly (`MismatchedCase` otherwise)."""
+    for unit, line in zip((ANCHOR, REFERENCE), all_cases[:2] + [''] * 2):
+        if identity(line) != unit:
+            raise MismatchedCase(unit.name)
+    return all_cases[:2]
+
+
+def split_lines(text):
+    """A cases file's lines, split on the newline its writer ends each with (`GasRatios`), and on nothing else: a case's
+    JSON may hold any other line separator, a carriage return included."""
+    return text.removesuffix('\n').split('\n')
+
+
+def read_lines(path):
+    """[split_lines] of a cases file, read as the UTF-8 its writer writes, with no newline translation."""
+    with open(path, encoding='utf-8', newline='') as f:
+        return split_lines(f.read())
+
+
+def outcomes(shape):
+    """The outcome the check must print for each line of the shape's cases file: the anchor's, the reference's, then
+    each case's."""
+    return [e.outcome for e in UNITS + tuple(shape.expected())]
+
+
 def verify(all_cases):
-    """Every suite resolves in this export."""
+    """The export, cheap checks first: its anchor and reference; every line after them a case (`MalformedLine`); every
+    suite resolved in it; and every case it holds of a Merkle or trie verification operation named by a suite that
+    holds them (`PROOF_SUITES`; `UncoveredCase`)."""
+    checked_units(all_cases)
+    cases = []
+    for line in all_cases[2:]:
+        case = identity(line)
+        if case is None:
+            raise MalformedLine(line.split('\t', 1)[0][:64])
+        cases.append(case)
     for suite in Suite:
         lines(all_cases, Named(suite))
+    proofs, held = {p.value: p for p in Proof}, {e.case.name for s in PROOF_SUITES for e in SUITES[s]}
+    for case in cases:
+        proof = proofs.get(case.group)
+        if proof is not None and case.name not in held:
+            raise UncoveredCase(proof, case.name[:64])
 
 
 def selftest():
     """Exact parses, rows and refusals."""
+    assert split_lines('a\tb\n\u2028c\rd\x85e\n') == ['a\tb', '\u2028c\rd\x85e'], split_lines('a\n\u2028c\rd\x85e\n')
+    assert split_lines('a\nb') == ['a', 'b'] and split_lines('a\n\n') == ['a', '']
     assert parse('dedup:int:65536:permuted:unique') == Dedup(Kind.INT, 65536, Order.PERMUTED, Operation.UNIQUE)
     assert parse('suite:io-decode') == Named(Suite.IO_DECODE)
     for shape in (Dedup(Kind.SHORT, 5, Order.REPEATED, Operation.UNIQUE), Named(Suite.ED25519)):
@@ -305,17 +572,116 @@ def selftest():
         '{"intersect":[{"var":"a0"},{"var":"a1"}]}', '{"var":"a0"}']
     def line(c):
         return f'{c.name}\t{c.group}\t0\tp\tb\tnull\t{c.work.value}'
-    export = [line(ANCHOR), line(REFERENCE)] + [line(c) for s in Suite for c in SUITES[s]]
+    # each case once, though a suite may share one with another (the depth-17 data trees: equality, walk-order)
+    distinct = list({e.case.name: e.case for s in Suite for e in SUITES[s]}.values())
+    export = [line(ANCHOR), line(REFERENCE)] + [line(c) for c in distinct]
     verify(export)
-    assert lines(export, Named(Suite.MAP_BOUND)) == export[:2] + [line(c) for c in SUITES[Suite.MAP_BOUND]]
+    assert lines(export, Named(Suite.MAP_BOUND)) == export[:2] + [line(e.case) for e in SUITES[Suite.MAP_BOUND]]
     assert lines(export, parse('dedup:int:5:permuted:unique')) == export[:2] + [row(parse('dedup:int:5:permuted:unique'))]
-    last = SUITES[Suite.ED25519][-1]
-    refused = [(export[:-1], MissingCase(last.name)), (export + export[-1:], RepeatedCase(last.name)),
-               (export[:-1] + [line(Case(last.name, 'ed25519_verify_strict', last.work))], MismatchedCase(last.name)),
-               (export[:-1] + [line(Case(last.name, last.group, Work.DECODE_DATA))], MismatchedCase(last.name)),
-               (export[:-1] + [line(last).rsplit('\t', 1)[0]], MismatchedCase(last.name)),
+    # a case expecting false resolves to its line as any other: the line holds no outcome, the check prints it
+    assert lines(export, Named(Suite.MEMBERSHIP)) == export[:2] + [line(e.case) for e in SUITES[Suite.MEMBERSHIP]]
+    assert [s for s in Suite for e in SUITES[s] if e.case.name == 'in: array membership, 8000'] == [Suite.MEMBERSHIP]
+    assert [s for s in Suite for e in SUITES[s] if e.case.name == '==: data binary trees of depth 17, unshared'] == [
+        Suite.EQUALITY, Suite.WALK_ORDER]
+    # the held rows timed again alone, and the nested results resultByte was priced on, beside the level-built trees
+    held = [e.case.name for e in SUITES[Suite.HELD_REPEATED]][2:]
+    assert held == ['==: 64 brooms of 255 arrays over a 65,535-byte text, built twice, compared 64 times',
+                    '==: a spine of 250 arrays a list also holds, node by node, compared 4096 times'], held
+    assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in held] == [
+        [Suite.EQUALITY, Suite.HELD_REPEATED]] * 2
+    results = [e.case.name for e in SUITES[Suite.LAYOUT_RESULT]]
+    assert results == [f'encode result: {v}' for v in (
+        '262,144 small integers', '262,144 nulls', '1024 chains of 250 nested arrays',
+        '1024 chains of 250 nested arrays, built a level at a time',
+        'a binary tree of depth 17 built a level at a time, children taken in a shuffled order',
+        'a binary tree of depth 17 built a level at a time, children taken in order')], results
+    assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in results] == [
+        [Suite.IO_RESULT, Suite.LAYOUT_RESULT]] * 4 + [[Suite.LAYOUT_RESULT]] * 2
+    assert [e.case.group for e in SUITES[Suite.LAYOUT]] == ['==', '==='] + ['=='] * 6 + ['in'] * 6 + ['unique'] * 2 + \
+        ['intersect'] * 2
+    # each level-built row, shuffled, beside its counterpart, the same but for the order its children are taken in
+    twins = [[f'==: {built(d, how)}, compared {n} times' for how in Layout]
+             for d, n in ((14, 512), (15, 512), (16, 384))] + \
+        [[f'in: {built(14, how, "binary tree")}, against {copies(k)} differing in the last leaf, {n} times'
+          for how in Layout] for k, n in ((1, 512), (4, 256), (16, 192))] + \
+        [[f'{op}: {args}, {built(16, how)}, 192 times' for how in Layout]
+         for op, args in (('unique', '[x, y]'), ('intersect', '[x] in [y]'))]
+    assert [Layout.SHUFFLED, Layout.IN_ORDER] == list(Layout)
+    assert [e.case.name for e in SUITES[Suite.LAYOUT]][2:] == [n for twin in twins for n in twin], twins
+    # every case of the proof-verification operations, by its exact name, in the export's order, after the two flat
+    # rows other suites share
+    proofs = [e.case.name for e in SUITES[Suite.PROOFS]]
+    assert proofs == [
+        '==: equal 8000-int arrays', '===: equal 8000-int arrays',
+        'merkle_verify: leaf 2 of 16', 'merkle_consistency_verify: 9 to 16',
+        'merkle_verify: leaf 2 of 65536', 'merkle_consistency_verify: 32769 to 65536',
+        'trie_verify: present, 32-byte keys', 'trie_prefix_verify: 16 entries, 32-byte keys',
+        'trie_range_verify: 16 entries, 32-byte keys',
+        'trie_verify: present, 1024-byte keys', 'trie_prefix_verify: 16 entries, 1024-byte keys',
+        'trie_range_verify: 16 entries, 1024-byte keys',
+        'trie_verify: present, 16384-byte keys', 'trie_prefix_verify: 16 entries, 16384-byte keys',
+        'trie_range_verify: 16 entries, 16384-byte keys',
+        'trie_verify: present, 65535-byte keys', 'trie_prefix_verify: 16 entries, 65535-byte keys',
+        'trie_range_verify: 16 entries, 65535-byte keys',
+        'trie_prefix_verify: all 64 entries, 32-byte keys',
+        'trie_range_verify: the middle 32 of 64 entries, 32-byte keys',
+        'trie_prefix_verify: all 512 entries, 32-byte keys',
+        'trie_range_verify: the middle 256 of 512 entries, 32-byte keys',
+        'trie_prefix_verify: all 2048 entries, 32-byte keys',
+        'trie_range_verify: the middle 1024 of 2048 entries, 32-byte keys',
+        'trie_verify: present, a chain of 64 branches every 16 bytes',
+        'trie_verify: present, a chain of 2048 branches every 16 bytes',
+        'trie_verify: present, a chain of 256 branches every 255 bytes'], proofs
+    assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in proofs] == [
+        [Suite.EQUALITY, Suite.WALK_ORDER, Suite.HELD_REPEATED, Suite.LAYOUT, Suite.LAYOUT_PROOFS, Suite.PROOFS]] * 2 + \
+        [[Suite.PROOFS]] * 25
+    # the level-built commitments, each operation shuffled then in order, by exact name, after the flat rows
+    committed = [e.case.name for e in SUITES[Suite.LAYOUT_PROOFS]][2:]
+    assert committed == [f'{op}: {what} a binary tree of depth 16 built a level at a time, children taken {how}, 192 times'
+                         for how in ('in a shuffled order', 'in order')
+                         for op, what in (('merkle_verify', 'leaf 2 of 16,'),
+                                          ('trie_verify', 'present, 32-byte keys, its value'),
+                                          ('trie_prefix_verify', '1 entry, 32-byte keys, its value'),
+                                          ('trie_range_verify', '1 entry, 32-byte keys, its value'))], committed
+    assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in committed] == [[Suite.LAYOUT_PROOFS]] * 8
+    assert [e.case.group for e in SUITES[Suite.LAYOUT_PROOFS]] == ['==', '==='] + [
+        p.value for p in (Proof.MERKLE, Proof.TRIE, Proof.TRIE_PREFIX, Proof.TRIE_RANGE)] * 2
+    assert outcomes(Named(Suite.LAYOUT_PROOFS)) == [Outcome.OK] * 12
+    assert {p: [e.case.group for e in SUITES[Suite.PROOFS]].count(p.value) for p in Proof} == {
+        Proof.MERKLE: 2, Proof.MERKLE_CONSISTENCY: 2, Proof.TRIE: 7, Proof.TRIE_PREFIX: 7, Proof.TRIE_RANGE: 7}
+    assert outcomes(Named(Suite.PROOFS)) == [Outcome.OK] * 29
+    last = distinct[-1]
+    assert last == Case('trie_verify: present, a chain of 256 branches every 255 bytes', 'trie_verify',
+                        Work.EVALUATE), last
+    # a case of a Merkle or trie verification operation the suite does not name, whatever its place, refuses the
+    # export; a case of another operation does not, though its group holds or extends a proof operation's name
+    stray = Case('trie_range_verify: the middle 4096 of 8192 entries, 32-byte keys, from the data', 'trie_range_verify',
+                 Work.EVALUATE)
+    verify(export + [line(Case('sha256: 8 bytes', 'sha256', Work.EVALUATE)),
+                     line(Case('entries: a selftest map', 'entries', Work.EVALUATE)),
+                     line(Case('pmt_verify: a selftest path', 'pmt_verify', Work.EVALUATE)),
+                     line(Case('merkle_verify_batch: a selftest batch', 'merkle_verify_batch', Work.EVALUATE))])
+    # a refusal previews a name in its first 64 characters
+    named = last.name[:64]
+    refused = [(export[:-1], MissingCase(named)), (export + export[-1:], RepeatedCase(named)),
+               (export[:-1] + [line(Case(last.name, '!=', last.work))], MismatchedCase(named)),
+               (export[:-1] + [line(Case(last.name, last.group, Work.DECODE_DATA))], MismatchedCase(named)),
+               # a malformed line is refused as such before any suite resolves, whether a suite names it or not
+               (export[:-1] + [line(last).rsplit('\t', 1)[0]], MalformedLine(named)),
                (export[1:], MismatchedCase(ANCHOR.name)), ([export[1], export[0]] + export[2:], MismatchedCase(ANCHOR.name)),
-               (export[:1], MismatchedCase(REFERENCE.name))]
+               (export[:1], MismatchedCase(REFERENCE.name)),
+               (export + [line(stray)], UncoveredCase(Proof.TRIE_RANGE, stray.name[:64])),
+               (export[:2] + [line(stray)] + export[2:], UncoveredCase(Proof.TRIE_RANGE, stray.name[:64])),
+               (export + [line(Case('merkle_verify: leaf 2 of 4', 'merkle_verify', Work.EVALUATE))],
+                UncoveredCase(Proof.MERKLE, 'merkle_verify: leaf 2 of 4')),
+               # a line that is not a case is refused, so a malformed proof case cannot pass unseen
+               (export + [line(stray).rsplit('\t', 1)[0]], MalformedLine(stray.name[:64])),
+               (export + [line(stray).rsplit('\t', 1)[0] + '\ttiming'], MalformedLine(stray.name[:64])),
+               (export + [line(stray) + '\tevaluate'], MalformedLine(stray.name[:64])),
+               (export + [line(stray), line(Case('sha256: a selftest line', 'sha256', Work.EVALUATE)).rsplit('\t', 1)[0]],
+                MalformedLine('sha256: a selftest line')),
+               # the units are checked before any line's shape
+               ([export[1], export[0]] + export[2:] + [line(stray).rsplit('\t', 1)[0]], MismatchedCase(ANCHOR.name))]
     for broken, expected in refused:
         try:
             verify(broken)
@@ -323,11 +689,38 @@ def selftest():
             assert error == expected, f'{error!r} != {expected!r}'
         else:
             raise AssertionError(f'expected {expected!r}')
-    assert [len(SUITES[s]) for s in Suite] == [17, 17, 6, 6, 17, 8, 8, 3, 6], [len(SUITES[s]) for s in Suite]
-    assert all(len({c.name for c in SUITES[s]}) == len(SUITES[s]) for s in Suite)
-    assert [c.work for c in SUITES[Suite.IO_EXPONENT]] == [Work.PARSE_PROGRAM] * 5 + [Work.PARSE_DATA]
+    # resolving one suite alone, a case it names that is not seven fields is a mismatch
+    try:
+        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.PROOFS))
+    except ShapeError as error:
+        assert error == MismatchedCase(named), repr(error)
+    else:
+        raise AssertionError('expected MismatchedCase')
+    assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27], [
+        len(SUITES[s]) for s in Suite]
+    assert all(len({e.case.name for e in SUITES[s]}) == len(SUITES[s]) for s in Suite)
+    # the cases whose answer is false by design, each an evaluation (other work prints ok once it completes)
+    falses = {s: [e.case.name for e in SUITES[s] if e.outcome == Outcome.FALSE] for s in Suite}
+    assert falses == {s: [] for s in Suite} | {
+        Suite.EQUALITY: ['!=: [acc, acc] x20 from [1], built twice', '==: [acc, acc] x20 against one differing in the last leaf'],
+        Suite.MEMBERSHIP: ['in: array membership, 8000', 'in: substring, size 64000',
+                           'in: [acc, acc] x19 against 8 copies differing in the last leaf']
+        + [f'in: [acc, acc] x18 against {copies(k)} differing in the last leaf' for k in SWEEP]
+        + [f'in: data tree of depth 14 against {copies(k, "unshared ")} differing in the last leaf' for k in SWEEP],
+        Suite.DEDUP_NESTED: ['intersect: [x16] in 8 copies differing in the last leaf'],
+        Suite.LAYOUT: [f'in: binary tree of depth 14 built a level at a time, children taken {how}, against {c} '
+                       f'differing in the last leaf, {n} times'
+                       for c, n in (('1 copy', 512), ('4 copies', 256), ('16 copies', 192))
+                       for how in ('in a shuffled order', 'in order')]}, falses
+    assert all(e.case.work == Work.EVALUATE for s in Suite for e in SUITES[s] if e.outcome == Outcome.FALSE)
+    assert [copies(k) for k in SWEEP] == ['1 copy', '2 copies', '4 copies', '8 copies', '16 copies']
+    assert [o.value for o in outcomes(Named(Suite.DEDUP_NESTED))] == ['ok'] * 14 + ['false'] + ['ok'] * 5
+    assert outcomes(parse('dedup:int:5:permuted:intersect')) == [Outcome.OK] * 3
+    assert identity(line(last)) == last and identity(line(last).rsplit('\t', 1)[0]) is None
+    assert identity(line(last).rsplit('\t', 1)[0] + '\tencode') is None
+    assert [e.case.work for e in SUITES[Suite.IO_EXPONENT]] == [Work.PARSE_PROGRAM] * 5 + [Work.PARSE_DATA]
     assert Dedup(Kind.INT, 5, Order.PERMUTED, Operation.INTERSECT).expected() == [
-        Case('dedup/int-5-permuted-intersect', 'intersect', Work.EVALUATE)]
+        Expected(Case('dedup/int-5-permuted-intersect', 'intersect', Work.EVALUATE), Outcome.OK)]
     print('selftest ok')
 
 
@@ -336,16 +729,17 @@ def main(args):
         selftest()
         return
     try:
+        if len(args) == 2 and args[0] == '--outcomes':
+            print(''.join(o.value + '\n' for o in outcomes(parse(args[1]))), end='')
+            return
         if len(args) == 2 and args[0] == '--verify':
-            with open(args[1]) as f:
-                verify(f.read().splitlines())
+            verify(read_lines(args[1]))
             print(f'every suite resolves: {", ".join(f"{s.value} {len(SUITES[s])}" for s in Suite)}')
             return
         if len(args) != 3:
             sys.exit(__doc__.split('usage: ')[1])
         shape = parse(args[2])
-        with open(args[0]) as f:
-            out = lines(f.read().splitlines(), shape)
+        out = lines(read_lines(args[0]), shape)
     except ShapeError as error:
         sys.exit(f'refused: {error!r}')
     with open(args[1], 'w') as f:

@@ -47,8 +47,8 @@ object DecodeFailureAdapterSuite extends SimpleIOSuite {
         java.util.Optional.empty(),
         java.util.Optional.of(new JSchema.IntegerBound.Wide(false, 201))
       ),
-      DecodeReason.ByteLength(33L, 32L, Some(32L))               -> new JDecodeReason.ByteLength(33L, 32L, java.util.OptionalLong.of(32L)),
-      DecodeReason.ByteLength(0L, 1L, None)                      -> new JDecodeReason.ByteLength(0L, 1L, java.util.OptionalLong.empty()),
+      DecodeReason.ByteLength(33L, 32, Some(32))                 -> new JDecodeReason.ByteLength(33L, 32, java.util.OptionalInt.of(32)),
+      DecodeReason.ByteLength(0L, 1, None)                       -> new JDecodeReason.ByteLength(0L, 1, java.util.OptionalInt.empty()),
       DecodeReason.TextLength(5L, 0, Some(4))                    -> new JDecodeReason.TextLength(5L, 0, java.util.OptionalInt.of(4)),
       DecodeReason.ArrayLength(3, 4, None)                       -> new JDecodeReason.ArrayLength(3, 4, java.util.OptionalInt.empty()),
       DecodeReason.MissingKey(Preview.of("index"))               -> new JDecodeReason.MissingKey(preview("index")),

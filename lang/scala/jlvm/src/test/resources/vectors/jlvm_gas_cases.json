@@ -1,95 +1,425 @@
 {
- "source": "metakit dev de2a856 (Apache-2.0): the out-of-gas cases of src/test/resources/conformance/gas_test_vectors.json at their own gas limits, rewritten into the strict surface and stored as its text; plus dilf4s's own boundaries (its cost, and one less) for three of them",
- "cases": [
-  {
-   "name": "metakit gas oog: poseidon size pre-charge at 400",
-   "program": "{\"poseidon\":[\"0x0000000000000000000000000000000000000000000000000000000000000001\",\"0x0000000000000000000000000000000000000000000000000000000000000002\"]}",
-   "data": "{}",
-   "gasLimit": 400
-  },
-  {
-   "name": "metakit gas oog: nested + at metakit's exact cost 27",
-   "program": "{\"+\":[1,{\"+\":[2,3]}]}",
-   "data": "{}",
-   "gasLimit": 27
-  },
-  {
-   "name": "metakit gas oog: nested + one short of metakit's cost, 26",
-   "program": "{\"+\":[1,{\"+\":[2,3]}]}",
-   "data": "{}",
-   "gasLimit": 26
-  },
-  {
-   "name": "metakit gas oog: between the arguments of + at 20",
-   "program": "{\"+\":[{\"*\":[3,4]},{\"*\":[5,6]}]}",
-   "data": "{}",
-   "gasLimit": 20
-  },
-  {
-   "name": "metakit gas oog: cat size pre-charge at 50",
-   "program": "{\"cat\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]}",
-   "data": "{}",
-   "gasLimit": 50
-  },
-  {
-   "name": "metakit gas oog: var lookup at 2 (metakit gave null for 0 gas)",
-   "program": "{\"var\":\"x\"}",
-   "data": "{\"x\":42}",
-   "gasLimit": 2
-  },
-  {
-   "name": "metakit gas oog: inside a map callback at 55",
-   "program": "{\"map\":[[1,2,3,4,5],{\"+\":[{\"var\":\"\"},1]}]}",
-   "data": "{}",
-   "gasLimit": 55
-  },
-  {
-   "name": "metakit gas oog: sigma_verify dlog at 90004",
-   "program": "{\"sigma_verify\":[{\"type\":\"dlog\",\"pk\":\"0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31\"},{\"type\":\"dlog\",\"e\":\"0xc96165908da06f904b1a9daac294f7da4130bf3ed75e21a94b6baaf90a6d9e\",\"z\":\"0x00f5311178e486968e899fc065809d9d77c44b1377ec18be8bd25be121546888\"},\"0x617574686f72697a65207369676d61\"]}",
-   "data": "{}",
-   "gasLimit": 90004
-  },
-  {
-   "name": "metakit gas oog: sigma_verify threshold below its base at 44999",
-   "program": "{\"sigma_verify\":[{\"type\":\"threshold\",\"k\":2,\"children\":[{\"type\":\"dlog\",\"pk\":\"0x269cd333254ed3e0b2dacca39efdfc755962c427865b38014f55e8391f0ec6351f5bf4ac17e85a683492b605b8b011c1552f729c2d2f4f2b9905ae1142e47265\"},{\"type\":\"dlog\",\"pk\":\"0x084acbc3764463d9f4610cfd15a20178b89158c51f696f4ea769fb642a96b6d515b6b027269770c9cc12fdef69835ab90c9c8f74ccf5c9b617000afed90b7a46\"},{\"type\":\"dlog\",\"pk\":\"0x1fa0a2202659aa968e9030366a3441014c930582907664eb1673cb5be60f50911ce712b810322fd3034936730544d99f01061e41720728273be8ffac050f3a79\"}]},{\"type\":\"threshold\",\"e\":\"0xd3dd427463a74db79c807fb3728920c98e45a54056e9fc0fd1a9136ec4b49d\",\"k\":2,\"children\":[{\"type\":\"dlog\",\"e\":\"0x35c1e6ab658bc31b7284655784dba65de40d0f68749133d413b2b5ee4c53e3\",\"z\":\"0x11620c90ee41f096679ddfae60d863f8f1524f19c4d55a06579f0ae551514be2\"},{\"type\":\"dlog\",\"e\":\"0x04e511d16fff4af45b884b60852d37fa5ad5ea10121979a24e9f4475cf6161\",\"z\":\"0x114c1ce2231d68bad070e2be7a4b8d9480d5c9972cd2f5a330ee9f7fabefe348\"},{\"type\":\"dlog\",\"e\":\"0xe2f9b50e69d3c458b58c5184737fb16e309d40383061b6798c84e2f547861f\",\"z\":\"0x1972f3449633940d0711c75e3462253b410f17cf6d91465713a9dae8e898e44d\"}]},\"0x617574686f72697a65207369676d61\"]}",
-   "data": "{}",
-   "gasLimit": 44999
-  },
-  {
-   "name": "dilf4s gas boundary: nested + at its cost 286",
-   "program": "{\"+\":[1,{\"+\":[2,3]}]}",
-   "data": "{}",
-   "gasLimit": 286
-  },
-  {
-   "name": "dilf4s gas boundary: nested + one short, 285",
-   "program": "{\"+\":[1,{\"+\":[2,3]}]}",
-   "data": "{}",
-   "gasLimit": 285
-  },
-  {
-   "name": "dilf4s gas boundary: var lookup at its cost 74",
-   "program": "{\"var\":\"x\"}",
-   "data": "{\"x\":42}",
-   "gasLimit": 74
-  },
-  {
-   "name": "dilf4s gas boundary: var lookup one short, 73",
-   "program": "{\"var\":\"x\"}",
-   "data": "{\"x\":42}",
-   "gasLimit": 73
-  },
-  {
-   "name": "dilf4s gas boundary: map callback at its cost 1375",
-   "program": "{\"map\":[[1,2,3,4,5],{\"+\":[{\"var\":\"\"},1]}]}",
-   "data": "{}",
-   "gasLimit": 1375
-  },
-  {
-   "name": "dilf4s gas boundary: map callback one short, 1374",
-   "program": "{\"map\":[[1,2,3,4,5],{\"+\":[{\"var\":\"\"},1]}]}",
-   "data": "{}",
-   "gasLimit": 1374
-  }
- ]
+  "source" : "metakit dev de2a856 (Apache-2.0): the out-of-gas cases of src/test/resources/conformance/gas_test_vectors.json at their own gas limits, offset by each case's input charges and rewritten into the strict surface; dilf4s's own boundaries (a case's cost, and one less); and the input charges (GasVectorCases)",
+  "cases" : [
+    {
+      "name" : "metakit gas oog: poseidon size pre-charge at 400",
+      "program" : "{\"poseidon\":[\"0x0000000000000000000000000000000000000000000000000000000000000001\",\"0x0000000000000000000000000000000000000000000000000000000000000002\"]}",
+      "data" : "{}",
+      "gasLimit" : 32114
+    },
+    {
+      "name" : "metakit gas oog: nested + at metakit's exact cost 27",
+      "program" : "{\"+\":[1,{\"+\":[2,3]}]}",
+      "data" : "{}",
+      "gasLimit" : 4493
+    },
+    {
+      "name" : "metakit gas oog: nested + one short of metakit's cost, 26",
+      "program" : "{\"+\":[1,{\"+\":[2,3]}]}",
+      "data" : "{}",
+      "gasLimit" : 4492
+    },
+    {
+      "name" : "metakit gas oog: between the arguments of + at 20",
+      "program" : "{\"+\":[{\"*\":[3,4]},{\"*\":[5,6]}]}",
+      "data" : "{}",
+      "gasLimit" : 6566
+    },
+    {
+      "name" : "metakit gas oog: cat size pre-charge at 50",
+      "program" : "{\"cat\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]}",
+      "data" : "{}",
+      "gasLimit" : 15748
+    },
+    {
+      "name" : "metakit gas oog: var lookup at 2 (metakit gave null for 0 gas)",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":42}",
+      "gasLimit" : 2682
+    },
+    {
+      "name" : "metakit gas oog: inside a map callback at 55",
+      "program" : "{\"map\":[[1,2,3,4,5],{\"+\":[{\"var\":\"\"},1]}]}",
+      "data" : "{}",
+      "gasLimit" : 8889
+    },
+    {
+      "name" : "metakit gas oog: sigma_verify dlog at 90004",
+      "program" : "{\"sigma_verify\":[{\"type\":\"dlog\",\"pk\":\"0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31\"},{\"type\":\"dlog\",\"e\":\"0xc96165908da06f904b1a9daac294f7da4130bf3ed75e21a94b6baaf90a6d9e\",\"z\":\"0x00f5311178e486968e899fc065809d9d77c44b1377ec18be8bd25be121546888\"},\"0x617574686f72697a65207369676d61\"]}",
+      "data" : "{}",
+      "gasLimit" : 166438
+    },
+    {
+      "name" : "metakit gas oog: sigma_verify threshold below its base at 44999",
+      "program" : "{\"sigma_verify\":[{\"type\":\"threshold\",\"k\":2,\"children\":[{\"type\":\"dlog\",\"pk\":\"0x269cd333254ed3e0b2dacca39efdfc755962c427865b38014f55e8391f0ec6351f5bf4ac17e85a683492b605b8b011c1552f729c2d2f4f2b9905ae1142e47265\"},{\"type\":\"dlog\",\"pk\":\"0x084acbc3764463d9f4610cfd15a20178b89158c51f696f4ea769fb642a96b6d515b6b027269770c9cc12fdef69835ab90c9c8f74ccf5c9b617000afed90b7a46\"},{\"type\":\"dlog\",\"pk\":\"0x1fa0a2202659aa968e9030366a3441014c930582907664eb1673cb5be60f50911ce712b810322fd3034936730544d99f01061e41720728273be8ffac050f3a79\"}]},{\"type\":\"threshold\",\"e\":\"0xd3dd427463a74db79c807fb3728920c98e45a54056e9fc0fd1a9136ec4b49d\",\"k\":2,\"children\":[{\"type\":\"dlog\",\"e\":\"0x35c1e6ab658bc31b7284655784dba65de40d0f68749133d413b2b5ee4c53e3\",\"z\":\"0x11620c90ee41f096679ddfae60d863f8f1524f19c4d55a06579f0ae551514be2\"},{\"type\":\"dlog\",\"e\":\"0x04e511d16fff4af45b884b60852d37fa5ad5ea10121979a24e9f4475cf6161\",\"z\":\"0x114c1ce2231d68bad070e2be7a4b8d9480d5c9972cd2f5a330ee9f7fabefe348\"},{\"type\":\"dlog\",\"e\":\"0xe2f9b50e69d3c458b58c5184737fb16e309d40383061b6798c84e2f547861f\",\"z\":\"0x1972f3449633940d0711c75e3462253b410f17cf6d91465713a9dae8e898e44d\"}]},\"0x617574686f72697a65207369676d61\"]}",
+      "data" : "{}",
+      "gasLimit" : 283465
+    },
+    {
+      "name" : "dilf4s gas boundary: nested +: at its cost",
+      "program" : "{\"+\":[1,{\"+\":[2,3]}]}",
+      "data" : "{}",
+      "gasLimit" : 4779
+    },
+    {
+      "name" : "dilf4s gas boundary: nested +: one short",
+      "program" : "{\"+\":[1,{\"+\":[2,3]}]}",
+      "data" : "{}",
+      "gasLimit" : 4778
+    },
+    {
+      "name" : "dilf4s gas boundary: var lookup: at its cost",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":42}",
+      "gasLimit" : 2808
+    },
+    {
+      "name" : "dilf4s gas boundary: var lookup: one short",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":42}",
+      "gasLimit" : 2807
+    },
+    {
+      "name" : "dilf4s gas boundary: map callback: at its cost",
+      "program" : "{\"map\":[[1,2,3,4,5],{\"+\":[{\"var\":\"\"},1]}]}",
+      "data" : "{}",
+      "gasLimit" : 10371
+    },
+    {
+      "name" : "dilf4s gas boundary: map callback: one short",
+      "program" : "{\"map\":[[1,2,3,4,5],{\"+\":[{\"var\":\"\"},1]}]}",
+      "data" : "{}",
+      "gasLimit" : 10370
+    },
+    {
+      "name" : "dilf4s gas boundary: a 100-character text, its result charged last: at its cost",
+      "program" : "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+      "data" : "null",
+      "gasLimit" : 24176
+    },
+    {
+      "name" : "dilf4s gas boundary: a 100-character text, its result charged last: one short",
+      "program" : "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+      "data" : "null",
+      "gasLimit" : 24175
+    },
+    {
+      "name" : "dilf4s gas boundary: nested +, refused after the inner +'s size charge: at its cost, refused",
+      "program" : "{\"+\":[1,{\"+\":[2,{\"var\":\"x\"}]}]}",
+      "data" : "{\"x\":\"a\"}",
+      "gasLimit" : 7155
+    },
+    {
+      "name" : "dilf4s gas boundary: nested +, refused after the inner +'s size charge: one short, OutOfGas",
+      "program" : "{\"+\":[1,{\"+\":[2,{\"var\":\"x\"}]}]}",
+      "data" : "{\"x\":\"a\"}",
+      "gasLimit" : 7154
+    },
+    {
+      "name" : "dilf4s gas boundary: var lookup of an unbound host name, refused after its charge: at its cost, refused",
+      "program" : "{\"var\":\"$h\"}",
+      "data" : "null",
+      "gasLimit" : 2766
+    },
+    {
+      "name" : "dilf4s gas boundary: var lookup of an unbound host name, refused after its charge: one short, OutOfGas",
+      "program" : "{\"var\":\"$h\"}",
+      "data" : "null",
+      "gasLimit" : 2765
+    },
+    {
+      "name" : "dilf4s gas boundary: map callback, the fifth refused after its spread's element and size charges: at its cost, refused",
+      "program" : "{\"map\":[[[1],[2],[3],[4],[5,\"a\"]],{\"+\":{\"var\":\"\"}}]}",
+      "data" : "null",
+      "gasLimit" : 12357
+    },
+    {
+      "name" : "dilf4s gas boundary: map callback, the fifth refused after its spread's element and size charges: one short, OutOfGas",
+      "program" : "{\"map\":[[[1],[2],[3],[4],[5,\"a\"]],{\"+\":{\"var\":\"\"}}]}",
+      "data" : "null",
+      "gasLimit" : 12356
+    },
+    {
+      "name" : "dilf4s input charges: a program's text is charged per byte: compact",
+      "program" : "{\"+\":[1,2]}",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a program's text is charged per byte: whitespace too",
+      "program" : "{ \"+\" : [ 1 , 2 ] }",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: data's text is charged per byte: compact",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":1}"
+    },
+    {
+      "name" : "dilf4s input charges: data's text is charged per byte: whitespace too",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{ \"x\" : 1 }"
+    },
+    {
+      "name" : "dilf4s input charges: a program's text is charged per UTF-8 byte: a 2-byte character",
+      "program" : "\"é\"",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a program's text is charged per UTF-8 byte: a 3-byte character",
+      "program" : "\"€\"",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a program's text is charged per UTF-8 byte: a 4-byte character",
+      "program" : "\"😀\"",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: data's text is charged per UTF-8 byte: a 4-byte character",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":\"😀\"}"
+    },
+    {
+      "name" : "dilf4s input charges: a program given as its canonical form is charged per byte of it",
+      "program" : "{\"+\":[1,2]}",
+      "data" : "null",
+      "programCbor" : "a26465787072a2626f70612b646172677382a1636c697401a1636c697402646a6c766d01"
+    },
+    {
+      "name" : "dilf4s input charges: data given as its canonical encoding is charged per byte of it",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":1}",
+      "dataCbor" : "a1617801"
+    },
+    {
+      "name" : "dilf4s input charges: a program and data both given as encodings",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":1}",
+      "programCbor" : "a26465787072a1637661726178646a6c766d01",
+      "dataCbor" : "a1617801"
+    },
+    {
+      "name" : "dilf4s input charges: a rational literal in a program's text pays no rational charge",
+      "program" : "{\"+\":[0.5,1]}",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a rational literal in a program's canonical form pays its rational charge",
+      "program" : "{\"+\":[0.5,1]}",
+      "data" : "null",
+      "programCbor" : "a26465787072a2626f70612b646172677382a1636c6974d81e820102a1636c697401646a6c766d01"
+    },
+    {
+      "name" : "dilf4s input charges: a rational whose parts are in their heads counts no limb: (8 + 0 + 0)^2 units",
+      "program" : "true",
+      "data" : "0.5",
+      "dataCbor" : "d81e820102"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's 8-byte head part counts no limb",
+      "program" : "true",
+      "data" : "9223372036854775807.5",
+      "dataCbor" : "d81e821bffffffffffffffff02"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's 16-byte numerator counts 2 limbs",
+      "program" : "true",
+      "data" : "85070591730234615865843651857942052864.5",
+      "dataCbor" : "d81e82c2508000000000000000000000000000000102"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's 17-byte numerator counts 3 limbs",
+      "program" : "true",
+      "data" : "21778071482940061661655974875633165533184.5",
+      "dataCbor" : "d81e82c251800000000000000000000000000000000102"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's 24-byte numerator counts 3 limbs",
+      "program" : "true",
+      "data" : "1569275433846670190958947355801916604025588861116008628224.5",
+      "dataCbor" : "d81e82c2581880000000000000000000000000000000000000000000000102"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's 25-byte numerator counts 4 limbs",
+      "program" : "true",
+      "data" : "401734511064747568885490523085290650630550748445698208825344.5",
+      "dataCbor" : "d81e82c258198000000000000000000000000000000000000000000000000102"
+    },
+    {
+      "name" : "dilf4s input charges: a rational of two 9-byte bignum parts counts 2 limbs each",
+      "program" : "true",
+      "data" : "0.50000000000000000002710505431213761085018632002174854278564453125",
+      "dataCbor" : "d81e82c249010000000000000001c249020000000000000000"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's negative bignum numerator counts its 9-byte payload's 2 limbs: -(2^64 + 1)/2",
+      "program" : "true",
+      "data" : "-9223372036854775808.5",
+      "dataCbor" : "d81e82c34901000000000000000002"
+    },
+    {
+      "name" : "dilf4s input charges: a rational in data's text pays no rational charge",
+      "program" : "true",
+      "data" : "0.5"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's charge is taken before its lowest terms are checked: at its charge, RationalNotReduced",
+      "program" : "true",
+      "data" : "0.5",
+      "gasLimit" : 1397,
+      "dataCbor" : "d81e820204"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's charge is taken before its lowest terms are checked: one short, OutOfGas",
+      "program" : "true",
+      "data" : "0.5",
+      "gasLimit" : 1396,
+      "dataCbor" : "d81e820204"
+    },
+    {
+      "name" : "dilf4s input charges: a rational's shape is checked before its charge: RationalDenominator at the byte charges",
+      "program" : "true",
+      "data" : "1",
+      "gasLimit" : 1077,
+      "dataCbor" : "d81e820101"
+    },
+    {
+      "name" : "dilf4s input charges: a rational, then a reserved byte: at the rational's charge, the reserved byte",
+      "program" : "true",
+      "data" : "[0.5, 1]",
+      "gasLimit" : 1495,
+      "dataCbor" : "82d81e8201021c"
+    },
+    {
+      "name" : "dilf4s input charges: a rational, then a reserved byte: one short of the rational's charge, OutOfGas",
+      "program" : "true",
+      "data" : "[0.5, 1]",
+      "gasLimit" : 1494,
+      "dataCbor" : "82d81e8201021c"
+    },
+    {
+      "name" : "dilf4s input charges: an exponent is charged per unit of its magnitude: 1e5",
+      "program" : "1e5",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: the same value without an exponent: 100000",
+      "program" : "100000",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: an exponent of zero is not charged",
+      "program" : "1e0",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a negative exponent is charged by its magnitude: 7e-9999",
+      "program" : "7e-9999",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a literal too wide for a value is refused after its exponent's charge: 9e9999",
+      "program" : "9e9999",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: a scale past the bound is refused before any exponent charge: 1e10001",
+      "program" : "1e10001",
+      "data" : "null"
+    },
+    {
+      "name" : "dilf4s input charges: an exponent past the scale bound, of a value within it, is charged at the cap of 10,001 units: 0.(5999 zeros)1e12000",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001e12000}"
+    },
+    {
+      "name" : "dilf4s input charges: data's exponents are charged",
+      "program" : "{\"var\":\"x\"}",
+      "data" : "{\"x\":1e3}"
+    },
+    {
+      "name" : "dilf4s input charges: an exponent's charge in data is taken before the number is converted: at its charge, IntegerTooWide",
+      "program" : "true",
+      "data" : "9e9999",
+      "gasLimit" : 61120
+    },
+    {
+      "name" : "dilf4s input charges: an exponent's charge in data is taken before the number is converted: one short, OutOfGas",
+      "program" : "true",
+      "data" : "9e9999",
+      "gasLimit" : 61119
+    },
+    {
+      "name" : "dilf4s input charges: an exponent in data, then a syntax fault: at the exponent's charge, the fault",
+      "program" : "true",
+      "data" : "[1e100,]",
+      "gasLimit" : 1824
+    },
+    {
+      "name" : "dilf4s input charges: an exponent in data, then a syntax fault: one short, OutOfGas",
+      "program" : "true",
+      "data" : "[1e100,]",
+      "gasLimit" : 1823
+    },
+    {
+      "name" : "dilf4s input charges: a limit of 0 runs out at the program's bytes",
+      "program" : "{\"+\":[1,2]}",
+      "data" : "null",
+      "gasLimit" : 0
+    },
+    {
+      "name" : "dilf4s input charges: a limit of 0 runs out before an encoding cut short is read",
+      "program" : "{\"+\":[1,2]}",
+      "data" : "null",
+      "gasLimit" : 0,
+      "programCbor" : "a26465787072a2626f70612b646172677382a1636c697401a1636c697402646a6c766d"
+    },
+    {
+      "name" : "dilf4s input charges: an encoding cut short is charged its bytes before it is read: at the byte charges, Malformed",
+      "program" : "{\"+\":[1,2]}",
+      "data" : "null",
+      "gasLimit" : 7476,
+      "programCbor" : "a26465787072a2626f70612b646172677382a1636c697401a1636c697402646a6c766d"
+    },
+    {
+      "name" : "dilf4s input charges: an encoding cut short is charged its bytes before it is read: one short, OutOfGas",
+      "program" : "{\"+\":[1,2]}",
+      "data" : "null",
+      "gasLimit" : 7475,
+      "programCbor" : "a26465787072a2626f70612b646172677382a1636c697401a1636c697402646a6c766d"
+    },
+    {
+      "name" : "dilf4s input charges: a program's text that is not JSON, at the byte charges, is Malformed",
+      "program" : "{\"+\":[1,2]",
+      "data" : "null",
+      "gasLimit" : 2276
+    },
+    {
+      "name" : "dilf4s input charges: data's text that is not JSON is charged its bytes before it is read: at the byte charges, Malformed",
+      "program" : "true",
+      "data" : "{",
+      "gasLimit" : 881
+    },
+    {
+      "name" : "dilf4s input charges: data's text that is not JSON is charged its bytes before it is read: one short, OutOfGas",
+      "program" : "true",
+      "data" : "{",
+      "gasLimit" : 880
+    },
+    {
+      "name" : "dilf4s input charges: the program is read before the data: both not JSON, the program's refusal",
+      "program" : "{\"+\":[1,2]",
+      "data" : "{"
+    },
+    {
+      "name" : "dilf4s input charges: the data is read before the program compiles: data not JSON, a program that binds a name twice",
+      "program" : "{\"let\":[[[\"x\",1],[\"x\",2]],1]}",
+      "data" : "{"
+    },
+    {
+      "name" : "dilf4s input charges: a program that does not compile uses its input charges",
+      "program" : "{\"let\":[[[\"x\",1],[\"x\",2]],1]}",
+      "data" : "null"
+    }
+  ]
 }

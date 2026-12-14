@@ -11,8 +11,8 @@ import xyz.kd5ujc.dilf4s.error.TrieError;
 import xyz.kd5ujc.dilf4s.internal.Proofs;
 
 /**
- * Binary Patricia tries ({@code docs/specs/trie.md}) under dilf4s's tagged hashing: roots, value hashes, and the
- * verifiers of the JLVM's {@code trie_verify}, {@code trie_prefix_verify} and {@code trie_range_verify}. A proof of
+ * Binary Patricia tries ({@code docs/specs/trie.md}) under dilf4s's tagged hashing: roots, value hashes, proofs, and
+ * the verifiers of the JLVM's {@code trie_verify}, {@code trie_prefix_verify} and {@code trie_range_verify}. A proof of
  * another trie is {@code false}; a malformed one, or a claim heavier than the proof bound, a {@link TrieError}.
  */
 public final class Trie {
@@ -93,7 +93,9 @@ public final class Trie {
   }
 
   /**
-   * The root of the trie holding {@code entries}, each a key and its value's hash; a repeated key is refused.
+   * The root of the trie holding {@code entries}, each a key and its value's hash; a repeated key keeps its last
+   * value's hash. The list and each entry's parts are read once, and the arrays are checked and copied as
+   * {@link #prove} checks and copies them.
    *
    * @param algorithm the hash
    * @param mode the key mode
@@ -101,8 +103,51 @@ public final class Trie {
    * @return the root, or the refusal
    */
   public static Result<byte[], TrieError> root(Hashing.Algorithm algorithm, KeyMode mode, List<Map.Entry<byte[], byte[]>> entries) {
-    return Args.of(0, HASH_ALGORITHM, algorithm).and(1, KEY_MODE, mode).and(2, ARRAY, entries).entries(2, KEY_VALUE_HASH, entries)
-      .then(TrieError.TypeMismatch::new, () -> Proofs.trieRoot(algorithm, mode.scala, entries.stream().map(e -> Map.entry(e.getKey().clone(), e.getValue().clone())).toList()));
+    // the bridge reads each entry once, refusing a null one (or one holding a null) as KEY_VALUE_HASH by its index
+    return Args.of(0, HASH_ALGORITHM, algorithm).and(1, KEY_MODE, mode).and(2, ARRAY, entries)
+      .then(TrieError.TypeMismatch::new, () -> Proofs.trieRoot(algorithm, mode.scala, entries));
+  }
+
+  /**
+   * The proof of {@code keys}, {@code prefixes} and {@code ranges} in the trie holding {@code entries} (as
+   * {@link #root} takes them), as its canonical value: {@link #check} verifies it against that trie's root, and its
+   * {@link Verified} answers each key's lookup and each prefix's and range's listing. A range is a lower bound
+   * (inclusive) and an upper bound (exclusive), or empty for none, as {@link Verified#range} takes them. Keys are
+   * checked against the mode; prefixes and bounds are bit strings of any length, never checked. The empty trie's proof
+   * is empty, whatever it is asked. Each list, and each entry's parts, are read once, in parameter order, and
+   * everything read is checked before any of it is copied or hashed. The arrays stay the caller's until the call
+   * returns: they are checked and copied once every list is read, so an array the caller's own code changes while the
+   * lists are read (a list's or an entry's getter) is taken as it stands then. The refusals, first found first: a null
+   * argument, then a null element (or a null in one) of {@code entries}, {@code keys}, {@code prefixes},
+   * {@code ranges}, in that order ({@code TypeMismatch}); a value hash of another width than the digest's
+   * ({@code Encoding}, naming {@code ValueHash} of its entry's index); an entry's key the mode does not accept
+   * ({@code InvalidKey}); a key in {@code keys} it does not accept ({@code InvalidKey}); and a proof heavier than the
+   * proof bound, which no verifier would decode ({@code TooLarge}). Each list is refused at its first fault.
+   *
+   * @param algorithm the hash
+   * @param mode the key mode
+   * @param entries keys and value hashes; a repeated key keeps its last value's hash
+   * @param keys the keys whose presence or absence to prove
+   * @param prefixes the prefixes whose entries to list
+   * @param ranges the ranges whose entries to list: each a lower bound and an upper bound, or empty for none
+   * @return the proof's canonical value, or the refusal
+   */
+  public static Result<Value, TrieError> prove(
+    Hashing.Algorithm algorithm,
+    KeyMode mode,
+    List<Map.Entry<byte[], byte[]>> entries,
+    List<byte[]> keys,
+    List<byte[]> prefixes,
+    List<Map.Entry<byte[], Optional<byte[]>>> ranges
+  ) {
+    // the bridge reads each list once, in this order, refusing a null element (or one holding a null) by its index
+    return Args.of(0, HASH_ALGORITHM, algorithm)
+      .and(1, KEY_MODE, mode)
+      .and(2, ARRAY, entries)
+      .and(3, ARRAY, keys)
+      .and(4, ARRAY, prefixes)
+      .and(5, ARRAY, ranges)
+      .then(TrieError.TypeMismatch::new, () -> Proofs.trieProve(algorithm, mode.scala, entries, keys, prefixes, ranges).map(Wrap::of));
   }
 
   /** What a verified proof says of one key. */
@@ -265,10 +310,6 @@ public final class Trie {
       .then(TrieError.TypeMismatch::new, () -> Proofs.trieVerify(algorithm, mode.scala, root, key, claim.map(Wrap::scala), Wrap.scala(proof)));
   }
 
-  private static List<Map.Entry<byte[], xyz.kd5ujc.core.canonical.CanonicalValue>> claims(List<Map.Entry<byte[], Value>> entries) {
-    return entries.stream().map(e -> Map.entry(e.getKey().clone(), Wrap.scala(e.getValue()))).toList();
-  }
-
   /**
    * {@code trie_prefix_verify}: whether {@code entries}, in key order, are exactly the trie's entries under {@code
    * prefix}.
@@ -295,8 +336,8 @@ public final class Trie {
       .and(3, BYTES, prefix)
       .and(4, ARRAY, entries)
       .and(5, VALUE, proof)
-      .entries(4, KEY_VALUE, entries)
-      .then(TrieError.TypeMismatch::new, () -> Proofs.triePrefixVerify(algorithm, mode.scala, root, prefix, claims(entries), Wrap.scala(proof)));
+      .then(TrieError.TypeMismatch::new, () -> Proofs.triePrefixQuery(algorithm, mode.scala, root, prefix))
+      .flatMap(query -> Proofs.triePrefixVerify(algorithm, mode.scala, query, 4, entries, Wrap::scala, Wrap.scala(proof)));
   }
 
   /**
@@ -328,7 +369,7 @@ public final class Trie {
       .and(4, OPTIONAL, until)
       .and(5, ARRAY, entries)
       .and(6, VALUE, proof)
-      .entries(5, KEY_VALUE, entries)
-      .then(TrieError.TypeMismatch::new, () -> Proofs.trieRangeVerify(algorithm, mode.scala, root, from, until.map(byte[]::clone), claims(entries), Wrap.scala(proof)));
+      .then(TrieError.TypeMismatch::new, () -> Proofs.trieRangeQuery(algorithm, mode.scala, root, from, until))
+      .flatMap(query -> Proofs.trieRangeVerify(algorithm, mode.scala, query, 5, entries, Wrap::scala, Wrap.scala(proof)));
   }
 }

@@ -2,7 +2,7 @@
 //! v6.10.0`), locked to `lang/rust/Cargo.lock` so the SP1 patches and `sp1-lib` resolve exactly as committed.
 //!
 //! The ELFs must not depend on where the build ran: the JLVM call's verifying key is pinned in
-//! `shared/vectors/zk_jlvm_v2.json`, and CI, a developer's machine and the prover must all derive the same one. Panic
+//! `shared/vectors/zk_jlvm_v3.json`, and CI, a developer's machine and the prover must all derive the same one. Panic
 //! locations embed source paths, so the checkout and `CARGO_HOME` (crates.io sources and git patch checkouts) are
 //! remapped to fixed prefixes; and the guest's workspace root, `lang/rust/`, contains every path dependency, so their crate
 //! hashes do not depend on the checkout's path either.

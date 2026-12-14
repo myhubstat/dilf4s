@@ -49,9 +49,9 @@ impl Ratio {
         Self::integer(BigInt::one())
     }
 
-    /// Callers guarantee `d != 0`. [`Fraction::reduce`] takes one Euclidean step before its gcd, so a wide numerator
-    /// over a narrow denominator costs a division by the narrow one, not a binary gcd over the wide one's length; a
-    /// denominator of one runs no gcd at all.
+    /// Callers guarantee `d != 0`. [`Fraction::reduce`] takes Euclidean steps before its gcd, so a wide numerator over a
+    /// narrow denominator costs divisions and a gcd no wider than the narrow one, not a binary gcd over the wide one's
+    /// length; a denominator of one runs no gcd at all.
     fn reduced(n: &BigInt, d: &BigInt) -> Self {
         // the zero only when d == 0, which callers exclude
         Self(Fraction::reduce(n, d).unwrap_or_else(|_| Fraction::integer(BigInt::zero())))
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(Ratio::integer(widest.clone()).to_value(), Value::integer(widest).map_err(NumberError::from));
     }
 
-    /// The fraction `n / d` reduced by the plain gcd, as before the Euclidean step: the reference the operations must
+    /// The fraction `n / d` reduced by the plain gcd, as before the Euclidean steps: the reference the operations must
     /// equal.
     fn by_gcd(n: &BigInt, d: &BigInt) -> (BigInt, BigInt) {
         let g = n.gcd(d);

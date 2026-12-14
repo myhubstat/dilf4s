@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, reason = "tests fail by panicking")]
 
-use dilf4s_core::codec::{BigBound, BigIntIn, Codec, INT, LiteralInt};
+use dilf4s_core::codec::{BigBound, BigIntIn, Codec, INT, LiteralInt, ToCborError};
 use dilf4s_core::error::{DecodeReason, IntegerBound, SchemaReason};
 use dilf4s_core::{BigInt, CanonicalError, Value};
 
@@ -52,14 +52,14 @@ fn big_range_refusals_name_the_size() {
     assert_eq!(failure.to_string(), "<root>: an integer of 33219 bits outside 0..1");
     assert_eq!(
         codec.encode(&huge()).unwrap_err(),
-        CanonicalError::TypeMismatch {
+        ToCborError::Canonical(CanonicalError::TypeMismatch {
             reason: SchemaReason::IntegerRange {
                 negative: false,
                 bits: 1_000_001,
                 lower: Some(IntegerBound::Exact { value: BigInt::from(0u8) }),
                 upper: Some(IntegerBound::Exact { value: BigInt::from(1u8) }),
             }
-        }
+        })
     );
 }
 
@@ -135,9 +135,9 @@ fn a_refused_integer_is_named_by_its_sign_and_magnitudes_bit_length() {
         );
         assert_eq!(
             only_five.encode(&n).unwrap_err(),
-            CanonicalError::TypeMismatch {
+            ToCborError::Canonical(CanonicalError::TypeMismatch {
                 reason: SchemaReason::IntegerRange { negative, bits, lower: five(), upper: five() }
-            },
+            }),
             "encoding {n}"
         );
         assert_eq!(

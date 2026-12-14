@@ -79,6 +79,12 @@ object JlvmErrorAdapterSuite extends FunSuite {
       )
       .and(
         expect.same(
+          new JError.Malformed(new JError.MalformedReason.Data(new JCanonical.IntegerTooWide(33219))),
+          Errors.jlvmError(JlvmError.Malformed(MalformedReason.Data(CanonicalError.IntegerTooWide(33219))))
+        )
+      )
+      .and(
+        expect.same(
           new JError.Domain(JError.Op.TRIE_VERIFY, new JError.DomainReason.TrieMode(new JTrie.KeyReason.FixedWidth(0, 1024))),
           Errors.jlvmError(JlvmError.Domain(Op.TrieVerify, DomainReason.TrieMode(TrieError.KeyReason.FixedWidth(0, 1024))))
         )

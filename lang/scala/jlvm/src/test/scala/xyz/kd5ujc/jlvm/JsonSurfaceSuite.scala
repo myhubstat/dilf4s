@@ -1,15 +1,21 @@
 package xyz.kd5ujc.jlvm
 
+import cats.syntax.all._
+
 import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.core.canonical.{CanonicalJson, CanonicalValue}
 import xyz.kd5ujc.jlvm.JlvmError._
 import xyz.kd5ujc.test.fixture
 
-import scodec.bits.hex
+import org.scalacheck.Gen
+import scodec.bits.{ByteVector, hex}
 import weaver.SimpleIOSuite
+import weaver.scalacheck.{CheckConfig, Checkers}
 
 /** The JSON surface's conversions: stack-safe at the deepest value, and rendering without converting. */
-object JsonSurfaceSuite extends SimpleIOSuite {
+object JsonSurfaceSuite extends SimpleIOSuite with Checkers {
+
+  override def checkConfig: CheckConfig = super.checkConfig.withMinimumSuccessful(5000)
 
   private def get[A](e: Either[?, A]): A = e.fixture
   private def text(s:   String): CanonicalValue = get(CanonicalValue.text(s))
@@ -59,7 +65,43 @@ object JsonSurfaceSuite extends SimpleIOSuite {
   pureTest("a byte string past the rendering limit is refused before its hex is built") {
     val big = CBytes(scodec.bits.ByteVector.fill(10)(1))
     expect
-      .same(Left(CanonicalJson.RenderError.TooLarge(23L)), CanonicalJson.renderSurfaceWithin(big, 23L))
+      .same(Left(CanonicalJson.RenderError.TooLarge(23)), CanonicalJson.renderSurfaceWithin(big, 23L))
       .and(expect.same(Right("\"0x" + "01" * 10 + "\""), CanonicalJson.renderSurfaceWithin(big, 24L)))
+  }
+
+  // the regular expression the `0x`-hex form was read by before `TextPattern.Hex0x`, the reference on short text only
+  private val HexBytes = "0x((?:[0-9a-f]{2})*)".r
+
+  private def byRegex(s: String): Option[ByteVector] =
+    s match {
+      case HexBytes(digits) => ByteVector.fromHex(digits)
+      case _                => None
+    }
+
+  /** The bytes `s` denotes, its conversion, and `check`'s whole refusal of it as a value, each as the regex read them. */
+  private def agrees(s: String) = {
+    val t = text(s)
+    val bytes = byRegex(s)
+    expect
+      .same(s -> bytes, s -> JsonSurface.hexBytes(s))
+      .and(expect.same(s -> bytes.fold(t)(CBytes(_)), s -> JsonSurface.fromCanonicalJson(t)))
+      .and(expect.same(s -> bytes.as(JlvmError.Malformed(MalformedReason.HexTextSurface)).toLeft(()), s -> JsonSurface.check(arr(t))))
+  }
+
+  // the form's classes, the prefix, the cases and characters outside it, and the parts it is built of
+  private val char = Gen.oneOf("0x19afgX/A é\n".toVector)
+  private val part = Gen.oneOf("", "0", "x", "0x", "0X", "00", "ab", "AB", "a", "abc", "fg", "0x0", " ", "é")
+
+  test("the 0x-hex form is read as the regular expression it replaced read it: over its alphabet") {
+    forall(Gen.choose(0, 12).flatMap(n => Gen.listOfN(n, char)).map(_.mkString))(agrees)
+  }
+
+  test("the 0x-hex form is read as the regular expression it replaced read it: over its parts") {
+    forall(Gen.choose(0, 5).flatMap(n => Gen.listOfN(n, part)).map(_.mkString))(agrees)
+  }
+
+  pureTest("the 0x-hex form is read as the regular expression it replaced read it: on the edges") {
+    List("", "0x", "0x0", "0x00", "0X00", "0xAB", "0xab", "0xabc", "0xabcd", "x00", "00", "0x0g", "0x\n", " 0x00", "0x00 ", "0x0x00")
+      .foldMap(agrees)
   }
 }

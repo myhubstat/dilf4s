@@ -66,7 +66,12 @@ object DiffFuzzSuite extends IOSuite {
   }
 
   test("a position in JSON text is counted as each runner counts it: UTF-16 units in TypeScript, UTF-8 bytes in Rust") { res =>
+    // a number refused in the data is the data's reason; in the program's surface, the canonical reader's
     def number(offset: Long): Record.Outcome =
+      Record.Outcome.Error(
+        views.JlvmError.Malformed(views.JlvmMalformedReason.Data(codecViews.CanonicalError.InvalidNumber(Some(2L), Some(offset), None)))
+      )
+    def inProgram(offset: Long): Record.Outcome =
       Record.Outcome.Error(
         views.JlvmError.Malformed(
           views.JlvmMalformedReason.Canonical(codecViews.CanonicalError.InvalidNumber(Some(2L), Some(offset), None))
@@ -85,7 +90,7 @@ object DiffFuzzSuite extends IOSuite {
         .and(
           expect
             .same(
-              (number(12), number(12), number(13)),
+              (inProgram(12), inProgram(12), inProgram(13)),
               offsets(FuzzCase("x", FuzzCase.Source.Surface("{\"cat\":[\"\u00e9\",01]}"), "null"))
             )
         )
@@ -219,12 +224,12 @@ object DiffFuzzSuite extends IOSuite {
       }
   }
 
-  test("the reference's record of every jlvm_v2.json case is the case's row: its outcome, gas and warnings") { res =>
+  test("the reference's record of every jlvm_v3.json case is the case's row: its outcome, gas and warnings") { res =>
     val cases = res.corpus.all
     cases.traverse(c => IO.defer(res.attempt(c).leftMap(Fault.Failure(_)).liftTo[IO]).tupleLeft(c)).map { records =>
       val coverage = expect
-        .same(3490, cases.size)
-        .and(expect.same(3490, res.rows.size))
+        .same(3563, cases.size)
+        .and(expect.same(3563, res.rows.size))
         .and(expect.same(res.rows.keySet, cases.map(_.name).toSet))
       records.foldLeft(coverage) {
         case (acc, (c, record)) =>
@@ -386,20 +391,86 @@ object DiffFuzzSuite extends IOSuite {
       // every refusal, counted by the source that made it and its kind: none is dropped unseen
       val refused = read.collect { case (source, Left(e)) => (source, e.kind) }.groupMapReduce(identity)(_ => 1)(_ + _)
       val expected = Map(
-        (CaseSource.Grammar, JlvmErrorKind.Malformed)    -> 74,
-        (CaseSource.Grammar, JlvmErrorKind.Limit)        -> 5,
-        (CaseSource.Crypto, JlvmErrorKind.Malformed)     -> 5,
-        (CaseSource.FromCorpus, JlvmErrorKind.Malformed) -> 151,
-        (CaseSource.FromCorpus, JlvmErrorKind.Limit)     -> 7,
-        (CaseSource.Deep, JlvmErrorKind.Limit)           -> 21,
-        (CaseSource.Text, JlvmErrorKind.Malformed)       -> 208,
-        (CaseSource.Text, JlvmErrorKind.Limit)           -> 1,
-        (CaseSource.Form, JlvmErrorKind.Malformed)       -> 331,
-        (CaseSource.Form, JlvmErrorKind.Limit)           -> 28
+        (CaseSource.Grammar, JlvmErrorKind.Malformed)      -> 74,
+        (CaseSource.Grammar, JlvmErrorKind.Limit)          -> 5,
+        (CaseSource.Crypto, JlvmErrorKind.Malformed)       -> 7,
+        (CaseSource.FromCorpus, JlvmErrorKind.Malformed)   -> 141,
+        (CaseSource.FromCorpus, JlvmErrorKind.Limit)       -> 9,
+        (CaseSource.SharedVector, JlvmErrorKind.Malformed) -> 1,
+        (CaseSource.Deep, JlvmErrorKind.Limit)             -> 21,
+        (CaseSource.Text, JlvmErrorKind.Malformed)         -> 202,
+        (CaseSource.Text, JlvmErrorKind.Limit)             -> 1,
+        // 39 of them hold a literal with no JSON surface form (jlvm.md section 1), each named below
+        (CaseSource.Form, JlvmErrorKind.Malformed) -> 364,
+        (CaseSource.Form, JlvmErrorKind.Limit)     -> 24
       )
+      // each refusal for a literal with no surface form, by the index of its case and its whole reason: the generator
+      // places rationals at the digit and scale bounds and with no terminating decimal, and hex text, in literals,
+      // defaults and whole programs, so every JLVM's check meets them
+      val overLong: xyz.kd5ujc.jlvm.JlvmError.MalformedReason = xyz.kd5ujc.jlvm.JlvmError.MalformedReason.Render(
+        xyz.kd5ujc.core.canonical.CanonicalJson.RenderError
+          .Canonical(xyz.kd5ujc.core.canonical.CanonicalError.NotJsonRepresentable(xyz.kd5ujc.core.canonical.NotJson.OverLongNumber))
+      )
+      val nonTerminating: xyz.kd5ujc.jlvm.JlvmError.MalformedReason = xyz.kd5ujc.jlvm.JlvmError.MalformedReason.Render(
+        xyz.kd5ujc.core.canonical.CanonicalJson.RenderError.Canonical(
+          xyz.kd5ujc.core.canonical.CanonicalError.NotJsonRepresentable(xyz.kd5ujc.core.canonical.NotJson.NonTerminatingRational)
+        )
+      )
+      val hexText: xyz.kd5ujc.jlvm.JlvmError.MalformedReason = xyz.kd5ujc.jlvm.JlvmError.MalformedReason.HexTextSurface
+      val unwritable = read.zipWithIndex.collect {
+        case ((_, Left(xyz.kd5ujc.jlvm.JlvmError.Malformed(r: xyz.kd5ujc.jlvm.JlvmError.MalformedReason.Render))), i) => (i, r)
+        case ((_, Left(xyz.kd5ujc.jlvm.JlvmError.Malformed(xyz.kd5ujc.jlvm.JlvmError.MalformedReason.HexTextSurface))), i) =>
+          (i, xyz.kd5ujc.jlvm.JlvmError.MalformedReason.HexTextSurface)
+      }
       expect
         .same(Set.empty[Op], Op.values.toSet -- roots)
         .and(expect.same(expected, refused))
+        .and(
+          expect.same(
+            List(
+              263  -> overLong,
+              280  -> overLong,
+              336  -> overLong,
+              545  -> hexText,
+              559  -> hexText,
+              701  -> overLong,
+              796  -> nonTerminating,
+              884  -> hexText,
+              1067 -> overLong,
+              1172 -> hexText,
+              1201 -> overLong,
+              1221 -> overLong,
+              1257 -> overLong,
+              1329 -> hexText,
+              1600 -> overLong,
+              1847 -> overLong,
+              1981 -> hexText,
+              2014 -> hexText,
+              2179 -> overLong,
+              2343 -> overLong,
+              2519 -> overLong,
+              2534 -> overLong,
+              2617 -> nonTerminating,
+              2648 -> overLong,
+              3191 -> overLong,
+              3406 -> hexText,
+              3493 -> overLong,
+              3496 -> hexText,
+              3505 -> overLong,
+              3591 -> hexText,
+              3618 -> overLong,
+              3627 -> overLong,
+              3640 -> hexText,
+              3693 -> overLong,
+              3703 -> overLong,
+              3745 -> hexText,
+              3747 -> hexText,
+              3844 -> overLong,
+              3895 -> overLong
+            ),
+            unwritable.toList
+          )
+        )
         // the same counts, each named, so a moved count says which source and kind moved
         .and(expected.toList.foldMap { case (key, n) => expect(refused.get(key).contains(n), s"$key: $n, got ${refused.get(key)}") })
     }

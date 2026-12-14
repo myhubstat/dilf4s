@@ -15,9 +15,9 @@ pub struct BloomFilter {
 }
 
 impl c::Model for BloomFilter {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("m", &c::U32In { lo: 64, hi: 16_777_216 }, &self.m, inner)?,
             c::field("k", &c::U32In { lo: 1, hi: 32 }, &self.k, inner)?,
             c::field("b", &c::Bytes, &self.b, inner)?,

@@ -11,8 +11,8 @@ use dilf4s_core::{CanonicalError, Preview, Value, cbor, json};
 use pyo3::prelude::*;
 
 use crate::boundary::{
-    Answer, At, Fail, Reads, at, bytes, bytes_len, call, items, items_within, json_text, name, py_bytes, py_str,
-    py_tuple, py_u64, text, u32_arg, u64_arg, usize_arg, value as as_value,
+    Answer, At, Fail, Reads, at, byte_limit_arg, bytes, bytes_len, call, items, items_within, json_text, name,
+    py_bytes, py_str, py_tuple, py_u64, text, u32_arg, u64_arg, usize_arg, value as as_value,
 };
 use crate::errors::{Refusal, preview};
 use crate::value::py_value;
@@ -28,17 +28,24 @@ const WRAP_BOUND: u64 = dilf4s_core::generated::limits::CANONICAL_MAX_DEPTH.satu
 fn cbor_encode(value: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = value.py();
     call(py, || {
-        let v = as_value(value, at(0))?;
+        let v = encoded_value(value, at(0))?;
         let encoded = if v.weight() > DETACH_WEIGHT { py.detach(|| cbor::encode(&v)) } else { cbor::encode(&v) };
-        Ok(py_bytes(py, &encoded))
+        Ok(py_bytes(py, &encoded.map_err(|e| EncodeError::from(e).refuse(py))?))
     })
 }
 
-/// A limit in bytes: what fits `usize` is the limit itself, and a larger one is past every encoding. Rust applies it
-/// at most `2^63 - 1`, the largest a refusal holds, and its refusal names the limit as applied.
+/// A limit in bytes, any int ([`byte_limit_arg`]): a negative one is 0, and one past `usize` is past every encoding.
+/// Rust applies it at most the encoding ceiling (`2^31 - 9`; the rendering ceiling, `2^29 - 24`, for JSON), as every
+/// SDK does, and its refusal names the limit as applied.
 fn limit<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<usize, Fail<'py>> {
-    let max = u64_arg(obj, place)?;
-    Ok(usize::try_from(max).unwrap_or(usize::MAX))
+    byte_limit_arg(obj, place)
+}
+
+/// A value to encode, hash or commit at `place`: one not of its type is the `encode` family's `TypeMismatch`, as an
+/// encoding past its limit is that family's `TooLarge`, with or without a caller's limit.
+fn encoded_value<'py>(value: &Bound<'py, PyAny>, place: At) -> Result<Value, Fail<'py>> {
+    let py = value.py();
+    as_value(value, place).map_err(|f| f.mismatch_as(py, |reason| EncodeError::TypeMismatch { reason }))
 }
 
 /// The arguments of an encoding within a limit: the value, and the limit as Rust takes it. One not of its type is the
@@ -138,9 +145,21 @@ fn json_render(value: &Bound<'_, PyAny>, max_bytes: &Bound<'_, PyAny>) -> PyResu
 fn value_commitment_of(value: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = value.py();
     call(py, || {
-        let v = as_value(value, at(0))?;
+        let v = encoded_value(value, at(0))?;
         let c = if v.weight() > DETACH_WEIGHT { py.detach(|| value_commitment(&v)) } else { value_commitment(&v) };
-        Ok(py_bytes(py, &c))
+        Ok(py_bytes(py, &c.map_err(|e| EncodeError::from(e).refuse(py))?))
+    })
+}
+
+/// A value's commitment if it is at most `max_bytes` long, its tag included, else `TooLarge`: O(min(weight,
+/// `max_bytes`)).
+#[pyfunction]
+fn value_commitment_within(value: &Bound<'_, PyAny>, max_bytes: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let py = value.py();
+    call(py, || {
+        let (v, max) = within(value, max_bytes)?;
+        let c = py.detach(|| dilf4s_core::commitment::value_commitment_within(&v, max));
+        Ok(py_bytes(py, &c.map_err(|e| EncodeError::from(e).refuse(py))?))
     })
 }
 
@@ -240,11 +259,34 @@ fn tagged_hash(
 fn content_hash(algorithm: &Bound<'_, PyAny>, tag: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = value.py();
     call(py, || {
-        let v = as_value(value, at(2))?;
+        let v = encoded_value(value, at(2))?;
         let a = as_algorithm(algorithm, at(0))?;
         let t = tag_as(tag, HostType::DomainTag, at(1))?;
         let h = if v.weight() > DETACH_WEIGHT { py.detach(|| a.content_hash(&t, &v)) } else { a.content_hash(&t, &v) };
-        Ok(py_bytes(py, &h))
+        Ok(py_bytes(py, &h.map_err(|e| EncodeError::from(e).refuse(py))?))
+    })
+}
+
+/// The content hash of a value if its encoding is at most `max_bytes` long, else `TooLarge`, before the hash absorbs a
+/// byte: O(min(weight, `max_bytes`)) to settle, then O(weight) to hash.
+#[pyfunction]
+fn content_hash_within(
+    algorithm: &Bound<'_, PyAny>,
+    tag: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>,
+    max_bytes: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    let py = value.py();
+    call(py, || {
+        // the value as content_hash reads it, then the limit, then the algorithm and the tag: the value or the limit not
+        // of its type is the `encode` family's `TypeMismatch`, as for an encoding within a limit
+        let v = encoded_value(value, at(2))?;
+        let max =
+            limit(max_bytes, at(3)).map_err(|f| f.mismatch_as(py, |reason| EncodeError::TypeMismatch { reason }))?;
+        let a = as_algorithm(algorithm, at(0))?;
+        let t = tag_as(tag, HostType::DomainTag, at(1))?;
+        let h = py.detach(|| a.content_hash_within(&t, &v, max));
+        Ok(py_bytes(py, &h.map_err(|e| EncodeError::from(e).refuse(py))?))
     })
 }
 
@@ -393,6 +435,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(json_parse_with_max_scale, m)?)?;
     m.add_function(wrap_pyfunction!(json_render, m)?)?;
     m.add_function(wrap_pyfunction!(value_commitment_of, m)?)?;
+    m.add_function(wrap_pyfunction!(value_commitment_within, m)?)?;
+    m.add_function(wrap_pyfunction!(content_hash_within, m)?)?;
     m.add_function(wrap_pyfunction!(hash_algorithm, m)?)?;
     m.add_function(wrap_pyfunction!(domain_tag, m)?)?;
     m.add_function(wrap_pyfunction!(hash_sizes, m)?)?;

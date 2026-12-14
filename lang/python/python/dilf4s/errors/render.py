@@ -34,7 +34,7 @@ class TooLarge:
     """The JSON is longer than the limit (conformance.md section 4: the limit as applied, nothing measured).
 
     Attributes:
-        limit: The limit, in UTF-8 bytes.
+        limit: The limit, in UTF-8 bytes: never past the rendering ceiling, which a caller's larger limit is applied as.
     """
 
     limit: int

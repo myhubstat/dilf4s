@@ -6,7 +6,7 @@ import java.nio.file.{Files, Path, Paths}
 import cats.effect.{ExitCode, IO, IOApp}
 import cats.syntax.all._
 
-import xyz.kd5ujc.accumulators.merkle.{InclusionProof, MerkleCodec, MerkleError, MerkleHashing, MerkleTree, MerkleVerifier}
+import xyz.kd5ujc.accumulators.merkle.{InclusionProof, MerkleCodec, MerkleError, MerkleHashing, MerkleHead, MerkleTree, MerkleVerifier}
 import xyz.kd5ujc.accumulators.poseidon.{PoseidonMerkleError, PoseidonMerkleProof}
 import xyz.kd5ujc.accumulators.trie.{KeyMode, Trie, TrieError, TrieHashing, TrieProofs}
 import xyz.kd5ujc.accumulators.versioned.Harness.{attempt, commitAll, fresh, int, key, text}
@@ -27,7 +27,7 @@ import scodec.bits.ByteVector
 import weaver.{Expectations, SimpleIOSuite}
 
 /**
- * Conformance vectors for docs/specs/conformance.md (shared/vectors/refusals_v2.json): calls into the verifiers and the
+ * Conformance vectors for docs/specs/conformance.md (shared/vectors/refusals_v3.json): calls into the verifiers and the
  * versioned trie, each with its outcome, a whole typed refusal (its family's wire view), or "accepted". A case is written as
  * JSON first, and its outcome is what [[run]] gives on that JSON, so the reference reads the cases exactly as every
  * SDK's loader does. Heavy inputs are recipes (`BuiltValues`), built with sharing and never encoded here.
@@ -37,7 +37,7 @@ object RefusalVectors {
   enum ReadError {
     case Json(cause: io.circe.Error)
     case InvalidHex(field: String, input: Preview)
-    case Canonical(cause: CanonicalError)
+    case Canonical(cause: Codec.Refusal)
     case Built(cause: BuiltValues.ReadError)
     case MissingBuiltValue
     case InvalidMode
@@ -56,7 +56,7 @@ object RefusalVectors {
 
   type H = Sha256
 
-  val path: Path = Paths.get("shared", "vectors", "refusals_v2.json")
+  val path: Path = Paths.get("shared", "vectors", "refusals_v3.json")
 
   // ---------------------------------------------------------------------------------------------------- outcomes
 
@@ -144,6 +144,8 @@ object RefusalVectors {
     case MerkleVerify extends ProofCheck(RefusalCheck.MerkleVerify)
     case TrieVerify extends ProofCheck(RefusalCheck.TrieVerify)
     case TriePrefixVerify extends ProofCheck(RefusalCheck.TriePrefixVerify)
+    case MerkleConsistencyVerify extends ProofCheck(RefusalCheck.MerkleConsistencyVerify)
+    case TrieRangeVerify extends ProofCheck(RefusalCheck.TrieRangeVerify)
   }
 
   object ProofCheck {
@@ -164,6 +166,13 @@ object RefusalVectors {
     def merkleOf(r:    Either[MerkleError, Unit]) = r.bimap(ProofRefusal.Merkle(_), _ => ProofSuccess.Verified)
     def merkleHolds(r: Either[MerkleError, Boolean]) = r.bimap(ProofRefusal.Merkle(_), ProofSuccess.Holds(_))
     def trieHolds(r:   Either[TrieError, Boolean]) = r.bimap(ProofRefusal.Trie(_), ProofSuccess.Holds(_))
+    def entries = c
+      .downField("entries")
+      .as[List[Json]]
+      .leftMap(ReadError.Json(_))
+      .flatMap(_.traverse { e =>
+        (bytes(e.hcursor, "key"), built(e.hcursor.downField("value"))).tupled
+      })
     check match {
       // the caller's digests are checked before the proof is decoded: one of the wrong width is the family's
       // `Encoding`, naming it (conformance.md, "Decoding order")
@@ -198,14 +207,15 @@ object RefusalVectors {
       case ProofCheck.PoseidonProof =>
         input.map(v => PoseidonMerkleProof.fromCanonical(v).bimap(ProofRefusal.PoseidonMerkle(_), _ => ProofSuccess.Verified))
       case ProofCheck.MerkleVerify =>
-        // the trusted head is checked first (an SDK takes it parsed): a root of the wrong length is Encoding, naming it
-        (bytes(c, "root"), field[Long](c, "size"), built(c.downField("claim")), input).mapN { (rb, n, leaf, v) =>
-          merkleHolds(
-            Digest
-              .fromBytes[H](rb)
-              .leftMap(e => MerkleError.Encoding(MerkleError.EncodingReason.InvalidDigest(MerkleError.DigestSubject.Root, e)))
-              .flatMap(r => MerkleCodec.verifyLeaf[H](r, n, leaf, v)(using summon[xyz.kd5ujc.core.hash.Hasher[H]], M))
-          )
+        // the trusted head is checked first, its root then its size: a root of the wrong length, or a size outside the
+        // tree-index range, is Encoding, naming the head
+        (bytes(c, "root"), field[BigInt](c, "size"), built(c.downField("claim")), input).mapN { (rb, n, leaf, v) =>
+          merkleHolds(MerkleCodec.verifyLeaf[H](rb, n, leaf, v)(using summon[xyz.kd5ujc.core.hash.Hasher[H]], M))
+        }
+      case ProofCheck.MerkleConsistencyVerify =>
+        // each head whole, the old one first, then the proof
+        (bytes(c, "oldRoot"), field[BigInt](c, "oldSize"), bytes(c, "root"), field[BigInt](c, "size"), input).mapN { (ob, on, rb, n, v) =>
+          merkleHolds(MerkleCodec.verifyConsistency[H](ob, on, rb, n, v)(using summon[xyz.kd5ujc.core.hash.Hasher[H]], M))
         }
       case ProofCheck.TrieVerify =>
         val claim = c.downField("claim").success.traverse(built(_))
@@ -213,15 +223,14 @@ object RefusalVectors {
           trieHolds(TrieProofs.verifyClaim[H](m, r, k, cl, v)(using summon[xyz.kd5ujc.core.hash.Hasher[H]], T))
         }
       case ProofCheck.TriePrefixVerify =>
-        val entries = c
-          .downField("entries")
-          .as[List[Json]]
-          .leftMap(ReadError.Json(_))
-          .flatMap(_.traverse { e =>
-            (bytes(e.hcursor, "key"), built(e.hcursor.downField("value"))).tupled
-          })
         (mode(c), bytes(c, "root"), bytes(c, "prefix"), entries, input).mapN { (m, r, p, es, v) =>
           trieHolds(TrieProofs.verifyPrefixClaims[H](m, r, p, es, v)(using summon[xyz.kd5ujc.core.hash.Hasher[H]], T))
+        }
+      case ProofCheck.TrieRangeVerify =>
+        // no "until" is unbounded above
+        val until = c.downField("until").success.traverse(_ => bytes(c, "until"))
+        (mode(c), bytes(c, "root"), bytes(c, "from"), until, entries, input).mapN { (m, r, f, u, es, v) =>
+          trieHolds(TrieProofs.verifyRangeClaims[H](m, r, f, u, es, v)(using summon[xyz.kd5ujc.core.hash.Hasher[H]], T))
         }
     }
   }
@@ -297,7 +306,8 @@ object RefusalVectors {
         }
       case RefusalCheck.VtCommit => ReadError.NeedsStore(check).asLeft
       case RefusalCheck.MerkleInclusion | RefusalCheck.MerkleConsistency | RefusalCheck.TrieLookup | RefusalCheck.PoseidonProof |
-          RefusalCheck.MerkleVerify | RefusalCheck.TrieVerify | RefusalCheck.TriePrefixVerify =>
+          RefusalCheck.MerkleVerify | RefusalCheck.TrieVerify | RefusalCheck.TriePrefixVerify | RefusalCheck.MerkleConsistencyVerify |
+          RefusalCheck.TrieRangeVerify =>
         ReadError.Misrouted(check).asLeft
     }
   }
@@ -349,17 +359,30 @@ object RefusalVectors {
     )
   }
 
-  /** Byte inputs against `VersionedTrie.MaxChunkBytes` (2^22): the size is checked before anything is decoded. */
+  /**
+   * Byte inputs against `VersionedTrie.MaxChunkBytes` (2^22): the size is checked before anything is decoded. A state
+   * key's size (1 to 256 bytes) is the schema's, so an over-long key is refused as the chunk's shape.
+   */
   private def chunkCases: List[Case] = List(
     Case("chunk: 2^22 zero bytes pass the size check and do not decode", RefusalCheck.VtChunk, List("zeros" -> (1L << 22).asJson)),
-    Case("chunk: 2^22 + 1 zero bytes, refused by size", RefusalCheck.VtChunk, List("zeros" -> ((1L << 22) + 1).asJson))
+    Case("chunk: 2^22 + 1 zero bytes, refused by size", RefusalCheck.VtChunk, List("zeros" -> ((1L << 22) + 1).asJson)),
+    Case(
+      "chunk: a state chunk with a 257-byte key, refused by the key's size",
+      RefusalCheck.VtChunk,
+      List("chunk" -> hex(xyz.kd5ujc.core.canonical.CanonicalGens.encoded(obj("state" -> arr(obj("k" -> text("x" * 257), "v" -> int(1)))))))
+    ),
+    Case(
+      "chunk: a state chunk with a key of an empty segment, refused by the key's pattern",
+      RefusalCheck.VtChunk,
+      List("chunk" -> hex(xyz.kd5ujc.core.canonical.CanonicalGens.encoded(obj("state" -> arr(obj("k" -> text("a//b"), "v" -> int(1)))))))
+    )
   )
 
   private val head: CanonicalValue =
     obj("v" -> CBytes(ByteVector.fill(8)(0)), "s" -> CBytes(ByteVector.fill(32)(1)), "h" -> CBytes(ByteVector.fill(32)(2)))
 
   private def delta(k: String, v: CanonicalValue): CanonicalValue =
-    obj("head" -> head, "upserts" -> arr(obj("k" -> get(CanonicalValue.text(k)), "v" -> v)), "removes" -> arr())
+    obj("head" -> head, "upserts" -> arr(obj("k" -> text(k), "v" -> v)), "removes" -> arr())
 
   /** A delta (well formed but for its weight) whose upserted value makes it weigh exactly `target`. */
   private def deltaOfWeight(target: Long): Built = {
@@ -387,6 +410,28 @@ object RefusalVectors {
       "delta: a key the schema pattern accepts but the grammar refuses (a 65-byte segment)",
       RefusalCheck.VtDelta,
       List(input(literal(delta("x" * 65, int(1)))))
+    ),
+    // a key's size, 1 to 256 bytes, is the schema's and is checked before its pattern, which never reads a longer key
+    Case(
+      "delta: a 256-byte key of 128 segments passes the size, and the grammar refuses it",
+      RefusalCheck.VtDelta,
+      List(input(literal(delta("a/" * 127 + "aa", int(1)))))
+    ),
+    Case(
+      "delta: a 257-byte key the pattern accepts, refused by its size",
+      RefusalCheck.VtDelta,
+      List(input(literal(delta("x" * 257, int(1)))))
+    ),
+    Case(
+      "delta: a removed 257-byte key that breaks the pattern at its end: its size first",
+      RefusalCheck.VtDelta,
+      List(input(literal(obj("head" -> head, "upserts" -> arr(), "removes" -> arr(text("a/" * 128 + "A"))))))
+    ),
+    Case("delta: an empty key, refused by its size", RefusalCheck.VtDelta, List(input(literal(delta("", int(1)))))),
+    Case(
+      "delta: a key of an empty segment, refused by its pattern",
+      RefusalCheck.VtDelta,
+      List(input(literal(delta("a//b", int(1)))))
     )
   )
 
@@ -484,7 +529,15 @@ object RefusalVectors {
       delta("a 31-byte parent root, and head version 2^63: the parent first", badHeadV(edit(withParent, "parent")(shortS))),
       delta(
         "head version 2^63, and an upserted key the grammar refuses: the head first",
-        badHeadV(edit(withParent, "upserts")(_ => arr(obj("k" -> get(CanonicalValue.text("x" * 65)), "v" -> int(1)))))
+        badHeadV(edit(withParent, "upserts")(_ => arr(obj("k" -> text("x" * 65), "v" -> int(1)))))
+      ),
+      delta(
+        "head version 2^63, and a 257-byte upserted key: the key's size first, as shape",
+        badHeadV(edit(withParent, "upserts")(_ => arr(obj("k" -> text("x" * 257), "v" -> int(1)))))
+      ),
+      delta(
+        "head version 2^63, and an upserted key of an empty segment: the key's pattern first, as shape",
+        badHeadV(edit(withParent, "upserts")(_ => arr(obj("k" -> text("a//b"), "v" -> int(1)))))
       ),
       // shape against meaning: the schema is checked whole first, so a shape fault anywhere answers Malformed
       proof(
@@ -1087,6 +1140,277 @@ object RefusalVectors {
   }
 
   /**
+   * Trusted tree heads (conformance.md, "Decoding order"): `merkle_verify`'s head, and `merkle_consistency_verify`'s two,
+   * each checked whole (its root's width, then its size in the tree-index range, 0 to 2^63 - 1) and in argument order,
+   * before the claim and before the proof is decoded. A size outside the range is `HeadSize`, by its sign and the bit
+   * length of its magnitude (conformance.md §8).
+   */
+  private def headCases: List[Case] = {
+    implicit val M: MerkleHashing[H] = MerkleHashing.tagged[H]
+    val cap = ProofInput.MaxProofWeight
+    val leaves = List(int(1), text("b"), CBytes(ByteVector(0x61, 0x61))).map(v =>
+      M.leafOf(ValueCommitment.source(v).fold(e => throw ProofFixture.Failure(e), identity))
+    )
+    val tree = MerkleTree.fromLeafHashes[H](leaves)
+    val one = MerkleTree.fromLeafHashes[H](leaves.take(1))
+    val two = MerkleTree.fromLeafHashes[H](leaves.take(2))
+    val c1 = get(MerkleCodec.encodeConsistency(get(tree.consistencyProof(1L))))
+    val inclusion = get(MerkleCodec.encodeInclusion(get(one.inclusionProof(0L))))
+    val saturated = BuiltValues.of(CNull).wrap(Pair, 70)
+    val twoTo63 = BigInt(1) << 63
+    val (o, n) = (one.root.bytes, tree.root.bytes)
+    def merkleRefused(e: MerkleError) = refused(ProofRefusal.Merkle(e))
+    def headSize(head: MerkleHead, negative: Boolean, bits: Long) =
+      merkleRefused(MerkleError.Encoding(MerkleError.EncodingReason.HeadSize(head, negative, bits)))
+    def digestWidth(subject: MerkleError.DigestSubject, actual: Long) =
+      merkleRefused(MerkleError.Encoding(MerkleError.EncodingReason.InvalidDigest(subject, HashError.InvalidLength(sha256, 32L, actual))))
+    def leaf(name: String, size: BigInt, b: Built, expected: Option[Either[ProofRefusal, ProofSuccess]]) =
+      Case(
+        s"merkle verify: $name",
+        RefusalCheck.MerkleVerify,
+        List("root" -> hex(o), "size" -> size.asJson, "claim" -> builtJson(b), input(literal(inclusion))),
+        expected
+      )
+    def consistency(
+      name:     String,
+      oldRoot:  ByteVector,
+      oldSize:  BigInt,
+      root:     ByteVector,
+      size:     BigInt,
+      b:        Built,
+      expected: Option[Either[ProofRefusal, ProofSuccess]]
+    ) =
+      Case(
+        s"merkle consistency verify: $name",
+        RefusalCheck.MerkleConsistencyVerify,
+        List("oldRoot" -> hex(oldRoot), "oldSize" -> oldSize.asJson, "root" -> hex(root), "size" -> size.asJson, input(b)),
+        expected
+      )
+    List(
+      leaf(
+        "precedence: a head size of -1, and a leaf over the cap: the head first",
+        -1,
+        BuiltValues.ofWeight(cap + 1),
+        headSize(MerkleHead.Head, true, 1L)
+      ),
+      leaf("a head size of 2^63", twoTo63, literal(int(1)), headSize(MerkleHead.Head, false, 64L)),
+      leaf("a head size of -2^63", -twoTo63, literal(int(1)), headSize(MerkleHead.Head, true, 64L)),
+      // the largest size in the range is a size: the proof's own (1) differs, so the verdict is false
+      leaf("a head size of 2^63 - 1, not the proof's", twoTo63 - 1, literal(int(1)), holds(false)),
+      consistency("1 to 3", o, 1, n, 3, literal(c1), holds(true)),
+      consistency("heads of sizes 2 and 3, against a proof from 1: false", two.root.bytes, 2, n, 3, literal(c1), holds(false)),
+      consistency("against another new root: false", o, 1, two.root.bytes, 3, literal(c1), holds(false)),
+      consistency(
+        "a saturated weight",
+        o,
+        1,
+        n,
+        3,
+        saturated,
+        merkleRefused(MerkleError.Encoding(MerkleError.EncodingReason.ProofWeight(cap)))
+      ),
+      consistency("a new size of -2^64", o, 1, n, -twoTo63 * 2, literal(c1), headSize(MerkleHead.NewHead, true, 65L)),
+      consistency("an old size of -2^63", o, -twoTo63, n, 3, literal(c1), headSize(MerkleHead.OldHead, true, 64L)),
+      consistency(
+        "precedence: an old size of 2^63, and a saturated weight: the head first",
+        o,
+        twoTo63,
+        n,
+        3,
+        saturated,
+        headSize(MerkleHead.OldHead, false, 64L)
+      ),
+      // each head is checked whole before the next: the old head's size before the new head's root
+      consistency(
+        "precedence: an old size of 2^63, and a 33-byte new root: the old head first",
+        o,
+        twoTo63,
+        n ++ ByteVector(0x00),
+        3,
+        literal(c1),
+        headSize(MerkleHead.OldHead, false, 64L)
+      ),
+      consistency(
+        "precedence: a 31-byte old root, and an old size of -1: the root first",
+        o.take(31),
+        -1,
+        n,
+        3,
+        literal(c1),
+        digestWidth(MerkleError.DigestSubject.OldRoot, 31L)
+      ),
+      consistency(
+        "precedence: a new size of -1, and a saturated weight: the head first",
+        o,
+        1,
+        n,
+        -1,
+        saturated,
+        headSize(MerkleHead.NewHead, true, 1L)
+      ),
+      consistency(
+        "precedence: a 31-byte new root, and a saturated weight: the root first",
+        o,
+        1,
+        n.take(31),
+        3,
+        saturated,
+        digestWidth(MerkleError.DigestSubject.NewRoot, 31L)
+      ),
+      // the proof is decoded whole before its sizes are compared with the heads': sizes 3 to 1 are malformed
+      consistency(
+        "precedence: a proof from 3 to 1, against heads of 3 and 1: the proof first",
+        n,
+        3,
+        o,
+        1,
+        literal(obj("old" -> int(3), "new" -> int(1), "path" -> arr())),
+        merkleRefused(MerkleError.InvalidSizes(3L, 1L))
+      )
+    )
+  }
+
+  /**
+   * `trie_range_verify` over a fixed(1) trie of keys 0x01 and 0x02 (conformance.md, "Decoding order"): the root's width,
+   * then each entry in order (its null value, then its key), then the values' weight together, then the proof; the
+   * bounds are bytes, and nothing refuses them (trie.md §4: they need not be keys).
+   */
+  private def rangeVerifyCases: List[Case] = {
+    val T: TrieHashing[H] = TrieHashing[H]
+    val cap = ProofInput.MaxProofWeight
+    val m = get(KeyMode.fixed(1))
+    def valueHash(v: CanonicalValue) = T.valueOf(ValueCommitment.source(v).fold(e => throw ProofFixture.Failure(e), identity))
+    val t = get(Trie.fromEntries[H](m, List(0x01, 0x02).map(b => ByteVector(b) -> valueHash(int(b)))))
+    val other = get(Trie.fromEntries[H](m, List(ByteVector(0x01) -> valueHash(int(1)))))
+    val all = literal(get(TrieProofs.encode(get(t.prove(Nil, List(ByteVector.empty))))))
+    val ofKey = literal(get(TrieProofs.encode(get(t.prove(List(ByteVector(0x01)))))))
+    val saturated = BuiltValues.of(CNull).wrap(Pair, 70)
+    val (k1, k2, long) = (ByteVector(0x01), ByteVector(0x02), ByteVector(0x01, 0x00))
+    def entry(k: ByteVector, b: Built) = Json.obj("key" -> hex(k), "value" -> builtJson(b))
+    val (e1, e2) = (entry(k1, literal(int(1))), entry(k2, literal(int(2))))
+    val heavy = List(entry(k1, BuiltValues.ofWeight(cap / 2)), entry(k2, BuiltValues.ofWeight(cap / 2 + 1)))
+    val r = t.root.bytes
+    def range(
+      name:     String,
+      root:     ByteVector,
+      from:     ByteVector,
+      until:    Option[ByteVector],
+      es:       List[Json],
+      proof:    Built,
+      expected: Option[Either[ProofRefusal, ProofSuccess]]
+    ) =
+      Case(
+        s"trie range verify: $name",
+        RefusalCheck.TrieRangeVerify,
+        List("mode" -> Json.obj("fixed" -> 1.asJson), "root" -> hex(root), "from" -> hex(from)) ++ until.map(u => "until" -> hex(u)) ++
+        List("entries" -> es.asJson, input(proof)),
+        expected
+      )
+    def trieRefused(e: TrieError) = refused(ProofRefusal.Trie(e))
+    val tooLarge = trieRefused(TrieError.TooLarge(cap))
+    val nullValue = trieRefused(TrieError.Encoding(TrieError.EncodingReason.NullEntryValue))
+    val longKey = trieRefused(TrieError.InvalidKey(TrieError.KeyReason.FixedLength(1, 2L)))
+    def rootWidth(actual: Long) = trieRefused(
+      TrieError.Encoding(TrieError.EncodingReason.InvalidDigest(TrieError.DigestSubject.Root, HashError.InvalidLength(sha256, 32L, actual)))
+    )
+    List(
+      range("[0x01, 0x02) lists key 0x01", r, k1, Some(k2), List(e1), all, holds(true)),
+      range("[0x01, unbounded) lists both keys", r, k1, None, List(e1, e2), all, holds(true)),
+      range("[0x01, 0x02) claimed empty: false", r, k1, Some(k2), Nil, all, holds(false)),
+      range("against another root: false", other.root.bytes, k1, Some(k2), List(e1), all, holds(false)),
+      range("[0x02, 0x01), an empty range, listed by no entries", r, k2, Some(k1), Nil, all, holds(true)),
+      // a bound need not be a key: key 0x01, a proper prefix of 0x0100, sorts before it
+      range("[0x0100, unbounded), a bound longer than a key: key 0x01 sorts before it", r, long, None, List(e2), all, holds(true)),
+      range(
+        "[0x00, unbounded), against a proof of key 0x01 whose sibling is a stub",
+        r,
+        ByteVector(0x00),
+        None,
+        List(e1, e2),
+        ofKey,
+        trieRefused(TrieError.NotCovered(TrieError.Query.Range))
+      ),
+      range(
+        "two values of 2^23, together 2^24",
+        r,
+        k1,
+        None,
+        List(entry(k1, BuiltValues.ofWeight(cap / 2)), entry(k2, BuiltValues.ofWeight(cap / 2))),
+        all,
+        holds(false)
+      ),
+      range("values of 2^23 and 2^23 + 1, each under the cap, together over it", r, k1, None, heavy, all, tooLarge),
+      // the claims before the proof
+      range("precedence: values together over the cap, and a saturated weight: the claims first", r, k1, None, heavy, saturated, tooLarge),
+      range(
+        "precedence: an entry with a null value, and a saturated weight: the entry first",
+        r,
+        k1,
+        None,
+        List(entry(k1, literal(CNull))),
+        saturated,
+        nullValue
+      ),
+      // each entry, in order, before the values' weight together
+      range(
+        "precedence: a two-byte key in a fixed(1) trie, and values together over the cap: the key first",
+        r,
+        k1,
+        None,
+        List(entry(long, BuiltValues.ofWeight(cap / 2)), entry(k2, BuiltValues.ofWeight(cap / 2 + 1))),
+        all,
+        longKey
+      ),
+      range(
+        "precedence: an entry with a null value and a two-byte key: the null first",
+        r,
+        k1,
+        None,
+        List(entry(long, literal(CNull))),
+        all,
+        nullValue
+      ),
+      range(
+        "precedence: a first entry's two-byte key, and a second entry's null value: in order",
+        r,
+        k1,
+        None,
+        List(entry(long, literal(int(1))), entry(k2, literal(CNull))),
+        all,
+        longKey
+      ),
+      // the root before the entries
+      range(
+        "precedence: values together over the cap, against a 31-byte root: the root first",
+        r.take(31),
+        k1,
+        None,
+        heavy,
+        all,
+        rootWidth(31L)
+      ),
+      range(
+        "precedence: an entry with a null value, against a 33-byte root: the root first",
+        r ++ ByteVector(0x00),
+        k1,
+        None,
+        List(entry(k1, literal(CNull))),
+        all,
+        rootWidth(33L)
+      ),
+      range(
+        "a saturated weight",
+        r,
+        k1,
+        None,
+        List(e1, e2),
+        saturated,
+        trieRefused(TrieError.Encoding(TrieError.EncodingReason.ProofWeight(cap)))
+      )
+    )
+  }
+
+  /**
    * The per-commit delta bound (versioned-trie.md §4): fifteen values of 2^20 bytes and a pad, so that the delta the
    * commit would serve weighs exactly `ProofInput.MaxProofWeight` (accepted) or one more (`TooLarge`, before anything is
    * written). Each value passes `checkValue`: `BuiltValues.ofWeight` encodes in exactly its weight.
@@ -1120,7 +1444,8 @@ object RefusalVectors {
 
   def cases: IO[List[Case]] =
     store.map(s =>
-      valueCases ++ chunkCases ++ deltaCases ++ storeCases(s) ++ merkleCases ++ trieCases ++ poseidonCases ++ claimCases ++ commitCases
+      valueCases ++ chunkCases ++ deltaCases ++ storeCases(s) ++ merkleCases ++ trieCases ++ poseidonCases ++ claimCases ++ headCases ++
+      rangeVerifyCases ++ commitCases
     )
 
   /**
@@ -1150,6 +1475,19 @@ object RefusalVectors {
   final case class Mismatch[E, A](name: String, expected: Option[Either[E, A]], actual: Either[ReadError, Either[E, A]])
       extends RuntimeException(s"$name: expected $expected, got $actual")
 
+  /** The checks whose accepted call answers a verdict (`trie-lookup`'s answer is the lookup, not one). */
+  val BooleanChecks: Set[RefusalCheck] = Set(
+    RefusalCheck.MerkleVerify,
+    RefusalCheck.MerkleConsistencyVerify,
+    RefusalCheck.TrieVerify,
+    RefusalCheck.TriePrefixVerify,
+    RefusalCheck.TrieRangeVerify
+  )
+
+  /** A Boolean check's verdict on an accepted case (the row's "holds"): the native result the case holds. */
+  def verdictOf(c: Case): Option[Boolean] =
+    c.expected.filter(_ => BooleanChecks(c.check)).collect { case Right(ProofSuccess.Holds(verdict)) => verdict }
+
   /** A proof, `vt-proof` or `vt-state` case's reference result, which must be exactly the one it holds. */
   private def checked(c: Case): Either[Mismatch[?, ?], Unit] =
     ProofCheck.of(c.check).traverse_ { p =>
@@ -1165,13 +1503,13 @@ object RefusalVectors {
       .flatMap(_.traverse { c =>
         IO.fromEither(checked(c)) >> runIO(c.json.hcursor).flatMap(
           _.flatMap(outcomeJson)
-            .map(o => c.json.deepMerge(Json.obj("outcome" -> o)))
+            .map(o => c.json.deepMerge(Json.fromFields(verdictOf(c).map("holds" -> _.asJson).toList :+ ("outcome" -> o))))
             .leftMap(Failure(c.name, _))
             .liftTo[IO]
         )
       })
       .map { cs =>
-        Json.obj("spec" -> "docs/specs/conformance.md".asJson, "version" -> 2.asJson, "hash" -> "SHA-256".asJson, "cases" -> cs.asJson)
+        Json.obj("spec" -> "docs/specs/conformance.md".asJson, "version" -> 3.asJson, "hash" -> "SHA-256".asJson, "cases" -> cs.asJson)
       }
 
   def render: IO[String] = build.map(_.spaces2 + "\n")
@@ -1241,7 +1579,40 @@ object RefusalVectorsSuite extends SimpleIOSuite {
       "trie prefix verify: two values of 2^23, together 2^24",
       "trie prefix verify: values of 2^23 and 2^23 + 1, each under the cap, together over it",
       "trie prefix verify: precedence: values together over the cap, against a 31-byte root: the root first",
-      "trie prefix verify: precedence: an entry with a null value, against a 33-byte root: the root first"
+      "trie prefix verify: precedence: an entry with a null value, against a 33-byte root: the root first",
+      "merkle verify: precedence: a head size of -1, and a leaf over the cap: the head first",
+      "merkle verify: a head size of 2^63",
+      "merkle verify: a head size of -2^63",
+      "merkle verify: a head size of 2^63 - 1, not the proof's",
+      "merkle consistency verify: 1 to 3",
+      "merkle consistency verify: heads of sizes 2 and 3, against a proof from 1: false",
+      "merkle consistency verify: against another new root: false",
+      "merkle consistency verify: a saturated weight",
+      "merkle consistency verify: a new size of -2^64",
+      "merkle consistency verify: an old size of -2^63",
+      "merkle consistency verify: precedence: an old size of 2^63, and a saturated weight: the head first",
+      "merkle consistency verify: precedence: an old size of 2^63, and a 33-byte new root: the old head first",
+      "merkle consistency verify: precedence: a 31-byte old root, and an old size of -1: the root first",
+      "merkle consistency verify: precedence: a new size of -1, and a saturated weight: the head first",
+      "merkle consistency verify: precedence: a 31-byte new root, and a saturated weight: the root first",
+      "merkle consistency verify: precedence: a proof from 3 to 1, against heads of 3 and 1: the proof first",
+      "trie range verify: [0x01, 0x02) lists key 0x01",
+      "trie range verify: [0x01, unbounded) lists both keys",
+      "trie range verify: [0x01, 0x02) claimed empty: false",
+      "trie range verify: against another root: false",
+      "trie range verify: [0x02, 0x01), an empty range, listed by no entries",
+      "trie range verify: [0x0100, unbounded), a bound longer than a key: key 0x01 sorts before it",
+      "trie range verify: [0x00, unbounded), against a proof of key 0x01 whose sibling is a stub",
+      "trie range verify: two values of 2^23, together 2^24",
+      "trie range verify: values of 2^23 and 2^23 + 1, each under the cap, together over it",
+      "trie range verify: precedence: values together over the cap, and a saturated weight: the claims first",
+      "trie range verify: precedence: an entry with a null value, and a saturated weight: the entry first",
+      "trie range verify: precedence: a two-byte key in a fixed(1) trie, and values together over the cap: the key first",
+      "trie range verify: precedence: an entry with a null value and a two-byte key: the null first",
+      "trie range verify: precedence: a first entry's two-byte key, and a second entry's null value: in order",
+      "trie range verify: precedence: values together over the cap, against a 31-byte root: the root first",
+      "trie range verify: precedence: an entry with a null value, against a 33-byte root: the root first",
+      "trie range verify: a saturated weight"
     )
     // the committed rows, each by its name, read with typed refusals: a row that does not read stops the test with its cause
     val rows: IO[List[(String, Json)]] =
@@ -1293,6 +1664,34 @@ object RefusalVectorsSuite extends SimpleIOSuite {
       val gate = expect.same(names, named.map(_._1)).and(expect.same(names.distinct, names))
       if (names != named.map(_._1) || names.distinct != names) gate
       else gate |+| replay(named.toMap, generated)
+    }
+  }
+
+  test("each accepted case of a Boolean check records its verdict, exactly as the reference gives it, and no other case does") {
+    RefusalVectors.cases.map { generated =>
+      val accepted = generated.filter(c => RefusalVectors.BooleanChecks(c.check) && c.expected.exists(_.isRight))
+      expect.same(15, accepted.size) |+|
+      expect.same(
+        List(
+          "merkle verify: a leaf of weight exactly 2^24"                                                -> false,
+          "trie verify: absence claimed"                                                                -> false,
+          "trie verify: a value of weight exactly 2^24"                                                 -> false,
+          "trie prefix verify: two values of 2^23, together 2^24"                                       -> false,
+          "merkle verify: a head size of 2^63 - 1, not the proof's"                                     -> false,
+          "merkle consistency verify: 1 to 3"                                                           -> true,
+          "merkle consistency verify: heads of sizes 2 and 3, against a proof from 1: false"            -> false,
+          "merkle consistency verify: against another new root: false"                                  -> false,
+          "trie range verify: [0x01, 0x02) lists key 0x01"                                              -> true,
+          "trie range verify: [0x01, unbounded) lists both keys"                                        -> true,
+          "trie range verify: [0x01, 0x02) claimed empty: false"                                        -> false,
+          "trie range verify: against another root: false"                                              -> false,
+          "trie range verify: [0x02, 0x01), an empty range, listed by no entries"                       -> true,
+          "trie range verify: [0x0100, unbounded), a bound longer than a key: key 0x01 sorts before it" -> true,
+          "trie range verify: two values of 2^23, together 2^24"                                        -> false
+        ),
+        accepted.flatMap(c => RefusalVectors.verdictOf(c).map(c.name -> _))
+      ) |+|
+      expect.same(Nil, generated.filterNot(accepted.contains).flatMap(c => RefusalVectors.verdictOf(c).map(c.name -> _)))
     }
   }
 

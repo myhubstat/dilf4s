@@ -44,18 +44,22 @@ the whole limit.
 | TypeScript | `lang/ts/packages/jlvm/difffuzz/runner.ts`, on the built packages (not part of the published package) | `node --experimental-strip-types`, two child processes |
 
 Every runner reads JSON lines and writes one record line per case, in order. It flushes after each record, so the
-driver streams to it. A case line is a `jlvm_v2.json` input case with every text written as the hex of its UTF-8, so
+driver streams to it. A case line is a `jlvm_v3.json` input case with every text written as the hex of its UTF-8, so
 no transport parser reads the program before the JLVM's own parser does:
 
 ```
 {"name": "...", "program": "<hex of the surface text>" | "form": "<hex of canonical CBOR>", "data": "<hex>",
- "env": [["<hex name>", "<hex text>"], ...], "built": [["<hex name>", <built-value>], ...], "gasLimit": 123}
+ "dataCbor": "<hex of canonical CBOR>", "env": [["<hex name>", "<hex text>"], ...],
+ "built": [["<hex name>", <built-value>], ...], "gasLimit": 123}
 ```
 
-A case with `form` is read by `decode` instead of the surface parser. The runner records the refusal whole, or the
-program decoded and its evaluation. The program is read first, then the data, then each binding in the order the case
-lists them: a case taken from the vectors lists them in code-point order of their names, the order `JlvmVectors.run`
-reads them in. The first that fails is the outcome, with no gas.
+A case with `form` gives the evaluation the program's canonical CBOR instead of its text, as a vector row's
+`programCbor` does, and one with `dataCbor` the data's (the text is then kept, as the row keeps it, but not read).
+Each binding is read first, in the order the case lists them: a case taken from the vectors lists them in code-point
+order of their names, the order `JlvmVectors.run` reads them in. The first that fails is the outcome, with no gas. The
+program and the data are then given to one evaluation as they are, which charges and reads them in `jlvm.md` section
+7's order: a program or data that does not read is that evaluation's refusal, with the gas its charges took. The
+runner records the refusal whole, or the program read and its evaluation.
 
 Records are compared whole, every field of the error included. A `JsonSyntax` or `InvalidNumber` offset counts UTF-16
 code units in Scala and TypeScript and UTF-8 bytes in Rust (`docs/specs/conformance.md` section 3). The driver
@@ -86,11 +90,11 @@ case by `--seed s --case i`. The sources, by weight in parts per thousand:
   - hex around the byte-string form;
   - empty and nested arrays and maps, with nesting close to the depth bound;
   - repeated member names, refused escapes and lone surrogates, now and then.
-- **crypto** (140): each cryptographic operation on vector rows' arguments: `signing_v2`, `sigma_v1`, `zk_v2`,
-  `vrf_v2` and `poseidon_v1`, the `jlvm_v2` cases' own, and Ethereum signatures for `ecrecover`. They are used as they are (true, or a
+- **crypto** (140): each cryptographic operation on vector rows' arguments: `signing_v3`, `sigma_v1`, `zk_v2`,
+  `vrf_v2` and `poseidon_v1`, the `jlvm_v3` cases' own, and Ethereum signatures for `ecrecover`. They are used as they are (true, or a
   value), with a byte flipped, cut or added anywhere (false, or a refusal), with another row's argument (false), with
   an argument of another kind, or reordered.
-- **corpus** (275) and **vector** (50): the `jlvm_v2.json` cases, mutated or not. A mutation swaps an operation for
+- **corpus** (275) and **vector** (50): the `jlvm_v3.json` cases, mutated or not. A mutation swaps an operation for
   another of its arity group, an alias or a removed name, perturbs or respells a literal, drops, duplicates or swaps
   arguments, or changes the data. Cases with built bindings or raised limits are drawn rarely.
 - **form** (152): canonical forms, edited at the value level (an unknown operation, a wrong version, a malformed path,
@@ -141,7 +145,7 @@ Planted bugs show what this finds. Each was found within a few thousand cases, a
 | `--case i` | only case `i` of the seed, printed with every runner's record (with the run's other generator options) |
 | `--source name` | only one source: `grammar`, `crypto`, `corpus`, `vector`, `deep`, `bulk`, `weight`, `text`, `form` |
 | `--replay file` | run the cases of a file: `findings.jsonl` (its `shrunk` rows), JSON lines of case rows, or a file with `cases` |
-| `--vectors` | every `jlvm_v2.json` case, each record also checked against its row |
+| `--vectors` | every `jlvm_v3.json` case, each record also checked against its row |
 | `--dump file` | write every case, its reference record and message (for inspecting coverage) |
 | `--out dir` | where findings, the summary and the runners' standard error go (default `target/difffuzz`) |
 | `--batch n`, `--ts-workers n`, `--rust-workers n` | throughput |

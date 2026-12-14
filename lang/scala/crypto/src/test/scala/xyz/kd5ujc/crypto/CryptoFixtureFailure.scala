@@ -52,6 +52,11 @@ private[crypto] enum FixtureInvariant {
     expected: Either[xyz.kd5ujc.crypto.sigma.SigmaError, xyz.kd5ujc.models.sigma_refusal_vectors.SigmaOutcome.Literal],
     actual:   Either[xyz.kd5ujc.crypto.sigma.SigmaError, xyz.kd5ujc.models.sigma_refusal_vectors.SigmaOutcome.Literal]
   )
+  case Ecrecover(row: String, expected: EcrecoverOutcome, actual: EcrecoverOutcome)
+  case EcrecoverSigner(seed: Int)
+  case Eip2333(testCase: Int, expected: BigInt, actual: ByteVector)
+  case Eip2333Refusal(expected: CryptoError, actual: Option[CryptoError])
+  case EcrecoverPrecompile, EcrecoverGeneratorAddress, EcrecoverReducedPoint, Eip2333Bip39Seed
   case MissingEdwardsPoint, MissingOffCurvePoint, MissingNonCanonicalPoint, NotSmallOrder, PopRejected, DerivationMismatch, ZeroScalar,
     NotTheIdentity
 }

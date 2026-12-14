@@ -24,13 +24,20 @@ object EvaluatorSuite extends IOSuite with Checkers {
   private def program(json: String): Program = Parser.parse(json).fixture
   private def value(json:   String): CanonicalValue = JsonSurface.parse(json).fixture
 
+  /**
+   * Schedule v2's operation costs without its input and result charges: this suite pins what the operations charge,
+   * which the inputs' and the result's charges (IoChargesSuite, and the vectors) would only add to.
+   */
+  private val OpsOnly = GasSchedule.V2.copy(io = None)
+
   private def eval(
     json:   String,
     data:   String = "{}",
     env:    Map[String, CanonicalValue] = Map.empty,
     driver: Config.Driver = Config.Driver.StackMachine,
     limit:  Long = GasLimit.Default.amount.value
-  )(using jlvm: Jlvm): Outcome = jlvm.evaluate(program(json), value(data), env, Config(limit = GasLimit(Gas(limit)), driver = driver))
+  )(using jlvm: Jlvm): Outcome =
+    jlvm.evaluate(program(json), value(data), env, Config(limit = GasLimit(Gas(limit)), schedule = OpsOnly, driver = driver))
 
   private def result(json: String, data: String = "{}", env: Map[String, CanonicalValue] = Map.empty)(using Jlvm) =
     eval(json, data, env).result
@@ -398,7 +405,7 @@ object EvaluatorSuite extends IOSuite with Checkers {
     def runAll(listing: Listing, input: CanonicalValue): List[Outcome] = {
       val data = CanonicalValue.map(List("input" -> input)).fixture
       val p = program(s"""{"${listing.op.wire}": {"var": "input"}}""")
-      Config.Driver.values.toList.map(d => summon[Jlvm].evaluate(p, data, Map.empty, Config(driver = d)))
+      Config.Driver.values.toList.map(d => summon[Jlvm].evaluate(p, data, Map.empty, Config(schedule = OpsOnly, driver = d)))
     }
     // every order gives the sorted result
     def orders(listing: Listing, sorted: List[(String, Int)], perms: List[List[(String, Int)]]): Expectations = {
@@ -425,7 +432,7 @@ object EvaluatorSuite extends IOSuite with Checkers {
 
   // ---- gas
 
-  private val S = GasSchedule.V1
+  private val S = GasSchedule.V2
   private def add = S.cost(Op.Add)
 
   /** `+`'s size charge on these arguments: per unit of weight, and per operand. */
@@ -594,7 +601,9 @@ object EvaluatorSuite extends IOSuite with Checkers {
     val p = program("""{"reduce": [{"var": "xs"}, {"+": [{"var": "$accumulator"}, {"var": "$current"}]}, 0]}""")
     val data = CanonicalValue.map(List("xs" -> xs)).fixture
     val outcomes =
-      Config.Driver.values.toList.map(d => summon[Jlvm].evaluate(p, data, Map.empty, Config(limit = GasLimit(Gas(10000000L)), driver = d)))
+      Config.Driver.values.toList.map(d =>
+        summon[Jlvm].evaluate(p, data, Map.empty, Config(limit = GasLimit(Gas(10000000L)), schedule = OpsOnly, driver = d))
+      )
     expect
       .same(List.fill(Config.Driver.values.size)(Right(CInt(20000L * 19999L / 2))), outcomes.map(_.result))
       .and(expect.same(1, outcomes.distinct.size))
@@ -613,12 +622,14 @@ object EvaluatorSuite extends IOSuite with Checkers {
       .and(expect(legal.flatMap(Parser.id[xyz.kd5ujc.core.hash.Sha256]).isRight, "the deepest legal program has an identity"))
       .and(expect.same(legal, text.flatMap(Parser.parse(_))))
       .and(expect(isLimit(Parser.parse("[" * 300 + "]" * 300)), "too-deep text is Limit too"))
-      .and(expect.same(Right(True), legal.flatMap(p => summon[Jlvm].evaluate(p, CNull, Map.empty, Config()).result)))
+      .and(expect.same(Right(True), legal.flatMap(p => summon[Jlvm].evaluate(p, CNull, Map.empty, Config(schedule = OpsOnly)).result)))
   }
 
   // metakit capped evaluation depth at run time (ParityWave2Suite); here the bound is on the program's canonical form
   // (jlvm.md 1, 8 #22): an operation takes two levels and the program record one, within 256.
-  check("the depth bound is static: callback bodies, let bindings and untaken branches all count, and it is Limit before any gas") {
+  check(
+    "the depth bound is static: callback bodies, let bindings and untaken branches all count, and a text past it is Limit after its bytes' charges"
+  ) {
     def nots(k: Int, leaf: Expr): Expr = (1 to k).foldLeft(leaf)((e, _) => ap(Op.Not, e))
     def isLimit(r: Either[JlvmError, ?]) = r match {
       case Left(JlvmError.Limit(_)) => true
@@ -633,8 +644,12 @@ object EvaluatorSuite extends IOSuite with Checkers {
       ap(Op.Let, Expr.Arr(Vector(Expr.Arr(Vector(Expr.Lit(CanonicalValue.text("x").fixture), nots(k, yes))))), v("$x"))
     def untaken(k:   Int): Expr = ap(Op.If, yes, lit(1), nots(k, yes))
     def bracketed(k: Int): String = """{"!": [""" * k + "true" + "]}" * k
-    val tooDeep =
-      JlvmVectors.run(summon[Jlvm], JlvmVectors.Input("deep", bracketed(128), "null", scala.None, scala.None, Some(1L), scala.None))
+    def deep(limit: Long): Outcome =
+      JlvmVectors.run(summon[Jlvm], JlvmVectors.Input("deep", bracketed(128), "null", scala.None, scala.None, Some(limit), scala.None))
+    // jlvm.md section 7: the program's and the data's lengths are charged before either is read, so a limit short of
+    // them is OutOfGas, the whole limit used; within them the text is read and refused, with no operation's charge
+    val programBytes = IoCharges.V2.program(bracketed(128).length.toLong)
+    val lengths = programBytes + IoCharges.V2.data("null".length.toLong)
     expect(Program.from(mapBody(126)).isRight, "a callback body at the bound")
       .and(expect(isLimit(Program.from(mapBody(127))), "one deeper"))
       .and(expect(Program.from(letBinding(124)).isRight, "a let binding at the bound"))
@@ -644,8 +659,13 @@ object EvaluatorSuite extends IOSuite with Checkers {
       .and(expect(Parser.parse(bracketed(127)).flatMap(Parser.id[xyz.kd5ujc.core.hash.Sha256]).isRight, "127 bracketed operations"))
       .and(expect(isLimit(Parser.parse(bracketed(128))), "128: the canonical form does not fit"))
       .and(expect(isLimit(Parser.parse(bracketed(200))), "200: the text itself is too deep"))
-      .and(expect(isLimit(tooDeep.result), s"Limit, not OutOfGas, at a 1-gas limit: ${tooDeep.result}"))
-      .and(expect.same(Gas.Zero, tooDeep.gasUsed))
+      // a length is measured only as far as the gas left pays for: `required` names one byte past it, 208 at 1 gas
+      .and(expect.same(Outcome(Gas(1L), Left(JlvmError.OutOfGas(IoCharges.V2.programByte.value, 1L))), deep(1L)))
+      .and(
+        expect.same(Outcome(Gas(lengths.value - 1L), Left(JlvmError.OutOfGas(lengths.value, lengths.value - 1L))), deep(lengths.value - 1L))
+      )
+      .and(expect(isLimit(deep(lengths.value).result), s"Limit once the lengths are paid for: ${deep(lengths.value).result}"))
+      .and(expect.same(Parser.parse(bracketed(128)).swap.toOption.map(e => Outcome(lengths, Left(e))), Some(deep(lengths.value))))
   }
 
   // ---- the two drivers agree
@@ -713,7 +733,8 @@ object EvaluatorSuite extends IOSuite with Checkers {
     forall(Gen.zip(programs, limits)) {
       case (e, limit) =>
         accepted(e) { p =>
-          val run = (d: Config.Driver) => summon[Jlvm].evaluate(p, data, Map.empty, Config(limit = GasLimit(Gas(limit)), driver = d))
+          val run = (d: Config.Driver) =>
+            summon[Jlvm].evaluate(p, data, Map.empty, Config(limit = GasLimit(Gas(limit)), schedule = OpsOnly, driver = d))
           val reference = run(Config.Driver.Recursive)
           expect.same(reference, run(Config.Driver.StackMachine)).and(expect.same(reference, run(Config.Driver.Direct)))
         }
@@ -726,7 +747,7 @@ object EvaluatorSuite extends IOSuite with Checkers {
     val built = sample.map { case (e, limit) => Program.from(e).map(_ -> limit) }
     val rejected = built.collect { case Left(err) => err }
     val outcomes = built.collect {
-      case Right((p, limit)) => summon[Jlvm].evaluate(p, data, Map.empty, Config(limit = GasLimit(Gas(limit)))).result
+      case Right((p, limit)) => summon[Jlvm].evaluate(p, data, Map.empty, Config(limit = GasLimit(Gas(limit)), schedule = OpsOnly)).result
     }
     val succeeded = outcomes.count(_.isRight)
     val starved = outcomes.count {

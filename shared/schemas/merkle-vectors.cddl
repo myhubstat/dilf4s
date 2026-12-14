@@ -1,15 +1,17 @@
 ;# import proofs-errors as errors
-; Schema of shared/vectors/merkle_v2.json (conformance vectors for docs/specs/merkle.md).
+;# import codec-errors as codec
+; Schema of shared/vectors/merkle_v3.json (conformance vectors for docs/specs/merkle.md).
 ; Proofs are hex of their canonical CBOR, whose shape is shared/schemas/merkle.cddl.
 
 merkle-vectors = {
   "spec": "docs/specs/merkle.md",
-  "version": 2,
+  "version": 3,
   "hash": "SHA-256",
   "leaves": [* hex],
   "leafHashes": [* hex],
   "trees": [* merkle-vector-tree],
   "valueCommitments": [* merkle-value-commitment],
+  "commitmentLimits": [* merkle-commitment-limit],
   "malformed": [* merkle-malformed],
 }
 
@@ -36,5 +38,28 @@ merkle-vector-tree = {
 
 ; A value (as its canonical CBOR), its commitment bytes commit(v) and the leaf hash of those bytes (section 2).
 merkle-value-commitment = { "cbor": hex, "commitment": hex, "leafHash": hex }
+
+; The value commitment within a limit (section 2; canonical-encoding.md section 4): its tag byte and then a byte
+; string's raw bytes or any other value's encoding count against "maxBytes". "value" is canonical CBOR; with "steps",
+; it is the leaf a value is built from with shared parts, as canonical-vectors.cddl's limit case builds it, so a value
+; past the ceiling fits in the file. A limit past the ceiling is applied as it, and the commitment without a limit
+; gives the outcome at the ceiling. "commitment" is its hex, exactly when it is accepted.
+merkle-commitment-limit = {
+  "name": text,
+  "value": hex,
+  ? "steps": [* merkle-built-wrap],
+  "maxBytes": uint,
+  "outcome": merkle-commitment-outcome,
+  ? "commitment": hex,
+}
+
+; A step of a built value: replaces, "times" times over, every text "$" in the canonical value "template" by the value
+; so far.
+merkle-built-wrap = { "template": hex, "times": uint }
+
+; "accepted", or the whole refusal: the encoder's error.
+merkle-commitment-outcome = merkle-commitment-refusal / "accepted"
+
+merkle-commitment-refusal = { "encodeError": codec.encode-error }
 
 hex = text .regexp "([0-9a-f]{2})*"

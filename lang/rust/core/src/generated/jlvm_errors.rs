@@ -51,19 +51,19 @@ impl core::fmt::Display for JlvmArgumentCount {
 impl core::error::Error for JlvmArgumentCount {}
 
 impl c::Model for JlvmArgumentCount {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Exactly { count: a0 } => c::record([
+            Self::Exactly { count: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Exactly"), &(), inner)?,
                 c::field("count", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Between { min: a0, max: a1 } => c::record([
+            Self::Between { min: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Between"), &(), inner)?,
                 c::field("min", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::AtLeast { min: a0 } => c::record([
+            Self::AtLeast { min: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("AtLeast"), &(), inner)?,
                 c::field("min", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
@@ -104,11 +104,11 @@ pub enum JlvmArgumentCountKind {
 }
 
 impl c::Model for JlvmArgumentCountKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Exactly => Ok(c::Value::text("Exactly")),
-            Self::Between => Ok(c::Value::text("Between")),
-            Self::AtLeast => Ok(c::Value::text("AtLeast")),
+            Self::Exactly => at.leaf(c::Value::text("Exactly")),
+            Self::Between => at.leaf(c::Value::text("Between")),
+            Self::AtLeast => at.leaf(c::Value::text("AtLeast")),
         }
     }
 
@@ -193,17 +193,17 @@ impl core::fmt::Display for JlvmArithmeticReason {
 impl core::error::Error for JlvmArithmeticReason {}
 
 impl c::Model for JlvmArithmeticReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::DivisionByZero => c::record([
+            Self::DivisionByZero => inner.record([
                 c::field("kind", &c::LiteralText("DivisionByZero"), &(), inner)?,
             ]),
-            Self::ExponentRange { limit: a0 } => c::record([
+            Self::ExponentRange { limit: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ExponentRange"), &(), inner)?,
                 c::field("limit", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::NonTerminatingDecimal { negative: a0, numerator_bits: a1, denominator_bits: a2 } => c::record([
+            Self::NonTerminatingDecimal { negative: a0, numerator_bits: a1, denominator_bits: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("NonTerminatingDecimal"), &(), inner)?,
                 c::field("negative", &c::Bool, a0, inner)?,
                 c::field("numeratorBits", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
@@ -243,11 +243,11 @@ pub enum JlvmArithmeticReasonKind {
 }
 
 impl c::Model for JlvmArithmeticReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::DivisionByZero => Ok(c::Value::text("DivisionByZero")),
-            Self::ExponentRange => Ok(c::Value::text("ExponentRange")),
-            Self::NonTerminatingDecimal => Ok(c::Value::text("NonTerminatingDecimal")),
+            Self::DivisionByZero => at.leaf(c::Value::text("DivisionByZero")),
+            Self::ExponentRange => at.leaf(c::Value::text("ExponentRange")),
+            Self::NonTerminatingDecimal => at.leaf(c::Value::text("NonTerminatingDecimal")),
         }
     }
 
@@ -330,18 +330,18 @@ impl core::fmt::Display for JlvmCallName {
 impl core::error::Error for JlvmCallName {}
 
 impl c::Model for JlvmCallName {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Operation { op: a0, name: a1 } => c::record([
+            Self::Operation { op: a0, name: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Operation"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("name", &c::Previewed, a1, inner)?,
             ]),
-            Self::Variable => c::record([
+            Self::Variable => inner.record([
                 c::field("kind", &c::LiteralText("Variable"), &(), inner)?,
             ]),
-            Self::Removed { op: a0 } => c::record([
+            Self::Removed { op: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Removed"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmRemovedOp>::NEW, a0, inner)?,
             ]),
@@ -378,11 +378,11 @@ pub enum JlvmCallNameKind {
 }
 
 impl c::Model for JlvmCallNameKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Operation => Ok(c::Value::text("Operation")),
-            Self::Variable => Ok(c::Value::text("Variable")),
-            Self::Removed => Ok(c::Value::text("Removed")),
+            Self::Operation => at.leaf(c::Value::text("Operation")),
+            Self::Variable => at.leaf(c::Value::text("Variable")),
+            Self::Removed => at.leaf(c::Value::text("Removed")),
         }
     }
 
@@ -459,17 +459,17 @@ impl core::fmt::Display for JlvmConstruct {
 impl core::error::Error for JlvmConstruct {}
 
 impl c::Model for JlvmConstruct {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Operation { op: a0 } => c::record([
+            Self::Operation { op: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Operation"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
             ]),
-            Self::ArrayLiteral => c::record([
+            Self::ArrayLiteral => inner.record([
                 c::field("kind", &c::LiteralText("ArrayLiteral"), &(), inner)?,
             ]),
-            Self::ObjectLiteral => c::record([
+            Self::ObjectLiteral => inner.record([
                 c::field("kind", &c::LiteralText("ObjectLiteral"), &(), inner)?,
             ]),
         }
@@ -500,11 +500,11 @@ pub enum JlvmConstructKind {
 }
 
 impl c::Model for JlvmConstructKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Operation => Ok(c::Value::text("Operation")),
-            Self::ArrayLiteral => Ok(c::Value::text("ArrayLiteral")),
-            Self::ObjectLiteral => Ok(c::Value::text("ObjectLiteral")),
+            Self::Operation => at.leaf(c::Value::text("Operation")),
+            Self::ArrayLiteral => at.leaf(c::Value::text("ArrayLiteral")),
+            Self::ObjectLiteral => at.leaf(c::Value::text("ObjectLiteral")),
         }
     }
 
@@ -638,46 +638,46 @@ impl core::fmt::Display for JlvmCryptoCause {
 impl core::error::Error for JlvmCryptoCause {}
 
 impl c::Model for JlvmCryptoCause {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Signing { error: a0 } => c::record([
+            Self::Signing { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Signing"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::crypto_errors::CryptoError>::NEW, a0, inner)?,
             ]),
-            Self::Sigma { error: a0 } => c::record([
+            Self::Sigma { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Sigma"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::crypto_errors::SigmaError>::NEW, a0, inner)?,
             ]),
-            Self::Zk { error: a0 } => c::record([
+            Self::Zk { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Zk"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::crypto_errors::ZkError>::NEW, a0, inner)?,
             ]),
-            Self::Groth16 { error: a0 } => c::record([
+            Self::Groth16 { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Groth16"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::crypto_errors::Groth16Error>::NEW, a0, inner)?,
             ]),
-            Self::Vrf { error: a0 } => c::record([
+            Self::Vrf { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Vrf"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::crypto_errors::VrfError>::NEW, a0, inner)?,
             ]),
-            Self::Hash { error: a0 } => c::record([
+            Self::Hash { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Hash"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::hash_errors::HashError>::NEW, a0, inner)?,
             ]),
-            Self::Merkle { error: a0 } => c::record([
+            Self::Merkle { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Merkle"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::proofs_errors::MerkleError>::NEW, a0, inner)?,
             ]),
-            Self::Trie { error: a0 } => c::record([
+            Self::Trie { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Trie"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::proofs_errors::TrieError>::NEW, a0, inner)?,
             ]),
-            Self::Poseidon { error: a0 } => c::record([
+            Self::Poseidon { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Poseidon"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::proofs_errors::PoseidonError>::NEW, a0, inner)?,
             ]),
-            Self::PoseidonMerkle { error: a0 } => c::record([
+            Self::PoseidonMerkle { error: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("PoseidonMerkle"), &(), inner)?,
                 c::field("error", &c::ModelOf::<super::proofs_errors::PoseidonMerkleError>::NEW, a0, inner)?,
             ]),
@@ -826,18 +826,18 @@ pub enum JlvmCryptoCauseKind {
 }
 
 impl c::Model for JlvmCryptoCauseKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Signing => Ok(c::Value::text("Signing")),
-            Self::Sigma => Ok(c::Value::text("Sigma")),
-            Self::Zk => Ok(c::Value::text("Zk")),
-            Self::Groth16 => Ok(c::Value::text("Groth16")),
-            Self::Vrf => Ok(c::Value::text("Vrf")),
-            Self::Hash => Ok(c::Value::text("Hash")),
-            Self::Merkle => Ok(c::Value::text("Merkle")),
-            Self::Trie => Ok(c::Value::text("Trie")),
-            Self::Poseidon => Ok(c::Value::text("Poseidon")),
-            Self::PoseidonMerkle => Ok(c::Value::text("PoseidonMerkle")),
+            Self::Signing => at.leaf(c::Value::text("Signing")),
+            Self::Sigma => at.leaf(c::Value::text("Sigma")),
+            Self::Zk => at.leaf(c::Value::text("Zk")),
+            Self::Groth16 => at.leaf(c::Value::text("Groth16")),
+            Self::Vrf => at.leaf(c::Value::text("Vrf")),
+            Self::Hash => at.leaf(c::Value::text("Hash")),
+            Self::Merkle => at.leaf(c::Value::text("Merkle")),
+            Self::Trie => at.leaf(c::Value::text("Trie")),
+            Self::Poseidon => at.leaf(c::Value::text("Poseidon")),
+            Self::PoseidonMerkle => at.leaf(c::Value::text("PoseidonMerkle")),
         }
     }
 
@@ -978,40 +978,40 @@ impl core::fmt::Display for JlvmCryptoReason {
 impl core::error::Error for JlvmCryptoReason {}
 
 impl c::Model for JlvmCryptoReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Refused { role: a0 } => c::record([
+            Self::Refused { role: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Refused"), &(), inner)?,
                 c::field("role", &c::ModelOf::<JlvmRole>::NEW, a0, inner)?,
             ]),
-            Self::Unavailable => c::record([
+            Self::Unavailable => inner.record([
                 c::field("kind", &c::LiteralText("Unavailable"), &(), inner)?,
             ]),
-            Self::NoRecoveredKey => c::record([
+            Self::NoRecoveredKey => inner.record([
                 c::field("kind", &c::LiteralText("NoRecoveredKey"), &(), inner)?,
             ]),
-            Self::ByteWidth { role: a0, expected: a1, actual: a2 } => c::record([
+            Self::ByteWidth { role: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("ByteWidth"), &(), inner)?,
                 c::field("role", &c::ModelOf::<JlvmRole>::NEW, a0, inner)?,
                 c::field("expected", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a2, inner)?,
             ]),
-            Self::PairCount { max: a0, actual: a1 } => c::record([
+            Self::PairCount { max: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("PairCount"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::PairWidth { index: a0, actual: a1 } => c::record([
+            Self::PairWidth { index: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("PairWidth"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::TreeSize { head: a0 } => c::record([
+            Self::TreeSize { head: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("TreeSize"), &(), inner)?,
                 c::field("head", &c::ModelOf::<JlvmTreeHead>::NEW, a0, inner)?,
             ]),
-            Self::TreeHead { head: a0 } => c::record([
+            Self::TreeHead { head: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("TreeHead"), &(), inner)?,
                 c::field("head", &c::ModelOf::<JlvmTreeHead>::NEW, a0, inner)?,
             ]),
@@ -1088,16 +1088,16 @@ pub enum JlvmCryptoReasonKind {
 }
 
 impl c::Model for JlvmCryptoReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Refused => Ok(c::Value::text("Refused")),
-            Self::Unavailable => Ok(c::Value::text("Unavailable")),
-            Self::NoRecoveredKey => Ok(c::Value::text("NoRecoveredKey")),
-            Self::ByteWidth => Ok(c::Value::text("ByteWidth")),
-            Self::PairCount => Ok(c::Value::text("PairCount")),
-            Self::PairWidth => Ok(c::Value::text("PairWidth")),
-            Self::TreeSize => Ok(c::Value::text("TreeSize")),
-            Self::TreeHead => Ok(c::Value::text("TreeHead")),
+            Self::Refused => at.leaf(c::Value::text("Refused")),
+            Self::Unavailable => at.leaf(c::Value::text("Unavailable")),
+            Self::NoRecoveredKey => at.leaf(c::Value::text("NoRecoveredKey")),
+            Self::ByteWidth => at.leaf(c::Value::text("ByteWidth")),
+            Self::PairCount => at.leaf(c::Value::text("PairCount")),
+            Self::PairWidth => at.leaf(c::Value::text("PairWidth")),
+            Self::TreeSize => at.leaf(c::Value::text("TreeSize")),
+            Self::TreeHead => at.leaf(c::Value::text("TreeHead")),
         }
     }
 
@@ -1227,40 +1227,40 @@ impl core::fmt::Display for JlvmDomainReason {
 impl core::error::Error for JlvmDomainReason {}
 
 impl c::Model for JlvmDomainReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::EmptySeparator => c::record([
+            Self::EmptySeparator => inner.record([
                 c::field("kind", &c::LiteralText("EmptySeparator"), &(), inner)?,
             ]),
-            Self::InvalidHex => c::record([
+            Self::InvalidHex => inner.record([
                 c::field("kind", &c::LiteralText("InvalidHex"), &(), inner)?,
             ]),
-            Self::NegativeInteger => c::record([
+            Self::NegativeInteger => inner.record([
                 c::field("kind", &c::LiteralText("NegativeInteger"), &(), inner)?,
             ]),
-            Self::PathSegmentWidth => c::record([
+            Self::PathSegmentWidth => inner.record([
                 c::field("kind", &c::LiteralText("PathSegmentWidth"), &(), inner)?,
             ]),
-            Self::MerkleProfile => c::record([
+            Self::MerkleProfile => inner.record([
                 c::field("kind", &c::LiteralText("MerkleProfile"), &(), inner)?,
             ]),
-            Self::TrieModeShape => c::record([
+            Self::TrieModeShape => inner.record([
                 c::field("kind", &c::LiteralText("TrieModeShape"), &(), inner)?,
             ]),
-            Self::TrieMode { reason: a0 } => c::record([
+            Self::TrieMode { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("TrieMode"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<super::proofs_errors::TrieKeyReason>::NEW, a0, inner)?,
             ]),
-            Self::IntegerWidth { max: a0 } => c::record([
+            Self::IntegerWidth { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("IntegerWidth"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::IntegerDoesNotFit { width: a0 } => c::record([
+            Self::IntegerDoesNotFit { width: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("IntegerDoesNotFit"), &(), inner)?,
                 c::field("width", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::ComputedPath { refusal: a0 } => c::record([
+            Self::ComputedPath { refusal: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ComputedPath"), &(), inner)?,
                 c::field("refusal", &c::ModelOf::<JlvmPathRefusal>::NEW, a0, inner)?,
             ]),
@@ -1337,18 +1337,18 @@ pub enum JlvmDomainReasonKind {
 }
 
 impl c::Model for JlvmDomainReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::EmptySeparator => Ok(c::Value::text("EmptySeparator")),
-            Self::InvalidHex => Ok(c::Value::text("InvalidHex")),
-            Self::NegativeInteger => Ok(c::Value::text("NegativeInteger")),
-            Self::PathSegmentWidth => Ok(c::Value::text("PathSegmentWidth")),
-            Self::MerkleProfile => Ok(c::Value::text("MerkleProfile")),
-            Self::TrieModeShape => Ok(c::Value::text("TrieModeShape")),
-            Self::TrieMode => Ok(c::Value::text("TrieMode")),
-            Self::IntegerWidth => Ok(c::Value::text("IntegerWidth")),
-            Self::IntegerDoesNotFit => Ok(c::Value::text("IntegerDoesNotFit")),
-            Self::ComputedPath => Ok(c::Value::text("ComputedPath")),
+            Self::EmptySeparator => at.leaf(c::Value::text("EmptySeparator")),
+            Self::InvalidHex => at.leaf(c::Value::text("InvalidHex")),
+            Self::NegativeInteger => at.leaf(c::Value::text("NegativeInteger")),
+            Self::PathSegmentWidth => at.leaf(c::Value::text("PathSegmentWidth")),
+            Self::MerkleProfile => at.leaf(c::Value::text("MerkleProfile")),
+            Self::TrieModeShape => at.leaf(c::Value::text("TrieModeShape")),
+            Self::TrieMode => at.leaf(c::Value::text("TrieMode")),
+            Self::IntegerWidth => at.leaf(c::Value::text("IntegerWidth")),
+            Self::IntegerDoesNotFit => at.leaf(c::Value::text("IntegerDoesNotFit")),
+            Self::ComputedPath => at.leaf(c::Value::text("ComputedPath")),
         }
     }
 
@@ -1506,45 +1506,45 @@ impl core::fmt::Display for JlvmError {
 impl core::error::Error for JlvmError {}
 
 impl c::Model for JlvmError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Malformed { reason: a0 } => c::record([
+            Self::Malformed { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Malformed"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<JlvmMalformedReason>::NEW, a0, inner)?,
             ]),
-            Self::Type { op: a0, reason: a1 } => c::record([
+            Self::Type { op: a0, reason: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Type"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmSite>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<JlvmTypeReason>::NEW, a1, inner)?,
             ]),
-            Self::Arity { op: a0, expected: a1, actual: a2 } => c::record([
+            Self::Arity { op: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Arity"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmSite>::NEW, a0, inner)?,
                 c::field("expected", &c::ModelOf::<JlvmArgumentCount>::NEW, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a2, inner)?,
             ]),
-            Self::Arithmetic { op: a0, reason: a1 } => c::record([
+            Self::Arithmetic { op: a0, reason: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Arithmetic"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmSite>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<JlvmArithmeticReason>::NEW, a1, inner)?,
             ]),
-            Self::Domain { op: a0, reason: a1 } => c::record([
+            Self::Domain { op: a0, reason: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Domain"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmSite>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<JlvmDomainReason>::NEW, a1, inner)?,
             ]),
-            Self::Crypto { op: a0, reason: a1, cause: a2 } => c::record([
+            Self::Crypto { op: a0, reason: a1, cause: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Crypto"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmSite>::NEW, a0, inner)?,
                 c::field("reason", &c::ModelOf::<JlvmCryptoReason>::NEW, a1, inner)?,
                 c::optional_field("cause", &c::ModelOf::<JlvmCryptoCause>::NEW, a2.as_ref(), inner)?,
             ]),
-            Self::Limit { reason: a0 } => c::record([
+            Self::Limit { reason: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Limit"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<JlvmLimitReason>::NEW, a0, inner)?,
             ]),
-            Self::OutOfGas { available: a0 } => c::record([
+            Self::OutOfGas { available: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("OutOfGas"), &(), inner)?,
                 c::field("available", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
@@ -1638,16 +1638,16 @@ pub enum JlvmErrorKind {
 }
 
 impl c::Model for JlvmErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Malformed => Ok(c::Value::text("Malformed")),
-            Self::Type => Ok(c::Value::text("Type")),
-            Self::Arity => Ok(c::Value::text("Arity")),
-            Self::Arithmetic => Ok(c::Value::text("Arithmetic")),
-            Self::Domain => Ok(c::Value::text("Domain")),
-            Self::Crypto => Ok(c::Value::text("Crypto")),
-            Self::Limit => Ok(c::Value::text("Limit")),
-            Self::OutOfGas => Ok(c::Value::text("OutOfGas")),
+            Self::Malformed => at.leaf(c::Value::text("Malformed")),
+            Self::Type => at.leaf(c::Value::text("Type")),
+            Self::Arity => at.leaf(c::Value::text("Arity")),
+            Self::Arithmetic => at.leaf(c::Value::text("Arithmetic")),
+            Self::Domain => at.leaf(c::Value::text("Domain")),
+            Self::Crypto => at.leaf(c::Value::text("Crypto")),
+            Self::Limit => at.leaf(c::Value::text("Limit")),
+            Self::OutOfGas => at.leaf(c::Value::text("OutOfGas")),
         }
     }
 
@@ -1826,64 +1826,64 @@ impl core::fmt::Display for JlvmLimitReason {
 impl core::error::Error for JlvmLimitReason {}
 
 impl c::Model for JlvmLimitReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::NumberBits { op: a0, max: a1 } => c::record([
+            Self::NumberBits { op: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("NumberBits"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::ValueWeight { construct: a0, max: a1 } => c::record([
+            Self::ValueWeight { construct: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("ValueWeight"), &(), inner)?,
                 c::field("construct", &c::ModelOf::<JlvmConstruct>::NEW, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::Canonical { construct: a0, cause: a1 } => c::record([
+            Self::Canonical { construct: a0, cause: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Canonical"), &(), inner)?,
                 c::field("construct", &c::ModelOf::<JlvmConstruct>::NEW, a0, inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, a1, inner)?,
             ]),
-            Self::ValueEncoding { op: a0, max: a1 } => c::record([
+            Self::ValueEncoding { op: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("ValueEncoding"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::DedupElements { op: a0, max: a1 } => c::record([
+            Self::DedupElements { op: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("DedupElements"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::NegativeGas => c::record([
+            Self::NegativeGas => inner.record([
                 c::field("kind", &c::LiteralText("NegativeGas"), &(), inner)?,
             ]),
-            Self::GasRange { bits: a0, max: a1 } => c::record([
+            Self::GasRange { bits: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("GasRange"), &(), inner)?,
                 c::field("bits", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::SurfaceDepth { actual: a0, max: a1 } => c::record([
+            Self::SurfaceDepth { actual: a0, max: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("SurfaceDepth"), &(), inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a1, inner)?,
             ]),
-            Self::ProgramSize { max: a0 } => c::record([
+            Self::ProgramSize { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ProgramSize"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::ProgramDepth { max: a0 } => c::record([
+            Self::ProgramDepth { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ProgramDepth"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::CanonicalDepth { max: a0 } => c::record([
+            Self::CanonicalDepth { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("CanonicalDepth"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::CanonicalWeight { max: a0 } => c::record([
+            Self::CanonicalWeight { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("CanonicalWeight"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::ProgramEncoding { max: a0 } => c::record([
+            Self::ProgramEncoding { max: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ProgramEncoding"), &(), inner)?,
                 c::field("max", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
@@ -1996,21 +1996,21 @@ pub enum JlvmLimitReasonKind {
 }
 
 impl c::Model for JlvmLimitReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::NumberBits => Ok(c::Value::text("NumberBits")),
-            Self::ValueWeight => Ok(c::Value::text("ValueWeight")),
-            Self::Canonical => Ok(c::Value::text("Canonical")),
-            Self::ValueEncoding => Ok(c::Value::text("ValueEncoding")),
-            Self::DedupElements => Ok(c::Value::text("DedupElements")),
-            Self::NegativeGas => Ok(c::Value::text("NegativeGas")),
-            Self::GasRange => Ok(c::Value::text("GasRange")),
-            Self::SurfaceDepth => Ok(c::Value::text("SurfaceDepth")),
-            Self::ProgramSize => Ok(c::Value::text("ProgramSize")),
-            Self::ProgramDepth => Ok(c::Value::text("ProgramDepth")),
-            Self::CanonicalDepth => Ok(c::Value::text("CanonicalDepth")),
-            Self::CanonicalWeight => Ok(c::Value::text("CanonicalWeight")),
-            Self::ProgramEncoding => Ok(c::Value::text("ProgramEncoding")),
+            Self::NumberBits => at.leaf(c::Value::text("NumberBits")),
+            Self::ValueWeight => at.leaf(c::Value::text("ValueWeight")),
+            Self::Canonical => at.leaf(c::Value::text("Canonical")),
+            Self::ValueEncoding => at.leaf(c::Value::text("ValueEncoding")),
+            Self::DedupElements => at.leaf(c::Value::text("DedupElements")),
+            Self::NegativeGas => at.leaf(c::Value::text("NegativeGas")),
+            Self::GasRange => at.leaf(c::Value::text("GasRange")),
+            Self::SurfaceDepth => at.leaf(c::Value::text("SurfaceDepth")),
+            Self::ProgramSize => at.leaf(c::Value::text("ProgramSize")),
+            Self::ProgramDepth => at.leaf(c::Value::text("ProgramDepth")),
+            Self::CanonicalDepth => at.leaf(c::Value::text("CanonicalDepth")),
+            Self::CanonicalWeight => at.leaf(c::Value::text("CanonicalWeight")),
+            Self::ProgramEncoding => at.leaf(c::Value::text("ProgramEncoding")),
         }
     }
 
@@ -2083,9 +2083,15 @@ impl core::fmt::Display for JlvmLimitReasonKind {
 /// JSON surface form (`render`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JlvmMalformedReason {
-    /// The strict JSON parser refused the text, or the CBOR decoder the encoding (a depth past the bound is Limit
-    /// CanonicalDepth instead).
+    /// The strict JSON parser refused the program's text, or the CBOR decoder its encoding (a depth past the bound is
+    /// Limit CanonicalDepth instead).
     Canonical {
+        /// The refusal.
+        cause: super::codec_errors::CanonicalError,
+    },
+    /// The strict JSON parser refused the data's text, or the CBOR decoder its encoding, a depth past the bound too
+    /// (docs/specs/jlvm.md section 7, "Inputs and results").
+    Data {
         /// The refusal.
         cause: super::codec_errors::CanonicalError,
     },
@@ -2218,6 +2224,7 @@ impl JlvmMalformedReason {
     pub const fn kind(&self) -> JlvmMalformedReasonKind {
         match self {
             Self::Canonical { .. } => JlvmMalformedReasonKind::Canonical,
+            Self::Data { .. } => JlvmMalformedReasonKind::Data,
             Self::Render { .. } => JlvmMalformedReasonKind::Render,
             Self::Decode { .. } => JlvmMalformedReasonKind::Decode,
             Self::NotJson => JlvmMalformedReasonKind::NotJson,
@@ -2254,6 +2261,7 @@ impl core::fmt::Display for JlvmMalformedReason {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Canonical { cause: a0 } => write!(f, "Canonical (cause: {a0})"),
+            Self::Data { cause: a0 } => write!(f, "Data (cause: {a0})"),
             Self::Render { cause: a0 } => write!(f, "Render (cause: {a0})"),
             Self::Decode { reason: a0, path: a1, depth: a2 } => write!(f, "Decode (reason: {a0}, path: {a1:?}, depth: {a2})"),
             Self::NotJson => f.write_str("NotJson"),
@@ -2289,118 +2297,122 @@ impl core::fmt::Display for JlvmMalformedReason {
 impl core::error::Error for JlvmMalformedReason {}
 
 impl c::Model for JlvmMalformedReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Canonical { cause: a0 } => c::record([
+            Self::Canonical { cause: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Canonical"), &(), inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, a0, inner)?,
             ]),
-            Self::Render { cause: a0 } => c::record([
+            Self::Data { cause: a0 } => inner.record([
+                c::field("kind", &c::LiteralText("Data"), &(), inner)?,
+                c::field("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, a0, inner)?,
+            ]),
+            Self::Render { cause: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Render"), &(), inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::RenderError>::NEW, a0, inner)?,
             ]),
-            Self::Decode { reason: a0, path: a1, depth: a2 } => c::record([
+            Self::Decode { reason: a0, path: a1, depth: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Decode"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<super::codec_errors::DecodeReason>::NEW, a0, inner)?,
                 c::field("path", &c::VecOf { element: c::ModelOf::<super::codec_errors::PathSegment>::NEW, min: 0, max: Some(16) }, a1, inner)?,
                 c::field("depth", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a2, inner)?,
             ]),
-            Self::NotJson => c::record([
+            Self::NotJson => inner.record([
                 c::field("kind", &c::LiteralText("NotJson"), &(), inner)?,
             ]),
-            Self::HexTextSurface => c::record([
+            Self::HexTextSurface => inner.record([
                 c::field("kind", &c::LiteralText("HexTextSurface"), &(), inner)?,
             ]),
-            Self::MissingSubexpression => c::record([
+            Self::MissingSubexpression => inner.record([
                 c::field("kind", &c::LiteralText("MissingSubexpression"), &(), inner)?,
             ]),
-            Self::ObjectShape => c::record([
+            Self::ObjectShape => inner.record([
                 c::field("kind", &c::LiteralText("ObjectShape"), &(), inner)?,
             ]),
-            Self::VarPathShape => c::record([
+            Self::VarPathShape => inner.record([
                 c::field("kind", &c::LiteralText("VarPathShape"), &(), inner)?,
             ]),
-            Self::VarArguments => c::record([
+            Self::VarArguments => inner.record([
                 c::field("kind", &c::LiteralText("VarArguments"), &(), inner)?,
             ]),
-            Self::UnquotedDefault => c::record([
+            Self::UnquotedDefault => inner.record([
                 c::field("kind", &c::LiteralText("UnquotedDefault"), &(), inner)?,
             ]),
-            Self::VarPath { refusal: a0 } => c::record([
+            Self::VarPath { refusal: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("VarPath"), &(), inner)?,
                 c::field("refusal", &c::ModelOf::<JlvmPathRefusal>::NEW, a0, inner)?,
             ]),
-            Self::UnspellablePath { path: a0 } => c::record([
+            Self::UnspellablePath { path: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnspellablePath"), &(), inner)?,
                 c::field("path", &c::Previewed, a0, inner)?,
             ]),
-            Self::NullDefault => c::record([
+            Self::NullDefault => inner.record([
                 c::field("kind", &c::LiteralText("NullDefault"), &(), inner)?,
             ]),
-            Self::SpreadUnsupported { op: a0 } => c::record([
+            Self::SpreadUnsupported { op: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("SpreadUnsupported"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
             ]),
-            Self::SpreadArgumentList { op: a0 } => c::record([
+            Self::SpreadArgumentList { op: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("SpreadArgumentList"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
             ]),
-            Self::SpreadKind { op: a0, actual: a1 } => c::record([
+            Self::SpreadKind { op: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("SpreadKind"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("actual", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a1, inner)?,
             ]),
-            Self::BindingShadow { path: a0, name: a1 } => c::record([
+            Self::BindingShadow { path: a0, name: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("BindingShadow"), &(), inner)?,
                 c::field("path", &c::Previewed, a0, inner)?,
                 c::field("name", &c::Previewed, a1, inner)?,
             ]),
-            Self::ObjectKey { cause: a0 } => c::record([
+            Self::ObjectKey { cause: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ObjectKey"), &(), inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, a0, inner)?,
             ]),
-            Self::FormArguments { op: a0, expected: a1, actual: a2 } => c::record([
+            Self::FormArguments { op: a0, expected: a1, actual: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("FormArguments"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("expected", &c::ModelOf::<JlvmArgumentCount>::NEW, a1, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a2, inner)?,
             ]),
-            Self::BindingName { name: a0 } => c::record([
+            Self::BindingName { name: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("BindingName"), &(), inner)?,
                 c::field("name", &c::Previewed, a0, inner)?,
             ]),
-            Self::BindingShape => c::record([
+            Self::BindingShape => inner.record([
                 c::field("kind", &c::LiteralText("BindingShape"), &(), inner)?,
             ]),
-            Self::BindingsShape => c::record([
+            Self::BindingsShape => inner.record([
                 c::field("kind", &c::LiteralText("BindingsShape"), &(), inner)?,
             ]),
-            Self::DuplicateBinding => c::record([
+            Self::DuplicateBinding => inner.record([
                 c::field("kind", &c::LiteralText("DuplicateBinding"), &(), inner)?,
             ]),
-            Self::UnboundBinding { name: a0 } => c::record([
+            Self::UnboundBinding { name: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnboundBinding"), &(), inner)?,
                 c::field("name", &c::Previewed, a0, inner)?,
             ]),
-            Self::UnsupportedOperation { op: a0, form: a1 } => c::record([
+            Self::UnsupportedOperation { op: a0, form: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("UnsupportedOperation"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
                 c::field("form", &c::ModelOf::<JlvmOperationForm>::NEW, a1, inner)?,
             ]),
-            Self::IndexFault { op: a0 } => c::record([
+            Self::IndexFault { op: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("IndexFault"), &(), inner)?,
                 c::field("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW, a0, inner)?,
             ]),
-            Self::ArrayCall { call: a0 } => c::record([
+            Self::ArrayCall { call: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ArrayCall"), &(), inner)?,
                 c::field("call", &c::ModelOf::<JlvmCallName>::NEW, a0, inner)?,
             ]),
-            Self::RemovedOperation { op: a0 } => c::record([
+            Self::RemovedOperation { op: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("RemovedOperation"), &(), inner)?,
                 c::field("op", &c::ModelOf::<JlvmRemovedOp>::NEW, a0, inner)?,
             ]),
-            Self::UnknownOperation { name: a0 } => c::record([
+            Self::UnknownOperation { name: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("UnknownOperation"), &(), inner)?,
                 c::field("name", &c::Previewed, a0, inner)?,
             ]),
@@ -2408,7 +2420,7 @@ impl c::Model for JlvmMalformedReason {
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        match c::kind_of(value, &["Canonical", "Render", "Decode", "NotJson", "HexTextSurface", "MissingSubexpression", "ObjectShape", "VarPathShape", "VarArguments", "UnquotedDefault", "VarPath", "UnspellablePath", "NullDefault", "SpreadUnsupported", "SpreadArgumentList", "SpreadKind", "BindingShadow", "ObjectKey", "FormArguments", "BindingName", "BindingShape", "BindingsShape", "DuplicateBinding", "UnboundBinding", "UnsupportedOperation", "IndexFault", "ArrayCall", "RemovedOperation", "UnknownOperation"])? {
+        match c::kind_of(value, &["Canonical", "Data", "Render", "Decode", "NotJson", "HexTextSurface", "MissingSubexpression", "ObjectShape", "VarPathShape", "VarArguments", "UnquotedDefault", "VarPath", "UnspellablePath", "NullDefault", "SpreadUnsupported", "SpreadArgumentList", "SpreadKind", "BindingShadow", "ObjectKey", "FormArguments", "BindingName", "BindingShape", "BindingsShape", "DuplicateBinding", "UnboundBinding", "UnsupportedOperation", "IndexFault", "ArrayCall", "RemovedOperation", "UnknownOperation"])? {
             0 => {
                 let fields = c::Fields::of(value, &["kind", "cause"])?;
                 let f0 = fields.required("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW)?;
@@ -2416,98 +2428,103 @@ impl c::Model for JlvmMalformedReason {
             },
             1 => {
                 let fields = c::Fields::of(value, &["kind", "cause"])?;
+                let f0 = fields.required("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW)?;
+                Ok(Self::Data { cause: f0 })
+            },
+            2 => {
+                let fields = c::Fields::of(value, &["kind", "cause"])?;
                 let f0 = fields.required("cause", &c::ModelOf::<super::codec_errors::RenderError>::NEW)?;
                 Ok(Self::Render { cause: f0 })
             },
-            2 => {
+            3 => {
                 let fields = c::Fields::of(value, &["kind", "reason", "path", "depth"])?;
                 let f0 = fields.required("reason", &c::ModelOf::<super::codec_errors::DecodeReason>::NEW)?;
                 let f1 = fields.required("path", &c::VecOf { element: c::ModelOf::<super::codec_errors::PathSegment>::NEW, min: 0, max: Some(16) })?;
                 let f2 = fields.required("depth", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 })?;
                 Ok(Self::Decode { reason: f0, path: f1, depth: f2 })
             },
-            3 => c::Fields::of(value, &["kind"]).map(|_| Self::NotJson),
-            4 => c::Fields::of(value, &["kind"]).map(|_| Self::HexTextSurface),
-            5 => c::Fields::of(value, &["kind"]).map(|_| Self::MissingSubexpression),
-            6 => c::Fields::of(value, &["kind"]).map(|_| Self::ObjectShape),
-            7 => c::Fields::of(value, &["kind"]).map(|_| Self::VarPathShape),
-            8 => c::Fields::of(value, &["kind"]).map(|_| Self::VarArguments),
-            9 => c::Fields::of(value, &["kind"]).map(|_| Self::UnquotedDefault),
-            10 => {
+            4 => c::Fields::of(value, &["kind"]).map(|_| Self::NotJson),
+            5 => c::Fields::of(value, &["kind"]).map(|_| Self::HexTextSurface),
+            6 => c::Fields::of(value, &["kind"]).map(|_| Self::MissingSubexpression),
+            7 => c::Fields::of(value, &["kind"]).map(|_| Self::ObjectShape),
+            8 => c::Fields::of(value, &["kind"]).map(|_| Self::VarPathShape),
+            9 => c::Fields::of(value, &["kind"]).map(|_| Self::VarArguments),
+            10 => c::Fields::of(value, &["kind"]).map(|_| Self::UnquotedDefault),
+            11 => {
                 let fields = c::Fields::of(value, &["kind", "refusal"])?;
                 let f0 = fields.required("refusal", &c::ModelOf::<JlvmPathRefusal>::NEW)?;
                 Ok(Self::VarPath { refusal: f0 })
             },
-            11 => {
+            12 => {
                 let fields = c::Fields::of(value, &["kind", "path"])?;
                 let f0 = fields.required("path", &c::Previewed)?;
                 Ok(Self::UnspellablePath { path: f0 })
             },
-            12 => c::Fields::of(value, &["kind"]).map(|_| Self::NullDefault),
-            13 => {
+            13 => c::Fields::of(value, &["kind"]).map(|_| Self::NullDefault),
+            14 => {
                 let fields = c::Fields::of(value, &["kind", "op"])?;
                 let f0 = fields.required("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW)?;
                 Ok(Self::SpreadUnsupported { op: f0 })
             },
-            14 => {
+            15 => {
                 let fields = c::Fields::of(value, &["kind", "op"])?;
                 let f0 = fields.required("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW)?;
                 Ok(Self::SpreadArgumentList { op: f0 })
             },
-            15 => {
+            16 => {
                 let fields = c::Fields::of(value, &["kind", "op", "actual"])?;
                 let f0 = fields.required("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW)?;
                 let f1 = fields.required("actual", &c::ModelOf::<super::codec_errors::ValueKind>::NEW)?;
                 Ok(Self::SpreadKind { op: f0, actual: f1 })
             },
-            16 => {
+            17 => {
                 let fields = c::Fields::of(value, &["kind", "path", "name"])?;
                 let f0 = fields.required("path", &c::Previewed)?;
                 let f1 = fields.required("name", &c::Previewed)?;
                 Ok(Self::BindingShadow { path: f0, name: f1 })
             },
-            17 => {
+            18 => {
                 let fields = c::Fields::of(value, &["kind", "cause"])?;
                 let f0 = fields.required("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW)?;
                 Ok(Self::ObjectKey { cause: f0 })
             },
-            18 => {
+            19 => {
                 let fields = c::Fields::of(value, &["kind", "op", "expected", "actual"])?;
                 let f0 = fields.required("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW)?;
                 let f1 = fields.required("expected", &c::ModelOf::<JlvmArgumentCount>::NEW)?;
                 let f2 = fields.required("actual", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 })?;
                 Ok(Self::FormArguments { op: f0, expected: f1, actual: f2 })
             },
-            19 => {
+            20 => {
                 let fields = c::Fields::of(value, &["kind", "name"])?;
                 let f0 = fields.required("name", &c::Previewed)?;
                 Ok(Self::BindingName { name: f0 })
             },
-            20 => c::Fields::of(value, &["kind"]).map(|_| Self::BindingShape),
-            21 => c::Fields::of(value, &["kind"]).map(|_| Self::BindingsShape),
-            22 => c::Fields::of(value, &["kind"]).map(|_| Self::DuplicateBinding),
-            23 => {
+            21 => c::Fields::of(value, &["kind"]).map(|_| Self::BindingShape),
+            22 => c::Fields::of(value, &["kind"]).map(|_| Self::BindingsShape),
+            23 => c::Fields::of(value, &["kind"]).map(|_| Self::DuplicateBinding),
+            24 => {
                 let fields = c::Fields::of(value, &["kind", "name"])?;
                 let f0 = fields.required("name", &c::Previewed)?;
                 Ok(Self::UnboundBinding { name: f0 })
             },
-            24 => {
+            25 => {
                 let fields = c::Fields::of(value, &["kind", "op", "form"])?;
                 let f0 = fields.required("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW)?;
                 let f1 = fields.required("form", &c::ModelOf::<JlvmOperationForm>::NEW)?;
                 Ok(Self::UnsupportedOperation { op: f0, form: f1 })
             },
-            25 => {
+            26 => {
                 let fields = c::Fields::of(value, &["kind", "op"])?;
                 let f0 = fields.required("op", &c::ModelOf::<super::jlvm::JlvmOp>::NEW)?;
                 Ok(Self::IndexFault { op: f0 })
             },
-            26 => {
+            27 => {
                 let fields = c::Fields::of(value, &["kind", "call"])?;
                 let f0 = fields.required("call", &c::ModelOf::<JlvmCallName>::NEW)?;
                 Ok(Self::ArrayCall { call: f0 })
             },
-            27 => {
+            28 => {
                 let fields = c::Fields::of(value, &["kind", "op"])?;
                 let f0 = fields.required("op", &c::ModelOf::<JlvmRemovedOp>::NEW)?;
                 Ok(Self::RemovedOperation { op: f0 })
@@ -2544,6 +2561,8 @@ impl From<super::codec_errors::RenderError> for JlvmMalformedReason {
 pub enum JlvmMalformedReasonKind {
     /// The text `Canonical`.
     Canonical,
+    /// The text `Data`.
+    Data,
     /// The text `Render`.
     Render,
     /// The text `Decode`.
@@ -2603,70 +2622,72 @@ pub enum JlvmMalformedReasonKind {
 }
 
 impl c::Model for JlvmMalformedReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Canonical => Ok(c::Value::text("Canonical")),
-            Self::Render => Ok(c::Value::text("Render")),
-            Self::Decode => Ok(c::Value::text("Decode")),
-            Self::NotJson => Ok(c::Value::text("NotJson")),
-            Self::HexTextSurface => Ok(c::Value::text("HexTextSurface")),
-            Self::MissingSubexpression => Ok(c::Value::text("MissingSubexpression")),
-            Self::ObjectShape => Ok(c::Value::text("ObjectShape")),
-            Self::VarPathShape => Ok(c::Value::text("VarPathShape")),
-            Self::VarArguments => Ok(c::Value::text("VarArguments")),
-            Self::UnquotedDefault => Ok(c::Value::text("UnquotedDefault")),
-            Self::VarPath => Ok(c::Value::text("VarPath")),
-            Self::UnspellablePath => Ok(c::Value::text("UnspellablePath")),
-            Self::NullDefault => Ok(c::Value::text("NullDefault")),
-            Self::SpreadUnsupported => Ok(c::Value::text("SpreadUnsupported")),
-            Self::SpreadArgumentList => Ok(c::Value::text("SpreadArgumentList")),
-            Self::SpreadKind => Ok(c::Value::text("SpreadKind")),
-            Self::BindingShadow => Ok(c::Value::text("BindingShadow")),
-            Self::ObjectKey => Ok(c::Value::text("ObjectKey")),
-            Self::FormArguments => Ok(c::Value::text("FormArguments")),
-            Self::BindingName => Ok(c::Value::text("BindingName")),
-            Self::BindingShape => Ok(c::Value::text("BindingShape")),
-            Self::BindingsShape => Ok(c::Value::text("BindingsShape")),
-            Self::DuplicateBinding => Ok(c::Value::text("DuplicateBinding")),
-            Self::UnboundBinding => Ok(c::Value::text("UnboundBinding")),
-            Self::UnsupportedOperation => Ok(c::Value::text("UnsupportedOperation")),
-            Self::IndexFault => Ok(c::Value::text("IndexFault")),
-            Self::ArrayCall => Ok(c::Value::text("ArrayCall")),
-            Self::RemovedOperation => Ok(c::Value::text("RemovedOperation")),
-            Self::UnknownOperation => Ok(c::Value::text("UnknownOperation")),
+            Self::Canonical => at.leaf(c::Value::text("Canonical")),
+            Self::Data => at.leaf(c::Value::text("Data")),
+            Self::Render => at.leaf(c::Value::text("Render")),
+            Self::Decode => at.leaf(c::Value::text("Decode")),
+            Self::NotJson => at.leaf(c::Value::text("NotJson")),
+            Self::HexTextSurface => at.leaf(c::Value::text("HexTextSurface")),
+            Self::MissingSubexpression => at.leaf(c::Value::text("MissingSubexpression")),
+            Self::ObjectShape => at.leaf(c::Value::text("ObjectShape")),
+            Self::VarPathShape => at.leaf(c::Value::text("VarPathShape")),
+            Self::VarArguments => at.leaf(c::Value::text("VarArguments")),
+            Self::UnquotedDefault => at.leaf(c::Value::text("UnquotedDefault")),
+            Self::VarPath => at.leaf(c::Value::text("VarPath")),
+            Self::UnspellablePath => at.leaf(c::Value::text("UnspellablePath")),
+            Self::NullDefault => at.leaf(c::Value::text("NullDefault")),
+            Self::SpreadUnsupported => at.leaf(c::Value::text("SpreadUnsupported")),
+            Self::SpreadArgumentList => at.leaf(c::Value::text("SpreadArgumentList")),
+            Self::SpreadKind => at.leaf(c::Value::text("SpreadKind")),
+            Self::BindingShadow => at.leaf(c::Value::text("BindingShadow")),
+            Self::ObjectKey => at.leaf(c::Value::text("ObjectKey")),
+            Self::FormArguments => at.leaf(c::Value::text("FormArguments")),
+            Self::BindingName => at.leaf(c::Value::text("BindingName")),
+            Self::BindingShape => at.leaf(c::Value::text("BindingShape")),
+            Self::BindingsShape => at.leaf(c::Value::text("BindingsShape")),
+            Self::DuplicateBinding => at.leaf(c::Value::text("DuplicateBinding")),
+            Self::UnboundBinding => at.leaf(c::Value::text("UnboundBinding")),
+            Self::UnsupportedOperation => at.leaf(c::Value::text("UnsupportedOperation")),
+            Self::IndexFault => at.leaf(c::Value::text("IndexFault")),
+            Self::ArrayCall => at.leaf(c::Value::text("ArrayCall")),
+            Self::RemovedOperation => at.leaf(c::Value::text("RemovedOperation")),
+            Self::UnknownOperation => at.leaf(c::Value::text("UnknownOperation")),
         }
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        match c::select_alternative(value, &[], &["Canonical", "Render", "Decode", "NotJson", "HexTextSurface", "MissingSubexpression", "ObjectShape", "VarPathShape", "VarArguments", "UnquotedDefault", "VarPath", "UnspellablePath", "NullDefault", "SpreadUnsupported", "SpreadArgumentList", "SpreadKind", "BindingShadow", "ObjectKey", "FormArguments", "BindingName", "BindingShape", "BindingsShape", "DuplicateBinding", "UnboundBinding", "UnsupportedOperation", "IndexFault", "ArrayCall", "RemovedOperation", "UnknownOperation"])? {
+        match c::select_alternative(value, &[], &["Canonical", "Data", "Render", "Decode", "NotJson", "HexTextSurface", "MissingSubexpression", "ObjectShape", "VarPathShape", "VarArguments", "UnquotedDefault", "VarPath", "UnspellablePath", "NullDefault", "SpreadUnsupported", "SpreadArgumentList", "SpreadKind", "BindingShadow", "ObjectKey", "FormArguments", "BindingName", "BindingShape", "BindingsShape", "DuplicateBinding", "UnboundBinding", "UnsupportedOperation", "IndexFault", "ArrayCall", "RemovedOperation", "UnknownOperation"])? {
             0 => Ok(Self::Canonical),
-            1 => Ok(Self::Render),
-            2 => Ok(Self::Decode),
-            3 => Ok(Self::NotJson),
-            4 => Ok(Self::HexTextSurface),
-            5 => Ok(Self::MissingSubexpression),
-            6 => Ok(Self::ObjectShape),
-            7 => Ok(Self::VarPathShape),
-            8 => Ok(Self::VarArguments),
-            9 => Ok(Self::UnquotedDefault),
-            10 => Ok(Self::VarPath),
-            11 => Ok(Self::UnspellablePath),
-            12 => Ok(Self::NullDefault),
-            13 => Ok(Self::SpreadUnsupported),
-            14 => Ok(Self::SpreadArgumentList),
-            15 => Ok(Self::SpreadKind),
-            16 => Ok(Self::BindingShadow),
-            17 => Ok(Self::ObjectKey),
-            18 => Ok(Self::FormArguments),
-            19 => Ok(Self::BindingName),
-            20 => Ok(Self::BindingShape),
-            21 => Ok(Self::BindingsShape),
-            22 => Ok(Self::DuplicateBinding),
-            23 => Ok(Self::UnboundBinding),
-            24 => Ok(Self::UnsupportedOperation),
-            25 => Ok(Self::IndexFault),
-            26 => Ok(Self::ArrayCall),
-            27 => Ok(Self::RemovedOperation),
+            1 => Ok(Self::Data),
+            2 => Ok(Self::Render),
+            3 => Ok(Self::Decode),
+            4 => Ok(Self::NotJson),
+            5 => Ok(Self::HexTextSurface),
+            6 => Ok(Self::MissingSubexpression),
+            7 => Ok(Self::ObjectShape),
+            8 => Ok(Self::VarPathShape),
+            9 => Ok(Self::VarArguments),
+            10 => Ok(Self::UnquotedDefault),
+            11 => Ok(Self::VarPath),
+            12 => Ok(Self::UnspellablePath),
+            13 => Ok(Self::NullDefault),
+            14 => Ok(Self::SpreadUnsupported),
+            15 => Ok(Self::SpreadArgumentList),
+            16 => Ok(Self::SpreadKind),
+            17 => Ok(Self::BindingShadow),
+            18 => Ok(Self::ObjectKey),
+            19 => Ok(Self::FormArguments),
+            20 => Ok(Self::BindingName),
+            21 => Ok(Self::BindingShape),
+            22 => Ok(Self::BindingsShape),
+            23 => Ok(Self::DuplicateBinding),
+            24 => Ok(Self::UnboundBinding),
+            25 => Ok(Self::UnsupportedOperation),
+            26 => Ok(Self::IndexFault),
+            27 => Ok(Self::ArrayCall),
+            28 => Ok(Self::RemovedOperation),
             _ => Ok(Self::UnknownOperation),
         }
     }
@@ -2674,40 +2695,41 @@ impl c::Model for JlvmMalformedReasonKind {
 
 impl JlvmMalformedReasonKind {
     /// Every alternative, in schema order.
-    pub const ALL: [Self; 29] = [Self::Canonical, Self::Render, Self::Decode, Self::NotJson, Self::HexTextSurface, Self::MissingSubexpression, Self::ObjectShape, Self::VarPathShape, Self::VarArguments, Self::UnquotedDefault, Self::VarPath, Self::UnspellablePath, Self::NullDefault, Self::SpreadUnsupported, Self::SpreadArgumentList, Self::SpreadKind, Self::BindingShadow, Self::ObjectKey, Self::FormArguments, Self::BindingName, Self::BindingShape, Self::BindingsShape, Self::DuplicateBinding, Self::UnboundBinding, Self::UnsupportedOperation, Self::IndexFault, Self::ArrayCall, Self::RemovedOperation, Self::UnknownOperation];
+    pub const ALL: [Self; 30] = [Self::Canonical, Self::Data, Self::Render, Self::Decode, Self::NotJson, Self::HexTextSurface, Self::MissingSubexpression, Self::ObjectShape, Self::VarPathShape, Self::VarArguments, Self::UnquotedDefault, Self::VarPath, Self::UnspellablePath, Self::NullDefault, Self::SpreadUnsupported, Self::SpreadArgumentList, Self::SpreadKind, Self::BindingShadow, Self::ObjectKey, Self::FormArguments, Self::BindingName, Self::BindingShape, Self::BindingsShape, Self::DuplicateBinding, Self::UnboundBinding, Self::UnsupportedOperation, Self::IndexFault, Self::ArrayCall, Self::RemovedOperation, Self::UnknownOperation];
 
     /// This alternative's position in [`Self::ALL`].
     pub const fn index(self) -> usize {
         match self {
             Self::Canonical => 0,
-            Self::Render => 1,
-            Self::Decode => 2,
-            Self::NotJson => 3,
-            Self::HexTextSurface => 4,
-            Self::MissingSubexpression => 5,
-            Self::ObjectShape => 6,
-            Self::VarPathShape => 7,
-            Self::VarArguments => 8,
-            Self::UnquotedDefault => 9,
-            Self::VarPath => 10,
-            Self::UnspellablePath => 11,
-            Self::NullDefault => 12,
-            Self::SpreadUnsupported => 13,
-            Self::SpreadArgumentList => 14,
-            Self::SpreadKind => 15,
-            Self::BindingShadow => 16,
-            Self::ObjectKey => 17,
-            Self::FormArguments => 18,
-            Self::BindingName => 19,
-            Self::BindingShape => 20,
-            Self::BindingsShape => 21,
-            Self::DuplicateBinding => 22,
-            Self::UnboundBinding => 23,
-            Self::UnsupportedOperation => 24,
-            Self::IndexFault => 25,
-            Self::ArrayCall => 26,
-            Self::RemovedOperation => 27,
-            Self::UnknownOperation => 28,
+            Self::Data => 1,
+            Self::Render => 2,
+            Self::Decode => 3,
+            Self::NotJson => 4,
+            Self::HexTextSurface => 5,
+            Self::MissingSubexpression => 6,
+            Self::ObjectShape => 7,
+            Self::VarPathShape => 8,
+            Self::VarArguments => 9,
+            Self::UnquotedDefault => 10,
+            Self::VarPath => 11,
+            Self::UnspellablePath => 12,
+            Self::NullDefault => 13,
+            Self::SpreadUnsupported => 14,
+            Self::SpreadArgumentList => 15,
+            Self::SpreadKind => 16,
+            Self::BindingShadow => 17,
+            Self::ObjectKey => 18,
+            Self::FormArguments => 19,
+            Self::BindingName => 20,
+            Self::BindingShape => 21,
+            Self::BindingsShape => 22,
+            Self::DuplicateBinding => 23,
+            Self::UnboundBinding => 24,
+            Self::UnsupportedOperation => 25,
+            Self::IndexFault => 26,
+            Self::ArrayCall => 27,
+            Self::RemovedOperation => 28,
+            Self::UnknownOperation => 29,
         }
     }
 }
@@ -2716,6 +2738,7 @@ impl core::fmt::Display for JlvmMalformedReasonKind {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Canonical => f.write_str("Canonical"),
+            Self::Data => f.write_str("Data"),
             Self::Render => f.write_str("Render"),
             Self::Decode => f.write_str("Decode"),
             Self::NotJson => f.write_str("NotJson"),
@@ -2760,10 +2783,10 @@ pub enum JlvmOperationForm {
 }
 
 impl c::Model for JlvmOperationForm {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Strict => Ok(c::Value::text("strict")),
-            Self::Lookup => Ok(c::Value::text("lookup")),
+            Self::Strict => at.leaf(c::Value::text("strict")),
+            Self::Lookup => at.leaf(c::Value::text("lookup")),
         }
     }
 
@@ -2836,14 +2859,14 @@ impl core::fmt::Display for JlvmPathRefusal {
 impl core::error::Error for JlvmPathRefusal {}
 
 impl c::Model for JlvmPathRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::EmptyPathSegment { path: a0 } => c::record([
+            Self::EmptyPathSegment { path: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("EmptyPathSegment"), &(), inner)?,
                 c::field("path", &c::Previewed, a0, inner)?,
             ]),
-            Self::EmptyBindingName { path: a0 } => c::record([
+            Self::EmptyBindingName { path: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("EmptyBindingName"), &(), inner)?,
                 c::field("path", &c::Previewed, a0, inner)?,
             ]),
@@ -2876,10 +2899,10 @@ pub enum JlvmPathRefusalKind {
 }
 
 impl c::Model for JlvmPathRefusalKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::EmptyPathSegment => Ok(c::Value::text("EmptyPathSegment")),
-            Self::EmptyBindingName => Ok(c::Value::text("EmptyBindingName")),
+            Self::EmptyPathSegment => at.leaf(c::Value::text("EmptyPathSegment")),
+            Self::EmptyBindingName => at.leaf(c::Value::text("EmptyBindingName")),
         }
     }
 
@@ -2933,14 +2956,14 @@ pub enum JlvmRemovedOp {
 }
 
 impl c::Model for JlvmRemovedOp {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::ProveDlogVerify => Ok(c::Value::text("prove_dlog_verify")),
-            Self::ProveDhtupleVerify => Ok(c::Value::text("prove_dhtuple_verify")),
-            Self::MptVerify => Ok(c::Value::text("mpt_verify")),
-            Self::MptPrefixVerify => Ok(c::Value::text("mpt_prefix_verify")),
-            Self::SmtVerify => Ok(c::Value::text("smt_verify")),
-            Self::Noop => Ok(c::Value::text("noop")),
+            Self::ProveDlogVerify => at.leaf(c::Value::text("prove_dlog_verify")),
+            Self::ProveDhtupleVerify => at.leaf(c::Value::text("prove_dhtuple_verify")),
+            Self::MptVerify => at.leaf(c::Value::text("mpt_verify")),
+            Self::MptPrefixVerify => at.leaf(c::Value::text("mpt_prefix_verify")),
+            Self::SmtVerify => at.leaf(c::Value::text("smt_verify")),
+            Self::Noop => at.leaf(c::Value::text("noop")),
         }
     }
 
@@ -3165,115 +3188,115 @@ impl core::fmt::Display for JlvmRole {
 impl core::error::Error for JlvmRole {}
 
 impl c::Model for JlvmRole {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Argument => c::record([
+            Self::Argument => inner.record([
                 c::field("kind", &c::LiteralText("Argument"), &(), inner)?,
             ]),
-            Self::Key => c::record([
+            Self::Key => inner.record([
                 c::field("kind", &c::LiteralText("Key"), &(), inner)?,
             ]),
-            Self::Keys => c::record([
+            Self::Keys => inner.record([
                 c::field("kind", &c::LiteralText("Keys"), &(), inner)?,
             ]),
-            Self::Mode => c::record([
+            Self::Mode => inner.record([
                 c::field("kind", &c::LiteralText("Mode"), &(), inner)?,
             ]),
-            Self::Entries => c::record([
+            Self::Entries => inner.record([
                 c::field("kind", &c::LiteralText("Entries"), &(), inner)?,
             ]),
-            Self::Prefix => c::record([
+            Self::Prefix => inner.record([
                 c::field("kind", &c::LiteralText("Prefix"), &(), inner)?,
             ]),
-            Self::From => c::record([
+            Self::From => inner.record([
                 c::field("kind", &c::LiteralText("From"), &(), inner)?,
             ]),
-            Self::Until => c::record([
+            Self::Until => inner.record([
                 c::field("kind", &c::LiteralText("Until"), &(), inner)?,
             ]),
-            Self::Root => c::record([
+            Self::Root => inner.record([
                 c::field("kind", &c::LiteralText("Root"), &(), inner)?,
             ]),
-            Self::Leaf => c::record([
+            Self::Leaf => inner.record([
                 c::field("kind", &c::LiteralText("Leaf"), &(), inner)?,
             ]),
-            Self::Rfc6962Leaf => c::record([
+            Self::Rfc6962Leaf => inner.record([
                 c::field("kind", &c::LiteralText("Rfc6962Leaf"), &(), inner)?,
             ]),
-            Self::HeadRoot { head: a0 } => c::record([
+            Self::HeadRoot { head: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("HeadRoot"), &(), inner)?,
                 c::field("head", &c::ModelOf::<JlvmTreeHead>::NEW, a0, inner)?,
             ]),
-            Self::Index => c::record([
+            Self::Index => inner.record([
                 c::field("kind", &c::LiteralText("Index"), &(), inner)?,
             ]),
-            Self::Siblings => c::record([
+            Self::Siblings => inner.record([
                 c::field("kind", &c::LiteralText("Siblings"), &(), inner)?,
             ]),
-            Self::Depth => c::record([
+            Self::Depth => inner.record([
                 c::field("kind", &c::LiteralText("Depth"), &(), inner)?,
             ]),
-            Self::Vkey => c::record([
+            Self::Vkey => inner.record([
                 c::field("kind", &c::LiteralText("Vkey"), &(), inner)?,
             ]),
-            Self::PublicValues => c::record([
+            Self::PublicValues => inner.record([
                 c::field("kind", &c::LiteralText("PublicValues"), &(), inner)?,
             ]),
-            Self::Proof => c::record([
+            Self::Proof => inner.record([
                 c::field("kind", &c::LiteralText("Proof"), &(), inner)?,
             ]),
-            Self::PublicKey => c::record([
+            Self::PublicKey => inner.record([
                 c::field("kind", &c::LiteralText("PublicKey"), &(), inner)?,
             ]),
-            Self::Alpha => c::record([
+            Self::Alpha => inner.record([
                 c::field("kind", &c::LiteralText("Alpha"), &(), inner)?,
             ]),
-            Self::A => c::record([
+            Self::A => inner.record([
                 c::field("kind", &c::LiteralText("A"), &(), inner)?,
             ]),
-            Self::B => c::record([
+            Self::B => inner.record([
                 c::field("kind", &c::LiteralText("B"), &(), inner)?,
             ]),
-            Self::Point => c::record([
+            Self::Point => inner.record([
                 c::field("kind", &c::LiteralText("Point"), &(), inner)?,
             ]),
-            Self::Scalar => c::record([
+            Self::Scalar => inner.record([
                 c::field("kind", &c::LiteralText("Scalar"), &(), inner)?,
             ]),
-            Self::Sum => c::record([
+            Self::Sum => inner.record([
                 c::field("kind", &c::LiteralText("Sum"), &(), inner)?,
             ]),
-            Self::Pairing => c::record([
+            Self::Pairing => inner.record([
                 c::field("kind", &c::LiteralText("Pairing"), &(), inner)?,
             ]),
-            Self::Input { index: a0 } => c::record([
+            Self::Input { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Input"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Sibling { index: a0 } => c::record([
+            Self::Sibling { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Sibling"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Pair { index: a0 } => c::record([
+            Self::Pair { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Pair"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::PairG1 { index: a0 } => c::record([
+            Self::PairG1 { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("PairG1"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::PairG2 { index: a0 } => c::record([
+            Self::PairG2 { index: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("PairG2"), &(), inner)?,
                 c::field("index", &c::U64In { lo: 0, hi: 9_007_199_254_740_991 }, a0, inner)?,
             ]),
-            Self::Path => c::record([
+            Self::Path => inner.record([
                 c::field("kind", &c::LiteralText("Path"), &(), inner)?,
             ]),
-            Self::Segment => c::record([
+            Self::Segment => inner.record([
                 c::field("kind", &c::LiteralText("Segment"), &(), inner)?,
             ]),
-            Self::Spread => c::record([
+            Self::Spread => inner.record([
                 c::field("kind", &c::LiteralText("Spread"), &(), inner)?,
             ]),
         }
@@ -3417,42 +3440,42 @@ pub enum JlvmRoleKind {
 }
 
 impl c::Model for JlvmRoleKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Argument => Ok(c::Value::text("Argument")),
-            Self::Key => Ok(c::Value::text("Key")),
-            Self::Keys => Ok(c::Value::text("Keys")),
-            Self::Mode => Ok(c::Value::text("Mode")),
-            Self::Entries => Ok(c::Value::text("Entries")),
-            Self::Prefix => Ok(c::Value::text("Prefix")),
-            Self::From => Ok(c::Value::text("From")),
-            Self::Until => Ok(c::Value::text("Until")),
-            Self::Root => Ok(c::Value::text("Root")),
-            Self::Leaf => Ok(c::Value::text("Leaf")),
-            Self::Rfc6962Leaf => Ok(c::Value::text("Rfc6962Leaf")),
-            Self::HeadRoot => Ok(c::Value::text("HeadRoot")),
-            Self::Index => Ok(c::Value::text("Index")),
-            Self::Siblings => Ok(c::Value::text("Siblings")),
-            Self::Depth => Ok(c::Value::text("Depth")),
-            Self::Vkey => Ok(c::Value::text("Vkey")),
-            Self::PublicValues => Ok(c::Value::text("PublicValues")),
-            Self::Proof => Ok(c::Value::text("Proof")),
-            Self::PublicKey => Ok(c::Value::text("PublicKey")),
-            Self::Alpha => Ok(c::Value::text("Alpha")),
-            Self::A => Ok(c::Value::text("A")),
-            Self::B => Ok(c::Value::text("B")),
-            Self::Point => Ok(c::Value::text("Point")),
-            Self::Scalar => Ok(c::Value::text("Scalar")),
-            Self::Sum => Ok(c::Value::text("Sum")),
-            Self::Pairing => Ok(c::Value::text("Pairing")),
-            Self::Input => Ok(c::Value::text("Input")),
-            Self::Sibling => Ok(c::Value::text("Sibling")),
-            Self::Pair => Ok(c::Value::text("Pair")),
-            Self::PairG1 => Ok(c::Value::text("PairG1")),
-            Self::PairG2 => Ok(c::Value::text("PairG2")),
-            Self::Path => Ok(c::Value::text("Path")),
-            Self::Segment => Ok(c::Value::text("Segment")),
-            Self::Spread => Ok(c::Value::text("Spread")),
+            Self::Argument => at.leaf(c::Value::text("Argument")),
+            Self::Key => at.leaf(c::Value::text("Key")),
+            Self::Keys => at.leaf(c::Value::text("Keys")),
+            Self::Mode => at.leaf(c::Value::text("Mode")),
+            Self::Entries => at.leaf(c::Value::text("Entries")),
+            Self::Prefix => at.leaf(c::Value::text("Prefix")),
+            Self::From => at.leaf(c::Value::text("From")),
+            Self::Until => at.leaf(c::Value::text("Until")),
+            Self::Root => at.leaf(c::Value::text("Root")),
+            Self::Leaf => at.leaf(c::Value::text("Leaf")),
+            Self::Rfc6962Leaf => at.leaf(c::Value::text("Rfc6962Leaf")),
+            Self::HeadRoot => at.leaf(c::Value::text("HeadRoot")),
+            Self::Index => at.leaf(c::Value::text("Index")),
+            Self::Siblings => at.leaf(c::Value::text("Siblings")),
+            Self::Depth => at.leaf(c::Value::text("Depth")),
+            Self::Vkey => at.leaf(c::Value::text("Vkey")),
+            Self::PublicValues => at.leaf(c::Value::text("PublicValues")),
+            Self::Proof => at.leaf(c::Value::text("Proof")),
+            Self::PublicKey => at.leaf(c::Value::text("PublicKey")),
+            Self::Alpha => at.leaf(c::Value::text("Alpha")),
+            Self::A => at.leaf(c::Value::text("A")),
+            Self::B => at.leaf(c::Value::text("B")),
+            Self::Point => at.leaf(c::Value::text("Point")),
+            Self::Scalar => at.leaf(c::Value::text("Scalar")),
+            Self::Sum => at.leaf(c::Value::text("Sum")),
+            Self::Pairing => at.leaf(c::Value::text("Pairing")),
+            Self::Input => at.leaf(c::Value::text("Input")),
+            Self::Sibling => at.leaf(c::Value::text("Sibling")),
+            Self::Pair => at.leaf(c::Value::text("Pair")),
+            Self::PairG1 => at.leaf(c::Value::text("PairG1")),
+            Self::PairG2 => at.leaf(c::Value::text("PairG2")),
+            Self::Path => at.leaf(c::Value::text("Path")),
+            Self::Segment => at.leaf(c::Value::text("Segment")),
+            Self::Spread => at.leaf(c::Value::text("Spread")),
         }
     }
 
@@ -3595,10 +3618,10 @@ pub enum JlvmSite {
 }
 
 impl c::Model for JlvmSite {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Var => Ok(c::Value::text("var")),
-            Self::JlvmOp(a) => c::Model::to_value_at(a, depth),
+            Self::Var => at.leaf(c::Value::text("var")),
+            Self::JlvmOp(a) => c::Model::to_value_at(a, at),
         }
     }
 
@@ -3731,11 +3754,11 @@ pub enum JlvmTreeHead {
 }
 
 impl c::Model for JlvmTreeHead {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Head => Ok(c::Value::text("head")),
-            Self::OldHead => Ok(c::Value::text("oldHead")),
-            Self::NewHead => Ok(c::Value::text("newHead")),
+            Self::Head => at.leaf(c::Value::text("head")),
+            Self::OldHead => at.leaf(c::Value::text("oldHead")),
+            Self::NewHead => at.leaf(c::Value::text("newHead")),
         }
     }
 
@@ -3851,38 +3874,38 @@ impl core::fmt::Display for JlvmTypeReason {
 impl core::error::Error for JlvmTypeReason {}
 
 impl c::Model for JlvmTypeReason {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::Expected { expected: a0, actual: a1, role: a2 } => c::record([
+            Self::Expected { expected: a0, actual: a1, role: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("Expected"), &(), inner)?,
                 c::field("expected", &c::VecOf { element: c::ModelOf::<super::codec_errors::ValueKind>::NEW, min: 1, max: Some(8) }, a0, inner)?,
                 c::field("actual", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a1, inner)?,
                 c::field("role", &c::ModelOf::<JlvmRole>::NEW, a2, inner)?,
             ]),
-            Self::Ordering { left: a0, right: a1 } => c::record([
+            Self::Ordering { left: a0, right: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Ordering"), &(), inner)?,
                 c::field("left", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a0, inner)?,
                 c::field("right", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a1, inner)?,
             ]),
-            Self::Length { actual: a0 } => c::record([
+            Self::Length { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("Length"), &(), inner)?,
                 c::field("actual", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a0, inner)?,
             ]),
-            Self::TextRendering { actual: a0 } => c::record([
+            Self::TextRendering { actual: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("TextRendering"), &(), inner)?,
                 c::field("actual", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a0, inner)?,
             ]),
-            Self::Membership { needle: a0, haystack: a1 } => c::record([
+            Self::Membership { needle: a0, haystack: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("Membership"), &(), inner)?,
                 c::field("needle", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a0, inner)?,
                 c::field("haystack", &c::ModelOf::<super::codec_errors::ValueKind>::NEW, a1, inner)?,
             ]),
-            Self::ResultText { cause: a0 } => c::record([
+            Self::ResultText { cause: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("ResultText"), &(), inner)?,
                 c::field("cause", &c::ModelOf::<super::codec_errors::CanonicalError>::NEW, a0, inner)?,
             ]),
-            Self::Entry => c::record([
+            Self::Entry => inner.record([
                 c::field("kind", &c::LiteralText("Entry"), &(), inner)?,
             ]),
         }
@@ -3955,15 +3978,15 @@ pub enum JlvmTypeReasonKind {
 }
 
 impl c::Model for JlvmTypeReasonKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::Expected => Ok(c::Value::text("Expected")),
-            Self::Ordering => Ok(c::Value::text("Ordering")),
-            Self::Length => Ok(c::Value::text("Length")),
-            Self::TextRendering => Ok(c::Value::text("TextRendering")),
-            Self::Membership => Ok(c::Value::text("Membership")),
-            Self::ResultText => Ok(c::Value::text("ResultText")),
-            Self::Entry => Ok(c::Value::text("Entry")),
+            Self::Expected => at.leaf(c::Value::text("Expected")),
+            Self::Ordering => at.leaf(c::Value::text("Ordering")),
+            Self::Length => at.leaf(c::Value::text("Length")),
+            Self::TextRendering => at.leaf(c::Value::text("TextRendering")),
+            Self::Membership => at.leaf(c::Value::text("Membership")),
+            Self::ResultText => at.leaf(c::Value::text("ResultText")),
+            Self::Entry => at.leaf(c::Value::text("Entry")),
         }
     }
 
@@ -4047,10 +4070,10 @@ impl core::fmt::Display for JlvmWarning {
 impl core::error::Error for JlvmWarning {}
 
 impl c::Model for JlvmWarning {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::AmbiguousPath { path: a0 } => c::record([
+            Self::AmbiguousPath { path: a0 } => inner.record([
                 c::field("kind", &c::LiteralText("AmbiguousPath"), &(), inner)?,
                 c::field("path", &c::Previewed, a0, inner)?,
             ]),
@@ -4073,9 +4096,9 @@ pub enum JlvmWarningKind {
 }
 
 impl c::Model for JlvmWarningKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::AmbiguousPath => Ok(c::Value::text("AmbiguousPath")),
+            Self::AmbiguousPath => at.leaf(c::Value::text("AmbiguousPath")),
         }
     }
 

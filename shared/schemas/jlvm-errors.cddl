@@ -102,9 +102,14 @@ jlvm-argument-count-kind = "Exactly" / "Between" / "AtLeast"
 ; Why a text or a canonical form is not a program of this language version (jlvm.md section 1), or why a value has no
 ; JSON surface form (`render`).
 jlvm-malformed-reason = {
-  ; The strict JSON parser refused the text, or the CBOR decoder the encoding (a depth past the bound is Limit
-  ; CanonicalDepth instead).
+  ; The strict JSON parser refused the program's text, or the CBOR decoder its encoding (a depth past the bound is
+  ; Limit CanonicalDepth instead).
   "kind": "Canonical",
+  ; The refusal.
+  "cause": codec.canonical-error //
+  ; The strict JSON parser refused the data's text, or the CBOR decoder its encoding, a depth past the bound too
+  ; (docs/specs/jlvm.md section 7, "Inputs and results").
+  "kind": "Data",
   ; The refusal.
   "cause": codec.canonical-error //
   ; A value with no JSON rendering within the rendering bound.
@@ -215,7 +220,7 @@ jlvm-malformed-reason = {
 }
 
 jlvm-malformed-reason-kind =
-  "Canonical" / "Render" / "Decode" / "NotJson" / "HexTextSurface" / "MissingSubexpression" / "ObjectShape" /
+  "Canonical" / "Data" / "Render" / "Decode" / "NotJson" / "HexTextSurface" / "MissingSubexpression" / "ObjectShape" /
   "VarPathShape" / "VarArguments" / "UnquotedDefault" / "VarPath" / "UnspellablePath" / "NullDefault" /
   "SpreadUnsupported" / "SpreadArgumentList" / "SpreadKind" / "BindingShadow" / "ObjectKey" / "FormArguments" /
   "BindingName" / "BindingShape" / "BindingsShape" / "DuplicateBinding" / "UnboundBinding" / "UnsupportedOperation" /

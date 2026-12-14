@@ -4,14 +4,16 @@
  * JSON lines, from the file or standard input, and writes one record line per case to standard output, so a driver
  * can stream to it. It is not part of the published package.
  *
- * A case is a `jlvm_v2.json` input case, every text as the hex of its UTF-8: `name`; `program` (surface text) or
- * `form` (a canonical form's CBOR, read by `decode`); `data`; `env`, `[name, text]` pairs; `built`, `[name,
- * built-value]` pairs; `gasLimit`. It runs as the reference's `JlvmVectors.run` runs a vector case: the program, then
- * the data, then each binding in order; the first that fails is the outcome, with no gas. Then the bindings built with
- * shared parts are added, and the program is evaluated with the case's limit (2^24 when absent).
+ * A case is a `jlvm_v3.json` input case, every text as the hex of its UTF-8: `name`; `program` (surface text) or
+ * `form` (a canonical form's CBOR, read by `decode`); `data`; `dataCbor`, the data's canonical encoding given in
+ * place of its text; `env`, `[name, text]` pairs; `built`, `[name, built-value]` pairs; `gasLimit`. It runs as the
+ * reference's `JlvmVectors.run` runs a vector case: each binding in order, the first that fails the outcome, with no
+ * gas. Then the bindings built with shared parts are added, and the program and the data as given (text, or `form`
+ * and `dataCbor`) are evaluated with the case's limit (2^24 when absent), so the evaluation reads and charges them
+ * (jlvm.md section 7).
  *
- * A record holds what the vectors pin, and what is as normative: `name`; `program`, the canonical CBOR of the program
- * read (its identity, jlvm.md section 1), absent when it is refused; `outcome`, the vectors' `jlvm-outcome` through
+ * A record holds what the vectors pin, and what is as normative: `name`; `program`, the canonical CBOR of the program,
+ * if it reads, whatever the outcome (its identity, jlvm.md section 1), absent when it is refused; `outcome`, the vectors' `jlvm-outcome` through
  * the generated codec: `{"cbor": hex}`, or `{"error": e}` with `e` the whole error's wire form (`jlvm-errors.cddl`);
  * `gasUsed`; and `warnings`, each path preview as `[head, length]`. A line that cannot be read, a recipe that does not
  * build, an argument out of range, or an outcome the generated codec cannot hold is a {@link Fault}, typed: the runner
@@ -33,6 +35,7 @@ import {
   models,
   toHex,
   type CanonicalError,
+  type TooLarge,
   type DecodeFailure,
   type EncodeError,
   type HashErrorOf,
@@ -41,7 +44,7 @@ import {
   type TypeMismatch,
   Value,
 } from "@kd5ujc/dilf4s-core";
-import { Bindings, decode, DEFAULT_GAS_LIMIT, evaluate, NOT_A_JLVM_ERROR, parse, parseValue, toWire, type BindingsError, type JlvmError, type Outcome } from "@kd5ujc/dilf4s-jlvm";
+import { Bindings, decode, DEFAULT_GAS_LIMIT, evaluate, Input, NOT_A_JLVM_ERROR, parse, parseValue, toWire, type BindingsError, type JlvmError, type Outcome } from "@kd5ujc/dilf4s-jlvm";
 
 type Outcomes = models.jlvmVectors.JlvmOutcome;
 
@@ -67,13 +70,15 @@ interface Case {
   readonly name: string;
   readonly program: { readonly surface: string } | { readonly form: Uint8Array };
   readonly data: string;
+  /** The data given as its canonical encoding in place of its text, as a vector row's `dataCbor` gives it. */
+  readonly dataCbor: Uint8Array | undefined;
   readonly env: readonly (readonly [string, string])[];
   readonly built: readonly (readonly [string, models.jlvmVectors.BuiltValue])[];
   readonly gasLimit: bigint | undefined;
 }
 
 /** A field of a case line. */
-type Field = "name" | "program" | "form" | "data" | "env" | "built" | "gasLimit";
+type Field = "name" | "program" | "form" | "data" | "dataCbor" | "env" | "built" | "gasLimit";
 
 /** Why hex text is not bytes: core's refusal. */
 type HexError = HashErrorOf<"InvalidHex"> | TypeMismatch;
@@ -108,7 +113,7 @@ type Fault =
   | { readonly kind: "ResultEncoding"; readonly name: string; readonly cause: EncodeError | TypeMismatch }
   | { readonly kind: "NoWireView"; readonly name: string; readonly cause: JlvmError }
   | { readonly kind: "WarningEncoding"; readonly name: string; readonly cause: CanonicalError }
-  | { readonly kind: "RecordEncoding"; readonly name: string; readonly cause: CanonicalError }
+  | { readonly kind: "RecordEncoding"; readonly name: string; readonly cause: CanonicalError | TooLarge }
   | { readonly kind: "RecordRender"; readonly name: string; readonly cause: RenderError };
 
 const failure = <T, E>(error: E): Result<T, E> => ({ ok: false, error });
@@ -169,6 +174,9 @@ function read(line: string): Result<Case, Fault> {
   } else return failure({ kind: "ProgramOrForm", name: name.value });
   const data = utf8(m.get("data"), "data");
   if (!data.ok) return data;
+  const d = m.get("dataCbor");
+  const dataCbor: Result<Uint8Array | undefined, Fault> = d === undefined ? ok(undefined) : hexBytes(d, "dataCbor");
+  if (!dataCbor.ok) return dataCbor;
   const envPairs = pairs(m.get("env"), "env");
   if (!envPairs.ok) return envPairs;
   const env: (readonly [string, string])[] = [];
@@ -187,7 +195,7 @@ function read(line: string): Result<Case, Fault> {
   }
   const g = m.get("gasLimit");
   if (g !== undefined && g.kind !== "int") return failure({ kind: "GasLimitNotAnInteger" });
-  return ok({ name: name.value, program, data: data.value, env, built, gasLimit: g?.value });
+  return ok({ name: name.value, program, data: data.value, dataCbor: dataCbor.value, env, built, gasLimit: g?.value });
 }
 
 /** Every text `"$"` in `template` replaced by `inner`, which is shared, never copied. */
@@ -264,16 +272,17 @@ interface Ran {
 const refused = (form: string | undefined, e: JlvmError | TypeMismatch): Result<Ran, Fault> =>
   e.kind === "TypeMismatch" ? failure({ kind: "NotTextArgument", cause: e }) : ok({ form, outcome: failed(e) });
 
-/** The program read, its canonical form, and the outcome; a fault for a broken recipe or an argument out of range. */
-function run(c: Case): Result<Ran, Fault> {
+/** The canonical form of the program, if it reads: its identity, whatever the outcome. */
+function identity(c: Case): string | undefined {
   const read = "surface" in c.program ? parse(c.program.surface) : decode(c.program.form);
-  if (!read.ok) return refused(undefined, read.error);
-  const program = read.value;
-  const encoded = program.encode();
-  const form = encoded.ok ? toHex(encoded.value) : undefined;
-  const hex = form?.ok === true ? form.value : undefined;
-  const data = parseValue(c.data);
-  if (!data.ok) return refused(hex, data.error);
+  const encoded = read.ok ? read.value.encode() : undefined;
+  const form = encoded?.ok === true ? toHex(encoded.value) : undefined;
+  return form?.ok === true ? form.value : undefined;
+}
+
+/** The program's identity and the outcome; a fault for a broken recipe, an argument out of range or an input not read. */
+function run(c: Case): Result<Ran, Fault> {
+  const hex = identity(c);
   const env: (readonly [string, Value])[] = [];
   for (const [k, v] of c.env) {
     const x = parseValue(v);
@@ -287,7 +296,11 @@ function run(c: Case): Result<Ran, Fault> {
   }
   const bindings = Bindings.of(env);
   if (!bindings.ok) return failure({ kind: "Bindings", name: c.name, cause: bindings.error });
-  const o = evaluate(program, data.value, { env: bindings.value, gasLimit: c.gasLimit ?? DEFAULT_GAS_LIMIT });
+  const program = "surface" in c.program ? Input.text(c.program.surface) : Input.cbor(c.program.form);
+  if (!program.ok) return failure({ kind: "NotTextArgument", cause: program.error });
+  const data = c.dataCbor === undefined ? Input.text(c.data) : Input.cbor(c.dataCbor);
+  if (!data.ok) return failure({ kind: "NotTextArgument", cause: data.error });
+  const o = evaluate(program.value, data.value, { env: bindings.value, gasLimit: c.gasLimit ?? DEFAULT_GAS_LIMIT });
   return o.ok ? ok({ form: hex, outcome: o.value }) : failure({ kind: "Evaluate", name: c.name, cause: o.error });
 }
 

@@ -407,8 +407,20 @@ pub struct MapShape {
 }
 
 impl MapShape {
-    /// The shape of `keys` (in the order their values will be given): [`CanonicalError::DuplicateKey`] if a key repeats.
+    /// The shape of `keys` (in the order their values will be given): [`CanonicalError::DuplicateKey`] if a key repeats,
+    /// after [`CanonicalError::TypeMismatch`] (`ArrayLength`, from 0 to the ceiling) for more keys than a map within the
+    /// codec ceiling holds ([`crate::cbor::MAX_ENCODED_BYTES`]: each key is at least a byte), so that a shape's number
+    /// of keys is a size bound its refusals hold.
     pub fn new(keys: Vec<Text>) -> Result<Self, CanonicalError> {
+        if keys.len() > crate::cbor::MAX_ENCODED_BYTES {
+            return Err(CanonicalError::TypeMismatch {
+                reason: crate::error::SchemaReason::ArrayLength {
+                    actual: crate::error::size(keys.len()),
+                    lower: 0,
+                    upper: Some(crate::error::ceilinged(crate::cbor::MAX_ENCODED_BYTES)),
+                },
+            });
+        }
         let mut order: Vec<usize> = (0..keys.len()).collect();
         let key = |i: &usize| keys.get(*i).map_or("", Text::as_str);
         order.sort_by(|a, b| canonical_key_order(key(a), key(b)));
@@ -439,7 +451,7 @@ impl MapShape {
     /// exactly the number of keys) if the number of values is not the number of keys. O(n), and no key is compared or copied.
     pub fn map(&self, values: &[Value]) -> Result<Map, CanonicalError> {
         if values.len() != self.keys.len() {
-            let keys = crate::error::size(self.keys.len());
+            let keys = crate::error::ceilinged(self.keys.len());
             return Err(CanonicalError::TypeMismatch {
                 reason: crate::error::SchemaReason::ArrayLength {
                     actual: crate::error::size(values.len()),
@@ -494,6 +506,41 @@ impl<'a> Iterator for Entries<'a> {
 impl ExactSizeIterator for Entries<'_> {}
 
 impl FusedIterator for Entries<'_> {}
+
+/// The entries of the maps an equality walk has open on one side, in canonical key order, read from one explicit stack
+/// of pending nodes: a map opened while another is open is read to its end before the outer one goes on, so its nodes
+/// sit above the outer map's, and no map needs a stack of its own.
+#[derive(Default)]
+pub(super) struct OpenEntries<'a> {
+    /// Pending nodes: at most the tree's height per open map.
+    nodes: Vec<&'a Node>,
+}
+
+impl<'a> OpenEntries<'a> {
+    /// Opens `map`'s entries above those already open, and returns the base its entries are read from.
+    pub(super) fn open(&mut self, map: &'a Map) -> usize {
+        let base = self.nodes.len();
+        self.descend(map.root.as_deref());
+        base
+    }
+
+    /// The next entry of the map opened at `base`, or `None` once every one is read.
+    pub(super) fn next(&mut self, base: usize) -> Option<(&'a Text, &'a Value)> {
+        if self.nodes.len() <= base {
+            return None;
+        }
+        let n = self.nodes.pop()?;
+        self.descend(n.right.as_deref());
+        Some((&n.key, &n.value))
+    }
+
+    fn descend(&mut self, mut link: Option<&'a Node>) {
+        while let Some(n) = link {
+            self.nodes.push(n);
+            link = n.left.as_deref();
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -7,7 +7,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use dilf4s_core::codec::Model;
+use dilf4s_core::codec::{Model, ToCborError};
 use dilf4s_core::generated::jlvm as w;
 use dilf4s_core::hash::HashAlgorithm;
 use dilf4s_core::{CanonicalError, Preview, Value, cbor};
@@ -162,7 +162,9 @@ pub(crate) fn size(e: &Expr) -> u64 {
 
 impl Program {
     /// The size and depth bounds, then the shapes no surface text can produce, then the rendered surface's depth and
-    /// the canonical form (`Program.from`).
+    /// the canonical form, and last, the costliest, that every literal and default has a surface form
+    /// ([`crate::render::check`], which writes nothing), so [`crate::render`] never refuses a program (`Program.from`;
+    /// docs/specs/jlvm.md section 1, "Every program has a surface form").
     pub(crate) fn from(expr: Expr) -> Result<Self, JlvmError> {
         measure(&expr)?;
         check(&expr)?;
@@ -172,17 +174,19 @@ impl Program {
         }
         let program = Self { expr };
         program.canonical()?;
+        crate::render::check(&program.expr)?;
         Ok(program)
     }
 
     /// The canonical form (`shared/schemas/jlvm.cddl`).
     pub fn canonical(&self) -> Result<Value, JlvmError> {
-        w::JlvmProgram { expr: to_wire(&self.expr) }.to_value().map_err(canonical_error)
+        w::JlvmProgram { expr: to_wire(&self.expr) }.to_value_within(MAX_CANONICAL_WEIGHT).map_err(encoding_error)
     }
 
     /// The canonical CBOR encoding.
     pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, JlvmError> {
-        self.canonical().map(|v| cbor::encode(&v))
+        self.canonical()
+            .and_then(|v| cbor::encode(&v).map_err(|cause| JlvmError::limit(LimitReason::ProgramEncoding { cause })))
     }
 
     /// The program's identity: the tagged hash of its canonical form.
@@ -190,6 +194,17 @@ impl Program {
         // `taggedHash(PROGRAM_TAG, encoding)`: the tag is a constant of the grammar, so nothing about it can fail
         let tag = hash.digest(PROGRAM_TAG.as_bytes());
         self.encode().map(|bytes| hash.hash_parts(&[&tag, &tag, &bytes]))
+    }
+}
+
+/// An encoder's refusal: past its weight budget, the heaviest form a program may have, is `Limit` (`CanonicalWeight`, as
+/// a form decoded past it is); the rest as [`canonical_error`].
+pub(crate) fn encoding_error(e: ToCborError) -> JlvmError {
+    match e {
+        ToCborError::Canonical(e) => canonical_error(e),
+        ToCborError::TooLarge(t) => {
+            JlvmError::limit(LimitReason::CanonicalWeight(u64::try_from(t.limit).unwrap_or(u64::MAX)))
+        }
     }
 }
 
@@ -262,19 +277,19 @@ fn check(root: &Expr) -> Result<(), JlvmError> {
 
 // ---- the depth of the rendered surface (Parser.surfaceDepth)
 
-/// A literal value's nesting, counting only non-empty arrays and maps (as the canonical JSON parser counts a rendered
-/// value). An explicit stack.
+/// A literal value's nesting, counting every array and map, an empty one as 1 (as the canonical JSON parser counts a
+/// rendered value). An explicit stack.
 fn value_depth(v: &Value) -> u64 {
     let mut deepest = 0u64;
     let mut todo: Vec<(&Value, u64)> = alloc::vec![(v, 0)];
     while let Some((x, above)) = todo.pop() {
         match x {
-            Value::Array(a) if !a.items().is_empty() => {
+            Value::Array(a) => {
                 let here = above.saturating_add(1);
                 deepest = deepest.max(here);
                 todo.extend(a.items().iter().map(|c| (c, here)));
             }
-            Value::Map(m) if !m.is_empty() => {
+            Value::Map(m) => {
                 let here = above.saturating_add(1);
                 deepest = deepest.max(here);
                 todo.extend(m.values().map(|c| (c, here)));
@@ -333,7 +348,8 @@ fn surface_depth(root: &Expr) -> u64 {
                     _ => (&[][..], e),
                 };
                 todo.push((body, plus(l, 2)));
-                let mut own = plus(l, 2);
+                // the pairs array, even when empty
+                let mut own = plus(l, 3);
                 for pair in pairs {
                     match pair {
                         Expr::Arr(nx) if matches!(nx.as_slice(), [Expr::Lit(Value::Text(_)), _]) => {
@@ -352,7 +368,7 @@ fn surface_depth(root: &Expr) -> u64 {
             }
             Expr::Apply(_, args) => {
                 todo.extend(args.iter().map(|a| (a, plus(l, 2))));
-                if args.is_empty() { plus(l, 1) } else { plus(l, 2) }
+                plus(l, 2)
             }
             Expr::Spread(_, a) => {
                 todo.push((a, plus(l, 1)));
@@ -363,8 +379,7 @@ fn surface_depth(root: &Expr) -> u64 {
                     todo.extend(rest.iter().map(|x| (x, plus(l, 1))));
                     plus(l, 2)
                 }
-                None => l,
-                Some(_) => {
+                _ => {
                     todo.extend(items.iter().map(|x| (x, plus(l, 1))));
                     plus(l, 1)
                 }
@@ -374,7 +389,6 @@ fn surface_depth(root: &Expr) -> u64 {
                     todo.push((x, plus(l, 2)));
                     plus(l, 2)
                 }
-                [] => l,
                 fs => {
                     todo.extend(fs.iter().map(|(_, x)| (x, plus(l, 1))));
                     plus(l, 1)

@@ -17,17 +17,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # all history: the citation steps below read a pull request's merges and where their sides forked
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-          cache: sbt
+      # sbt, its launcher's boot jars and the build's dependencies (scalafmt's version too, which its configuration
+      # names), one cache this job alone writes: gas-calibration.yml and difffuzz-nightly.yml only restore it, since
+      # a partial run's cache would own the key and never be refreshed. Without an exact match, a run restores the
+      # most recent cache whose key starts `sbt-<os>-`, from its own pull request's earlier runs, then its target
+      # branch, then main, and downloads only what changed: a cold download of sbt and its dependencies is what
+      # Maven Central's rate limits (HTTP 429) fail
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.sbt
+            ~/.ivy2/cache
+            ~/.cache/coursier
+          key: >-
+            sbt-${{ runner.os }}-${{ hashFiles('lang/scala/**/*.sbt', 'lang/scala/project/build.properties',
+            'lang/scala/project/**/*.scala', 'lang/scala/.scalafmt.conf', 'lang/scala/project/.scalafmt.conf') }}
+          restore-keys: sbt-${{ runner.os }}-
       - uses: sbt/setup-sbt@20cf087132cf939c160f0e53f87ba33634003e3e # v1.5.16
       - run: python3 tools/gas/ratios.py --selftest
       - run: python3 tools/gas/plan.py --selftest
       - run: python3 tools/gas/campaign.py --selftest
       - run: python3 tools/gas/compare.py --selftest
       - run: python3 tools/gas/shape.py --selftest
+      - run: python3 tools/docs/citations.py --selftest
+      - run: python3 tools/docs/citations.py check
+      # a pull request is checked out as the merge of its head (HEAD^2) onto its target (HEAD^1). follow carries every
+      # citation through the pull request's own change, from the target whatever base.sha says. races fails a citation
+      # the pull request wrote whose code the target moved since the branch was based, and one a merge inside the
+      # branch (an integration batch) made wrong; a branch merely behind its target is not failed for the target's
+      # changes. A squash or rebase landing is checked only by this run, against the target as it was then: main's
+      # protection does not require a branch to be up to date before it lands (strict: false), and requiring it would
+      # close that gap
+      - if: github.event_name == 'pull_request'
+        run: python3 tools/docs/citations.py follow HEAD^1
+      - if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: python3 tools/docs/citations.py races HEAD^1
       # clean first: the sbt-scalafmt incremental cache can report false passes. The same run prints the JLVM's test
       # classpath, which the difffuzz job runs on
       - run: |
@@ -239,7 +270,7 @@ jobs:
           retention-days: 1
 
   # Differential fuzzing of the three JLVMs (tools/difffuzz/README.md), on what the three jobs above built: the Scala
-  # classpath, the Rust runner and the TypeScript packages, so nothing is compiled twice. First every jlvm_v2.json case,
+  # classpath, the Rust runner and the TypeScript packages, so nothing is compiled twice. First every jlvm_v3.json case,
   # each record checked against its row; then a fixed seed and count, capped at five minutes
   difffuzz:
     needs: [changes, scala, rust, typescript]
@@ -419,13 +450,13 @@ jobs:
       # which parallel tests can fill: SP1 reports that as a SIGBUS crash ("CrashDetails { signal: 7 }")
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: df -h /dev/shm
-      # --no-fail-fast: a changed guest fails the key and vector tests until zk_jlvm_v2.json is regenerated, and every
+      # --no-fail-fast: a changed guest fails the key and vector tests until zk_jlvm_v3.json is regenerated, and every
       # other test binary still runs and reports
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo test --locked --release --manifest-path host/Cargo.toml --no-fail-fast -- --nocapture --test-threads=1
       # after the build: under clippy, sp1-build skips the guest build, and the host includes the guest's ELF that the
       # build step made. The tests include tests/jlvm_call.rs: the JLVM call guest against native code, and
-      # shared/vectors/zk_jlvm_v2.json current with the guest's verifying key (a changed guest fails until the file is
+      # shared/vectors/zk_jlvm_v3.json current with the guest's verifying key (a changed guest fails until the file is
       # regenerated); a failed test does not skip these
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo clippy --locked --manifest-path host/Cargo.toml --all-targets -- -D warnings

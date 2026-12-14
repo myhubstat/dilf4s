@@ -22,6 +22,12 @@ pub(crate) fn size(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
+/// A byte limit as applied, or a schema's size bound, as an error holds it: each is at most the codec ceiling
+/// ([`crate::cbor::MAX_ENCODED_BYTES`], 2^31 - 9), which `u32` holds, so none is clamped (conformance.md section 4).
+pub(crate) fn ceilinged(n: usize) -> u32 {
+    u32::try_from(n.min(crate::cbor::MAX_ENCODED_BYTES)).unwrap_or(u32::MAX)
+}
+
 /// The widest end of a range a refusal holds exactly (conformance.md section 8).
 const MAX_EXACT_BITS: u64 = 128;
 
@@ -152,7 +158,7 @@ impl fmt::Display for End<'_> {
 }
 
 /// A size's upper end as a message names it, or nothing when unbounded.
-struct Upper(Option<u64>);
+struct Upper(Option<u32>);
 
 impl fmt::Display for Upper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -16,7 +16,7 @@ import weaver.SimpleIOSuite
 
 /**
  * The coverage gate of docs/specs/conformance.md §6 for the hash family: every case of [[HashError]] has a row in
- * `canonical_encoding_v2.json` (its domain tags, algorithm names, digest hex and expansions) that the reference refuses
+ * `canonical_encoding_v3.json` (its domain tags, algorithm names, digest hex and expansions) that the reference refuses
  * with it. The cases come from the compiler (`Mirror.SumOf`), so a kind added to `hash-errors.cddl` fails this suite
  * until a row reaches it; the rows are read through their generated models, so a row naming a kind the schema does not
  * list does not load.
@@ -29,7 +29,7 @@ object HashRefusalCoverageSuite extends SimpleIOSuite {
     constValueTuple[m.MirroredElemLabels].productIterator.map(_.toString).toList
 
   private val vectors: IO[CanonicalVectors] =
-    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "canonical_encoding_v2.json")), UTF_8)).flatMap { text =>
+    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "canonical_encoding_v3.json")), UTF_8)).flatMap { text =>
       CanonicalJson
         .parse(text)
         .flatMap(CanonicalVectors.codec.decoder.decode(_))

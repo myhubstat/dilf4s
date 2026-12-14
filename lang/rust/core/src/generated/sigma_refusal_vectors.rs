@@ -20,9 +20,9 @@ pub struct SigmaFailure {
 }
 
 impl c::Model for SigmaFailure {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("error", &c::ModelOf::<super::crypto_errors::SigmaError>::NEW, &self.error, inner)?,
         ])
     }
@@ -49,11 +49,11 @@ pub enum SigmaOutcome {
 }
 
 impl c::Model for SigmaOutcome {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::SigmaFailure(a) => c::Model::to_value_at(a, depth),
-            Self::Accepted => Ok(c::Value::text("accepted")),
-            Self::Rejected => Ok(c::Value::text("rejected")),
+            Self::SigmaFailure(a) => c::Model::to_value_at(a, at),
+            Self::Accepted => at.leaf(c::Value::text("accepted")),
+            Self::Rejected => at.leaf(c::Value::text("rejected")),
         }
     }
 
@@ -87,9 +87,9 @@ pub struct SigmaRefusal {
 }
 
 impl c::Model for SigmaRefusal {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("name", &c::Text, &self.name, inner)?,
             c::field("proposition", &HEX, &self.proposition, inner)?,
             c::field("proof", &HEX, &self.proof, inner)?,
@@ -121,11 +121,11 @@ pub struct SigmaRefusalVectors {
 }
 
 impl c::Model for SigmaRefusalVectors {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
-        c::record([
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
             c::field("spec", &c::LiteralText("docs/specs/sigma.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("cases", &c::VecOf { element: c::ModelOf::<SigmaRefusal>::NEW, min: 0, max: None }, &self.cases, inner)?,
             c::field("ergoCases", &c::VecOf { element: c::ModelOf::<SigmaOutcome>::NEW, min: 0, max: None }, &self.ergo_cases, inner)?,
             c::field("dilf4sCases", &c::VecOf { element: c::ModelOf::<SigmaOutcome>::NEW, min: 0, max: None }, &self.dilf4s_cases, inner)?,
@@ -135,7 +135,7 @@ impl c::Model for SigmaRefusalVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "cases", "ergoCases", "dilf4sCases"])?;
         fields.required("spec", &c::LiteralText("docs/specs/sigma.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         let f2 = fields.required("cases", &c::VecOf { element: c::ModelOf::<SigmaRefusal>::NEW, min: 0, max: None })?;
         let f3 = fields.required("ergoCases", &c::VecOf { element: c::ModelOf::<SigmaOutcome>::NEW, min: 0, max: None })?;
         let f4 = fields.required("dilf4sCases", &c::VecOf { element: c::ModelOf::<SigmaOutcome>::NEW, min: 0, max: None })?;

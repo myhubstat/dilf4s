@@ -112,7 +112,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
       val declaration = """export (?:interface|type) .*|export \* as [A-Za-z][A-Za-z0-9]* from .*""".r
       val loose = exported.filterNot { case (_, line) => constant.matches(line) || declaration.matches(line) }
       expect(loose.isEmpty, s"exports neither a combinator's codec, a number nor a type: ${loose.take(5).mkString(", ")}")
-        .and(expect.same(541, exported.count { case (_, line) => constant.matches(line) }))
+        .and(expect.same(583, exported.count { case (_, line) => constant.matches(line) }))
     }
   }
 
@@ -127,7 +127,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
   test("committed Rust emitter fixtures match their schemas") {
     SdkSources
       .readSchemas(SdkSources.RustFixtureSchemas)
-      .flatMap(s => IO.fromEither(SdkSources.generate(s).leftMap(e => GenError.Failure(e))))
+      .flatMap(s => IO.fromEither(SdkSources.generate(s, "lang/rust/fixtures/schemas").leftMap(e => GenError.Failure(e))))
       .flatMap(g => compare("Rust fixture", SdkSources.RustFixtureDir, ".rs", g.rust, SdkSources.RegenerateFixtures))
   }
 
@@ -163,7 +163,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
       .and(
         expect(sdks.exists(_.typescript.toMap.getOrElse("t.ts", "").contains("c.sizedMatching(\"([0-9a-f]{2})*\", 0, 8)")), "TypeScript")
       )
-      .and(expect(go.exists(_.contains("core.SizedMatching{Pattern: core.PatternHex, Lo: 0, Hi: 8}")), "Go"))
+      .and(expect(go.exists(_.contains("core.SizedMatching{Pattern: core.PatternHex, Lo: 0, Hi: core.Some(8)}")), "Go"))
       .and(expect(scala.exists(_.contains("Codec.sizedMatching(xyz.kd5ujc.core.canonical.TextPattern.Hex, 0, Some(8))")), "Scala"))
   }
 
@@ -177,6 +177,101 @@ object SdkSourcesSuite extends SimpleIOSuite {
       gen("e = a / b\na = { \"x\": e, \"y\": f }\nb = { \"z\": uint }\nf = { \"w\": uint }\n").map(_.rust.toMap.getOrElse("t.rs", ""))
     expect(out.exists(_.contains("pub x: Box<E>,")), out.map(identity).fixtureAt("the generated sources"))
       .and(expect(out.exists(_.contains("pub y: F,")), "an acyclic field is held by value"))
+  }
+
+  pureTest("Rust walks a model that holds itself with stacks of its own, and derives the rest") {
+    val out = rust("e = a / b\na = { \"x\": e, \"y\": [* e] }\nb = { \"z\": uint }\nf = { \"w\": uint }\n")
+    val walked =
+      List(
+        "impl core::clone::Clone for E {",
+        "impl core::cmp::PartialEq for E {",
+        "impl core::cmp::Eq for E {}",
+        "impl core::fmt::Debug for E {",
+        "impl core::ops::Drop for E {"
+      )
+    expect(out.exists(s => walked.forall(s.contains)), out.map(identity).fixtureAt("the generated sources"))
+      .and(expect(out.exists(!_.contains("#[derive(Clone, Debug, PartialEq, Eq)]\npub enum E")), "the choice derives none of them"))
+      .and(expect(out.exists(_.contains("fn leaf() -> Self {\n        Self::B(B { z: 0 })\n    }")), "its leaf holds none of it"))
+      .and(expect(out.exists(_.contains("#[derive(Clone, Debug, PartialEq, Eq)]\npub struct A {")), "an alternative derives them"))
+      .and(expect(out.exists(_.contains("#[derive(Clone, Debug, PartialEq, Eq)]\npub struct F {")), "an acyclic record too"))
+      .and(
+        expect.same(
+          Right(List.fill(5)(Set("E"))),
+          out.map(s =>
+            List("clone::Clone", "cmp::PartialEq", "cmp::Eq", "fmt::Debug", "ops::Drop")
+              .map(t => s"impl core::$t for (\\w+)".r.findAllMatchIn(s).map(_.group(1)).toSet)
+          )
+        )
+      )
+  }
+
+  pureTest("Rust's walks leave a value of the type where a child was: a family's kind, or an array the schema refuses") {
+    val family = rust(
+      "s-kind = \"A\" / \"B\"\ns = { \"kind\": \"A\", \"n\": uint // \"kind\": \"B\" }\nnode = { ? \"next\": node, \"status\": s }\n",
+      "t-vectors"
+    )
+    val previewed = rust(
+      "preview = { \"head\": text, \"length\": uint .le 9007199254740991 }\ns-kind = \"A\"\ns = { \"kind\": \"A\", \"p\": preview }\n" +
+      "node = { ? \"next\": node, \"status\": s }\n",
+      "t-vectors"
+    )
+    val nonEmpty = rust("node = { \"children\": [1* node] }\n")
+    def leaf(value: String) = s"fn leaf() -> Self {\n        $value\n    }"
+    expect(family.exists(_.contains(leaf("Self { next: None, status: S::B }"))), family.map(identity).fixtureAt("the family's"))
+      .and(
+        expect(
+          previewed.exists(_.contains(leaf("Self { next: None, status: S::A { p: c::Preview::of(\"\") } }"))),
+          previewed.map(identity).fixtureAt("the preview's")
+        )
+      )
+      .and(expect(nonEmpty.exists(_.contains(leaf("Self { children: Vec::new() }"))), nonEmpty.map(identity).fixtureAt("the array's")))
+  }
+
+  pureTest("Rust's equality checks a node's fields and shape, the cheap first, before it pushes the nodes it holds") {
+    val out = rust("e = a / b\na = { \"x\": e, \"t\": text, \"y\": [* e], \"z\": uint }\nb = { \"z\": uint }\n")
+    val matched =
+      "(Self::A(a), Self::A(b)) => {\n" +
+      "                let agree = a.t.len() == b.t.len() && a.y.len() == b.y.len() && a.z == b.z && a.t == b.t;\n" +
+      "                if !agree {\n" +
+      "                    return false;\n" +
+      "                }\n" +
+      "                out.push((&a.x, &b.x));\n" +
+      "                out.extend(a.y.iter().zip(&b.y));\n" +
+      "                true\n" +
+      "            }"
+    // a record: an optional text's presence and length, a scalar and an optional child's presence, then the contents
+    // of the text and of fixed bytes, which have no length to compare first
+    val record = rust("n = { ? \"label\": text, \"body\": bytes .size 32, \"count\": uint, ? \"next\": n }\n")
+    val agree =
+      "        let agree = self.label.is_some() == other.label.is_some()" +
+      " && self.label.as_ref().zip(other.label.as_ref()).is_none_or(|(v0, w0)| v0.len() == w0.len())" +
+      " && self.count == other.count && self.next.is_some() == other.next.is_some()" +
+      " && self.label == other.label && self.body == other.body;\n"
+    expect(out.exists(_.contains(matched)), out.map(identity).fixtureAt("the generated sources"))
+      .and(expect(record.exists(_.contains(agree)), record.map(identity).fixtureAt("the record's")))
+  }
+
+  pureTest("Rust refuses a cycle its walks cannot keep a stack of, as typed refusals") {
+    def refused(rule: String, why: ProfileRefusal) =
+      Left(GenError.Unsupported(rule, UnsupportedFeature.OutsideProfile(ProfileRefusal.ForLanguage(Language.Rust, why))))
+    expect
+      .same(
+        refused("t:a", ProfileRefusal.RecursionThroughSeveral(Vector(QName("t", "a"), QName("t", "b")))),
+        rust("a = { ? \"b\": b }\nb = { ? \"a\": a }\n")
+      )
+      .and(
+        expect.same(
+          refused("t:a", ProfileRefusal.RecursionThroughSeveral(Vector(QName("t", "a"), QName("t", "b"), QName("t", "u")))),
+          rust("a = { \"b\": b, \"u\": u, \"l\": [* a] }\nb = { ? \"a\": a }\nu = a / c\nc = { \"z\": uint }\n")
+        )
+      )
+      .and(expect.same(refused("t:n", ProfileRefusal.RecursionWithoutLeaf(QName("t", "n"))), rust("n = { \"next\": n }\n")))
+      .and(
+        expect.same(
+          refused("t:e", ProfileRefusal.RecursionWithoutLeaf(QName("t", "e"))),
+          rust("e = a / b\na = { \"x\": e }\nb = { \"y\": e }\n")
+        )
+      )
   }
 
   pureTest("names that collide in one language are errors there") {
@@ -324,6 +419,9 @@ object SdkSourcesSuite extends SimpleIOSuite {
     val cases = Vector(
       xFamily("uint / tstr .size -1") ->
       position(RT.Choice(Vector(uint, RT.Unsupported(UnsupportedFeature.SizeBound(Ast.Ty.Literal(Ast.Lit.IntL(-1))))))),
+      // one past the codec ceiling, 2^31 - 9: no SDK's codec holds the bound (conformance.md section 6)
+      xFamily("uint / tstr .size 2147483640") ->
+      position(RT.Choice(Vector(uint, RT.Unsupported(UnsupportedFeature.SizeBound(Ast.Ty.Literal(Ast.Lit.IntL(2147483640))))))),
       xFamily("uint / bool .regexp \"0|[1-9][0-9]*\"") ->
       position(RT.Choice(Vector(uint, RT.Unsupported(UnsupportedFeature.Control(Ast.Control.Regexp))))),
       xFamily("uint / bool")      -> position(RT.Choice(Vector(uint, RT.Prim(PrimKind.Bool)))),
@@ -341,7 +439,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
     val failure = CddlParser.parse(unparsed).swap.toOption
     def parse(e: Either[GenError, ?]) = e.swap.toOption.collect { case GenError.Parse(m, f) => (m, f) }
     cases.foldMap { case (cddl, expected) => refusedEverywhere(cddl, expected) }
-      .and(expect.same(10, cases.size))
+      .and(expect.same(11, cases.size))
       .and(
         expect.same(
           Some((4, 31, "}) .regexp \"0|[1-9][0-9]*\"", unparsed.indexOf("}) .regexp"))),
@@ -352,28 +450,41 @@ object SdkSourcesSuite extends SimpleIOSuite {
       .and(expect.same(failure.map("x-errors" -> _), parse(Main.generate(Vector("x-errors" -> unparsed), "p"))))
   }
 
-  // a size's largest end is 2^31 - 1: a sized pattern there, behind an alias and an array, is typed in every SDK; one past
-  // it is refused in every SDK
-  pureTest("a size ends at 2^31 - 1 in every SDK: a pattern sized there is a field, one past it is refused") {
+  // a size's largest end is the encoding ceiling, 2^31 - 9 (limits.cddl): a sized pattern there, behind an alias and an
+  // array, is typed in every SDK; one past it is refused in every SDK
+  pureTest("a size ends at 2^31 - 9 in every SDK: a pattern sized there is a field, one past it is refused") {
     val pattern = (end: String) => xFamily("names", s"names = [0*2 name]\nname = (text .size (0..$end)) .regexp \"0|[1-9][0-9]*\"\n")
     val sized = (end: String) => xFamily("names", s"names = [0*2 name]\nname = tstr .size (0..$end)\n")
-    val past = Ast.Ty.Range(Ast.Ty.Literal(Ast.Lit.IntL(0)), Ast.Ty.Literal(Ast.Lit.IntL(BigInt(1) << 31)), true)
-    val largest = SdkSources.generate(Vector("x-errors" -> pattern("0x7fffffff")))
+    val past = Ast.Ty.Range(Ast.Ty.Literal(Ast.Lit.IntL(0)), Ast.Ty.Literal(Ast.Lit.IntL(BigInt(2147483640))), true)
+    val largest = SdkSources.generate(Vector("x-errors" -> pattern("0x7ffffff7")))
     expect(largest.exists(_.python.toMap.get("x.py").exists(_.contains("    n: tuple[str, ...]\n"))), largest.map(_ => ()).toString)
-      .and(expect.same(Right(()), Main.generate(Vector("x-errors" -> pattern("0x7fffffff")), "p").map(_ => ())))
+      .and(expect.same(Right(()), Main.generate(Vector("x-errors" -> pattern("0x7ffffff7")), "p").map(_ => ())))
       // a pattern on a size that is no size is no pattern: the enclosing control is what is refused
       .and(
         refusedEverywhere(
-          pattern("0x80000000"),
+          pattern("0x7ffffff8"),
           xRefusal("name", ProfileRefusal.FieldTypeInPosition(RT.Unsupported(UnsupportedFeature.Control(Ast.Control.Regexp))))
         )
       )
       .and(
         refusedEverywhere(
-          sized("0x80000000"),
+          sized("0x7ffffff8"),
           xRefusal("name", ProfileRefusal.FieldTypeInPosition(RT.Unsupported(UnsupportedFeature.SizeBound(past))))
         )
       )
+  }
+
+  // an array's occurrence is a size too: its bounds are read whole, never narrowed first, so a bound past 32 bits does
+  // not wrap into one; past the ceiling, or a least count over the greatest, it is refused in every SDK
+  pureTest("an array occurrence is a size: up to 2^31 - 9 in every SDK, anything else refused, never wrapped") {
+    val array = (occ: String) => xFamily("names", s"names = [$occ uint]\n")
+    val occurrence = (min: BigInt, max: Option[BigInt]) => xRefusal("names", ProfileRefusal.ArrayOccurrence(Ast.Occ(min, max)))
+    val ceiling = BigInt(2147483639)
+    expect(SdkSources.generate(Vector("x-errors" -> array("0*2147483639"))).isRight, "the ceiling")
+      .and(refusedEverywhere(array("0*2147483640"), occurrence(0, Some(ceiling + 1))))
+      .and(refusedEverywhere(array("0*4294967296"), occurrence(0, Some(BigInt(1) << 32))))
+      .and(refusedEverywhere(array("2147483640*"), occurrence(ceiling + 1, None)))
+      .and(refusedEverywhere(array("2*1"), occurrence(2, Some(1))))
   }
 
   // the Python reader's own refusal tests, now the profile's: each case's exact refusal, the same in every SDK
@@ -653,14 +764,18 @@ object SdkSourcesSuite extends SimpleIOSuite {
         expect(
           scala.exists(
             _.contains(
-              "  lazy val codec: Codec[E] = Codec(\n    {\n      case a: E.Bad =>\n        Codec.record(List(\n" +
-              "          Codec.field(\"kind\", Codec.text, \"Bad\"),\n" +
-              "          Codec.field(\"what\", Codec.matching(xyz.kd5ujc.core.canonical.TextPattern.Hex), a.what),\n" +
-              "          Codec.optionalField(\"count\", Codec.intIn(0, 10), a.count)\n        ))\n      case E.Gone =>\n" +
-              "        Codec.record(List(\n          Codec.field(\"kind\", Codec.text, \"Gone\")\n        ))"
+              "  private lazy val field_Bad_what: Codec[String] = Codec.matching(xyz.kd5ujc.core.canonical.TextPattern.Hex)\n" +
+              "  private lazy val field_Bad_count: Codec[Int] = Codec.intIn(0, 10)\n" +
+              "  private lazy val field_Hit_r: Codec[p.t.Refusal] = Codec.defer(p.t.Refusal.codec)\n" +
+              "  lazy val codec: Codec[E] = Codec.leveled(\n    (value, level) =>\n      value match {\n        case a: E.Bad =>\n" +
+              "          Codec.record(level)(inner => List(\n" +
+              "            Codec.field(\"kind\", Codec.text, \"Bad\", inner),\n" +
+              "            Codec.field(\"what\", field_Bad_what, a.what, inner),\n" +
+              "            Codec.optionalField(\"count\", field_Bad_count, a.count, inner)\n          ))\n        case E.Gone =>\n" +
+              "          Codec.record(level)(inner => List(\n            Codec.field(\"kind\", Codec.text, \"Gone\", inner)\n          ))"
             )
           ),
-          "the Scala encoder: the kind, then the fields"
+          "the Scala encoder: each built field codec built once by the companion, then the kind, then the fields"
         )
       )
       .and(
@@ -696,7 +811,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
         expect(
           rust.exists(
             _.contains(
-              "            Self::Bad { what: a0, count: a1 } => c::record([\n" +
+              "            Self::Bad { what: a0, count: a1 } => inner.record([\n" +
               "                c::field(\"kind\", &c::LiteralText(\"Bad\"), &(), inner)?,\n" +
               "                c::field(\"what\", &c::Matching(c::TextPattern::Hex), a0, inner)?,\n" +
               "                c::optional_field(\"count\", &c::U32In { lo: 0, hi: 10 }, a1.as_ref(), inner)?,\n            ]),"
@@ -848,7 +963,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
       )
       .and(expect(rust.exists(s => !s.contains("pub struct Preview")), "no Rust Preview type"))
       .and(expect(rust.exists(_.contains("                c::field(\"name\", &c::Previewed, a0, inner)?,\n")), "the Rust preview codec"))
-      .and(expect(scala.exists(_.contains("Codec.field(\"name\", Codec.preview, a.name)")), "the Scala preview codec"))
+      .and(expect(scala.exists(_.contains("Codec.field(\"name\", Codec.preview, a.name, inner)")), "the Scala preview codec"))
       .and(expect(ts.exists(_.contains("name: c.required(\"name\", c.preview)")), "the TypeScript preview codec"))
       .and(
         expect(

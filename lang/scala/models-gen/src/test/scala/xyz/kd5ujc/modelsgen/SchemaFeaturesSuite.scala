@@ -219,7 +219,8 @@ object SchemaFeaturesSuite extends FunSuite {
     val out = gen(nested)
     has(out, _.scala, "final case class P(cause: p.t.Inner) extends Outer")
       .and(has(out, _.scala, "final case class Q(maybe: Option[p.t.Inner], tag: BigInt) extends Outer"))
-      .and(has(out, _.scala, "Codec.field(\"cause\", Codec.defer(p.t.Inner.codec), a.cause)"))
+      .and(has(out, _.scala, "  private lazy val field_P_cause: Codec[p.t.Inner] = Codec.defer(p.t.Inner.codec)\n"))
+      .and(has(out, _.scala, "Codec.field(\"cause\", field_P_cause, a.cause, inner)"))
       .and(has(out, _.rust, "        cause: Inner,"))
       .and(has(out, _.rust, "Self::P { cause: a0 } => write!(f, \"P (cause: {a0})\"),"))
       .and(has(out, _.ts, "| { readonly kind: \"P\"; readonly cause: Inner }"))
@@ -253,7 +254,8 @@ object SchemaFeaturesSuite extends FunSuite {
     val out = gen(bounded)
     def family(field: String) = "k = \"x\" / \"y\"\ne-kind = \"A\" / \"B\"\ne = { \"kind\": \"A\", " + field + " // \"kind\": \"B\" }\n"
     has(out, _.scala, "final case class A(ks: Vector[p.t.K], ns: Option[Vector[Int]]) extends E")
-      .and(has(out, _.scala, "Codec.field(\"ks\", Codec.vector(Codec.defer(p.t.K.codec), 1, Some(3)), a.ks)"))
+      .and(has(out, _.scala, "  private lazy val field_A_ks: Codec[Vector[p.t.K]] = Codec.vector(Codec.defer(p.t.K.codec), 1, Some(3))\n"))
+      .and(has(out, _.scala, "Codec.field(\"ks\", field_A_ks, a.ks, inner)"))
       .and(has(out, _.scala, "final case class B(ps: Vector[xyz.kd5ujc.core.canonical.Preview]) extends E"))
       .and(has(out, _.rust, "        ks: Vec<K>,"))
       .and(has(out, _.rust, "        ns: Option<Vec<u32>>,"))
@@ -302,7 +304,8 @@ object SchemaFeaturesSuite extends FunSuite {
     def through(b: String) = refusal("a-vectors" -> row, "b" -> s";# import a-vectors as v\n$b")
     val reached = ProfileRefusal.ErrorFamilyReached(QName("a-vectors", "failure"))
     has(out, _.scala, "final case class Row(error: Failure, errors: Vector[Failure], named: CanonicalEntries[Failure])")
-      .and(has(out, _.scala, "Codec.field(\"error\", Codec.defer(Failure.codec), a.error)"))
+      .and(has(out, _.scala, "  private lazy val field_error: Codec[Failure] = Codec.defer(Failure.codec)\n"))
+      .and(has(out, _.scala, "Codec.field(\"error\", field_error, a.error, inner)"))
       .and(has(out, _.rust, "    pub error: Failure,"))
       .and(has(out, _.rust, "c::field(\"error\", &c::ModelOf::<Failure>::NEW, &self.error, inner)?,"))
       .and(has(out, _.ts, "  error: c.required(\"error\", c.defer(() => Failure)),"))
@@ -458,7 +461,7 @@ object SchemaFeaturesSuite extends FunSuite {
     has(out, _.scala, "final case class Canonical(n: Int) extends X")
       .and(has(out, _.scala, "  given xyz.kd5ujc.core.canonical.Canonical[X] = codec.canonical"))
       .and(has(out, _.scala, "      case a: X.Canonical =>"))
-      .and(has(out, _.scala, "import xyz.kd5ujc.core.canonical.{CanonicalValue, Codec}\n"))
+      .and(has(out, _.scala, "import xyz.kd5ujc.core.canonical.{Codec}\n"))
       .and(
         expect(
           Main

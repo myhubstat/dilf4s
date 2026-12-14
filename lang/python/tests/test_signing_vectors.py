@@ -1,4 +1,4 @@
-"""`shared/vectors/signing_v2.json` through the Python API: every scheme signs and verifies byte for byte, every verdict
+"""`shared/vectors/signing_v3.json` through the Python API: every scheme signs and verifies byte for byte, every verdict
 and refusal, key decoding, BIP-39, SLIP-10, BIP-32, Icarus and path strictness."""
 
 from typing import Final, assert_never, get_args
@@ -28,6 +28,8 @@ from dilf4s.signing import (
     bls_fast_aggregate_verify,
     bls_pop_verify,
     decode_verifying_key,
+    ecrecover_address,
+    eth_address_of_key,
     icarus_public_child,
     mnemonic_from_entropy,
     mnemonic_to_entropy,
@@ -48,10 +50,11 @@ from tests.support import (
     load,
     mismatch,
     ok,
+    refusal,
     untyped,
 )
 
-VECTORS: Final = load("signing_v2.json")
+VECTORS: Final = load("signing_v3.json")
 RANDOMISED: Final = {"BIP-340", "secp256k1-tagged-Schnorr", "ristretto255-Schnorr"}
 
 
@@ -588,3 +591,56 @@ def test_a_separator_is_read_by_its_own_code_points() -> None:
         word_list_reason.Separator(), None
     )
     assert ok(WordList.of(english, Raising("\u3000")), "one code point").separator == "\u3000"
+
+
+def recovered(c: Json) -> Json:
+    """An `ecrecover` recovery as its row records it: the address, `noKey`, or the whole refusal."""
+    match ecrecover_address(bytes.fromhex(c["digest"]), bytes.fromhex(c["signature"])):
+        case Ok(bytes() as address):
+            return {"address": address.hex()}
+        case Ok(None):
+            return "noKey"
+        case Err(e):
+            return refusal(e)
+
+
+def addressed(c: Json) -> Json:
+    """A public key's address as its row records it: the address, or the whole refusal."""
+    match eth_address_of_key(bytes.fromhex(c["publicKey"])):
+        case Ok(address):
+            return {"address": address.hex()}
+        case Err(e):
+            return refusal(e)
+
+
+def test_ecrecover_recoveries_and_addresses() -> None:
+    section = VECTORS["ecrecover"]
+    recoveries = failures(section["recoveries"], lambda c: differs(c["name"], "recovery", c["result"], recovered(c)))
+    keys = failures(section["publicKeys"], lambda c: differs(c["name"], "address", c["result"], addressed(c)))
+    assert (recoveries, keys) == (38, 34), "the recovery and public-key rows"
+
+
+def test_eip2333_test_cases_and_refusals() -> None:
+    section = VECTORS["eip2333"]
+
+    def case(c: Json) -> Mismatch | None:
+        master = ok(SigningKey.bls_derive_master(bytes.fromhex(c["seed"])), "master")
+        child = ok(master.bls_derive_child(c["childIndex"]), "child")
+        keys = {"masterKey": master.to_bytes().hex(), "childKey": child.to_bytes().hex()}
+        return differs(c["seed"], "keys", {k: c[k] for k in keys}, keys)
+
+    def master(c: Json) -> Mismatch | None:
+        got = as_row(err(SigningKey.bls_derive_master(bytes.fromhex(c["seed"])), c["name"]))
+        return differs(c["name"], "master refusal", c["error"], got)
+
+    def child(c: Json) -> Mismatch | None:
+        parent = ok(SigningKey.from_bytes("BLS12-381-PoP", bytes.fromhex(c["parentKey"])), "parent")
+        got = as_row(err(parent.bls_derive_child(c["childIndex"]), c["name"]))
+        return differs(c["name"], "child refusal", c["error"], got)
+
+    counts = (
+        failures(section["cases"], case),
+        failures(section["masterRefusals"], master),
+        failures(section["childRefusals"], child),
+    )
+    assert counts == (4, 2, 3), "EIP-2333's test cases, and the master-key and child-key refusals"

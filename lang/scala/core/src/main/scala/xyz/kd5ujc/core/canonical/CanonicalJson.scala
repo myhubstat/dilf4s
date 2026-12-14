@@ -49,7 +49,16 @@ object CanonicalJson {
 
   /** [[parse]] building maps, and checking for repeated member names, in `keys`'s order: production passes [[KeyOrder.Default]]. */
   private[canonical] def parse(text: String, maxScale: Int, keys: KeyOrder): Either[CanonicalError, CanonicalValue] =
-    run(text, maxScale, keys, ExpectValue(0, Nil, 0), 0L)
+    Metered.unlimited(run(text, maxScale, keys, Allowance.Unlimited, ExpectValue(0, Nil, 0), 0L, ()))
+
+  /**
+   * [[parse]] at the full scale bound, taking each number's exponent charge ([[InputCharge.Exponent]], its magnitude in
+   * the budget's units) from `left` once the number's text has passed its checks and before it is converted: the first
+   * charge `allowance` refuses stops the read there, and a refusal of the text keeps what the charges before it left
+   * (docs/specs/jlvm.md §7, "Inputs and results"). A number with no exponent, or an exponent of 0, asks for none.
+   */
+  def parseMetered[A, S](text: String, allowance: Allowance[A, S], left: A): Metered[S, A, CanonicalValue] =
+    run(text, MaxScale, KeyOrder.Default, allowance, ExpectValue(0, Nil, 0), 0L, left)
 
   sealed private trait Frame
   final private case class InArray(acc: Vector[CanonicalValue]) extends Frame
@@ -63,89 +72,121 @@ object CanonicalJson {
   final private case class Deliver(value: CanonicalValue, pos: Int, stack: List[Frame], depth: Int) extends Step
 
   @tailrec
-  private def run(s: String, maxScale: Int, keys: KeyOrder, step: Step, spent: Long): Either[CanonicalError, CanonicalValue] =
+  private def run[A, S](
+    s:         String,
+    maxScale:  Int,
+    keys:      KeyOrder,
+    allowance: Allowance[A, S],
+    step:      Step,
+    spent:     Long,
+    left:      A
+  ): Metered[S, A, CanonicalValue] =
     step match {
       case ExpectValue(p0, stack, depth) =>
         val p = skipWs(s, p0)
         charAt(s, p) match {
           // a container opened inside MaxDepth open ones is refused at its bracket, an empty one too
           // (canonical-encoding.md section 3): the first fault in reading order
-          case Some('{' | '[') if depth >= MaxDepth => DepthExceeded(MaxDepth).asLeft
+          case Some('{' | '[') if depth >= MaxDepth => Metered.Refused(DepthExceeded(MaxDepth), left)
           case Some('{') =>
             val q = skipWs(s, p + 1)
-            if (charAt(s, q).contains('}')) run(s, maxScale, keys, Deliver(EmptyMap, q + 1, stack, depth), spent)
-            else run(s, maxScale, keys, ExpectKey(q, Vector.empty, CanonicalKeys.emptyIn(keys), stack, depth + 1), spent)
+            if (charAt(s, q).contains('}')) run(s, maxScale, keys, allowance, Deliver(EmptyMap, q + 1, stack, depth), spent, left)
+            else run(s, maxScale, keys, allowance, ExpectKey(q, Vector.empty, CanonicalKeys.emptyIn(keys), stack, depth + 1), spent, left)
           case Some('[') =>
             val q = skipWs(s, p + 1)
-            if (charAt(s, q).contains(']')) run(s, maxScale, keys, Deliver(EmptyArray, q + 1, stack, depth), spent)
-            else run(s, maxScale, keys, ExpectValue(q, InArray(Vector.empty) :: stack, depth + 1), spent)
+            if (charAt(s, q).contains(']')) run(s, maxScale, keys, allowance, Deliver(EmptyArray, q + 1, stack, depth), spent, left)
+            else run(s, maxScale, keys, allowance, ExpectValue(q, InArray(Vector.empty) :: stack, depth + 1), spent, left)
           case Some(_) =>
             scalar(s, p, maxScale, spent) match {
-              case Right((v, next, now)) => run(s, maxScale, keys, Deliver(v, next, stack, depth), now)
-              case Left(e)               => e.asLeft
+              case Right(Lexed.Ready(v, next)) => run(s, maxScale, keys, allowance, Deliver(v, next, stack, depth), spent, left)
+              case Right(Lexed.Number(n))      =>
+                // the exponent's charge after the number's text checks and before it is converted (docs/specs/jlvm.md §7)
+                val charged = if (n.magnitude == 0L) Right(left) else allowance.take(left, InputCharge.Exponent(n.magnitude))
+                charged match {
+                  case Left(stop) => Metered.Exhausted(stop)
+                  case Right(now) =>
+                    converted(n, maxScale) match {
+                      case Right(v) => run(s, maxScale, keys, allowance, Deliver(v, n.end, stack, depth), n.total, now)
+                      case Left(e)  => Metered.Refused(e, now)
+                    }
+                }
+              case Left(e) => Metered.Refused(e, left)
             }
-          case None => syntax(p, JsonSyntaxReason.ExpectedValue).asLeft
+          case None => Metered.Refused(syntax(p, JsonSyntaxReason.ExpectedValue), left)
         }
 
       case ExpectKey(p0, acc, seen, stack, depth) =>
         val p = skipWs(s, p0)
-        if (!charAt(s, p).contains('"')) syntax(p, JsonSyntaxReason.ExpectedMemberName).asLeft
+        if (!charAt(s, p).contains('"')) Metered.Refused(syntax(p, JsonSyntaxReason.ExpectedMemberName), left)
         else
           string(s, p) match {
-            case Left(e)                               => e.asLeft
-            case Right((key, _)) if seen.contains(key) => DuplicateKey(Preview.of(key)).asLeft
+            case Left(e)                               => Metered.Refused(e, left)
+            case Right((key, _)) if seen.contains(key) => Metered.Refused(DuplicateKey(Preview.of(key)), left)
             case Right((key, next)) =>
               val colon = skipWs(s, next)
-              if (!charAt(s, colon).contains(':')) syntax(colon, JsonSyntaxReason.ExpectedColon).asLeft
-              else run(s, maxScale, keys, ExpectValue(colon + 1, InObject(acc, seen.added(key), key) :: stack, depth), spent)
+              if (!charAt(s, colon).contains(':')) Metered.Refused(syntax(colon, JsonSyntaxReason.ExpectedColon), left)
+              else
+                run(s, maxScale, keys, allowance, ExpectValue(colon + 1, InObject(acc, seen.added(key), key) :: stack, depth), spent, left)
           }
 
       case Deliver(v, p0, Nil, _) =>
         val p = skipWs(s, p0)
-        Either.cond(p == s.length, v, syntax(p, JsonSyntaxReason.TrailingContent))
+        if (p == s.length) Metered.Read(v, left) else Metered.Refused(syntax(p, JsonSyntaxReason.TrailingContent), left)
 
       case Deliver(v, p0, InArray(acc) :: rest, depth) =>
         val p = skipWs(s, p0)
         charAt(s, p) match {
-          case Some(',') => run(s, maxScale, keys, ExpectValue(p + 1, InArray(acc :+ v) :: rest, depth), spent)
+          case Some(',') => run(s, maxScale, keys, allowance, ExpectValue(p + 1, InArray(acc :+ v) :: rest, depth), spent, left)
           case Some(']') =>
             CanonicalValue.array(acc :+ v) match {
-              case Right(arr) => run(s, maxScale, keys, Deliver(arr, p + 1, rest, depth - 1), spent)
-              case Left(e)    => e.asLeft
+              case Right(arr) => run(s, maxScale, keys, allowance, Deliver(arr, p + 1, rest, depth - 1), spent, left)
+              case Left(e)    => Metered.Refused(e, left)
             }
-          case _ => syntax(p, JsonSyntaxReason.ExpectedCommaOrBracket).asLeft
+          case _ => Metered.Refused(syntax(p, JsonSyntaxReason.ExpectedCommaOrBracket), left)
         }
 
       case Deliver(v, p0, InObject(acc, seen, key) :: rest, depth) =>
         val p = skipWs(s, p0)
         charAt(s, p) match {
-          case Some(',') => run(s, maxScale, keys, ExpectKey(p + 1, acc :+ (key -> v), seen, rest, depth), spent)
+          case Some(',') => run(s, maxScale, keys, allowance, ExpectKey(p + 1, acc :+ (key -> v), seen, rest, depth), spent, left)
           case Some('}') =>
             CanonicalValue.map(acc :+ (key -> v), keys) match {
-              case Right(m) => run(s, maxScale, keys, Deliver(m, p + 1, rest, depth - 1), spent)
-              case Left(e)  => e.asLeft
+              case Right(m) => run(s, maxScale, keys, allowance, Deliver(m, p + 1, rest, depth - 1), spent, left)
+              case Left(e)  => Metered.Refused(e, left)
             }
-          case _ => syntax(p, JsonSyntaxReason.ExpectedCommaOrBrace).asLeft
+          case _ => Metered.Refused(syntax(p, JsonSyntaxReason.ExpectedCommaOrBrace), left)
         }
     }
 
-  /** A scalar, and what the text has spent on exponents once it is read. */
-  private def scalar(s: String, p: Int, maxScale: Int, spent: Long): Either[CanonicalError, (CanonicalValue, Int, Long)] =
+  /** A scalar read: a value with where it ends, or a number whose text has passed its checks, not yet converted. */
+  private enum Lexed {
+    case Ready(value: CanonicalValue, end: Int)
+    case Number(checked: Checked)
+  }
+
+  /**
+   * A number's text, checked: its digits (`unscaled`, signed) and scale, where it starts and ends, its exponent's
+   * magnitude in the budget's units, and what the text has spent on exponents once it is read.
+   */
+  final private case class Checked(unscaled: String, negative: Boolean, scale: Int, start: Int, end: Int, magnitude: Long, total: Long)
+
+  /** A scalar, read as far as its conversion. */
+  private def scalar(s: String, p: Int, maxScale: Int, spent: Long): Either[CanonicalError, Lexed] =
     charAt(s, p) match {
-      case Some('"')                             => string(s, p).flatMap { case (v, next) => text(v).map(t => (t, next, spent)) }
-      case Some('t') if s.startsWith("true", p)  => (True, p + 4, spent).asRight
-      case Some('f') if s.startsWith("false", p) => (False, p + 5, spent).asRight
-      case Some('n') if s.startsWith("null", p)  => (CNull, p + 4, spent).asRight
-      case Some(c) if c == '-' || isDigit(c)     => parseNumber(s, p, maxScale, spent)
+      case Some('"')                             => string(s, p).flatMap { case (v, next) => text(v).map(Lexed.Ready(_, next)) }
+      case Some('t') if s.startsWith("true", p)  => Lexed.Ready(True, p + 4).asRight
+      case Some('f') if s.startsWith("false", p) => Lexed.Ready(False, p + 5).asRight
+      case Some('n') if s.startsWith("null", p)  => Lexed.Ready(CNull, p + 4).asRight
+      case Some(c) if c == '-' || isDigit(c)     => parseNumber(s, p, maxScale, spent).map(Lexed.Number(_))
       case _                                     => syntax(p, JsonSyntaxReason.ExpectedValue).asLeft
     }
 
   /**
-   * `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, converted exactly. Its digits are counted, then its scale
-   * bounded, then its exponent charged to the text's budget ([[MaxJsonExponents]], `spent` so far), before any
-   * conversion. A refusal describes the number by its length and offset, never its text, whose size the caller chose.
+   * `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, checked before any conversion: its digits counted, then its
+   * scale bounded, then its exponent charged to the text's budget ([[MaxJsonExponents]], `spent` so far). A refusal
+   * describes the number by its length and offset, never its text, whose size the caller chose.
    */
-  private def parseNumber(s: String, p: Int, maxScale: Int, spent: Long): Either[CanonicalError, (CanonicalValue, Int, Long)] = {
+  private def parseNumber(s: String, p: Int, maxScale: Int, spent: Long): Either[CanonicalError, Checked] = {
     val negative = charAt(s, p).contains('-')
     val intStart = if (negative) p + 1 else p
     val intEnd = digits(s, intStart)
@@ -174,25 +215,27 @@ object CanonicalJson {
       val exponent = if (hasExp && charAt(s, fracEnd + 1).contains('-')) -BigInt(magnitude) else BigInt(magnitude)
       val scale = BigInt(fracDigits.length) - exponent
       // its exponent's magnitude, at most one past the largest scale: what it may add to the value's digits
-      val total = spent + magnitude.min(MaxScale.toLong + 1)
+      val units = magnitude.min(MaxScale.toLong + 1)
+      val total = spent + units
       if (scale.abs > BigInt(maxScale)) {
         val saturated = scale.max(BigInt(Int.MinValue)).min(BigInt(Int.MaxValue)).toInt
         described(Some(NumberBound.Scale(saturated, maxScale.toLong))).asLeft
       } else if (total > MaxJsonExponents) described(Some(NumberBound.Exponents(total, MaxJsonExponents))).asLeft
-      else {
-        val unscaled = BigInt(intDigits + fracDigits) * (if (negative) -1 else 1)
-        // the digit and scale bounds keep the work bounded, not the value: an integer of 10,000 digits can be wider than
-        // CanonicalValue.MaxIntegerBits (9e9999, 10,000 nines), and so can a rational's parts (0.000...1 at scale
-        // 10,000, whose denominator is 10^10000), and number refuses them
-        Ratio
-          .fromDecimal(unscaled, scale.toInt, maxScale)
-          .leftMap(e => described(NumberBounds.of(e)))
-          .flatMap(r => number(r).map((_, end, total)))
-      }
+      else Checked(intDigits + fracDigits, negative, scale.toInt, p, end, units, total).asRight
     }
   }
 
-  /** Parses a JSON string starting at the opening quote; escapes may produce unpaired surrogates, rejected by the caller. */
+  /**
+   * A checked number, converted exactly. The digit and scale bounds keep the work bounded, not the value: an integer of
+   * 10,000 digits can be wider than CanonicalValue.MaxIntegerBits (9e9999, 10,000 nines), and so can a rational's parts
+   * (0.000...1 at scale 10,000, whose denominator is 10^10000), and number refuses them.
+   */
+  private def converted(n: Checked, maxScale: Int): Either[CanonicalError, CanonicalValue] = {
+    def described(bound: Option[NumberBound]): CanonicalError = InvalidNumber(Some((n.end - n.start).toLong), Some(n.start.toLong), bound)
+    val unscaled = BigInt(n.unscaled) * (if (n.negative) -1 else 1)
+    Ratio.fromDecimal(unscaled, n.scale, maxScale).leftMap(e => described(NumberBounds.of(e))).flatMap(number)
+  }
+
   private def string(s: String, open: Int): Either[CanonicalError, (String, Int)] = {
     @tailrec
     def go(i: Int, segment: Int, acc: Vector[String]): Either[CanonicalError, (String, Int)] =
@@ -256,6 +299,36 @@ object CanonicalJson {
       case scala.Some(_)                 => r.value.toDecimalString.toRight(nonTerminating).flatMap(within)
     }
 
+  /**
+   * Whether [[rationalText]] writes `r`, decided without writing a digit: the refusal it gives, or none. The scale comes
+   * from the denominator's factors, as there; the decimal of `n/d` at scale `s` has the digits of `|n| 10^s / d`, at
+   * most [[MaxDigits]] exactly when `|n| 10^s < d 10^MaxDigits`, which bit lengths decide unless the two sides are
+   * within about two bits of each other, and one product of powers of ten decides otherwise. So a value's numbers can be
+   * checked for a JSON form in time that never grows with the digits they would write.
+   */
+  private[kd5ujc] def rationalWithin(r: CRational): Either[CanonicalError, Unit] =
+    r.value.decimalScale match {
+      case scala.None                    => nonTerminating.asLeft
+      case scala.Some(s) if s > MaxScale => overLong.asLeft
+      case scala.Some(s) =>
+        val common = math.min(s, MaxDigits)
+        Either.cond(scaledBelow(r.value.numerator.abs, s - common, r.value.denominator, MaxDigits - common), (), overLong)
+    }
+
+  // log2(10) in millionths, rounded down and up: the bits per decimal digit, bracketed
+  private val MicroBitsPerDigitLow: Long = 3321928L
+  private val MicroBitsPerDigitHigh: Long = 3321929L
+
+  // whether a 10^i < b 10^j, for positive a and b: log2(x 10^k) lies in [bits(x) - 1 + k log2 10, bits(x) + k log2 10),
+  // so the bit lengths decide it unless those ranges overlap, and the products are compared only then
+  private def scaledBelow(a: BigInt, i: Int, b: BigInt, j: Int): Boolean = {
+    def low(x:  BigInt, k: Int): Long = (x.bitLength - 1).toLong * 1000000L + k.toLong * MicroBitsPerDigitLow
+    def high(x: BigInt, k: Int): Long = x.bitLength.toLong * 1000000L + k.toLong * MicroBitsPerDigitHigh
+    if (high(a, i) <= low(b, j)) true
+    else if (low(a, i) >= high(b, j)) false
+    else a * BigInt(10).pow(i) < b * BigInt(10).pow(j)
+  }
+
   // the digits of `text`, a plain decimal, leading zeros aside, and the digits after its point
   private def within(text: String): Either[CanonicalError, String] = {
     val unsigned = text.stripPrefix("-")
@@ -268,12 +341,13 @@ object CanonicalJson {
   // ------------------------------------------------------------------ render (display view)
 
   /**
-   * The longest JSON [[render]] writes, in UTF-8 bytes: 2^29 - 24, the TypeScript SDK's ceiling too. Each UTF-16 unit
-   * of the text is at least one UTF-8 byte; the builder may hold twice the text's units (it doubles as it grows) at two
-   * bytes each once a unit past Latin-1 arrives, so it never asks for more than about 2^31 - 92 bytes, within the JVM's
-   * largest array: rendering never throws for want of an array that size.
+   * The longest JSON [[render]] writes, in UTF-8 bytes: 2^29 - 24 (`canonical-max-render-bytes`), the rendering ceiling
+   * of every SDK (docs/specs/conformance.md §4). Each UTF-16 unit of the text is at least one UTF-8 byte; the builder may
+   * hold twice the text's units (it doubles as it grows) at two bytes each once a unit past Latin-1 arrives, so it never
+   * asks for more than about 2^31 - 92 bytes, within the JVM's largest array: rendering never throws for want of an
+   * array that size.
    */
-  val MaxRenderBytes: Long = (1L << 29) - 24
+  val MaxRenderBytes: Int = xyz.kd5ujc.models.limits.CanonicalMaxRenderBytes
 
   /** Why a value was not rendered within a limit: JSON cannot represent it, or its JSON is longer than the limit. */
   sealed trait RenderError extends Product with Serializable
@@ -284,7 +358,7 @@ object CanonicalJson {
     final case class Canonical(error: CanonicalError) extends RenderError
 
     /** The JSON is longer than `limit` UTF-8 bytes (docs/specs/conformance.md §4: the limit alone, nothing measured). */
-    final case class TooLarge(limit: Long) extends RenderError
+    final case class TooLarge(limit: Int) extends RenderError
   }
 
   /**
@@ -317,12 +391,12 @@ object CanonicalJson {
     write(List(Pending.Node(value)), Written(new java.lang.StringBuilder, 0L, budget(maxBytes)), hexBytes = true)(using TextSink.builder)
       .map(_.toString)
 
-  /** A caller's limit as it is applied: from 0 to [[MaxRenderBytes]]. */
-  private def budget(maxBytes: Long): Long = maxBytes.max(0L).min(MaxRenderBytes)
+  /** A caller's limit as it is applied: from 0 to [[MaxRenderBytes]], which an `Int` holds. */
+  private def budget(maxBytes: Long): Int = maxBytes.max(0L).min(MaxRenderBytes).toInt
 
   /**
-   * Where rendered text goes, as a state `S` threaded through every write, as [[ByteSink]] is for bytes: the renderer
-   * uses each state once, passing on the one a write returns, so a sink may append in place.
+   * Where rendered text goes, as a state `S` threaded through every write: the renderer uses each state once, passing
+   * on the one a write returns, so a sink may append in place.
    */
   private[canonical] trait TextSink[S] {
 
@@ -348,7 +422,7 @@ object CanonicalJson {
   }
 
   /** The sink's state, the UTF-8 bytes written to it, and the limit. */
-  final private case class Written[S](s: S, used: Long, max: Long) {
+  final private case class Written[S](s: S, used: Long, max: Int) {
     def left: Long = max - used
     def refused: RenderError = RenderError.TooLarge(max)
 

@@ -9,8 +9,9 @@
 import { twosAndFives } from "./bigint.js";
 import { byteLimit, Meter } from "./budget.js";
 import { argumentType, typeMismatch, type CanonicalError, type JsonSyntaxReason, type NotJson, type RenderError, type TypeMismatch } from "./error.js";
-import { CANONICAL_MAX_DIGITS, CANONICAL_MAX_JSON_EXPONENTS, CANONICAL_MAX_SCALE } from "./generated/limits.js";
+import { CANONICAL_MAX_DIGITS, CANONICAL_MAX_JSON_EXPONENTS, CANONICAL_MAX_RENDER_BYTES, CANONICAL_MAX_SCALE } from "./generated/limits.js";
 import { KeySet } from "./keyset.js";
+import { exhaustedRead, refusedRead, UNLIMITED, unlimitedRead, type Allowance, type Stopped } from "./metering.js";
 import { Preview } from "./preview.js";
 import { err, ok, type Result } from "./result.js";
 import { arrayOfValues, BoolValue, codePointView, IntValue, isValue, mapOfValues, MAX_DEPTH, NullValue, RationalValue, TextValue, type Entry, type Value } from "./value.js";
@@ -58,16 +59,37 @@ export function parse(text: string, maxScale: number = DEFAULT_MAX_SCALE): Resul
   if (maxScale < 0 || maxScale > DEFAULT_MAX_SCALE) {
     return err(typeMismatch({ kind: "ScaleBound", actual: Math.max(-2147483648, Math.min(maxScale, 2147483647)), maximum: DEFAULT_MAX_SCALE }));
   }
-  return new Parser(text, maxScale).run();
+  return unlimitedRead(new Parser(text, maxScale, UNLIMITED).run());
 }
 
-class Parser {
+/**
+ * {@link parse} of text this SDK holds, at the default scale bound, taking each number's exponent charge (`Exponent`,
+ * its magnitude in the budget's units) from `allowance` once the number's text has passed its checks and before it is
+ * converted: the first charge it refuses stops the read there (docs/specs/jlvm.md section 7, "Inputs and results"). A
+ * number with no exponent, or an exponent of 0, asks for none. Unchecked: internal to this SDK, through
+ * `@kd5ujc/dilf4s-core/internal`.
+ */
+export function parseMetered<S>(text: string, allowance: Allowance<S>): Result<Value, Stopped<S>> {
+  return new Parser(text, DEFAULT_MAX_SCALE, allowance).run();
+}
+
+/** A number's text, checked, not yet converted: its digits, sign and scale, its end, and its exponent's units. */
+interface Checked {
+  readonly digits: string;
+  readonly negative: boolean;
+  readonly scale: bigint;
+  readonly end: number;
+  readonly units: number;
+}
+
+class Parser<S> {
   /** What the numbers read so far have spent on their exponents. */
   private spent = 0;
 
   constructor(
     private readonly s: string,
     private readonly maxScale: number,
+    private readonly allowance: Allowance<S>,
   ) {}
 
   private skipWs(i: number): number {
@@ -85,7 +107,7 @@ class Parser {
     return p;
   }
 
-  run(): Result<Value, CanonicalError> {
+  run(): Result<Value, Stopped<S>> {
     const stack: Frame[] = [];
     let pos = 0;
     let state: State = { step: "value" };
@@ -97,13 +119,13 @@ class Parser {
           if ((c === "{" || c === "[") && stack.length >= MAX_DEPTH) {
             // a container opened inside MAX_DEPTH open ones is refused at its bracket, an empty one too
             // (canonical-encoding.md section 3): the first fault in reading order
-            return err({ kind: "DepthExceeded", limit: MAX_DEPTH });
+            return refusedRead({ kind: "DepthExceeded", limit: MAX_DEPTH });
           } else if (c === "{" || c === "[") {
             const q = this.skipWs(p + 1);
             const object = c === "{";
             if (this.s[q] === (object ? "}" : "]")) {
               const empty = object ? mapOfValues([]) : arrayOfValues([]);
-              if (!empty.ok) return empty;
+              if (!empty.ok) return refusedRead(empty.error);
               state = { step: "deliver", value: empty.value };
               pos = q + 1;
             } else {
@@ -111,26 +133,38 @@ class Parser {
               state = object ? { step: "key" } : { step: "value" };
               pos = q;
             }
+          } else if (c === "-" || isDigit(c)) {
+            const n = this.number(p);
+            if (!n.ok) return refusedRead(n.error);
+            // the exponent's charge after the number's text checks and before it is converted (jlvm.md section 7)
+            if (n.value.units > 0) {
+              const taken = this.allowance.take({ kind: "Exponent", magnitude: n.value.units });
+              if (!taken.ok) return exhaustedRead(taken.error);
+            }
+            const v = this.converted(n.value);
+            if (!v.ok) return refusedRead(v.error);
+            state = { step: "deliver", value: v.value };
+            pos = n.value.end;
           } else if (c !== undefined) {
             const v = this.scalar(p);
-            if (!v.ok) return v;
+            if (!v.ok) return refusedRead(v.error);
             state = { step: "deliver", value: v.value.value };
             pos = v.value.end;
           } else {
-            return err(syntax(p, "expectedValue"));
+            return refusedRead(syntax(p, "expectedValue"));
           }
           break;
         }
         case "key": {
           const p = this.skipWs(pos);
-          if (this.s[p] !== '"') return err(syntax(p, "expectedMemberName"));
+          if (this.s[p] !== '"') return refusedRead(syntax(p, "expectedMemberName"));
           const k = this.string(p);
-          if (!k.ok) return k;
+          if (!k.ok) return refusedRead(k.error);
           const frame = stack.at(-1);
-          if (!frame?.object) return err(syntax(p, "expectedValue"));
-          if (frame.seen.has(k.value.text)) return err({ kind: "DuplicateKey", key: Preview.of(k.value.text) });
+          if (!frame?.object) return refusedRead(syntax(p, "expectedValue"));
+          if (frame.seen.has(k.value.text)) return refusedRead({ kind: "DuplicateKey", key: Preview.of(k.value.text) });
           const colon = this.skipWs(k.value.end);
-          if (this.s[colon] !== ":") return err(syntax(colon, "expectedColon"));
+          if (this.s[colon] !== ":") return refusedRead(syntax(colon, "expectedColon"));
           frame.seen.add(k.value.text);
           frame.key = k.value.text;
           state = { step: "value" };
@@ -141,27 +175,27 @@ class Parser {
           const p = this.skipWs(pos);
           const frame = stack.at(-1);
           const c = this.s[p];
-          if (frame === undefined) return p === this.s.length ? ok(state.value) : err(syntax(p, "trailingContent"));
+          if (frame === undefined) return p === this.s.length ? ok(state.value) : refusedRead(syntax(p, "trailingContent"));
           if (!frame.object) {
-            if (c !== "," && c !== "]") return err(syntax(p, "expectedCommaOrBracket"));
+            if (c !== "," && c !== "]") return refusedRead(syntax(p, "expectedCommaOrBracket"));
             frame.items.push(state.value);
             if (c === ",") {
               state = { step: "value" };
             } else {
               stack.pop();
               const arr = arrayOfValues(frame.items);
-              if (!arr.ok) return arr;
+              if (!arr.ok) return refusedRead(arr.error);
               state = { step: "deliver", value: arr.value };
             }
           } else {
-            if (c !== "," && c !== "}") return err(syntax(p, "expectedCommaOrBrace"));
+            if (c !== "," && c !== "}") return refusedRead(syntax(p, "expectedCommaOrBrace"));
             frame.entries.push([frame.key, state.value]);
             if (c === ",") {
               state = { step: "key" };
             } else {
               stack.pop();
               const map = mapOfValues(frame.entries);
-              if (!map.ok) return map;
+              if (!map.ok) return refusedRead(map.error);
               state = { step: "deliver", value: map.value };
             }
           }
@@ -183,15 +217,14 @@ class Parser {
     if (c === "t" && this.s.startsWith("true", p)) return ok({ value: BoolValue.true, end: p + 4 });
     if (c === "f" && this.s.startsWith("false", p)) return ok({ value: BoolValue.false, end: p + 5 });
     if (c === "n" && this.s.startsWith("null", p)) return ok({ value: NullValue.instance, end: p + 4 });
-    if (c === "-" || isDigit(c)) return this.number(p);
     return err(syntax(p, "expectedValue"));
   }
 
   /**
-   * `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, converted exactly. Its digits are counted, then its scale
-   * bounded, before any conversion: a refusal by a bound gives lengths, never the digits.
+   * `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`, checked before any conversion: its digits counted, then its
+   * scale bounded, then its exponent charged to the text's budget. A refusal by a bound gives lengths, never the digits.
    */
-  private number(p: number): Result<{ readonly value: Value; readonly end: number }, CanonicalError> {
+  private number(p: number): Result<Checked, CanonicalError> {
     const s = this.s;
     const negative = s[p] === "-";
     const intStart = negative ? p + 1 : p;
@@ -222,14 +255,20 @@ class Parser {
     const scale = BigInt(fracDigits.length) - exponent;
     if ((scale < 0n ? -scale : scale) > BigInt(this.maxScale)) return err({ kind: "InvalidNumber", ...described, bound: { kind: "Scale", scale: Number(scale > INT32_MAX ? INT32_MAX : scale < INT32_MIN ? INT32_MIN : scale), limit: this.maxScale } });
     // its exponent's magnitude, at most one past the largest scale, charged to the text's budget before converting
-    const total = this.spent + Number(magnitude > BigInt(DEFAULT_MAX_SCALE + 1) ? BigInt(DEFAULT_MAX_SCALE + 1) : magnitude);
+    const units = Number(magnitude > BigInt(DEFAULT_MAX_SCALE + 1) ? BigInt(DEFAULT_MAX_SCALE + 1) : magnitude);
+    const total = this.spent + units;
     if (total > MAX_JSON_EXPONENTS) return err({ kind: "InvalidNumber", ...described, bound: { kind: "Exponents", exponents: total, limit: MAX_JSON_EXPONENTS } });
     this.spent = total;
-    const unscaled = BigInt(intDigits + fracDigits) * (negative ? -1n : 1n);
+    return ok({ digits: intDigits + fracDigits, negative, scale, end, units });
+  }
+
+  /** A checked number, converted exactly. */
+  private converted(n: Checked): Result<Value, CanonicalError> {
+    const unscaled = BigInt(n.digits) * (n.negative ? -1n : 1n);
     // a decimal's denominator is 10^scale: reduced by its primes 2 and 5 alone, never by a general gcd
     // a positive exponent can take an integer past MAX_INTEGER_BITS (9e9999): refused, as every producer does
-    const value = scale >= 0n ? RationalValue.decimal(unscaled, Number(scale)) : IntValue.of(unscaled * 10n ** -scale);
-    return value.ok ? ok({ value: value.value, end }) : value;
+    const value = n.scale >= 0n ? RationalValue.decimal(unscaled, Number(n.scale)) : IntValue.of(unscaled * 10n ** -n.scale);
+    return value.ok ? ok(value.value) : value;
   }
 
   /** A JSON string from its opening quote; escapes may produce unpaired surrogates, which the caller rejects. */
@@ -374,7 +413,7 @@ function quotedLength(s: string): number {
  * at least one UTF-8 byte, so the text stays within every engine's string limit (V8's is `2^29 - 24` code units):
  * rendering never throws. There is no render without a limit: a caller names one, and a larger one is this.
  */
-export const MAX_RENDER_BYTES = 2 ** 29 - 24;
+export const MAX_RENDER_BYTES: number = CANONICAL_MAX_RENDER_BYTES;
 
 /** An array, or an object's members in code-point order of their names, being rendered: the parts and the next one. */
 type Rendering = { readonly object: false; readonly items: readonly Value[]; at: number } | { readonly object: true; readonly members: readonly Entry[]; at: number };

@@ -1,8 +1,7 @@
 ; dilf4s spec limits, v1. Every limit a spec in docs/specs states, defined once: models-gen gives each language these
 ; as constants (README "constants"), and every implementation reads them from there. What a limit bounds, and the
 ; refusal past it, is the spec's. A limit derived from others (a namespace is a key less "/" and a segment) is stated
-; here as its spec states it, and the reference's tests check the derivation. Implementation ceilings, such as the
-; TypeScript SDK's 2^31 - 1 encoding bytes (conformance.md section 4), are not spec limits and are not here.
+; here as its spec states it, and the reference's tests check the derivation.
 
 ; The canonical data model (canonical-encoding.md)
 canonical-max-depth = 256                    ; nesting levels of a value
@@ -17,6 +16,11 @@ canonical-max-integer-bits = 33219           ; bits of an integer: the widest wh
                                              ; integer renders as JSON; 8e9999 is within it, 9e9999 is not
 canonical-max-rational-bits = 33219          ; bits of a rational's numerator or of its denominator: the integer bound
 canonical-max-weight = 9223372036854775807   ; weights saturate here, 2^63 - 1 (jlvm.md section 2)
+; The codec ceilings, one in every SDK (conformance.md section 4): the longest encoding or value commitment, which is
+; also the most a byte limit is applied as and a schema's size bound may be (the JVM's largest array); and the longest
+; JSON rendering in UTF-8 bytes (V8's longest string in UTF-16 units).
+canonical-max-encoded-bytes = 2147483639     ; 2^31 - 9
+canonical-max-render-bytes = 536870888       ; 2^29 - 24
 
 ; Verifier input (conformance.md section 5)
 max-proof-weight = 16777216                  ; 2^24

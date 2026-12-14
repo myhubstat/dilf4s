@@ -1,6 +1,6 @@
 package xyz.kd5ujc.dilf4s.internal
 
-import java.util.{Optional, OptionalLong}
+import java.util.{Optional, OptionalInt}
 
 import scala.jdk.CollectionConverters._
 
@@ -34,11 +34,11 @@ object CanonicalErrorAdapterSuite extends FunSuite {
       new JReason.IntegerRange(false, 0, exact(1), Optional.of(new JReason.IntegerBound.Wide(true, 1001))),
       SchemaReason.IntegerRange(false, 65, Some(IntegerBound.of(BigInt(0))), Some(IntegerBound.of((BigInt(1) << 64) - 1))) ->
       new JReason.IntegerRange(false, 65, exact(0), exact((BigInt(1) << 64) - 1)),
-      SchemaReason.ByteLength(0, 1, Some(8))            -> new JReason.ByteLength(0, 1, OptionalLong.of(8)),
-      SchemaReason.TextLength(7, 2, Some(4))            -> new JReason.TextLength(7, 2, OptionalLong.of(4)),
-      SchemaReason.TextLength(7, 2, None)               -> new JReason.TextLength(7, 2, OptionalLong.empty()),
-      SchemaReason.ArrayLength(0, 1, None)              -> new JReason.ArrayLength(0, 1, OptionalLong.empty()),
-      SchemaReason.ArrayLength(9, 1, Some(4))           -> new JReason.ArrayLength(9, 1, OptionalLong.of(4)),
+      SchemaReason.ByteLength(0, 1, Some(8))            -> new JReason.ByteLength(0, 1, OptionalInt.of(8)),
+      SchemaReason.TextLength(7, 2, Some(4))            -> new JReason.TextLength(7, 2, OptionalInt.of(4)),
+      SchemaReason.TextLength(7, 2, None)               -> new JReason.TextLength(7, 2, OptionalInt.empty()),
+      SchemaReason.ArrayLength(0, 1, None)              -> new JReason.ArrayLength(0, 1, OptionalInt.empty()),
+      SchemaReason.ArrayLength(9, 1, Some(4))           -> new JReason.ArrayLength(9, 1, OptionalInt.of(4)),
       SchemaReason.ScaleBound(-1, 10000)                -> new JReason.ScaleBound(-1, 10000),
       SchemaReason.Misuse(CodecMisuse.SchemaSizeBounds) -> new JReason.Misuse(JDecodeReason.CodecMisuse.SCHEMA_SIZE_BOUNDS),
       SchemaReason.PatternMismatch(TextPattern.Hex, Preview.of("Z")) -> new JReason.PatternMismatch(

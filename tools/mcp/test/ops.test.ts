@@ -3,7 +3,7 @@
  * costs; every example runs; and every arity outside an operation's range is refused as the engine refuses it, every
  * arity inside it is not.
  */
-import { ALL_OPS, FORM_OPS, SCHEDULE_V1, type JlvmOp } from "@kd5ujc/dilf4s-jlvm";
+import { ALL_OPS, FORM_OPS, SCHEDULE_V2, type JlvmOp } from "@kd5ujc/dilf4s-jlvm";
 import { describe, expect, it } from "vitest";
 
 import { CATALOGUE, evaluateCall, type Entry } from "../src/index.js";
@@ -42,7 +42,7 @@ describe("the operation catalogue", { timeout: 120_000 }, () => {
     expect(CATALOGUE.map((e) => e.op)).toEqual([...ALL_OPS]);
     expect(CATALOGUE).toHaveLength(94);
     for (const e of CATALOGUE) {
-      const c = SCHEDULE_V1.costs[e.op];
+      const c = SCHEDULE_V2.costs[e.op];
       expect([e.cost.base, e.cost.perUnit, e.cost.unit, e.cost.extra.length], e.op).toEqual([c.base, c.perUnit, c.unit, c.extra.length]);
     }
   });

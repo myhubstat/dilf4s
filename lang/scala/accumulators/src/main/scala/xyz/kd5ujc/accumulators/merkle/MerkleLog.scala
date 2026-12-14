@@ -6,7 +6,7 @@ import cats.effect.{Concurrent, Ref}
 import cats.mtl.{Handle, Raise}
 import cats.syntax.all._
 
-import xyz.kd5ujc.core.canonical.Cbor
+import xyz.kd5ujc.core.canonical.{CanonicalError, Cbor}
 import xyz.kd5ujc.core.hash.{Digest, Hasher}
 import xyz.kd5ujc.models.merkle.MerkleLogState
 import xyz.kd5ujc.storage._
@@ -87,7 +87,10 @@ object MerkleLog {
     def next(newSize: Long): Either[StoreError, ByteVector] =
       MerkleLogState.codec
         .encode(MerkleLogState(newSize, generation + 1))
-        .leftMap(e => StoreError.Corrupt(CorruptionReason.Canonical(StoreContext.MerkleLogState, e)))
+        .leftMap {
+          case e: CanonicalError => StoreError.Corrupt(CorruptionReason.Canonical(StoreContext.MerkleLogState, e))
+          case t: Cbor.TooLarge  => StoreError.Encoding(StoreContext.MerkleLogState, EncodingReason.EncodedSize(t))
+        }
         .flatMap(Cbor.encode(_).leftMap(e => StoreError.Encoding(StoreContext.MerkleLogState, EncodingReason.EncodedSize(e))))
   }
 

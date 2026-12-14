@@ -79,7 +79,11 @@ export const PoseidonRefusal: c.Codec<PoseidonRefusal> = c.record<PoseidonRefusa
  * those. "input" is the caller's value (a proof, delta or value); "inputs" are deltas a replica applies in order;
  * "zeros" is a byte input of that many zero bytes, "chunk" one given as hex. "claim" is a claimed value (a Merkle leaf, a trie value; absent
  * claims absence), "entries" a claimed listing, "batch" the writes of a commit at version 1. "stateKey" is a versioned-trie state key; "key" a trie key; "at" a
- * version; "size" a Merkle tree size.
+ * version; "size" a trusted Merkle tree head's size and "oldSize" an old head's, each an integer of the `int` range,
+ * -2^64 to 2^64 - 1 (a size outside the tree-index range, 0 to 2^63 - 1, is the head's refusal); "from" and "until" a
+ * trie range's bounds, no "until" being unbounded. "holds" is the verdict of an accepted call of a Boolean check
+ * ("merkle-verify", "merkle-consistency-verify", "trie-verify", "trie-prefix-verify", "trie-range-verify"), present
+ * exactly on those rows.
  */
 export interface RefusalCase {
   readonly name: string;
@@ -96,10 +100,14 @@ export interface RefusalCase {
   readonly stateKey?: string;
   readonly at?: bigint;
   readonly size?: bigint;
+  readonly oldSize?: bigint;
   readonly prefix?: Hex;
+  readonly from?: Hex;
+  readonly until?: Hex;
   readonly claim?: BuiltValue;
   readonly entries?: readonly RefusalEntry[];
   readonly batch?: readonly RefusalUpsert[];
+  readonly holds?: boolean;
   readonly outcome: RefusalOutcome;
 }
 
@@ -117,18 +125,22 @@ export const RefusalCase: c.Codec<RefusalCase> = c.record<RefusalCase>({
   key: c.optional("key", c.defer(() => Hex)),
   stateKey: c.optional("stateKey", c.text),
   at: c.optional("at", c.uint),
-  size: c.optional("size", c.uint),
+  size: c.optional("size", c.int),
+  oldSize: c.optional("oldSize", c.int),
   prefix: c.optional("prefix", c.defer(() => Hex)),
+  from: c.optional("from", c.defer(() => Hex)),
+  until: c.optional("until", c.defer(() => Hex)),
   claim: c.optional("claim", c.defer(() => BuiltValue)),
   entries: c.optional("entries", c.vector(c.defer(() => RefusalEntry), 0, null)),
   batch: c.optional("batch", c.vector(c.defer(() => RefusalUpsert), 0, null)),
+  holds: c.optional("holds", c.bool),
   outcome: c.required("outcome", c.defer(() => RefusalOutcome)),
 });
 
 /** `refusal-check` (`shared/schemas/refusal-vectors.cddl`). */
-export type RefusalCheck = "vt-value" | "vt-chunk" | "vt-delta" | "vt-proof" | "vt-state" | "vt-historical" | "vt-replica" | "merkle-inclusion" | "merkle-consistency" | "trie-lookup" | "poseidon-proof" | "merkle-verify" | "trie-verify" | "trie-prefix-verify" | "vt-commit";
+export type RefusalCheck = "vt-value" | "vt-chunk" | "vt-delta" | "vt-proof" | "vt-state" | "vt-historical" | "vt-replica" | "merkle-inclusion" | "merkle-consistency" | "trie-lookup" | "poseidon-proof" | "merkle-verify" | "trie-verify" | "trie-prefix-verify" | "vt-commit" | "merkle-consistency-verify" | "trie-range-verify";
 
-export const RefusalCheck: c.Codec<RefusalCheck> = c.union<RefusalCheck>("RefusalCheck", [], ["vt-value", "vt-chunk", "vt-delta", "vt-proof", "vt-state", "vt-historical", "vt-replica", "merkle-inclusion", "merkle-consistency", "trie-lookup", "poseidon-proof", "merkle-verify", "trie-verify", "trie-prefix-verify", "vt-commit"]);
+export const RefusalCheck: c.Codec<RefusalCheck> = c.union<RefusalCheck>("RefusalCheck", [], ["vt-value", "vt-chunk", "vt-delta", "vt-proof", "vt-state", "vt-historical", "vt-replica", "merkle-inclusion", "merkle-consistency", "trie-lookup", "poseidon-proof", "merkle-verify", "trie-verify", "trie-prefix-verify", "vt-commit", "merkle-consistency-verify", "trie-range-verify"]);
 
 /** `refusal-entry` (`shared/schemas/refusal-vectors.cddl`). */
 export interface RefusalEntry {
@@ -165,7 +177,7 @@ export const RefusalMode: c.Codec<RefusalMode> = c.union<RefusalMode>("RefusalMo
  * field of it normative (conformance.md section 2). A check's family is fixed: "vt-" checks refuse as the versioned
  * trie, "merkle-" checks as the Merkle tree, "trie-" checks as the trie, and "poseidon-proof" as the Poseidon tree. A
  * refusal that wraps another (a versioned trie's Trie and Key) holds the inner one whole (conformance.md section 5).
- * versioned_trie_v2.json's "versionErrors" pin the keys a VersionNotIncreasing or UnknownVersion refusal names at more
+ * versioned_trie_v3.json's "versionErrors" pin the keys a VersionNotIncreasing or UnknownVersion refusal names at more
  * widths.
  */
 export type RefusalOutcome = VtRefusal | MerkleRefusal | TrieRefusal | PoseidonRefusal | "accepted";
@@ -204,14 +216,14 @@ export const RefusalVariableMode: c.Codec<RefusalVariableMode> = c.record<Refusa
 /** `refusal-vectors` (`shared/schemas/refusal-vectors.cddl`). */
 export interface RefusalVectors {
   readonly spec: "docs/specs/conformance.md";
-  readonly version: 2n;
+  readonly version: 3n;
   readonly hash: "SHA-256";
   readonly cases: readonly RefusalCase[];
 }
 
 export const RefusalVectors: c.Codec<RefusalVectors> = c.record<RefusalVectors>({
   spec: c.required("spec", c.literalText("docs/specs/conformance.md")),
-  version: c.required("version", c.literalInt(2n)),
+  version: c.required("version", c.literalInt(3n)),
   hash: c.required("hash", c.literalText("SHA-256")),
   cases: c.required("cases", c.vector(c.defer(() => RefusalCase), 0, null)),
 });

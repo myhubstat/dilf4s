@@ -85,6 +85,10 @@ export interface JlvmCase {
   readonly name: string;
   readonly program: string;
   readonly data: string;
+  /** the program as given, canonical CBOR (jlvm.cddl's jlvm-program) or bytes no reader accepts */
+  readonly programCbor?: Hex;
+  /** the data as given, canonical CBOR or bytes no reader accepts */
+  readonly dataCbor?: Hex;
   readonly env?: ReadonlyMap<string, string>;
   readonly built?: ReadonlyMap<string, BuiltValue>;
   readonly gasLimit?: bigint;
@@ -102,6 +106,8 @@ export const JlvmCase: c.Codec<JlvmCase> = c.record<JlvmCase>({
   name: c.required("name", c.text),
   program: c.required("program", c.text),
   data: c.required("data", c.text),
+  programCbor: c.optional("programCbor", c.defer(() => Hex)),
+  dataCbor: c.optional("dataCbor", c.defer(() => Hex)),
   env: c.optional("env", c.textMap(c.text)),
   built: c.optional("built", c.textMap(c.defer(() => BuiltValue))),
   gasLimit: c.optional("gasLimit", c.uint),
@@ -201,11 +207,11 @@ export const JlvmValue: c.Codec<JlvmValue> = c.record<JlvmValue>({
 /** `jlvm-vectors` (`shared/schemas/jlvm-vectors.cddl`). */
 export interface JlvmVectors {
   readonly spec: "docs/specs/jlvm.md";
-  readonly version: 2n;
+  readonly version: 3n;
   /** the JLVM language version the cases run under (jlvm.md) */
   readonly language: 1n;
   /** the gas schedule version the cases run under (jlvm.md section 7) */
-  readonly schedule: 1n;
+  readonly schedule: 2n;
   readonly gasLimit: bigint;
   readonly source: string;
   readonly cases: readonly JlvmCase[];
@@ -215,9 +221,9 @@ export interface JlvmVectors {
 
 export const JlvmVectors: c.Codec<JlvmVectors> = c.record<JlvmVectors>({
   spec: c.required("spec", c.literalText("docs/specs/jlvm.md")),
-  version: c.required("version", c.literalInt(2n)),
+  version: c.required("version", c.literalInt(3n)),
   language: c.required("language", c.literalInt(1n)),
-  schedule: c.required("schedule", c.literalInt(1n)),
+  schedule: c.required("schedule", c.literalInt(2n)),
   gasLimit: c.required("gasLimit", c.uint),
   source: c.required("source", c.text),
   cases: c.required("cases", c.vector(c.defer(() => JlvmCase), 0, null)),

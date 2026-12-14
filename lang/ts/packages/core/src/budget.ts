@@ -21,7 +21,7 @@ export function checkedLimit(value: unknown, maxBytes: unknown, valueAt = 0, lim
 }
 
 /** The refusal of a length over `limit`: it carries the limit only (docs/specs/conformance.md), never a measured size. */
-export const tooLarge = (limit: number): TooLarge => ({ kind: "TooLarge", limit: BigInt(limit) });
+export const tooLarge = (limit: number): TooLarge => ({ kind: "TooLarge", limit });
 
 /** A count of bytes against a limit; it stops at the first take that would pass the limit. */
 export class Meter {

@@ -75,8 +75,8 @@ public final class Poseidon {
   public static Result<BigInteger, PoseidonError> hash(List<BigInteger> inputs) {
     return Args.of(0, ARRAY, inputs)
       .then(PoseidonError.TypeMismatch::new, () -> Proofs.poseidonArityFits(inputs.size()))
-      .flatMap(fits -> Args.present().each(0, INTEGER, inputs)
-        .then(PoseidonError.TypeMismatch::new, () -> Proofs.poseidonHash(List.copyOf(inputs))));
+      // the list read once, by the bridge: each input as it is taken, then each in the field
+      .flatMap(fits -> Proofs.poseidonHash(inputs));
   }
 
   /**
@@ -170,8 +170,8 @@ public final class Poseidon {
   public static Result<BigInteger, PoseidonMerkleError> treeRoot(int depth, List<Map.Entry<BigInteger, BigInteger>> entries) {
     return Args.of(1, ARRAY, entries)
       .then(PoseidonMerkleError.TypeMismatch::new, () -> Proofs.poseidonTreeDepthFits(depth))
-      .flatMap(fits -> Args.present().entries(1, POSITIONED_LEAF, entries)
-        .then(PoseidonMerkleError.TypeMismatch::new, () -> Proofs.poseidonTreeRoot(depth, List.copyOf(entries))));
+      // the list read once, by the bridge: each entry, its position and its leaf as they are taken, then each leaf
+      .flatMap(fits -> Proofs.poseidonTreeRoot(depth, entries));
   }
 
   /**
@@ -185,8 +185,8 @@ public final class Poseidon {
   public static Result<MerkleProof, PoseidonMerkleError> treeProof(int depth, List<Map.Entry<BigInteger, BigInteger>> entries, BigInteger position) {
     return Args.of(1, ARRAY, entries).and(2, INTEGER, position)
       .then(PoseidonMerkleError.TypeMismatch::new, () -> Proofs.poseidonTreePositionFits(depth, position))
-      .flatMap(fits -> Args.present().entries(1, POSITIONED_LEAF, entries)
-        .then(PoseidonMerkleError.TypeMismatch::new, () -> Proofs.poseidonTreeProof(depth, List.copyOf(entries), position)));
+      // the list read once, by the bridge, as treeRoot reads it
+      .flatMap(fits -> Proofs.poseidonTreeProof(depth, entries, position));
   }
 
   /**

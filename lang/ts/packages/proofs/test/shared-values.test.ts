@@ -5,7 +5,7 @@ import { cbor, MAX_WEIGHT, models, Value } from "@kd5ujc/dilf4s-core";
 import { MAX_PROOF_WEIGHT, merkle, trie, versioned } from "../src/index.js";
 import { bytes, expectErr, expectOk, int, loadVectors, valueOf, snapshotBudget } from "./vectors.js";
 
-const vectors = loadVectors("versioned_trie_v2.json", models.versionedTrieVectors.VersionedTrieVectors);
+const vectors = loadVectors("versioned_trie_v3.json", models.versionedTrieVectors.VersionedTrieVectors);
 const versionKey = expectOk(versioned.VersionKey.unsignedLong(Number(vectors.width)), "version key");
 const vt = expectOk(versioned.VersionedTrie.of("SHA-256", versionKey), "profile");
 const key = (s: string): versioned.StateKey => expectOk(versioned.StateKey.parse(s), `state key ${s}`);
@@ -84,6 +84,10 @@ describe("claims built with shared parts", { timeout: 60_000 }, () => {
       expect(expectErr(expectOk(merkle.TaggedMerkleHashing.of("SHA-256"), "hashing").leaf(heavy), "leaf")).toEqual(ceiling);
       const T = expectOk(trie.TrieHashing.of("SHA-256"), "TrieHashing.of");
       expect(expectErr(T.valueHash(heavy), "value hash")).toEqual(ceiling);
+      // a byte string as long as the ceiling commits one byte past it: refused from its length, its (untouched) pages never read
+      const long = new Uint8Array(cbor.MAX_ENCODED_BYTES);
+      expect(expectErr(T.bytesHash(long), "bytes hash")).toEqual(ceiling);
+      expect(expectErr(vt.bytesHash(long), "a profile's bytes hash")).toEqual({ kind: "Trie", error: ceiling });
       const mode = expectOk(trie.KeyMode.fixed(1), "mode");
       const root = expectOk(trie.trieRoot(T, mode, [[Uint8Array.of(1), expectOk(T.bytesHash(Uint8Array.of(1)), "bytes hash")]]), "root");
       const entries: readonly trie.ClaimedEntry[] = [[Uint8Array.of(1), heavy]];

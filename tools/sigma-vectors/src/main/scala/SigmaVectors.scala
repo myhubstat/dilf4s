@@ -148,8 +148,13 @@ object SigmaVectors {
     )
   }
 
-  private def write(path: String, rows: List[Json], source: String): Unit =
-    Files.write(Paths.get(path), Json.obj("spec" -> Json.fromString("docs/specs/sigma.md"), "version" -> Json.fromInt(1), "source" -> Json.fromString(source), "cases" -> Json.fromValues(rows)).spaces2.getBytes(UTF_8))
+  // each file's version, its schema's "version" literal: sigma_v1.json's (sigma-vectors.cddl) and sigma_dilf4s_v2.json's
+  // (sigma-dilf4s-vectors.cddl)
+  private val ergoVersion = 1
+  private val oursVersion = 2
+
+  private def write(path: String, version: Int, rows: List[Json], source: String): Unit =
+    Files.write(Paths.get(path), Json.obj("spec" -> Json.fromString("docs/specs/sigma.md"), "version" -> Json.fromInt(version), "source" -> Json.fromString(source), "cases" -> Json.fromValues(rows)).spaces2.getBytes(UTF_8))
 
   def main(args: Array[String]): Unit = args.toList match {
     case "generate" :: out :: Nil =>
@@ -157,7 +162,7 @@ object SigmaVectors {
         variants(name, sb, secrets, new Prover(secrets).signMessage(sb, message, HintsBag.empty).get)
       }
       require(rows.forall(r => r.hcursor.downField("kind").as[String].toOption.get != "valid" || r.hcursor.downField("ergo").as[Boolean].toOption.get))
-      write(out, rows, "sigmastate 5.0.13 prover and verifier (tools/sigma-vectors generate)")
+      write(out, ergoVersion, rows, "sigmastate 5.0.13 prover and verifier (tools/sigma-vectors generate)")
     case "check" :: in :: out :: Nil =>
       val ours = parser.parse(new String(Files.readAllBytes(Paths.get(in)), UTF_8)).toOption.get.hcursor.downField("cases").as[List[Json]].toOption.get
       val rows = ours.flatMap { j =>
@@ -166,7 +171,7 @@ object SigmaVectors {
         val secrets = c.downField("secrets").as[List[String]].toOption.get.map(w => DLogProverInput(new BigInteger(1, unhex(w))): SigmaProtocolPrivateInput[_])
         variants(c.downField("name").as[String].toOption.get, sb, secrets, unhex(c.downField("proof").as[String].toOption.get))
       }
-      write(out, rows, "dilf4s prover, verified by sigmastate 5.0.13 (tools/sigma-vectors check)")
+      write(out, oursVersion, rows, "dilf4s prover, verified by sigmastate 5.0.13 (tools/sigma-vectors check)")
     case _ => sys.error("usage: generate <out.json> | check <dilf4s-proofs.json> <out.json>")
   }
 }

@@ -25,14 +25,14 @@ use core::cell::OnceCell;
 use core::fmt;
 
 use dilf4s_core::built::{self, BuildError};
-use dilf4s_core::codec::MAX_WIRE_PATH;
-use dilf4s_core::generated::codec_errors::{NotJson, PathSegment};
+use dilf4s_core::codec::{MAX_WIRE_PATH, ToCborError};
+use dilf4s_core::generated::codec_errors::{EncodeError, NotJson, PathSegment};
 use dilf4s_core::generated::jlvm_errors::JlvmError as JlvmErrorView;
 use dilf4s_core::hash::HashAlgorithm;
 use dilf4s_core::{CanonicalError, cbor};
 use dilf4s_jlvm::{
-    ArithmeticReason, Config, CryptoCause, CryptoFailure, Gas, GasLimit, GasSchedule, Jlvm, JlvmError, MalformedReason,
-    Native, parse, parse_value,
+    ArithmeticReason, Config, CryptoCause, CryptoFailure, Gas, GasLimit, GasSchedule, Input, Jlvm, JlvmError,
+    MalformedReason, Native, parse_value,
 };
 use dilf4s_proofs::poseidon::merkle::{PoseidonMerkleError, PoseidonMerkleProof, compute_root};
 use dilf4s_proofs::poseidon::{self, Fr, PoseidonError, fr_from_be_bytes, fr_to_be_bytes};
@@ -152,8 +152,12 @@ pub enum Case {
     Jlvm {
         /// The program text.
         program: String,
+        /// The program given as canonical CBOR in place of its text (`programCbor` in jlvm-vectors.cddl).
+        program_cbor: Option<Vec<u8>>,
         /// The data text.
         data: String,
+        /// The data given as canonical CBOR in place of its text (`dataCbor` in jlvm-vectors.cddl).
+        data_cbor: Option<Vec<u8>>,
         /// The host bindings' texts.
         env: Vec<(String, String)>,
         /// The host bindings built with shared parts (`built` in jlvm-vectors.cddl), built where the case runs.
@@ -327,7 +331,10 @@ impl JlvmRefusal {
                 ),
                 // the rest's views are whole: a cause is a wire family, IndexFault's InvalidIndex holds nothing
                 MalformedReason::Canonical(_)
+                | MalformedReason::Data(_)
                 | MalformedReason::NotJson
+                | MalformedReason::Render(_)
+                | MalformedReason::HexTextSurface
                 | MalformedReason::MissingSubexpression
                 | MalformedReason::ObjectShape
                 | MalformedReason::VarPathShape
@@ -411,6 +418,8 @@ pub enum Refusal {
     Kes(KesError),
     /// A built binding's recipe does not build: a broken vector, never a row's outcome.
     Build(BuildError),
+    /// A JLVM result whose encoding passes the encoding ceiling (the gas schedule's result charge bounds it first).
+    Encode(EncodeError),
     /// The JLVM's cryptographic backend did not start.
     Backend(CryptoFailure),
 }
@@ -436,6 +445,7 @@ refusals! {
     VrfError => Vrf,
     KesError => Kes,
     BuildError => Build,
+    EncodeError => Encode,
 }
 
 /// A family whose values cross the guest's boundary as canonical CBOR ([`Wire`]).
@@ -461,6 +471,8 @@ pub enum Family {
     Kes,
     /// `codec-errors.cddl`'s `build-error`.
     Build,
+    /// `codec-errors.cddl`'s `encode-error`.
+    Encode,
     /// `jlvm-errors.cddl`'s `jlvm-crypto-cause`.
     CryptoCause,
     /// `jlvm-errors.cddl`'s `jlvm-error`.
@@ -477,7 +489,7 @@ pub enum Family {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unencodable {
     family: Family,
-    cause: CanonicalError,
+    cause: ToCborError,
 }
 
 impl Unencodable {
@@ -486,8 +498,8 @@ impl Unencodable {
         self.family
     }
 
-    /// The codec's refusal.
-    pub const fn cause(&self) -> &CanonicalError {
+    /// The codec's refusal, or the encoder's past the ceiling.
+    pub const fn cause(&self) -> &ToCborError {
         &self.cause
     }
 }
@@ -509,14 +521,27 @@ impl core::error::Error for Unencodable {
 pub struct Unwired {
     /// The value's family.
     pub family: Family,
+    /// The codec's refusal, or the encoder's past the ceiling.
+    pub cause: UnwiredCause,
+}
+
+/// An [`Unencodable`]'s cause as the guest commits it, in its own family.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub enum UnwiredCause {
     /// The codec's refusal.
-    pub cause: Wire<CanonicalError>,
+    Canonical(Wire<CanonicalError>),
+    /// The encoder's refusal of an encoding past the ceiling.
+    TooLarge(Wire<EncodeError>),
 }
 
 impl Unwired {
     /// `e` as the guest commits it; or, if its cause does not encode either, both refusals whole ([`Unwirable`]).
     pub fn of(e: &Unencodable) -> Result<Self, Box<Unwirable>> {
-        match Wire::new(&e.cause) {
+        let cause = match &e.cause {
+            ToCborError::Canonical(c) => Wire::new(c).map(UnwiredCause::Canonical),
+            ToCborError::TooLarge(t) => Wire::new(&EncodeError::from(*t)).map(UnwiredCause::TooLarge),
+        };
+        match cause {
             Ok(cause) => Ok(Self { family: e.family, cause }),
             Err(refused) => Err(Box::new(Unwirable { unencodable: e.clone(), refused })),
         }
@@ -531,7 +556,7 @@ pub struct Unwirable {
     /// The value that did not encode, with its codec's refusal.
     pub unencodable: Unencodable,
     /// Why that refusal does not encode.
-    pub refused: CanonicalError,
+    pub refused: ToCborError,
 }
 
 impl fmt::Display for Unwirable {
@@ -576,6 +601,8 @@ pub enum Failure {
     Kes(Wire<KesError>),
     /// A built binding's recipe does not build: a broken vector, never a row's outcome.
     Build(Wire<BuildError>),
+    /// `codec-errors.cddl`'s `encode-error`.
+    Encode(Wire<EncodeError>),
     /// The JLVM's cryptographic backend did not start (boxed: a family's refusal is large, and this one is rare).
     Backend(Box<BackendFailure>),
 }
@@ -613,6 +640,7 @@ impl Failure {
             Refusal::Vrf(e) => wire(Family::Vrf, e).map(Self::Vrf),
             Refusal::Kes(e) => wire(Family::Kes, e).map(Self::Kes),
             Refusal::Build(e) => wire(Family::Build, e).map(Self::Build),
+            Refusal::Encode(e) => wire(Family::Encode, e).map(Self::Encode),
             Refusal::Backend(f) => BackendFailure::of(f).map(|b| Self::Backend(Box::new(b))),
         }
     }
@@ -665,20 +693,35 @@ fn field(bytes: &[u8]) -> Result<Fr, Refusal> {
     fr_from_be_bytes(bytes).map_err(Refusal::from)
 }
 
-type Inputs = (dilf4s_jlvm::Program, dilf4s_jlvm::Value, BTreeMap<String, dilf4s_jlvm::Value>);
-
-/// The reference's order: the first parse failure (program, then data, then bindings) is the outcome, with no gas.
-fn parse_inputs(program: &str, data: &str, env: &[(String, String)]) -> Result<Inputs, JlvmError> {
-    let program = parse(program)?;
-    let data = parse_value(data)?;
-    let env = env.iter().map(|(k, v)| parse_value(v).map(|x| (k.clone(), x))).collect::<Result<BTreeMap<_, _>, _>>()?;
-    Ok((program, data, env))
+/// The bindings, read as the conformance harness reads them, in the vectors' code-point order of their names: the
+/// first that does not parse is the outcome, with no gas.
+fn parse_bindings(env: &[(String, String)]) -> Result<BTreeMap<String, dilf4s_jlvm::Value>, JlvmError> {
+    env.iter().map(|(k, v)| parse_value(v).map(|x| (k.clone(), x))).collect()
 }
 
+/// A JLVM row's program and data: each its text, or its canonical CBOR where the row gives one.
+struct Given<'a> {
+    program: &'a str,
+    program_cbor: Option<&'a [u8]>,
+    data: &'a str,
+    data_cbor: Option<&'a [u8]>,
+}
+
+impl<'a> Given<'a> {
+    fn program(&self) -> Input<'a> {
+        self.program_cbor.map_or(Input::Text(self.program), Input::Cbor)
+    }
+
+    fn data(&self) -> Input<'a> {
+        self.data_cbor.map_or(Input::Text(self.data), Input::Cbor)
+    }
+}
+
+/// A row run as the vectors run it: the bindings, then the limit, each refusal with no gas; then the program and the
+/// data as given, read and charged by the evaluation (jlvm.md section 7).
 fn jlvm_case(
     jlvm: &Result<Jlvm<Native>, CryptoFailure>,
-    program: &str,
-    data: &str,
+    given: &Given<'_>,
     env: &[(String, String)],
     built: &[(String, Recipe)],
     gas_limit: u64,
@@ -692,20 +735,24 @@ fn jlvm_case(
         Ok(built) => built,
         Err(e) => return settle(Err(Refusal::Build(e))),
     };
-    let (result, gas, warnings) = match parse_inputs(program, data, env) {
+    let (result, gas, warnings) = match parse_bindings(env) {
         Err(e) => (Err(e), Gas::ZERO, Vec::new()),
-        Ok((program, data, mut env)) => match GasLimit::requested(gas_limit) {
+        Ok(mut env) => match GasLimit::requested(gas_limit) {
             // a limit past the largest, named by its own bit length (a Gas would saturate it), with no gas used
             Err(reason) => (Err(JlvmError::Limit(reason)), Gas::ZERO, Vec::new()),
             Ok(limit) => {
                 env.extend(built);
-                let o = jlvm.evaluate(&program, &data, &env, &Config { limit, schedule: GasSchedule::LATEST });
+                let config = Config { limit, schedule: GasSchedule::LATEST };
+                let o = jlvm.evaluate_input(given.program(), given.data(), &env, &config);
                 (o.result, o.gas_used, o.warnings.iter().map(Warning::from).collect())
             }
         },
     };
     let result = match result {
-        Ok(v) => Ok(cbor::encode(&v)),
+        Ok(v) => match cbor::encode(&v) {
+            Ok(encoded) => Ok(encoded),
+            Err(e) => return settle(Err(Refusal::Encode(EncodeError::from(e)))),
+        },
         Err(e) => Err(Box::new(JlvmRefusal::of(&e)?)),
     };
     Ok(Ok(Output::Jlvm { result, gas: gas.value(), warnings }))
@@ -777,9 +824,11 @@ pub fn run(cases: &[Case]) -> Result<Vec<Outcome>, Unencodable> {
             Case::KesVerify { scheme, key, period, message, signature } => {
                 settle(kes_verify(scheme, key, *period, message, signature))
             }
-            Case::Jlvm { program, data, env, built, gas_limit } => {
+            Case::Jlvm { program, program_cbor, data, data_cbor, env, built, gas_limit } => {
                 let jlvm = jlvm.get_or_init(|| Native::new().map(Jlvm::new));
-                jlvm_case(jlvm, program, data, env, built, *gas_limit)
+                let given =
+                    Given { program, program_cbor: program_cbor.as_deref(), data, data_cbor: data_cbor.as_deref() };
+                jlvm_case(jlvm, &given, env, built, *gas_limit)
             }
         })
         .collect()

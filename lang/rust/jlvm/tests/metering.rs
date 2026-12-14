@@ -19,7 +19,13 @@ use dilf4s_jlvm::{
     parse_value,
 };
 
-const S: GasSchedule = GasSchedule::V1;
+/// Schedule v2's operation costs without its input and result charges: these tests pin what the operations charge,
+/// which the inputs' and the result's charges (`io_charges.rs` and the vectors) only add to.
+const S: GasSchedule = {
+    let mut s = GasSchedule::V2;
+    s.io = None;
+    s
+};
 
 fn t(s: &str) -> Value {
     Value::text(s)
@@ -155,6 +161,8 @@ fn min_and_max_pay_one_per_unit_of_the_accumulators_weight_for_each_comparison_a
 
 #[test]
 fn unique_and_intersect_cost_the_same_for_colliding_strings() {
+    // unique within the default limit; intersect keys both arrays of 2^13 strings, past it at its weight rate
+    let limited = |p: &str, d: &Value| eval_limit(p, d, 1 << 25);
     let same = arr(colliding(13).iter().map(|s| t(s)).collect());
     let other = arr(control(13).iter().map(|s| t(s)).collect());
     let unique = r#"{"unique": {"var": "xs"}}"#;
@@ -162,9 +170,9 @@ fn unique_and_intersect_cost_the_same_for_colliding_strings() {
     let u = eval(unique, &obj(vec![("xs", same.clone())]));
     assert_eq!(u.result.as_ref(), Ok(&same));
     assert_eq!(gas(&u), gas(&eval(unique, &obj(vec![("xs", other.clone())]))));
-    let i = eval(intersect, &obj(vec![("xs", same)]));
+    let i = limited(intersect, &obj(vec![("xs", same)]));
     assert_eq!(i.result, Ok(Value::Bool(true)));
-    assert_eq!(gas(&i), gas(&eval(intersect, &obj(vec![("xs", other)]))));
+    assert_eq!(gas(&i), gas(&limited(intersect, &obj(vec![("xs", other)]))));
 }
 
 #[test]

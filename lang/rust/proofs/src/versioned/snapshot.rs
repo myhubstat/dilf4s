@@ -13,8 +13,8 @@ use dilf4s_core::value::Value;
 
 use super::{
     Head, MAX_CHUNK_BYTES, MAX_CHUNK_ENTRIES, MAX_VALUE_BYTES, Replica, StateKey, VersionKey, VersionedTrie,
-    VersionedTrieError, VtLimitSubject, VtMalformedReason, VtSnapshotPart, VtSnapshotRefusal, check_value, undecodable,
-    version_hex,
+    VersionedTrieError, VtDigestSubject, VtLimitSubject, VtMalformedReason, VtSnapshotPart, VtSnapshotRefusal,
+    check_value, sized_head, sized_root, undecodable, version_hex,
 };
 
 /// One chunk of a snapshot stream.
@@ -257,9 +257,15 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
         })
     }
 
-    /// A reader of a snapshot of `trusted`, within `budget`.
-    pub fn snapshot_reader(&self, trusted: Head<K::Version, H>, budget: SnapshotBudget) -> SnapshotReader<'_, K, H> {
-        SnapshotReader {
+    /// A reader of a snapshot of `trusted`, within `budget`. The reader keeps the trusted head only with roots of the
+    /// algorithm's width: one of another width is `Malformed` `InvalidDigest`.
+    pub fn snapshot_reader(
+        &self,
+        trusted: Head<K::Version, H>,
+        budget: SnapshotBudget,
+    ) -> Result<SnapshotReader<'_, K, H>, VersionedTrieError> {
+        sized_head(&trusted)?;
+        Ok(SnapshotReader {
             vt: self,
             trusted,
             budget,
@@ -270,7 +276,7 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
             last_version: None,
             entries: Vec::new(),
             history: Vec::new(),
-        }
+        })
     }
 
     /// Reads a whole chunk sequence against a trusted head, taking each chunk only once the one before it is checked:
@@ -284,7 +290,7 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
     where
         K: Clone,
     {
-        let mut reader = self.snapshot_reader(trusted, budget);
+        let mut reader = self.snapshot_reader(trusted, budget)?;
         for c in chunks {
             reader.feed(c)?;
         }
@@ -292,75 +298,140 @@ impl<K: VersionKey, H: Hasher> VersionedTrie<K, H> {
     }
 }
 
+/// A state or history chunk as the reader checks it, borrowed: it is moved or copied into the reader only once it
+/// passes.
+enum Part<'c, V, H: Hasher> {
+    State(&'c [(StateKey, Value)]),
+    History(&'c [(V, Digest<H>)]),
+}
+
+/// What a chunk that passed changes in the reader: its totals, its stage, and the last key or version it read.
+struct Checked {
+    items: u64,
+    bytes: u64,
+    stage: Stage,
+    last_key: Option<Vec<u8>>,
+    last_version: Option<Vec<u8>>,
+}
+
 impl<K: VersionKey, H: Hasher> SnapshotReader<'_, K, H> {
-    /// Checks and takes the next chunk: its item count, the item total, its other rules, then the byte total.
+    /// Checks and takes the next chunk: its item count, the item total, its other rules, then the byte total. A head
+    /// is the trusted one when their versions' keys and their roots are the same: its version's key, the trusted
+    /// version's key, then its roots' widths are checked first; a history chunk's state roots' widths are checked
+    /// after its item total, before any version is encoded.
     pub fn feed(&mut self, chunk: SnapshotChunk<K::Version, H>) -> Result<(), SnapshotError> {
-        match (self.stage, chunk) {
-            (Stage::Head, SnapshotChunk::Head(head)) => {
-                if head == self.trusted {
-                    self.stage = Stage::State;
-                    Ok(())
-                } else {
-                    refuse(VtSnapshotRefusal::UntrustedHead)
-                }
-            }
-            (Stage::Head, _) => refuse(VtSnapshotRefusal::MissingInitialHead),
-            (_, SnapshotChunk::Head(_)) => refuse(VtSnapshotRefusal::RepeatedHead),
-            (Stage::State, SnapshotChunk::State(es)) => {
-                sized(es.len(), VtSnapshotPart::State)?;
-                let items = charge(SnapshotResource::Items, self.items, len64(es.len()), self.budget.items)?;
-                let max = usize::try_from(MAX_VALUE_BYTES).unwrap_or(usize::MAX);
-                let mut amount = 0u64;
-                for (k, v) in &es {
-                    if *v == Value::Null {
-                        return refuse(VtSnapshotRefusal::NullValue { key: k.preview() });
-                    }
-                    check_value(k, v)?;
-                    // within MAX_VALUE_BYTES, which check_value has just shown
-                    let len = cbor::encoded_len_within(v, max).map_or(u64::MAX, len64);
-                    amount = amount.saturating_add(len64(k.as_bytes().len())).saturating_add(len);
-                }
-                let keys: Vec<Vec<u8>> = es.iter().map(|(k, _)| k.as_bytes().to_vec()).collect();
-                increasing(self.last_key.as_ref(), &keys, keys_out_of_order)?;
-                let bytes = charge(SnapshotResource::Bytes, self.bytes, amount, self.budget.bytes)?;
-                if let Some(k) = keys.last() {
-                    self.last_key = Some(k.clone());
-                }
-                self.items = items;
-                self.bytes = bytes;
+        match chunk {
+            SnapshotChunk::Head(head) => self.feed_head(&head),
+            SnapshotChunk::State(es) => {
+                self.take(self.check(Part::State(&es))?);
                 self.entries.extend(es);
                 Ok(())
             }
-            (Stage::Done, _) => refuse(VtSnapshotRefusal::AfterHeadVersion),
-            (Stage::History, SnapshotChunk::State(_)) => refuse(VtSnapshotRefusal::StateAfterHistory),
-            (_, SnapshotChunk::History(vs)) => {
-                sized(vs.len(), VtSnapshotPart::History)?;
-                let items = charge(SnapshotResource::Items, self.items, len64(vs.len()), self.budget.items)?;
-                let keys = vs.iter().map(|(u, _)| self.vt.vkey(u)).collect::<Result<Vec<_>, _>>()?;
-                let hk = self.vt.vkey(&self.trusted.version)?;
-                increasing(self.last_version.as_ref(), &keys, versions_out_of_order)?;
-                let mut amount = 0u64;
-                for (k, (_, s)) in keys.iter().zip(&vs) {
-                    if *k > hk {
-                        return refuse(VtSnapshotRefusal::VersionAfterHead { version: version_hex(k) });
-                    }
-                    if *k == hk && *s != self.trusted.state_root {
-                        return refuse(VtSnapshotRefusal::WrongHeadStateRoot);
-                    }
-                    amount = amount.saturating_add(len64(k.len())).saturating_add(len64(s.as_bytes().len()));
-                }
-                let bytes = charge(SnapshotResource::Bytes, self.bytes, amount, self.budget.bytes)?;
-                self.items = items;
-                self.bytes = bytes;
-                let last = keys.last().cloned();
-                self.stage = if last.as_ref() == Some(&hk) { Stage::Done } else { Stage::History };
-                if last.is_some() {
-                    self.last_version = last;
-                }
+            SnapshotChunk::History(vs) => {
+                self.take(self.check(Part::History(&vs))?);
                 self.history.extend(vs);
                 Ok(())
             }
         }
+    }
+
+    /// As [`Self::feed`] takes a state chunk, for one a caller keeps: copied only once it passes.
+    pub(super) fn feed_entries(&mut self, es: &[(StateKey, Value)]) -> Result<(), SnapshotError> {
+        self.take(self.check(Part::State(es))?);
+        self.entries.extend_from_slice(es);
+        Ok(())
+    }
+
+    /// As [`Self::feed`] takes a history chunk, for one a caller keeps: copied only once it passes, so none of its
+    /// state roots is copied before each is measured.
+    pub(super) fn feed_history(&mut self, vs: &[(K::Version, Digest<H>)]) -> Result<(), SnapshotError> {
+        self.take(self.check(Part::History(vs))?);
+        self.history.extend_from_slice(vs);
+        Ok(())
+    }
+
+    fn feed_head(&mut self, head: &Head<K::Version, H>) -> Result<(), SnapshotError> {
+        if self.stage != Stage::Head {
+            return refuse(VtSnapshotRefusal::RepeatedHead);
+        }
+        let k = self.vt.vkey(&head.version)?;
+        let trusted = self.vt.vkey(&self.trusted.version)?;
+        let (s, h) = sized_head(head)?;
+        if k == trusted && s == self.trusted.state_root.as_bytes() && h == self.trusted.history_root.as_bytes() {
+            self.stage = Stage::State;
+            Ok(())
+        } else {
+            refuse(VtSnapshotRefusal::UntrustedHead)
+        }
+    }
+
+    fn take(&mut self, checked: Checked) {
+        self.items = checked.items;
+        self.bytes = checked.bytes;
+        self.stage = checked.stage;
+        if let Some(k) = checked.last_key {
+            self.last_key = Some(k);
+        }
+        if let Some(v) = checked.last_version {
+            self.last_version = Some(v);
+        }
+    }
+
+    /// The rules of a chunk after the head, in the reader's stage, without taking it.
+    fn check(&self, part: Part<'_, K::Version, H>) -> Result<Checked, SnapshotError> {
+        match (self.stage, part) {
+            (Stage::Head, _) => refuse(VtSnapshotRefusal::MissingInitialHead),
+            (Stage::State, Part::State(es)) => self.check_state(es),
+            (Stage::Done, _) => refuse(VtSnapshotRefusal::AfterHeadVersion),
+            (Stage::History, Part::State(_)) => refuse(VtSnapshotRefusal::StateAfterHistory),
+            (_, Part::History(vs)) => self.check_history(vs),
+        }
+    }
+
+    fn check_state(&self, es: &[(StateKey, Value)]) -> Result<Checked, SnapshotError> {
+        sized(es.len(), VtSnapshotPart::State)?;
+        let items = charge(SnapshotResource::Items, self.items, len64(es.len()), self.budget.items)?;
+        let max = usize::try_from(MAX_VALUE_BYTES).unwrap_or(usize::MAX);
+        let mut amount = 0u64;
+        for (k, v) in es {
+            if *v == Value::Null {
+                return refuse(VtSnapshotRefusal::NullValue { key: k.preview() });
+            }
+            check_value(k, v)?;
+            // within MAX_VALUE_BYTES, which check_value has just shown
+            let len = cbor::encoded_len_within(v, max).map_or(u64::MAX, len64);
+            amount = amount.saturating_add(len64(k.as_bytes().len())).saturating_add(len);
+        }
+        let keys: Vec<Vec<u8>> = es.iter().map(|(k, _)| k.as_bytes().to_vec()).collect();
+        increasing(self.last_key.as_ref(), &keys, keys_out_of_order)?;
+        let bytes = charge(SnapshotResource::Bytes, self.bytes, amount, self.budget.bytes)?;
+        Ok(Checked { items, bytes, stage: self.stage, last_key: keys.last().cloned(), last_version: None })
+    }
+
+    fn check_history(&self, vs: &[(K::Version, Digest<H>)]) -> Result<Checked, SnapshotError> {
+        sized(vs.len(), VtSnapshotPart::History)?;
+        let items = charge(SnapshotResource::Items, self.items, len64(vs.len()), self.budget.items)?;
+        // every state root of the algorithm's width, as decoding gives them, before any version is encoded
+        for (_, s) in vs {
+            sized_root(VtDigestSubject::StateRoot, s)?;
+        }
+        let keys = vs.iter().map(|(u, _)| self.vt.vkey(u)).collect::<Result<Vec<_>, _>>()?;
+        let hk = self.vt.vkey(&self.trusted.version)?;
+        increasing(self.last_version.as_ref(), &keys, versions_out_of_order)?;
+        let mut amount = 0u64;
+        for (k, (_, s)) in keys.iter().zip(vs) {
+            if *k > hk {
+                return refuse(VtSnapshotRefusal::VersionAfterHead { version: version_hex(k) });
+            }
+            if *k == hk && *s != self.trusted.state_root {
+                return refuse(VtSnapshotRefusal::WrongHeadStateRoot);
+            }
+            amount = amount.saturating_add(len64(k.len())).saturating_add(len64(s.as_bytes().len()));
+        }
+        let bytes = charge(SnapshotResource::Bytes, self.bytes, amount, self.budget.bytes)?;
+        let last = keys.last().cloned();
+        let stage = if last.as_ref() == Some(&hk) { Stage::Done } else { Stage::History };
+        Ok(Checked { items, bytes, stage, last_key: None, last_version: last })
     }
 
     /// The replica, once the history has reached the head version and the entries and versions rebuild the trusted

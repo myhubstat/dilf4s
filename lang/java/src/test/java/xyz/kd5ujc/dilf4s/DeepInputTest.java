@@ -13,9 +13,9 @@ import xyz.kd5ujc.dilf4s.error.JlvmError;
 import xyz.kd5ujc.dilf4s.error.Preview;
 
 /**
- * The deepest inputs, first, in a JVM of their own (lang/scala/build.sbt forks each suite) at the 1 MB thread stack the README's
- * guarantee names: so the reference's recursive program reader runs cold, at its deepest, and returns a typed result.
- * Below about 1 MB it can overflow (lang/java/README.md, "Thread stacks").
+ * The deepest inputs, first, in a JVM of their own (lang/scala/build.sbt forks each suite) at the default 1 MB thread
+ * stack: so the reference's readers run cold, at their deepest, and return a typed result, none of them recursing per
+ * level or segment of its input (lang/java/README.md, "Thread stacks").
  */
 public class DeepInputTest {
 
@@ -45,7 +45,7 @@ public class DeepInputTest {
       () -> assertEquals(Value.MAX_DEPTH + 1L, (long) ok(Cbor.encode(ok(Json.parse(nested(Value.MAX_DEPTH)), "json")), "cbor").length, "the deepest value encodes"),
       () -> assertEquals(new CanonicalError.DepthExceeded(Value.MAX_DEPTH), err(Json.parse(nested(100_000)), "very deep JSON"), "JSON nested 100,000 deep: refused by depth"),
       () -> assertInstanceOf(JlvmError.Limit.class, err(Jlvm.parse(nested(100_000)), "a very deep program"), "a program nested 100,000 deep: Limit"),
-      // the domain-tag grammar recurses per segment: cold at 1 MB it holds to about 1,245 (README, "Thread stacks")
+      // the domain-tag grammar is one pass over the segments: cold at 1 MB, whatever their number (README, "Thread stacks")
       () -> assertEquals("a" + "/a".repeat(1_000) + "/v1", ok(Hashing.domainTag("a" + "/a".repeat(1_000) + "/v1"), "a long tag").value(), "a tag of 1,000 segments"),
       () -> assertEquals(
         new HashError.InvalidDomainTag(new Preview("a" + "/a".repeat(15) + "/", 2_004L, true)),

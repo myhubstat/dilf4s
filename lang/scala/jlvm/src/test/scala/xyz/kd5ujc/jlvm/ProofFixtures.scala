@@ -16,7 +16,7 @@ import xyz.kd5ujc.core.hash.Sha256
 import io.circe.{ACursor, Json}
 import scodec.bits.ByteVector
 
-/** Arguments for the proof operations, built from the committed conformance vectors (merkle_v2, trie_v2). */
+/** Arguments for the proof operations, built from the committed conformance vectors (merkle_v3, trie_v3). */
 object ProofFixtures {
 
   def vector(name: String): IO[Json] =
@@ -42,7 +42,7 @@ object ProofFixtures {
   def headOf(root: String, size: Long): CanonicalValue = m("root" -> CBytes(hex(root)), "size" -> CInt(size))
 
   /**
-   * merkle_v2 and trie_v2 are built with the byte-level APIs. Programs verify value-committed structures, so the
+   * merkle_v3 and trie_v3 are built with the byte-level APIs. Programs verify value-committed structures, so the
    * Merkle and trie tests rebuild the vectors' trees from their leaves and entries with ValueCommitment, proving the
    * same queries; the consistency test uses the vectors' heads as they are.
    */
@@ -70,7 +70,7 @@ object ProofFixtures {
       )
     )
 
-  /** A trie_v2 fixture rebuilt with its values committed as programs claim them, proving the fixture's own queries. */
+  /** A trie_v3 fixture rebuilt with its values committed as programs claim them, proving the fixture's own queries. */
   def committedTrie(fx: Json): Trie[Sha256] =
     get(
       Trie.fromEntries[Sha256](

@@ -14,7 +14,7 @@ import xyz.kd5ujc.numerics.Ratio
 import scodec.bits.ByteVector
 
 /**
- * A quick, single-process look at JLVM gas schedule v1 against wall-clock time, at a nominal [[Rate]] gas per
+ * A quick, single-process look at JLVM gas schedule v2 against wall-clock time, at a nominal [[Rate]] gas per
  * microsecond. The schedule is priced by [[GasRatios]] instead (ratios to the `secp256k1_verify` anchor on both node
  * backends, docs/specs/jlvm.md §7): absolute rates drift with the machine and its clock, ratios do not. What remains
  * useful here is the shape of a fit (every operation timed through `Jlvm.evaluate` at a small and a large argument size,
@@ -27,8 +27,9 @@ object GasCalibration extends IOApp {
 
   val Rate: Double = 150.0
 
-  private val schedule = GasSchedule.V1
-  private val unlimited = Config(limit = GasLimit.Max)
+  /** Schedule v2's operation charges alone: the cases time evaluations of compiled programs, never an input's read. */
+  private val schedule = GasSchedule.V2.copy(io = None)
+  private val unlimited = Config(limit = GasLimit.Max, schedule = schedule)
 
   private def get[E <: FixtureFailure.Cause, A](e: Either[E, A]): A = FixtureFailure.get(e)
   private def t(s:                                 String): CanonicalValue = get(CanonicalValue.text(s))

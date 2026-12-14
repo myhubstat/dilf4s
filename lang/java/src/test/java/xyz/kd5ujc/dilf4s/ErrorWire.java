@@ -255,6 +255,11 @@ final class ErrorWire {
       return this;
     }
 
+    Fields optional(String key, java.util.OptionalInt n) {
+      n.ifPresent(x -> put(key, x));
+      return this;
+    }
+
     Value.Map value() {
       return V.ok(Value.map(fields), "a family's map");
     }
@@ -514,6 +519,7 @@ final class ErrorWire {
   private static Value jlvmMalformed(JlvmError.MalformedReason r) {
     return switch (r) {
       case JlvmError.MalformedReason.Canonical x -> new Fields("Canonical").put("cause", canonical(x.cause())).value();
+      case JlvmError.MalformedReason.Data x -> new Fields("Data").put("cause", canonical(x.cause())).value();
       case JlvmError.MalformedReason.Render x -> new Fields("Render").put("cause", render(x.cause())).value();
       case JlvmError.MalformedReason.Decode x -> decodeFailure(new Fields("Decode"), x.failure()).value();
       case JlvmError.MalformedReason.NotJson x -> new Fields("NotJson").value();

@@ -47,13 +47,15 @@ describe("the package's exports", () => {
   it("are frozen throughout: lists, tables, the schedule, the classes and their prototypes", () => {
     const exported: unknown[] = Object.values(jlvm);
     const objects = exported.flatMap((e): object[] => ((typeof e === "object" && e !== null) || typeof e === "function" ? reachable(e) : []));
-    // pmt_verify's depth rate (its byArgument pair and rate) is reachable from SCHEDULE_V1 and LATEST_SCHEDULE alike;
-    // programCharge and dataCharge, schedule v2's two input-byte charges, are one function each; committedError, a
-    // function declaration, is two (it and its prototype)
-    expect(objects.length).toBe(512);
+    // each export's objects are counted from it: pmt_verify's depth rate (its byArgument pair and rate) and
+    // IO_CHARGES_V2, schedule v2's `io`, are reachable from SCHEDULE_V2 and LATEST_SCHEDULE alike, and IO_CHARGES_V2 is
+    // exported too; programCharge, dataCharge and rationalUnits are one function each; Input is four (it, its
+    // prototype, Input.text and Input.cbor); committedError, a function declaration, is two (it and its prototype), as
+    // are statement, checkStatement, decodeStatement and publicValues
+    expect(objects.length).toBe(527);
     const mutable = objects.filter((o) => !Object.isFrozen(o));
     expect(mutable.map((o) => (Array.isArray(o) ? `array of ${o.length.toString()}` : `${Object.prototype.toString.call(o)} ${Reflect.ownKeys(o).map(String).slice(0, 4).join(",")} ${String((o as { constructor?: { name?: string } }).constructor?.name)}`))).toEqual([]);
-    for (const c of [jlvm.Program, jlvm.Compiled, jlvm.Bindings]) {
+    for (const c of [jlvm.Program, jlvm.Compiled, jlvm.Bindings, jlvm.Input]) {
       expect(Object.isFrozen(c), c.name).toBe(true);
       expect(Object.isFrozen(c.prototype), `${c.name}.prototype`).toBe(true);
     }
@@ -64,7 +66,7 @@ describe("the package's exports", () => {
 
   it("cannot be changed by push, index assignment, length = 0 or defineProperty, strict or sloppy", () => {
     const before = behaviour();
-    const lists: unknown[][] = [jlvm.ALL_OPS, jlvm.FORM_OPS, jlvm.CRYPTO_OPS, jlvm.SCHEDULE_V1.costs["+"].extra].map((l) => l as unknown[]);
+    const lists: unknown[][] = [jlvm.ALL_OPS, jlvm.FORM_OPS, jlvm.CRYPTO_OPS, jlvm.SCHEDULE_V2.costs["+"].extra].map((l) => l as unknown[]);
     for (const l of lists) {
       expect(() => l.push("evil")).toThrow(TypeError);
       expect(() => {

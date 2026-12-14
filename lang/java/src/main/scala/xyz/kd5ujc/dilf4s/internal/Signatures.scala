@@ -14,6 +14,7 @@ import xyz.kd5ujc.crypto.signing._
 import xyz.kd5ujc.crypto.vrf.Vrf
 import xyz.kd5ujc.dilf4s.error.{
   CryptoError => JCryptoError,
+  HostType,
   KesError => JKesError,
   KeyError => JKeyError,
   SigmaError => JSigmaError,
@@ -124,7 +125,15 @@ object Signatures {
   private def index(i: Signing.ChildIndex): Either[KeyError, ChildIndex] =
     if (i.hardened()) ChildIndex.hardened(i.value()) else ChildIndex.soft(i.value())
 
-  private def path(p: java.util.List[Signing.ChildIndex]): Either[KeyError, List[ChildIndex]] = p.asScala.toList.traverse(index)
+  /** A key call's outcome ([[CallerRead.outcome]]): a null the caller gave as the family's `TypeMismatch`. */
+  private def keyRead[A](e: Either[CallerRead[KeyError], A]): Result[A, JKeyError] =
+    CallerRead.outcome(e)(Errors.keyError, new JKeyError.TypeMismatch(_))
+
+  /** The caller's path, the list at `position`, read once ([[CallerRead.captured]]): each index as it was read. */
+  private def indices(p: java.util.List[Signing.ChildIndex], position: Int): Either[CallerRead[Nothing], Vector[Signing.ChildIndex]] =
+    CallerRead.captured(p, HostType.CHILD_INDEX, position)(Some(_))
+
+  private def path(is: Vector[Signing.ChildIndex]): Either[KeyError, List[ChildIndex]] = is.toList.traverse(index)
 
   /**
    * The root from its 96-byte secret (`Ed25519Bip32.root`), clamped. Not `Ed25519Bip32.icarus`: its PBKDF2 builds a
@@ -132,13 +141,19 @@ object Signatures {
    */
   def icarusRoot(secret: Array[Byte]): Result[Signing.ExtendedKey, JKeyError] = keys(Ed25519Bip32.root(Secret(bv(secret))).map(extended))
 
+  /** The path, the list at argument 1, read once ([[indices]]); then the root's key, then each index, then the derivation. */
   def icarusDerive(root: Signing.ExtendedKey, p: java.util.List[Signing.ChildIndex]): Result[Signing.ExtendedKey, JKeyError] =
-    keys((icarusKey(root), path(p)).tupled.flatMap { case (r, cs) => Ed25519Bip32.derive(r, cs) }.map(extended))
+    keyRead(
+      indices(p, 1).flatMap(is =>
+        CallerRead.refused((icarusKey(root), path(is)).tupled.flatMap { case (r, cs) => Ed25519Bip32.derive(r, cs) }.map(extended))
+      )
+    )
 
   // ---- SLIP-10 Ed25519 and derivation paths
 
+  /** The path, the list at argument 1, read once ([[indices]]), then derived from the seed. */
   def slip10Derive(seed: Array[Byte], p: java.util.List[Signing.ChildIndex]): Result[Signing.ExtendedKey, JKeyError] =
-    keys(path(p).flatMap(Slip10Ed25519.derive(Secret(bv(seed)), _)).map(extended))
+    keyRead(indices(p, 1).flatMap(is => CallerRead.refused(path(is).flatMap(Slip10Ed25519.derive(Secret(bv(seed)), _)).map(extended))))
 
   def parsePath(p: String): Result[java.util.List[Signing.ChildIndex], JKeyError] =
     keys(ChildIndex.path(p).map(_.map(i => new Signing.ChildIndex(i.value, i.hardened)).asJava))
@@ -163,8 +178,9 @@ object Signatures {
   def wordListCountFits(l: xyz.kd5ujc.dilf4s.Bip39.Language, count: Int): Result[java.lang.Boolean, JKeyError] =
     keys(Either.cond(count == 2048, java.lang.Boolean.TRUE, KeyError.InvalidWordList(language(l), KeyError.WordListReason.Count(count))))
 
+  /** The words, the list at argument 1, read once ([[CallerRead.captured]]); then the list's checks, on the words read. */
   def wordList(l: xyz.kd5ujc.dilf4s.Bip39.Language, words: java.util.List[String]): Result[WordList, JKeyError] =
-    keys(WordList(language(l), words.asScala.toVector))
+    keyRead(CallerRead.captured(words, HostType.TEXT, 1)(Some(_)).flatMap(ws => CallerRead.refused(WordList(language(l), ws))))
 
   def toMnemonic(entropy: Array[Byte], words: WordList): Result[Mnemonic, JKeyError] = keys(Bip39.toMnemonic(Secret(bv(entropy)), words))
 
@@ -216,8 +232,11 @@ object Signatures {
   def taggedFromSeed(b: Secp256k1, seed: Array[Byte]): Result[Signing.KeyPair, JCryptoError] =
     crypto(b.taggedSchnorrSeedDerivation.fromSeed(bv(seed)).map(pair))
 
+  /** The path, the list at argument 2, read once ([[indices]]), then derived from the seed. */
   def bip32Derive(b: Secp256k1, seed: Array[Byte], p: java.util.List[Signing.ChildIndex]): Result[Signing.ExtendedKey, JKeyError] =
-    keys(path(p).flatMap(new Bip32Secp256k1(b).derive(Secret(bv(seed)), _)).map(extended))
+    keyRead(
+      indices(p, 2).flatMap(is => CallerRead.refused(path(is).flatMap(new Bip32Secp256k1(b).derive(Secret(bv(seed)), _)).map(extended)))
+    )
 
   def bip32PublicChild(
     b:         Secp256k1,
@@ -265,20 +284,29 @@ object Signatures {
   )
   def blsCheckKey(b: Bls12381, k: Array[Byte]): Result[Array[Byte], JCryptoError] = checkKey(b.codec)(k)
 
-  private def blsSignatures(b: Bls12381, ss: java.util.List[Array[Byte]]): Either[CryptoError, List[Signature[BlsPop]]] =
-    ss.asScala.toList.traverse(s => b.codec.signature(bv(s)))
+  /** A BLS call's outcome ([[CallerRead.outcome]]): a null element as the family's `TypeMismatch`. */
+  private def blsRead[A](e: Either[CallerRead[CryptoError], A]): Result[A, JCryptoError] =
+    CallerRead.outcome(e)(Errors.cryptoError, new JCryptoError.TypeMismatch(_))
+
+  private def blsRefused[A](e: Either[CryptoError, A]): Either[CallerRead[CryptoError], A] = CallerRead.refused(e)
+
+  /** Each signature, read once, then decoded in order: its width, then its point. */
+  private def blsSignatures(b: Bls12381, ss: java.util.List[Array[Byte]]): Either[CallerRead[CryptoError], Vector[Signature[BlsPop]]] =
+    CallerRead.captured(ss, HostType.BYTES, 1)(Option(_)).flatMap(_.traverse(s => blsRefused(b.codec.signature(bv(s)))))
 
   /** BLS's order (`signing.md` section 1): every key's width, then the signature's, measured uncopied; then each key. */
-  private def blsKeys(b: Bls12381, ks: List[Array[Byte]], s: Array[Byte]): Either[CryptoError, List[VerifyingKey[BlsPop]]] =
+  private def blsKeys(b: Bls12381, ks: Vector[Array[Byte]], s: Array[Byte]): Either[CryptoError, Vector[VerifyingKey[BlsPop]]] =
     ks.traverse_(k => b.codec.verifyingKeyWidth(size(k))) >> b.codec.signatureWidth(size(s)) >>
     ks.traverse(k => b.codec.verifyingKey(bv(k)))
 
+  /** The signatures, the list at argument 1, read once ([[captured]]), aggregated. */
   def blsAggregate(b: Bls12381, signatures: java.util.List[Array[Byte]]): Result[Array[Byte], JCryptoError] =
-    crypto(blsSignatures(b, signatures).flatMap(b.aggregate).map(_.bytes.toArray))
+    blsRead(blsSignatures(b, signatures).flatMap(ss => blsRefused(b.aggregate(ss.toList))).map(_.bytes.toArray))
 
   /**
-   * One message signed by every key: the keys must carry proofs of possession, checked by whoever admitted them. Every
-   * key's width and the signature's, then each key's point, then the signature's rules.
+   * One message signed by every key: the keys must carry proofs of possession, checked by whoever admitted them. The
+   * keys, the list at argument 1, read once; every key's width and the signature's, then each key's point, then the
+   * signature's rules.
    */
   def blsFastAggregateVerify(
     b:    Bls12381,
@@ -286,23 +314,27 @@ object Signatures {
     m:    Array[Byte],
     s:    Array[Byte]
   ): Result[java.lang.Boolean, JCryptoError] =
-    crypto(for {
-      ks  <- blsKeys(b, keys.asScala.toList, s)
-      sig <- b.codec.signature(bv(s))
-    } yield java.lang.Boolean.valueOf(b.fastAggregateVerify(ks, bv(m), sig)))
+    blsRead(for {
+      read <- CallerRead.captured(keys, HostType.BYTES, 1)(Option(_))
+      ks   <- blsRefused(blsKeys(b, read, s))
+      sig  <- blsRefused(b.codec.signature(bv(s)))
+    } yield java.lang.Boolean.valueOf(b.fastAggregateVerify(ks.toList, bv(m), sig)))
 
-  /** Each `(key, message)` pair signed, the signatures aggregated: every key's width and the signature's, then each key's point, then the signature's rules. */
+  /**
+   * Each `(key, message)` pair signed, the signatures aggregated. The pairs, the list at argument 1, read once: each
+   * entry, then its key, then its message; then every key's width and the signature's, then each key's point, then the
+   * signature's rules.
+   */
   def blsAggregateVerify(
     b:     Bls12381,
     pairs: java.util.List[java.util.Map.Entry[Array[Byte], Array[Byte]]],
     s:     Array[Byte]
-  ): Result[java.lang.Boolean, JCryptoError] = {
-    val ps = pairs.asScala.toList
-    crypto(for {
-      ks  <- blsKeys(b, ps.map(_.getKey), s)
-      sig <- b.codec.signature(bv(s))
-    } yield java.lang.Boolean.valueOf(b.aggregateVerify(ks.zip(ps.map(e => bv(e.getValue))), sig)))
-  }
+  ): Result[java.lang.Boolean, JCryptoError] =
+    blsRead(for {
+      read <- CallerRead.captured(pairs, HostType.MAP_ENTRY, 1)(e => Option(e.getKey).flatMap(k => Option(e.getValue).map(k -> _)))
+      ks   <- blsRefused(blsKeys(b, read.map(_._1), s))
+      sig  <- blsRefused(b.codec.signature(bv(s)))
+    } yield java.lang.Boolean.valueOf(b.aggregateVerify(ks.toList.zip(read.map(p => bv(p._2))), sig)))
 
   def blsPopProve(b: Bls12381, k: Array[Byte]): Result[Array[Byte], JCryptoError] =
     crypto(b.codec.signingKey(bv(k)).flatMap(b.popProve).map(_.bytes.toArray))
@@ -319,21 +351,27 @@ object Signatures {
     b.eip2333Master(bv(seed)).map(_.bytes.toArray)
   )
 
+  /** The caller's arguments by their shape first (conformance.md section 5): the parent's width, the index, then the key. */
   def blsEip2333Child(b: Bls12381, parent: Array[Byte], i: Long): Result[Array[Byte], JCryptoError] =
-    crypto(b.codec.signingKey(bv(parent)).flatMap(b.eip2333Child(_, i)).map(_.bytes.toArray))
+    crypto(for {
+      _     <- b.signingKeyWidth(size(parent)) >> b.eip2333Index(i)
+      key   <- b.codec.signingKey(bv(parent))
+      child <- b.eip2333Child(key, i)
+    } yield child.bytes.toArray)
 
   // ---- ecrecover (Ethereum)
 
+  /** Both widths, measured uncopied, before either array is copied; then the recovery over the copies. */
   def ecrecover(digest: Array[Byte], signature: Array[Byte]): Result[java.util.Optional[Array[Byte]], JCryptoError] =
     crypto(
-      Ecrecover
-        .recover(bv(digest), bv(signature))
+      (Ecrecover.widths(digest.length.toLong, signature.length.toLong) >> Ecrecover.recover(bv(digest), bv(signature)))
         .leftMap(_.toCryptoError)
         .map(_.fold(java.util.Optional.empty[Array[Byte]]())(a => java.util.Optional.of(a.toArray)))
     )
 
+  /** The key's length, measured uncopied, before the array is copied; then its form and point over the copy. */
   def ethereumAddress(key: Array[Byte]): Result[Array[Byte], JCryptoError] =
-    crypto(Ecrecover.address(bv(key)).leftMap(_.toCryptoError).map(_.toArray))
+    crypto((Ecrecover.keyLength(key.length.toLong) >> Ecrecover.address(bv(key))).leftMap(_.toCryptoError).map(_.toArray))
 
   // ---- ECVRF
 

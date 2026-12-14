@@ -135,8 +135,9 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
    * @return the value, or the refusal
    */
   static Result<Value.Array, CanonicalError> array(List<? extends Value> items) {
-    return Args.of(0, ARRAY, items).each(0, VALUE, items)
-      .then(Wrap::nullCanonical, () -> Values.array(items.stream().map(Wrap::scala).toList()).map(Array::new));
+    // the list read once, by the bridge: each item as it is taken
+    return Args.of(0, ARRAY, items)
+      .then(Wrap::nullCanonical, () -> Values.array(items, Wrap::scala).map(Array::new));
   }
 
   /**
@@ -149,9 +150,9 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
    * @return the value, or the refusal
    */
   static Result<Value.Map, CanonicalError> map(java.util.Map<String, ? extends Value> entries) {
-    return Args.of(0, MAP, entries).entries(0, MAP, entries)
-      .then(Wrap::nullCanonical, () -> Values.map(entries.entrySet().stream().map(e -> java.util.Map.entry(e.getKey(), Wrap.scala(e.getValue()))).toList())
-          .map(Map::new));
+    // the map read once, by the bridge: each entry, its key and its value as they are taken
+    return Args.of(0, MAP, entries)
+      .then(Wrap::nullCanonical, () -> Values.readEntries(entries, 0, Wrap::scala).mapErr(Wrap::nullCanonical).flatMap(Values::map).map(Map::new));
   }
 
   /** The null value. */

@@ -18,7 +18,9 @@
 //! - anything that expands a value ([`crate::cbor::encode`], [`crate::json::render_within`], hashing, commitments, decoding
 //!   into typed models) costs O(weight), not O(memory): bound the weight of a value not known to be small first, or
 //!   use the budgeted [`crate::cbor::encode_within`] and [`crate::cbor::encoded_len_within`];
-//! - equality never expands: it records the pairs of shared parts it has proven equal and skips them when they recur;
+//! - equality never compares a pair of parts of weight 2^16 or more twice: it records such pairs once proven equal and
+//!   skips them when they recur, so it costs at most a walk of the expanded values, and a DAG at most O(2^16) per
+//!   element of each distinct such pair, whatever its weight;
 //! - [`fmt::Debug`] shows at most [`DEBUG_BUDGET`] units of weight and [`DEBUG_DEPTH`] levels, and elides the rest as `…`.
 //!
 //! Values decoded from bytes are trees, not shared, so their weight is bounded by their input: every canonical
@@ -51,6 +53,7 @@ use crate::error::CanonicalError;
 mod code_points;
 mod map;
 
+use map::OpenEntries;
 pub use map::{Entries, Map, MapShape};
 
 /// The nesting limit for arrays and maps: a scalar has depth 0, an array or map one more than its deepest element.
@@ -81,12 +84,23 @@ pub const MAX_INTEGER_BITS: u64 = crate::generated::limits::CANONICAL_MAX_INTEGE
 pub const MAX_WEIGHT: u64 = crate::generated::limits::CANONICAL_MAX_WEIGHT;
 
 /// `a + b`, saturating at [`MAX_WEIGHT`].
-fn add_weight(a: u64, b: u64) -> u64 {
-    a.saturating_add(b).min(MAX_WEIGHT)
+pub(crate) const fn add_weight(a: u64, b: u64) -> u64 {
+    let sum = a.saturating_add(b);
+    if sum < MAX_WEIGHT { sum } else { MAX_WEIGHT }
+}
+
+/// An integer's weight, from its bit length: `1 + bits / 64` (see [`Value::weight`]).
+pub(crate) const fn int_weight(bits: u64) -> u64 {
+    add_weight(1, bits / 64)
+}
+
+/// A rational's weight, from its parts' bit lengths: `2 + n / 64 + d / 64` (see [`Value::weight`]).
+pub(crate) const fn rational_weight(numerator_bits: u64, denominator_bits: u64) -> u64 {
+    add_weight(add_weight(2, numerator_bits / 64), denominator_bits / 64)
 }
 
 /// One node plus `len` units (bytes of text or of a byte string).
-fn sized_weight(len: usize) -> u64 {
+pub(crate) fn sized_weight(len: usize) -> u64 {
     add_weight(1, u64::try_from(len).unwrap_or(MAX_WEIGHT))
 }
 
@@ -108,7 +122,7 @@ pub(crate) fn bit_length(n: &BigInt) -> u64 {
 
 /// A canonical value.
 ///
-/// Cloning is O(1), comparing never expands shared parts, and formatting is budgeted: see the [module
+/// Cloning is O(1), comparing never walks a pair of heavy parts twice, and formatting is budgeted: see the [module
 /// documentation](self). No walk of it recurses by its depth or size (see [`MAX_DEPTH`]).
 #[derive(Clone)]
 pub enum Value {
@@ -153,7 +167,7 @@ impl Value {
     pub fn weight(&self) -> u64 {
         match self {
             Self::Null | Self::Bool(_) => 1,
-            Self::Int(n) => n.weight,
+            Self::Int(n) => n.weight(),
             Self::Rational(r) => r.0.weight,
             Self::Text(t) => sized_weight(t.len()),
             Self::Bytes(b) => sized_weight(b.len()),
@@ -404,13 +418,15 @@ impl From<Text> for Arc<str> {
 
 // ------------------------------------------------------------------------------------------------ numbers
 
-/// A shared, immutable integer within [`MAX_INTEGER_BITS`]: derefs to [`BigInt`], clones in O(1), and caches its
-/// weight. Built by [`Int::new`], which checks the width, or from a primitive integer, which always fits.
+/// A shared, immutable integer within [`MAX_INTEGER_BITS`]: derefs to [`BigInt`], clones in O(1), and caches its bit
+/// length (so its weight) and, when it fits an `i64`, its value: comparing or encoding such an integer never reads the
+/// shared payload. Built by [`Int::new`], which checks the width, or from a primitive integer, which always fits.
 #[derive(Clone)]
 pub struct Int {
     value: Arc<BigInt>,
     bit_length: u64,
-    weight: u64,
+    /// The integer itself when its bit length is under 64 (exactly when it fits an `i64`), and 0 otherwise.
+    small: i64,
 }
 
 /// An integer wider than [`MAX_INTEGER_BITS`]: no [`Int`] holds one.
@@ -436,17 +452,25 @@ impl Int {
     /// wide one.
     pub fn new(n: BigInt) -> Result<Self, IntegerTooWide> {
         let bits = bit_length(&n);
-        if bits > MAX_INTEGER_BITS {
-            Err(IntegerTooWide)
-        } else {
-            Ok(Self { value: Arc::new(n), bit_length: bits, weight: add_weight(1, bits / 64) })
-        }
+        if bits > MAX_INTEGER_BITS { Err(IntegerTooWide) } else { Ok(Self::of(n, bits)) }
     }
 
     /// A primitive integer, at most 128 bits: always within [`MAX_INTEGER_BITS`].
     fn small(n: BigInt) -> Self {
         let bits = bit_length(&n);
-        Self { value: Arc::new(n), bit_length: bits, weight: add_weight(1, bits / 64) }
+        Self::of(n, bits)
+    }
+
+    /// `n`, of Java bit length `bits`, with its value cached when it fits an `i64`.
+    fn of(n: BigInt, bits: u64) -> Self {
+        let small = if bits < 64 { i64::try_from(&n).unwrap_or(0) } else { 0 };
+        Self { value: Arc::new(n), bit_length: bits, small }
+    }
+
+    /// The integer as an `i64`, if its bit length is under 64 (exactly when it fits). O(1): read from the cache, never
+    /// from the shared payload.
+    pub const fn as_small(&self) -> Option<i64> {
+        if self.bit_length < 64 { Some(self.small) } else { None }
     }
 
     /// The integer.
@@ -459,9 +483,9 @@ impl Int {
         Arc::unwrap_or_clone(self.value)
     }
 
-    /// `1 + bitLength / 64` (see [`Value::weight`]).
+    /// `1 + bitLength / 64` (see [`Value::weight`]): at most 520, within [`MAX_INTEGER_BITS`].
     pub const fn weight(&self) -> u64 {
-        self.weight
+        int_weight(self.bit_length)
     }
 
     /// Java's `BigInteger.bitLength` (the Scala reference's): the bits of the minimal two's-complement form without
@@ -525,8 +549,12 @@ impl AsRef<BigInt> for Int {
 
 impl PartialEq for Int {
     fn eq(&self, other: &Self) -> bool {
-        // `Arc<T: Eq>` compares pointers first, then content
-        self.value == other.value
+        match (self.as_small(), other.as_small()) {
+            (Some(a), Some(b)) => a == b,
+            // `Arc<T: Eq>` compares pointers first, then content
+            (None, None) => self.value == other.value,
+            (Some(_), None) | (None, Some(_)) => false,
+        }
     }
 }
 
@@ -605,13 +633,26 @@ fn strip_fives(n: BigUint, cap: usize) -> (BigUint, usize) {
     })
 }
 
-/// `gcd(|a|, |b|)`. One Euclidean step comes first: num-bigint's binary gcd is quadratic in the wider operand's length
-/// even against a narrow one, while `wide mod narrow` costs a division by the narrow one and leaves a gcd of operands no
-/// wider than it. Of two equally wide operands, the step is one cheap division.
-fn gcd(a: &BigInt, b: &BigInt) -> BigUint {
+/// `|a|` and `|b|`, wider first, after Euclidean steps while the wider is more than a limb wider than the other: the
+/// operands left for num-bigint's binary gcd, `(g, 0)` if a step leaves no remainder. The binary gcd is quadratic in the
+/// wider operand's length even against a narrow one, while a step costs a division by the narrower and drops the wider
+/// by more than a limb, as Java's `BigInteger.gcd` does. Between two operands within a limb of each other's width a
+/// worst case of the binary gcd's own is unchanged: a pair of consecutive Jacobsthal numbers, from which each iteration
+/// removes one bit.
+fn balanced(a: &BigInt, b: &BigInt) -> (BigUint, BigUint) {
     let (a, b) = (a.magnitude(), b.magnitude());
-    let (wide, narrow) = if a >= b { (a, b) } else { (b, a) };
-    if narrow.is_zero() { wide.clone() } else { narrow.gcd(&(wide % narrow)) }
+    let (mut wide, mut narrow) = if a >= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+    while !narrow.is_zero() && wide.bits() > narrow.bits().saturating_add(u64::from(u64::BITS)) {
+        let rest = &wide % &narrow;
+        wide = core::mem::replace(&mut narrow, rest);
+    }
+    (wide, narrow)
+}
+
+/// `gcd(|a|, |b|)`: the binary gcd of the [`balanced`] operands.
+fn gcd(a: &BigInt, b: &BigInt) -> BigUint {
+    let (wide, narrow) = balanced(a, b);
+    if narrow.is_zero() { wide } else { wide.gcd(&narrow) }
 }
 
 /// A fraction in lowest terms with a positive denominator, of any width: a number before [`Fraction::to_value`] checks
@@ -719,17 +760,19 @@ impl Rational {
     fn checked(numerator: BigInt, denominator: BigInt) -> Option<Self> {
         let (numerator_bits, denominator_bits) = (bit_length(&numerator), bit_length(&denominator));
         let within = numerator_bits <= MAX_RATIONAL_BITS && denominator_bits <= MAX_RATIONAL_BITS;
-        let weight = add_weight(add_weight(2, numerator_bits / 64), denominator_bits / 64);
+        let weight = rational_weight(numerator_bits, denominator_bits);
         within
             .then(|| Self(Arc::new(RationalParts { numerator, denominator, numerator_bits, denominator_bits, weight })))
     }
 
     /// `n/d` exactly as given, if it already satisfies the invariants (as a decoder must check): `d >= 2`, both within
-    /// [`MAX_RATIONAL_BITS`] (checked first, so a wide one runs no gcd), and in lowest terms.
+    /// [`MAX_RATIONAL_BITS`] (checked first, so a wide one runs no gcd), and in lowest terms, by the one [`gcd`] that
+    /// takes Euclidean steps first: a narrow part beside a wide one costs divisions and a gcd no wider than the narrow
+    /// part, not a gcd quadratic in the wide one.
     pub fn new(numerator: BigInt, denominator: BigInt) -> Option<Self> {
         let valid = denominator > BigInt::one()
             && within_rational_bits(&numerator, &denominator)
-            && numerator.gcd(&denominator).is_one();
+            && gcd(&numerator, &denominator).is_one();
         valid.then(|| Self::checked(numerator, denominator)).flatten()
     }
 
@@ -865,16 +908,31 @@ pub fn canonical_key_order(a: &str, b: &str) -> Ordering {
 
 // ------------------------------------------------------------------------------------------------ equality
 
-// Equality is on content (the canonical encoding is the identity), and costs O(the distinct pairs of shared payloads
-// compared), never O(weight): a comparison keeps the address pairs of containers, and of large texts, byte strings and
-// numbers, that it has proven equal, and skips them when they recur. An address is only ever a fast path: equal
-// addresses are the same payload, and a pair is recorded only after its contents compared equal, while both values
-// are borrowed (so neither address is freed or reused). Small scalars are compared outright: cheaper than the memo.
+// Equality is on content (the canonical encoding is the identity). It walks both values in step and stops at the first
+// difference. The JLVM charges it by weight, so its cost must stay within a constant per unit of weight, whatever the
+// values' shapes and whoever else owns their parts.
+//
+// A shared value's weight can be exponential in its memory (`[x, x]` nested), so the walk records the pairs it has
+// proven equal and skips them when they recur. Only a heavy pair, of weight at least [`HEAVY`], is recorded or
+// looked up; a light pair is compared where it is met. Whether a pair is heavy is read from its cached weight, never
+// from its owners, so the bookkeeping is bounded by the weight compared, whatever is shared and whoever holds what:
+// - Each heavy pair the walk meets sits at a heavy node of the first value's expanded tree, of weight `n`. The heavy
+//   nodes with no heavy child have disjoint subtrees, each of weight at least `HEAVY`, so there are at most
+//   `n / HEAVY` of them, and every heavy node is one of them or one of their at most `MAX_DEPTH` ancestors. So a
+//   comparison makes at most `(MAX_DEPTH + 1) n / HEAVY` lookups, and as many records: under 0.004 per unit.
+// - A heavy pair is opened at most once. Values hold no cycles, so it is met again only after its first opening ended:
+//   with every element equal, and the pair recorded, or with the comparison over. A light pair is walked in full, at
+//   most its weight, each time it is met. So a comparison never costs more than a walk of the expanded values, and a
+//   DAG at most `HEAVY` per element of each distinct heavy pair, whatever its weight.
+//
+// An address is only ever a fast path: equal addresses are the same payload, and a pair is recorded only after its
+// contents compared equal, while both values are borrowed (so neither address is freed or reused).
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         let mut c = Comparison::default();
-        c.value(self, other) && c.finish()
+        let first = c.seen.step(&mut c.open, self, other);
+        c.run(first)
     }
 }
 
@@ -883,7 +941,8 @@ impl Eq for Value {}
 impl PartialEq for Array {
     fn eq(&self, other: &Self) -> bool {
         let mut c = Comparison::default();
-        c.array(self, other) && c.finish()
+        let first = c.seen.array(&mut c.open, self, other);
+        c.run(first)
     }
 }
 
@@ -892,7 +951,8 @@ impl Eq for Array {}
 impl PartialEq for Map {
     fn eq(&self, other: &Self) -> bool {
         let mut c = Comparison::default();
-        c.map(self, other) && c.finish()
+        let first = c.seen.map(&mut c.open, self, other);
+        c.run(first)
     }
 }
 
@@ -903,133 +963,232 @@ fn address<T>(items: &[T]) -> usize {
     items.as_ptr().addr()
 }
 
-/// The address of a shared payload.
-fn at<T>(item: &T) -> usize {
-    core::ptr::from_ref(item).addr()
+/// The weight from which a pair is heavy: recorded once proven equal, and looked up whenever it is met (see the bound
+/// above). No number is this heavy, so numbers are always compared outright.
+const HEAVY: u64 = 1 << 16;
+
+// the widest integer weighs 520, the widest rational 1040
+const _: () =
+    assert!(int_weight(MAX_INTEGER_BITS) < HEAVY && rational_weight(MAX_RATIONAL_BITS, MAX_RATIONAL_BITS) < HEAVY);
+
+/// The kind of a recorded pair's payloads: the kinds that can be heavy.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Array,
+    Map,
+    Text,
+    Bytes,
 }
 
 /// A kind of payload and the addresses of two of them.
-type Pair = (u8, usize, usize);
+type Pair = (Kind, usize, usize);
 
-const ARRAY: u8 = 0;
-const MAP: u8 = 1;
-const INT: u8 = 2;
-const RATIONAL: u8 = 3;
-const TEXT: u8 = 4;
-const BYTES: u8 = 5;
-
-/// The weight from which a text or byte string is memoised (bytes: one unit each).
-const LARGE_STRING: u64 = 64;
-/// The weight from which a number is memoised (limbs: eight bytes each).
-const LARGE_NUMBER: u64 = 8;
-
-/// Two containers whose elements are being compared, and the address pair to record once they are all equal.
+/// Two containers whose elements are being compared, and their address pair if heavy, to record once all are equal. A
+/// map pair's entries are read from the [`OpenEntries`] of each side, from the bases it was opened at.
 enum Frame<'a> {
-    Items { a: &'a [Value], b: &'a [Value], next: usize, pair: Pair },
-    Entries { a: Entries<'a>, b: Entries<'a>, pair: Pair },
+    Items { a: core::slice::Iter<'a, Value>, b: core::slice::Iter<'a, Value>, record: Option<Pair> },
+    Entries { a: usize, b: usize, record: Option<Pair> },
 }
 
-/// One comparison, with an explicit stack (at most [`MAX_DEPTH`] frames) and the pairs proven equal so far.
+impl Frame<'_> {
+    const fn record(&self) -> Option<Pair> {
+        match self {
+            Self::Items { record, .. } | Self::Entries { record, .. } => *record,
+        }
+    }
+}
+
+/// What comparing a pair of values found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// They differ.
+    Differ,
+    /// They are equal: scalars, the same payload, or a heavy pair proven equal before.
+    Same,
+    /// Containers alike in kind, weight, depth and size, now open on the stack, their elements still to compare.
+    Opened,
+}
+
+impl Step {
+    const fn of(same: bool) -> Self {
+        if same { Self::Same } else { Self::Differ }
+    }
+}
+
+/// One comparison: an explicit stack of open container pairs (at most [`MAX_DEPTH`]), and the [`Seen`] state each step
+/// reads. A step pushes the frame it opens onto the stack itself: a frame returned to the caller to push was copied once
+/// more, which cost about as much as comparing a small pair.
 #[derive(Default)]
 struct Comparison<'a> {
-    stack: Vec<Frame<'a>>,
-    proven: BTreeSet<Pair>,
+    open: Vec<Frame<'a>>,
+    seen: Seen<'a>,
 }
 
-impl<'a> Comparison<'a> {
-    /// False when `a` and `b` differ; true when they are equal scalars, or containers now open on the stack.
-    fn value(&mut self, a: &'a Value, b: &'a Value) -> bool {
-        if a.weight() != b.weight() || a.depth() != b.depth() {
-            return false;
-        }
-        match (a, b) {
-            (Value::Null, Value::Null) => true,
-            (Value::Bool(x), Value::Bool(y)) => x == y,
-            (Value::Int(x), Value::Int(y)) => {
-                let pair = (INT, at(x.as_bigint()), at(y.as_bigint()));
-                self.scalar(pair, a.weight() >= LARGE_NUMBER, || x == y)
-            }
-            (Value::Rational(x), Value::Rational(y)) => {
-                let pair = (RATIONAL, at(x.numerator()), at(y.numerator()));
-                self.scalar(pair, a.weight() >= LARGE_NUMBER, || x == y)
-            }
-            (Value::Text(x), Value::Text(y)) => {
-                let pair = (TEXT, address(x.as_bytes()), address(y.as_bytes()));
-                self.scalar(pair, a.weight() >= LARGE_STRING, || x == y)
-            }
-            (Value::Bytes(x), Value::Bytes(y)) => {
-                self.scalar((BYTES, address(x), address(y)), a.weight() >= LARGE_STRING, || x == y)
-            }
-            (Value::Array(x), Value::Array(y)) => self.array(x, y),
-            (Value::Map(x), Value::Map(y)) => self.map(x, y),
-            _ => false,
+/// The heavy pairs proven equal so far, and the pending entries of every open map pair, one stack per side.
+#[derive(Default)]
+struct Seen<'a> {
+    proven: BTreeSet<Pair>,
+    entries_a: OpenEntries<'a>,
+    entries_b: OpenEntries<'a>,
+    /// Lookups of `proven`, which the tests hold to the bound above.
+    #[cfg(test)]
+    lookups: usize,
+}
+
+impl Comparison<'_> {
+    /// Whether the roots are equal, after `first`, their own step.
+    fn run(mut self, first: Step) -> bool {
+        match first {
+            Step::Differ => false,
+            Step::Same => true,
+            Step::Opened => self.finish(),
         }
     }
 
-    /// Two scalars of one kind: the same payload, a large pair already proven equal, or compared now (and a large
-    /// pair recorded when equal).
-    fn scalar(&mut self, pair: Pair, large: bool, equal: impl FnOnce() -> bool) -> bool {
-        if pair.1 == pair.2 || (large && self.proven.contains(&pair)) {
-            return true;
-        }
-        let same = equal();
-        if same && large {
-            self.proven.insert(pair);
-        }
-        same
-    }
-
-    fn array(&mut self, a: &'a Array, b: &'a Array) -> bool {
-        if a.weight != b.weight || a.depth != b.depth || a.len() != b.len() {
-            return false;
-        }
-        let pair = (ARRAY, a.address(), b.address());
-        if pair.1 != pair.2 && !self.proven.contains(&pair) {
-            self.stack.push(Frame::Items { a: a.items(), b: b.items(), next: 0, pair });
-        }
-        true
-    }
-
-    fn map(&mut self, a: &'a Map, b: &'a Map) -> bool {
-        if a.weight() != b.weight() || a.depth() != b.depth() || a.len() != b.len() {
-            return false;
-        }
-        let pair = (MAP, a.address(), b.address());
-        if pair.1 != pair.2 && !self.proven.contains(&pair) {
-            self.stack.push(Frame::Entries { a: a.entries(), b: b.entries(), pair });
-        }
-        true
-    }
-
-    /// Compares every open container to the end.
-    fn finish(mut self) -> bool {
+    /// Compares every open container to the end, the innermost first.
+    fn finish(&mut self) -> bool {
         loop {
-            let Some(frame) = self.stack.last_mut() else {
+            let Some(frame) = self.open.last_mut() else {
                 return true;
             };
-            let next: Option<(&'a Value, &'a Value, bool)> = match frame {
-                Frame::Items { a, b, next, .. } => {
-                    let (a, b): (&'a [Value], &'a [Value]) = (a, b);
-                    let i = *next;
-                    *next = i.saturating_add(1);
-                    a.get(i).zip(b.get(i)).map(|(x, y)| (x, y, true))
-                }
+            let next = match frame {
+                // small integers, the commonest elements, are compared here: their values are cached inline
+                Frame::Items { a, b, .. } => loop {
+                    let Some((x, y)) = a.next().zip(b.next()) else { break None };
+                    match (x, y) {
+                        (Value::Int(p), Value::Int(q)) if p.bit_length < 64 && q.bit_length < 64 => {
+                            if p.small != q.small {
+                                return false;
+                            }
+                        }
+                        _ => break Some((x, y)),
+                    }
+                },
                 // in-order entries: the trees' shapes may differ, their contents decide
-                Frame::Entries { a, b, .. } => a.next().zip(b.next()).map(|((ka, x), (kb, y))| (x, y, ka == kb)),
+                Frame::Entries { a, b, .. } => match (self.seen.entries_a.next(*a), self.seen.entries_b.next(*b)) {
+                    (Some((ka, x)), Some((kb, y))) => {
+                        if ka != kb {
+                            return false;
+                        }
+                        Some((x, y))
+                    }
+                    (None, None) => None,
+                    // maps of one length end together
+                    (Some(_), None) | (None, Some(_)) => return false,
+                },
             };
-            match next {
-                Some((x, y, same_key)) => {
-                    if !same_key || !self.value(x, y) {
-                        return false;
-                    }
+            if let Some((x, y)) = next {
+                if self.seen.step(&mut self.open, x, y) == Step::Differ {
+                    return false;
                 }
-                None => {
-                    if let Some(Frame::Items { pair, .. } | Frame::Entries { pair, .. }) = self.stack.pop() {
-                        self.proven.insert(pair);
-                    }
+            } else {
+                if let Some(pair) = self.open.last().and_then(Frame::record) {
+                    self.seen.proven.insert(pair);
                 }
+                self.open.pop();
             }
         }
+    }
+}
+
+impl<'a> Seen<'a> {
+    /// One pair of values: compared outright when scalars, or opened on `open` when containers alike in shape.
+    fn step(&mut self, open: &mut Vec<Frame<'a>>, a: &'a Value, b: &'a Value) -> Step {
+        match (a, b) {
+            (Value::Array(x), Value::Array(y)) => self.array(open, x, y),
+            (Value::Map(x), Value::Map(y)) => self.map(open, x, y),
+            // numbers are never heavy: an integer that fits an i64 compares its cached value, a wider number its
+            // payload's address and then its content
+            (Value::Int(x), Value::Int(y)) => Step::of(x == y),
+            (Value::Rational(x), Value::Rational(y)) => Step::of(x == y),
+            (Value::Null, Value::Null) => Step::Same,
+            (Value::Bool(x), Value::Bool(y)) => Step::of(x == y),
+            (Value::Text(x), Value::Text(y)) => {
+                if x.len() != y.len() {
+                    return Step::Differ;
+                }
+                let pair = (Kind::Text, address(x.as_bytes()), address(y.as_bytes()));
+                self.scalar(pair, sized_weight(x.len()), || x == y)
+            }
+            (Value::Bytes(x), Value::Bytes(y)) => {
+                if x.len() != y.len() {
+                    return Step::Differ;
+                }
+                let pair = (Kind::Bytes, address(x), address(y));
+                self.scalar(pair, sized_weight(x.len()), || x == y)
+            }
+            _ => Step::Differ,
+        }
+    }
+
+    /// Whether `record`, a heavy pair (a light one is `None`), was proven equal before: the one lookup of `proven`.
+    fn proven_before(&mut self, record: Option<Pair>) -> bool {
+        record.is_some_and(|pair| {
+            #[cfg(test)]
+            {
+                self.lookups = self.lookups.saturating_add(1);
+            }
+            self.proven.contains(&pair)
+        })
+    }
+
+    /// Two strings of one kind and length: the same payload, a heavy pair already proven equal, or compared now (and a
+    /// heavy pair recorded when equal).
+    fn scalar(&mut self, pair: Pair, weight: u64, equal: impl FnOnce() -> bool) -> Step {
+        if pair.1 == pair.2 {
+            return Step::Same;
+        }
+        let heavy = weight >= HEAVY;
+        if self.proven_before(heavy.then_some(pair)) {
+            return Step::Same;
+        }
+        let same = equal();
+        if same && heavy {
+            self.proven.insert(pair);
+        }
+        Step::of(same)
+    }
+
+    /// Two arrays: unequal unless alike in weight, depth (both cached) and length; then the same storage, a heavy pair
+    /// already proven equal, or opened.
+    fn array(&mut self, open: &mut Vec<Frame<'a>>, a: &'a Array, b: &'a Array) -> Step {
+        if a.weight != b.weight || a.depth != b.depth {
+            return Step::Differ;
+        }
+        let (x, y) = (a.items(), b.items());
+        if x.len() != y.len() {
+            return Step::Differ;
+        }
+        let pair = (Kind::Array, a.address(), b.address());
+        if pair.1 == pair.2 {
+            return Step::Same;
+        }
+        let record = (a.weight >= HEAVY).then_some(pair);
+        if self.proven_before(record) {
+            return Step::Same;
+        }
+        open.push(Frame::Items { a: x.iter(), b: y.iter(), record });
+        Step::Opened
+    }
+
+    /// Two maps, as [`Seen::array`]: their lengths first (cached in the map), then weights and depths (cached in their
+    /// roots).
+    fn map(&mut self, open: &mut Vec<Frame<'a>>, a: &'a Map, b: &'a Map) -> Step {
+        let weight = a.weight();
+        if a.len() != b.len() || weight != b.weight() || a.depth() != b.depth() {
+            return Step::Differ;
+        }
+        let pair = (Kind::Map, a.address(), b.address());
+        if pair.1 == pair.2 {
+            return Step::Same;
+        }
+        let record = (weight >= HEAVY).then_some(pair);
+        if self.proven_before(record) {
+            return Step::Same;
+        }
+        let (a, b) = (self.entries_a.open(a), self.entries_b.open(b));
+        open.push(Frame::Entries { a, b, record });
+        Step::Opened
     }
 }
 
@@ -1190,9 +1349,12 @@ mod fraction_tests {
     #![allow(clippy::unwrap_used, reason = "tests fail by panicking")]
 
     use num_integer::Integer;
-    use num_traits::{One, Signed, Zero};
+    use num_traits::{One, Signed, ToPrimitive, Zero};
 
-    use super::{BigInt, Fraction, MAX_INTEGER_BITS, MAX_RATIONAL_BITS, NumberError, Rational, Value};
+    use super::{
+        BigInt, BigUint, Fraction, MAX_INTEGER_BITS, MAX_RATIONAL_BITS, NumberError, Rational, Value, balanced,
+        bit_length, gcd,
+    };
 
     /// `n / d` reduced by num-bigint's binary gcd alone: the reference [`Fraction::reduce`] must equal.
     fn by_gcd(n: &BigInt, d: &BigInt) -> (BigInt, BigInt) {
@@ -1215,8 +1377,8 @@ mod fraction_tests {
         }
     }
 
-    /// Wide over narrow, narrow over wide, equal widths, shared factors, signs and zero: the Euclidean step first
-    /// gives the plain gcd's reduction; a value built from the fraction is [`Value::number`]'s; inverse and power
+    /// Wide over narrow, narrow over wide, equal widths, shared factors, signs and zero: the Euclidean steps first
+    /// give the plain gcd's reduction; a value built from the fraction is [`Value::number`]'s; inverse and power
     /// built with no gcd are the reductions of the swapped and raised parts.
     #[test]
     fn a_fraction_is_the_plain_gcd_reduction() {
@@ -1259,6 +1421,105 @@ mod fraction_tests {
             Fraction::reduce(&BigInt::zero(), &BigInt::from(-3)).unwrap().inverse(),
             Err(NumberError::DivisionByZero)
         );
+    }
+
+    /// The binary gcd is left operands within a limb of each other's width: Euclidean steps take a narrow part beside a
+    /// wide one to operands no wider than the narrow part, one step or several, and two operands already within a limb
+    /// are left as they are, wider first. A step that divides exactly leaves `(g, 0)`. Exact values computed
+    /// independently: `2^33219 - 1 = 2^65 (2^33154 - 1) + 2^65 - 1`, and `2^16000 + 1` divides `2^32000 - 1`.
+    #[test]
+    fn the_binary_gcd_is_left_operands_within_a_limb_of_each_other() {
+        let near = BigInt::from(2u8) * num_traits::pow(BigInt::from(10u8), 9999) - BigInt::one();
+        let five = num_traits::pow(BigInt::from(5u8), 14306);
+        let ones = (BigInt::one() << 33219u32) - BigInt::one();
+        let sparse = (BigInt::one() << 16000u32) + BigInt::one();
+        let mag = |n: &BigInt| n.magnitude().clone();
+        let small = |n: u64| BigUint::from(n);
+        assert_eq!(balanced(&near, &BigInt::from(2u8)), (small(2), small(1)), "(2 * 10^9999 - 1) / 2");
+        assert_eq!(balanced(&BigInt::from(-2), &near), (small(2), small(1)), "-2 / (2 * 10^9999 - 1)");
+        assert_eq!(balanced(&BigInt::one(), &five), (small(1), small(0)), "1 / 5^14306");
+        assert_eq!(balanced(&BigInt::from(5u8), &-five.clone()), (small(5), small(0)), "5 / -5^14306");
+        assert_eq!(balanced(&BigInt::zero(), &near), (mag(&near), small(0)), "0 / (2 * 10^9999 - 1)");
+        assert_eq!(
+            balanced(&ones, &(&ones >> 65u32)),
+            (small(u64::MAX) * 2u8 + 1u8, small(15)),
+            "two steps, then 65 and 4 bits"
+        );
+        assert_eq!(
+            balanced(&sparse, &ones),
+            (mag(&((BigInt::one() << 153u32) + BigInt::one())), mag(&(BigInt::from(31u8) << 148u32))),
+            "three steps, then 154 and 153 bits"
+        );
+        // 64 bits apart is within a limb, exactly at the threshold; 65 apart took a step above
+        for (a, b) in [
+            (near.clone(), &near - BigInt::from(2u8)),
+            (ones.clone(), &ones >> 63u32),
+            (ones.clone(), &ones >> 64u32),
+            (five.clone(), five.clone()),
+        ] {
+            assert_eq!(
+                balanced(&b, &a),
+                (mag(&a), mag(&b)),
+                "{} and {} bits are within a limb",
+                bit_length(&a),
+                bit_length(&b)
+            );
+        }
+        assert_eq!(gcd(&ones, &sparse), small(1));
+        assert_eq!(gcd(&-ones.clone(), &((BigInt::one() << 15u32) - BigInt::one())), small(7), "2^gcd(33219, 15) - 1");
+        assert_eq!(gcd(&five, &BigInt::from(-10)), small(5));
+        assert_eq!(gcd(&BigInt::zero(), &BigInt::zero()), small(0));
+    }
+
+    /// A rational is read exactly as given when its denominator is at least 2 and its parts are coprime, and refused
+    /// otherwise. Each part at or within two bits of the width bound is set beside each narrow one, either way round
+    /// and with either sign (where num-bigint's binary gcd alone is quadratic in the wide part): coprimality is decided
+    /// independently, from `wide mod narrow`. A zero numerator, and a denominator of 1, 0 or below, are refused.
+    #[test]
+    fn a_rational_is_read_as_given_exactly_when_its_parts_are_coprime() {
+        fn small_gcd(a: u64, b: u64) -> u64 {
+            if b == 0 { a } else { small_gcd(b, a % b) }
+        }
+        let near = BigInt::from(2u8) * num_traits::pow(BigInt::from(10u8), 9999) - BigInt::one();
+        let wide = [
+            near.clone(),
+            num_traits::pow(BigInt::from(5u8), 14306),
+            num_traits::pow(BigInt::from(3u8), 20958),
+            &near * BigInt::from(3u8),
+        ];
+        assert_eq!(wide.each_ref().map(bit_length), [33217, 33218, 33218, MAX_RATIONAL_BITS]);
+        let (mut read, mut refused) = (0usize, 0usize);
+        for w in &wide {
+            for narrow in [1u64, 2, 3, 5, 6, 7, 10, 15, 4_294_967_291] {
+                let coprime = small_gcd(narrow, (w % narrow).to_u64().unwrap()) == 1;
+                let s = BigInt::from(narrow);
+                for (n, d) in
+                    [(w.clone(), s.clone()), (-w.clone(), s.clone()), (s.clone(), w.clone()), (-s.clone(), w.clone())]
+                {
+                    let expected = (d > BigInt::one() && coprime).then(|| (n.clone(), d.clone()));
+                    let built =
+                        Rational::new(n.clone(), d.clone()).map(|r| (r.numerator().clone(), r.denominator().clone()));
+                    assert_eq!(built, expected, "{} / {} bits", bit_length(&n), bit_length(&d));
+                    if expected.is_some() { read += 1 } else { refused += 1 }
+                }
+            }
+        }
+        assert_eq!((read, refused), (100, 44), "coprime pairs read; pairs sharing a factor, and over 1, refused");
+        for d in [BigInt::from(2u8), near.clone()] {
+            assert_eq!(Rational::new(BigInt::zero(), d.clone()), None, "0 / {} bits", bit_length(&d));
+        }
+        for n in [BigInt::one(), BigInt::from(-3), near.clone()] {
+            for d in [BigInt::one(), BigInt::zero(), BigInt::from(-1), BigInt::from(-2), -near.clone()] {
+                assert_eq!(
+                    Rational::new(n.clone(), d.clone()),
+                    None,
+                    "{} bits / {:?} {} bits",
+                    bit_length(&n),
+                    d.sign(),
+                    bit_length(&d)
+                );
+            }
+        }
     }
 
     /// At the data model's bounds a fraction's value is the rational or integer, and one bit past them the exact
@@ -1321,5 +1582,246 @@ mod decimal_tests {
                 assert_eq!(Value::decimal(&n, scale).ok(), general, "{} / 10^{scale}", n.bits());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod equality_tests {
+    #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects, reason = "tests fail by panicking")]
+
+    use alloc::string::{String, ToString};
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    use super::{Comparison, HEAVY, MAX_DEPTH, Map, Step, Text, Value};
+
+    /// Whether `a` and `b` are equal, and how many pairs the comparison recorded, checked against the bound: at most
+    /// `MAX_DEPTH + 1` records, and as many lookups, per `HEAVY` units of the first value's weight.
+    fn compared(a: &Value, b: &Value) -> (bool, usize) {
+        let mut c = Comparison::default();
+        let equal = match c.seen.step(&mut c.open, a, b) {
+            Step::Differ => false,
+            Step::Same => true,
+            Step::Opened => c.finish(),
+        };
+        let records = c.seen.proven.len();
+        let bound = u128::from(a.weight()) * (u128::try_from(MAX_DEPTH).unwrap() + 1);
+        assert!(u128::try_from(records).unwrap() * u128::from(HEAVY) <= bound, "{records} records over the bound");
+        let lookups = c.seen.lookups;
+        assert!(u128::try_from(lookups).unwrap() * u128::from(HEAVY) <= bound, "{lookups} lookups over the bound");
+        (equal, records)
+    }
+
+    fn array(items: Vec<Value>) -> Value {
+        Value::array(items).unwrap()
+    }
+
+    /// The lightest heavy text: `HEAVY - 1` bytes, of weight `HEAVY`.
+    fn heavy_text() -> Value {
+        Value::text("h".repeat(usize::try_from(HEAVY).unwrap() - 1))
+    }
+
+    /// `[x, x]` nested `k` deep over `leaf`.
+    fn doubled(leaf: Value, k: usize) -> Value {
+        (0..k).fold(leaf, |v, _| array(vec![v.clone(), v]))
+    }
+
+    /// A binary tree of `depth` levels over copies of `leaf`, every node its own allocation.
+    fn tree(leaf: &dyn Fn() -> Value, depth: usize) -> Value {
+        if depth == 0 { leaf() } else { array(vec![tree(leaf, depth - 1), tree(leaf, depth - 1)]) }
+    }
+
+    /// `{k0: .., k1: ..}` over two subtrees, `depth` levels.
+    fn map_tree(leaf: &dyn Fn() -> Value, depth: usize) -> Value {
+        if depth == 0 {
+            leaf()
+        } else {
+            Value::map([("k0".to_string(), map_tree(leaf, depth - 1)), ("k1".to_string(), map_tree(leaf, depth - 1))])
+                .unwrap()
+        }
+    }
+
+    /// A clone of every part of `v`, `v` included: an outside owner for each.
+    fn every_part(v: &Value, out: &mut Vec<Value>) {
+        out.push(v.clone());
+        match v {
+            Value::Array(a) => a.items().iter().for_each(|x| every_part(x, out)),
+            Value::Map(m) => m.values().for_each(|x| every_part(x, out)),
+            _ => {}
+        }
+    }
+
+    /// The records of `a == b` under each pattern of outside owners: none, the roots', every part's, and a child of each
+    /// root's; then of `[a] == [b]` with `a` and `b` held, and of each map updated with a new key while it is held.
+    fn under_every_owner(a: &Value, b: &Value) -> Vec<(bool, usize)> {
+        let mut out = vec![compared(a, b)];
+        let roots = (a.clone(), b.clone());
+        out.push(compared(a, b));
+        drop(roots);
+        let mut held = Vec::new();
+        every_part(a, &mut held);
+        every_part(b, &mut held);
+        out.push(compared(a, b));
+        drop(held);
+        let children: Vec<Value> = [a, b]
+            .iter()
+            .filter_map(|v| match v {
+                Value::Array(x) => x.items().first().cloned(),
+                Value::Map(m) => m.values().next().cloned(),
+                _ => None,
+            })
+            .collect();
+        out.push(compared(a, b));
+        drop(children);
+        out.push(compared(&array(vec![a.clone()]), &array(vec![b.clone()])));
+        if let (Value::Map(x), Value::Map(y)) = (a, b) {
+            let z = || Value::int(1);
+            let (x2, y2) = (x.updated(Text::from("z"), z()).unwrap(), y.updated(Text::from("z"), z()).unwrap());
+            out.push(compared(&Value::Map(x2), &Value::Map(y2)));
+        }
+        out
+    }
+
+    #[test]
+    fn light_pairs_are_never_recorded_whoever_owns_them() {
+        let long = "x".repeat(100);
+        let leaves: [&dyn Fn() -> Value; 4] = [
+            &|| Value::int(7),
+            &|| Value::integer(num_bigint::BigInt::from(1) << 1000).unwrap(),
+            &|| Value::text(long.as_str()),
+            &|| Value::bytes(long.as_bytes()),
+        ];
+        for leaf in leaves {
+            // at most 256 * 101 + 255 units: every pair light
+            let (a, b) = (tree(leaf, 8), tree(leaf, 8));
+            assert!(a.weight() < HEAVY);
+            assert_eq!(under_every_owner(&a, &b), [(true, 0); 5], "trees");
+            let (c, d) = (map_tree(leaf, 6), map_tree(leaf, 6));
+            assert!(c.weight() < HEAVY);
+            assert_eq!(under_every_owner(&c, &d), [(true, 0); 6], "map trees");
+        }
+        // the heaviest light DAG, 2^16 - 1 units, is walked in full: 2^15 leaf pairs
+        let (a, b) = (doubled(Value::int(1), 15), doubled(Value::int(1), 15));
+        assert_eq!(a.weight(), HEAVY - 1);
+        assert_eq!(compared(&a, &b), (true, 0), "a light DAG");
+        let other = array(vec![
+            tree(&|| Value::int(7), 7),
+            array(vec![tree(&|| Value::int(7), 6), {
+                let differs = tree(&|| Value::int(7), 6);
+                let Value::Array(x) = &differs else { panic!("an array") };
+                let mut items = x.items().to_vec();
+                items[1] = tree(&|| Value::int(8), 5);
+                array(items)
+            }]),
+        ]);
+        assert_eq!(compared(&tree(&|| Value::int(7), 8), &other), (false, 0), "differing in the last leaf");
+    }
+
+    #[test]
+    fn heavy_pairs_are_recorded_whoever_owns_them() {
+        // 1000-byte texts, 1001 units: a subtree of height h weighs 1002 * 2^h - 1, heavy from h = 7, so the root and
+        // its two children are recorded, and the wrapper over the root as well
+        let leaf = || Value::text("t".repeat(1000));
+        let (a, b) = (tree(&leaf, 8), tree(&leaf, 8));
+        assert_eq!(a.weight(), 1002 * 256 - 1);
+        assert_eq!(under_every_owner(&a, &b), [(true, 3), (true, 3), (true, 3), (true, 3), (true, 4)]);
+        // a map tree of depth d over them weighs 1008 * 2^d - 7: heavy from depth 7, so again the root and its two
+        // children; an update with a new key adds a light entry
+        let (c, d) = (map_tree(&leaf, 8), map_tree(&leaf, 8));
+        assert_eq!(c.weight(), 1008 * 256 - 7);
+        assert_eq!(under_every_owner(&c, &d), [(true, 3), (true, 3), (true, 3), (true, 3), (true, 4), (true, 3)]);
+    }
+
+    /// `[[...[payload]...]]`, `length` arrays deep.
+    fn broom(payload: Value, length: usize) -> Value {
+        (0..length).fold(payload, |v, _| array(vec![v]))
+    }
+
+    #[test]
+    fn brooms_reach_the_bound_and_keep_to_it() {
+        // the most records per unit: every heavy node above a minimal one, each over the lightest heavy payload
+        let brooms = |payload: &dyn Fn() -> Value| array((0..4).map(|_| broom(payload(), MAX_DEPTH - 1)).collect());
+        let (own_a, own_b) = (brooms(&heavy_text), brooms(&heavy_text));
+        assert_eq!(own_a.depth(), MAX_DEPTH);
+        assert_eq!(own_a.weight(), 1 + 4 * (HEAVY + 255));
+        // the root, and for each broom 255 arrays and its text; the bound allows 1032
+        assert_eq!(compared(&own_a, &own_b), (true, 1 + 4 * 256));
+        // one payload under every broom of a side: its pair is recorded once
+        let (text_a, text_b) = (heavy_text(), heavy_text());
+        let (one_a, one_b) = (brooms(&|| text_a.clone()), brooms(&|| text_b.clone()));
+        assert_eq!(compared(&one_a, &one_b), (true, 1 + 4 * 255 + 1));
+        let other = Value::text("i".repeat(usize::try_from(HEAVY).unwrap() - 1));
+        assert_eq!(compared(&one_a, &brooms(&|| other.clone())), (false, 0), "a differing payload");
+    }
+
+    #[test]
+    fn a_caterpillar_records_its_spine_and_legs() {
+        // `[leg, [leg, [... [leg, leg]]]]`, 255 deep over heavy legs: every spine array and every leg is heavy
+        let caterpillar = || (0..MAX_DEPTH - 1).fold(heavy_text(), |rest, _| array(vec![heavy_text(), rest]));
+        let (a, b) = (caterpillar(), caterpillar());
+        assert_eq!(compared(&a, &b), (true, 255 + 256));
+    }
+
+    #[test]
+    fn a_doubled_dag_records_its_heavy_levels_once() {
+        for k in [1usize, 2, 10, 60] {
+            // level j weighs 2^(j + 1) - 1: heavy from 16
+            let (a, b) = (doubled(Value::int(1), k), doubled(Value::int(1), k));
+            assert_eq!(compared(&a, &b), (true, k.saturating_sub(15)), "doubled {k}");
+            // over a heavy text, every level is heavy, and the text pair too
+            let (a, b) = (doubled(heavy_text(), k), doubled(heavy_text(), k));
+            assert_eq!(compared(&a, &b), (true, k + 1), "doubled {k} over a heavy text");
+        }
+    }
+
+    /// `[[c, c], [c, c]]` with two distinct inner arrays: each held once, `c` held four times.
+    fn alternating(c: Value) -> Value {
+        array(vec![array(vec![c.clone(), c.clone()]), array(vec![c.clone(), c])])
+    }
+
+    #[test]
+    fn sharing_on_alternate_levels_of_each_side_is_compared_once_per_heavy_pair() {
+        // a: shared at even depths from 2, held once at odd ones; b the other way round, as [s, s] over the same
+        // construction one level shorter. Both expand to the complete binary tree of depth 60 over 1, whose nodes of
+        // height 16 and up (depth 44 and up) are heavy. They meet as the root's pair and two distinct pairs at each
+        // depth from 1 to 44: each opened once, and the light pairs below the deepest walked in full
+        let levels = 30;
+        let leaf = Value::int(1);
+        let even = (0..levels).fold(leaf.clone(), |v, _| alternating(v));
+        let half = (0..levels - 1).fold(array(vec![leaf.clone(), leaf]), |v, _| alternating(v));
+        let odd = array(vec![half.clone(), half]);
+        assert_eq!(even.weight(), odd.weight(), "the same tree");
+        assert_eq!(compared(&even, &odd), (true, 1 + 2 * 44));
+        assert_eq!(compared(&odd, &even), (true, 1 + 2 * 44));
+        let half = (0..levels - 1).fold(array(vec![Value::int(1), Value::int(2)]), |v, _| alternating(v));
+        let differing = array(vec![half.clone(), half]);
+        assert!(!compared(&even, &differing).0, "a differing leaf");
+    }
+
+    /// `[{a: v, b: 0, c: 0}, {a: v, b: 0, c: 1}]`: the second map is the first updated, so they share the node that
+    /// holds `v`, and `v` has that node as its one owner.
+    fn through_a_shared_node(v: Value) -> Value {
+        let zero = Value::int(0);
+        let m = Map::new([("a".to_string(), v), ("b".to_string(), zero.clone()), ("c".to_string(), zero)]).unwrap();
+        let updated = m.updated(Text::from("c"), Value::int(1)).unwrap();
+        array(vec![Value::Map(m), Value::Map(updated)])
+    }
+
+    #[test]
+    fn entries_reached_through_a_shared_map_node_are_compared_once_per_heavy_pair() {
+        let k = 60;
+        let built = |leaf: i64| (0..k).fold(Value::int(leaf), |v, _| through_a_shared_node(v));
+        let (a, b) = (built(5), built(5));
+        // level j's array weighs 20 * 2^j - 19, heavy from 12, and its maps 9 more than level j - 1's array, heavy
+        // from 13: each a distinct pair, the array reached through both maps' shared node and recorded once
+        assert_eq!(compared(&a, &b), (true, (k - 11) + 2 * (k - 12)));
+        assert!(!compared(&a, &built(6)).0, "a differing leaf");
+    }
+
+    #[test]
+    fn keys_are_compared_where_maps_meet() {
+        let m = |key: &str| Value::map([(String::from(key), heavy_text())]).unwrap();
+        assert_eq!(compared(&m("a"), &m("a")), (true, 2));
+        assert_eq!(compared(&m("a"), &m("b")), (false, 0));
     }
 }

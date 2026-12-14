@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { cbor, fromHex } from "../src/index.js";
 import { expectOk } from "./vectors.js";
 
-// the key's start, or, for a key that closes a container, where that container ends: canonical_encoding_v2.json's
+// the key's start, or, for a key that closes a container, where that container ends: canonical_encoding_v3.json's
 // cborRejections pin the kind of the two container-key rows, and this the offset
 describe("a map key that is not text", () => {
   it.each([

@@ -13,7 +13,7 @@ import io.circe.Json
 import scodec.bits.ByteVector
 
 /**
- * The sigma vectors (docs/specs/sigma.md): `sigma_v1.json` holds Ergo's proofs, `sigma_dilf4s_v1.json` ours; both
+ * The sigma vectors (docs/specs/sigma.md): `sigma_v1.json` holds Ergo's proofs, `sigma_dilf4s_v2.json` ours; both
  * carry Ergo's verdict on every case, from tools/sigma-vectors.
  */
 object SigmaVectors {
@@ -49,7 +49,7 @@ object SigmaVectors {
   )
 
   val ergoPath: Path = Paths.get("shared", "vectors", "sigma_v1.json")
-  val oursPath: Path = Paths.get("shared", "vectors", "sigma_dilf4s_v1.json")
+  val oursPath: Path = Paths.get("shared", "vectors", "sigma_dilf4s_v2.json")
 
   /** Our proofs before Ergo has checked them: the input of `tools/sigma-vectors check`. */
   val proofsPath: Path = Paths.get("target", "sigma_dilf4s_proofs.json")
@@ -143,6 +143,7 @@ object SigmaProofsGen extends IOApp {
             )
       }
       rows.leftMap(SigmaProver.Failure(_)).liftTo[IO].flatMap { rs =>
+        IO(Files.createDirectories(SigmaVectors.proofsPath.getParent)) >>
         IO(Files.write(SigmaVectors.proofsPath, Json.obj("cases" -> Json.fromValues(rs)).spaces2.getBytes(UTF_8)))
       }
     }

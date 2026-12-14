@@ -1,0 +1,8 @@
+; Scala emitter fixture (not a dilf4s format): a record that holds itself under 32 maps, each a step of the walks'
+; own stack, so a model 16 records deep takes 512 levels of maps to render. The maps are written in place: a chain of
+; 32 aliases is slow for the Scala compiler to check.
+
+deep = {
+  "label": uint,
+  "under": { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => { * text => deep } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } },
+}

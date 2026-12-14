@@ -301,11 +301,14 @@ public sealed interface MerkleError
       }
     }
 
-    /** A tree head whose size is negative: not a tree size. */
-    record HeadSize(Head head, long size) implements EncodingReason {
+    /**
+     * A tree head whose size is outside the tree-index range (0 to 2^63 - 1): not a tree size, named by its sign and the
+     * bit length of its magnitude, never by its digits.
+     */
+    record HeadSize(Head head, boolean negative, long bits) implements EncodingReason {
       @Override
       public String message() {
-        return head.wire() + ".size of " + java.math.BigInteger.valueOf(size).abs().bitLength() + " bits is not a tree size";
+        return head.wire() + ".size of " + bits + " bits is not a tree size";
       }
     }
   }

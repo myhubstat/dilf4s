@@ -31,6 +31,12 @@ object CryptoOpsSuite extends IOSuite with Checkers {
         .mapN(Backends.apply)
     )
 
+  /**
+   * Schedule v2's operation costs without its input and result charges, for the tests that compare what operations
+   * charge: the inputs' and the result's charges (IoChargesSuite, and the vectors) only add to them.
+   */
+  private val OpsOnly = Config(schedule = GasSchedule.V2.copy(io = None))
+
   private def seed(n: Int): ByteVector = ByteVector.fill(32)(n.toByte)
   private val message = ByteVector("transfer 10 to bob".getBytes("UTF-8"))
   private val other = ByteVector("transfer 99 to eve".getBytes("UTF-8"))
@@ -240,7 +246,7 @@ object CryptoOpsSuite extends IOSuite with Checkers {
         "1800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed" +
         "090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b" +
         "12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa"
-      def run(json: String) = b.jlvm.evaluate(Parser.parse(json).toOption.get, CNull, Map.empty, Config())
+      def run(json: String) = b.jlvm.evaluate(Parser.parse(json).toOption.get, CNull, Map.empty, OpsOnly)
       val separate = run(s"""{"bn254_pairing": [["$g1", "$g2"], ["$neg", "$g2"]]}""")
       val single = run(s"""{"bn254_pairing": [[["$g1", "$g2"], ["$neg", "$g2"]]]}""")
       expect
@@ -250,7 +256,7 @@ object CryptoOpsSuite extends IOSuite with Checkers {
         .and(
           expect(
             math.abs(separate.gasUsed.value - single.gasUsed.value) <=
-              GasSchedule.V1.cost(Op.Bn254Pairing).perUnit.value + GasSchedule.V1.literal.value + 2 * GasSchedule.V1.element.value,
+              GasSchedule.V2.cost(Op.Bn254Pairing).perUnit.value + GasSchedule.V2.literal.value + 2 * GasSchedule.V2.element.value,
             s"${separate.gasUsed} vs ${single.gasUsed}"
           )
         )
@@ -264,7 +270,7 @@ object CryptoOpsSuite extends IOSuite with Checkers {
       JlvmFixtureFailure.value(Parser.parse(program)),
       JlvmFixtureFailure.value(JsonSurface.parse(data)),
       env,
-      Config()
+      OpsOnly
     )
 
   private def key(pk: xyz.kd5ujc.crypto.sigma.GroupElement): SigmaProp = JlvmFixtureFailure.value(SigmaProp.dlog(pk))
@@ -687,7 +693,7 @@ object CryptoOpsSuite extends IOSuite with Checkers {
         "12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa"
       val pair = s"""["$g1", "$g2"]"""
       def gas(n: Int) = run(b.jlvm, s"""{"bn254_pairing": [${List.fill(n)(pair).mkString(", ")}]}""", "{}").gasUsed.value
-      val schedule = Config().schedule
+      val schedule = OpsOnly.schedule
       val pairValue = JlvmFixtureFailure.value(JsonSurface.parse(pair))
       // one more array expression of two byte literals, and the pair's weight at the pairing's per-unit rate
       val perPair = 3 * schedule.literal.value + 2 * schedule.element.value + schedule.sized(Op.Bn254Pairing, Vector(pairValue)).value
@@ -1006,7 +1012,7 @@ object CryptoOpsSuite extends IOSuite with Checkers {
         )}}, ${h(proof)}, ${h(message)}]}"""
     def at(program: String, limit: Long) =
       b.jlvm
-        .evaluate(JlvmFixtureFailure.value(Parser.parse(program)), CNull, Map.empty, Config(limit = GasLimit(Gas(limit))))
+        .evaluate(JlvmFixtureFailure.value(Parser.parse(program)), CNull, Map.empty, OpsOnly.copy(limit = GasLimit(Gas(limit))))
     (
       prove(b.random, SigmaProp.dlog(Secp256k1Group.base(w)), Vector(w), message),
       prove(b.random, Right(tuple(g, base, g * w, base * w)), Vector(w), message)

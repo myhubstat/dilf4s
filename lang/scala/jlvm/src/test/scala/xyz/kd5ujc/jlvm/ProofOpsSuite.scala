@@ -26,7 +26,7 @@ import io.circe.Json
 import scodec.bits.ByteVector
 import weaver.{Expectations, IOSuite}
 
-/** The Merkle and trie proof operations, run over the committed conformance vectors (merkle_v2, trie_v2). */
+/** The Merkle and trie proof operations, run over the committed conformance vectors (merkle_v3, trie_v3). */
 object ProofOpsSuite extends IOSuite {
 
   import ProofFixtures._
@@ -35,7 +35,7 @@ object ProofOpsSuite extends IOSuite {
   type Res = Fixtures
 
   def sharedResource: Resource[IO, Fixtures] =
-    Resource.eval((Jlvm.load[IO], vector("merkle_v2.json"), vector("trie_v2.json")).mapN(Fixtures.apply))
+    Resource.eval((Jlvm.load[IO], vector("merkle_v3.json"), vector("trie_v3.json")).mapN(Fixtures.apply))
 
   /** `{"<op>": [{"var": "a0"}, ...]}` over the arguments as data, so null arguments stay null. */
   private def call(jlvm: Jlvm, op: Op, args: CanonicalValue*): Either[JlvmError, CanonicalValue] = {
@@ -57,7 +57,7 @@ object ProofOpsSuite extends IOSuite {
 
   // ---- Merkle
 
-  test("merkle_verify: every inclusion proof of merkle_v2 verifies against its head; other leaves and sizes do not") { f =>
+  test("merkle_verify: every inclusion proof of merkle_v3 verifies against its head; other leaves and sizes do not") { f =>
     IO {
       val leaves = get(f.merkle.hcursor.downField("leaves").as[List[String]]).map(hex)
       val trees = get(f.merkle.hcursor.downField("trees").as[List[Json]])
@@ -85,7 +85,7 @@ object ProofOpsSuite extends IOSuite {
     }
   }
 
-  test("every malformed proof of merkle_v2 and trie_v2 is a Crypto error caused by the reference's exact refusal") { f =>
+  test("every malformed proof of merkle_v3 and trie_v3 is a Crypto error caused by the reference's exact refusal") { f =>
     IO {
       val emptyRoot = str(f.trie.hcursor.downField("emptyRoot"))
       val merkleRows = get(f.merkle.hcursor.downField("malformed").as[List[Json]])
@@ -182,7 +182,7 @@ object ProofOpsSuite extends IOSuite {
     }
   }
 
-  test("merkle_consistency_verify: every consistency proof of merkle_v2, between the heads it names") { f =>
+  test("merkle_consistency_verify: every consistency proof of merkle_v3, between the heads it names") { f =>
     IO {
       val trees = get(f.merkle.hcursor.downField("trees").as[List[Json]])
       val heads = trees.map(t => (get(t.hcursor.downField("size").as[Long]), str(t.hcursor.downField("root"))))
@@ -308,7 +308,7 @@ object ProofOpsSuite extends IOSuite {
   /** A lookup row's outcome, as the pin below names it. */
   private enum Looked { case Present, Absent, NotCovered }
 
-  test("trie_verify: every lookup of trie_v2 (present, absent, not covered)") { f =>
+  test("trie_verify: every lookup of trie_v3 (present, absent, not covered)") { f =>
     IO {
       // each row read through the generated codec, so its result is one of the schema's three closed forms
       val rows = fixtures(f).flatMap { fx =>
@@ -351,9 +351,15 @@ object ProofOpsSuite extends IOSuite {
         ("variable-3-range", "ff", NotCovered),
         ("variable-3-everything", "", Present),
         ("variable-3-everything", "616263", Present),
-        ("variable-3-everything", "6164", Absent)
+        ("variable-3-everything", "6164", Absent),
+        // the twin of a node on a walk stays a stub: 8001 is not covered, though 0001 is present
+        ("fixed-2-twins", "0001", Present),
+        ("fixed-2-twins", "8001", NotCovered),
+        ("fixed-2-twins", "8000", Present),
+        ("fixed-2-twins", "0000", NotCovered),
+        ("fixed-2-twins", "4000", Absent)
       )
-      expect.same(7, fixtures(f).size).and(expect.same(pinned, outcomes)) |+| rows.foldMap {
+      expect.same(8, fixtures(f).size).and(expect.same(pinned, outcomes)) |+| rows.foldMap {
         case ((_, md, root, proof, vs), l) =>
           val run = (v: CanonicalValue) => call(f.jlvm, Op.TrieVerify, md, root, CBytes(hex(l.key)), v, proof)
           l.result match {
@@ -372,7 +378,7 @@ object ProofOpsSuite extends IOSuite {
     }
   }
 
-  test("trie_prefix_verify: every prefix listing of trie_v2 is complete, and a missing entry is caught") { f =>
+  test("trie_prefix_verify: every prefix listing of trie_v3 is complete, and a missing entry is caught") { f =>
     IO {
       fixtures(f).foldMap { fx =>
         val c = fx.hcursor
@@ -405,13 +411,13 @@ object ProofOpsSuite extends IOSuite {
     }
   }
 
-  test("trie_range_verify: every range listing of trie_v2, complete or not covered, and a missing entry is caught") { f =>
+  test("trie_range_verify: every range listing of trie_v3, complete or not covered, and a missing entry is caught") { f =>
     IO {
       val results = fixtures(f).flatMap { fx =>
         get(fx.hcursor.downField("proof").downField("rangeListings").as[List[Json]])
           .map(l => get(TrieRangeListing.codec.decoder.decode(get(CanonicalJson.parse(l.noSpaces)))).result)
       }
-      expect.same(15, results.size).and(expect.same(3, results.count(_ == TrieRangeResult.NotCovered))) |+| fixtures(f).foldMap { fx =>
+      expect.same(18, results.size).and(expect.same(4, results.count(_ == TrieRangeResult.NotCovered))) |+| fixtures(f).foldMap { fx =>
         val c = fx.hcursor
         val (md, root, proof) = (mode(get(c.downField("mode").as[Json])), rootOf(fx), proofOf(fx))
         val vs = values(fx)

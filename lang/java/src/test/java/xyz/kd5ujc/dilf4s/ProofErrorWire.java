@@ -229,7 +229,7 @@ final class ProofErrorWire {
         case MerkleError.EncodingReason.InvalidDigest r -> kind("InvalidDigest", "subject", merkleSubject(r.subject()), "error", hash(r.cause()));
         case MerkleError.EncodingReason.ProofWeight r -> value(overWeight(r.limit()));
         case MerkleError.EncodingReason.HeadSize r ->
-          kind("HeadSize", "head", r.head().wire(), "negative", r.size() < 0, "bits", (long) BigInteger.valueOf(r.size()).abs().bitLength());
+          kind("HeadSize", "head", r.head().wire(), "negative", r.negative(), "bits", r.bits());
       });
       case MerkleError.TooLarge x -> kind("TooLarge", "limit", x.limit());
       case MerkleError.TypeMismatch x -> argumentMismatch(x.reason());

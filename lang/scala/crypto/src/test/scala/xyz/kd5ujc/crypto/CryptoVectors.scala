@@ -17,7 +17,7 @@ import weaver.SimpleIOSuite
 /** Conformance vectors for docs/specs/signing.md: every scheme and derivation, from fixed inputs. */
 object CryptoVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "signing_v2.json")
+  val path: Path = Paths.get("shared", "vectors", "signing_v3.json")
 
   val seeds: List[ByteVector] = List(
     ByteVector((0 until 32).map(_.toByte)),
@@ -282,7 +282,7 @@ object CryptoVectors {
 
     Json.obj(
       "spec"       -> "docs/specs/signing.md".asJson,
-      "version"    -> 2.asJson,
+      "version"    -> 3.asJson,
       "randomness" -> randomness.toHex.asJson,
       "signing" -> List(
         scheme[Ed25519]("Ed25519", (k, m) => get(Ed25519.signer.sign(k, m))),
@@ -333,7 +333,9 @@ object CryptoVectors {
       "verification" -> SigningRejections.signing(secp, bls).asJson,
       "keyDecoding"  -> SigningRejections.keyDecoding(secp, bls).asJson,
       "paths"        -> paths.asJson,
-      "keyRefusals"  -> keyRefusals(english, bip32, secp, Secret(hdSeed.bytes)).asJson
+      "keyRefusals"  -> keyRefusals(english, bip32, secp, Secret(hdSeed.bytes)).asJson,
+      "ecrecover"    -> EcrecoverVectors.build(secp),
+      "eip2333"      -> Eip2333Vectors.build(bls, english)
     )
   }
 

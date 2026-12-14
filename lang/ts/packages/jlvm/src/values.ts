@@ -358,7 +358,7 @@ export const containsBytes = (haystack: Uint8Array, needle: Uint8Array): boolean
 const ENCODING_PER_WEIGHT = 32n;
 
 /**
- * The longest sort key encoded: 2^31 - 9 bytes, the reference's encoding ceiling (`Cbor.MaxEncodedBytes`). A longer
+ * The longest sort key encoded: 2^31 - 9 bytes, the encoding ceiling (`cbor.MAX_ENCODED_BYTES`). A longer
  * key is a `Limit` on every backend (jlvm.md section 7), never an allocation.
  */
 const MAX_KEY_BYTES = cbor.MAX_ENCODED_BYTES;
@@ -384,7 +384,7 @@ function keyOf(op: JlvmOp, value: Value): Out<RadixKey> {
   const encoded = cbor.encodeWithin(value, cap);
   return encoded.ok
     ? good(radixKey(rank, encoded.value.length, (i) => encoded.value[i] ?? 0))
-    : bad(limit({ kind: "ValueEncoding", op, max: encoded.error.kind === "TooLarge" ? Number(encoded.error.limit) : cap, cause: encoded.error }));
+    : bad(limit({ kind: "ValueEncoding", op, max: encoded.error.kind === "TooLarge" ? encoded.error.limit : cap, cause: encoded.error }));
 }
 
 /**

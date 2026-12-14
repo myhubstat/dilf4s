@@ -53,9 +53,9 @@ object SdkSources {
 
   /**
    * Parses `files` (module = file name without `.cddl`) and emits every module in TypeScript, Rust and Go, and every
-   * error family in Python.
+   * error family in Python. `schemas`, the directory the files were read from, is where the Rust sources say they were.
    */
-  def generate(files: Vector[(String, String)]): Either[GenError, SdkSources] =
+  def generate(files: Vector[(String, String)], schemas: String = "shared/schemas"): Either[GenError, SdkSources] =
     files.traverse { case (module, text) => CddlParser.parse(text).leftMap(GenError.Parse(module, _)).map(module -> Vector(_)) }.flatMap {
       parsed =>
         val profile = new Profile(Schema.build(parsed))
@@ -63,7 +63,7 @@ object SdkSources {
         modules.flatTraverse(m => profile.module(m)).flatMap { rules =>
           val models = rules.toMap
           val ts = new TsEmitter(models, profile.schema.doc)
-          val rs = new RustEmitter(models, profile.schema.doc)
+          val rs = new RustEmitter(models, profile.schema.doc, schemas)
           (
             modules.traverse(m => ts.module(m).map(s"${CanonicalEmitter.packageSegment(m)}.ts" -> _)),
             modules.traverse(m => rs.module(m).map(s"${CanonicalEmitter.packageSegment(m)}.rs" -> _))
@@ -226,7 +226,7 @@ object SdkMain extends IOApp {
       case schemaDir :: tsDir :: rustDir :: more if more.size <= 2 =>
         for {
           schemas <- SdkSources.readSchemas(Paths.get(schemaDir))
-          out     <- IO.fromEither(SdkSources.generate(schemas).leftMap(failed))
+          out     <- IO.fromEither(SdkSources.generate(schemas, schemaDir.stripSuffix("/")).leftMap(failed))
           _       <- write(Paths.get(tsDir), ".ts", out.typescript).unlessA(tsDir == "-")
           _       <- write(Paths.get(rustDir), ".rs", out.rust)
           _       <- more.headOption.traverse_(d => writeGo(Paths.get(d), GoEmitter.DefaultRoot, out.go))

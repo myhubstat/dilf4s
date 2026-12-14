@@ -2,8 +2,8 @@
 
 Status: normative. Conformance vectors:
 - `shared/vectors/sigma_v1.json`: proofs made by Ergo's prover.
-- `shared/vectors/sigma_dilf4s_v1.json`: proofs made by ours, each accepted by Ergo's verifier.
-- `shared/vectors/sigma_refusals_v2.json`: malformed calls, each with its refusal kind (§6), and our outcome on every case
+- `shared/vectors/sigma_dilf4s_v2.json`: proofs made by ours, each accepted by Ergo's verifier.
+- `shared/vectors/sigma_refusals_v3.json`: malformed calls, each with its refusal kind (§6), and our outcome on every case
   of the two files above.
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
 
@@ -246,7 +246,7 @@ simulated `z` is never 0, a real one never `e·w`): a statistical distance below
   secrets, each equal to 32 bytes of the other call's statement and message, could hash the same bytes for another
   message and repeat a nonce. Version 2 replaces it; nothing derives `K` the old way.)
 - Simulated challenges cannot be predicted from public data: they depend on the secrets and the seed.
-- The same seed, secrets, proposition and message give the same proof, which is how `sigma_dilf4s_v1.json` pins every
+- The same seed, secrets, proposition and message give the same proof, which is how `sigma_dilf4s_v2.json` pins every
   prover. An entry point that draws the seed itself takes it from a cryptographic generator: Scala's
   `SigmaProver.prove` from `SecureRandom`, Rust's `sigma::prove` (feature `sign`) from the caller's `CryptoRng`, and
   TypeScript's `sigma.prove` from the caller's source of randomness. The fixed-seed forms (Scala's `proveWith`, for
@@ -280,8 +280,8 @@ simulated `z` is never 0, a real one never `e·w`): a statistical distance below
 as the Ergo node does, because sigma-state 5.0.13 names an unpublished snapshot. Ergo's proofs are randomised, so
 regenerating changes `sigma_v1.json`. The order:
 
-1. In `tools/sigma-vectors`: `tools/sbt "run generate <repo>/shared/vectors/sigma_v1.json"`.
+1. In `tools/sigma-vectors`: `sbt "run generate <repo>/shared/vectors/sigma_v1.json"`.
 2. At the root: `tools/sbt "crypto/Test/runMain xyz.kd5ujc.crypto.sigma.SigmaProofsGen"`, which writes our proofs to
    `target/sigma_dilf4s_proofs.json`.
-3. In `tools/sigma-vectors`: `tools/sbt "run check <repo>/target/sigma_dilf4s_proofs.json <repo>/shared/vectors/sigma_dilf4s_v1.json"`.
+3. In `tools/sigma-vectors`: `sbt "run check <repo>/target/sigma_dilf4s_proofs.json <repo>/shared/vectors/sigma_dilf4s_v2.json"`.
 

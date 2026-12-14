@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import cats.syntax.all._
 import cats.{Order, Show}
 
-import xyz.kd5ujc.core.canonical.{Cbor, Preview, Utf8}
+import xyz.kd5ujc.core.canonical.{Cbor, Preview, TextPattern, Utf8}
 import xyz.kd5ujc.storage.{KeyCodec, StoreError}
 
 import scodec.bits.ByteVector
@@ -48,8 +48,6 @@ object StateKey {
   val MaxSegments: Int = xyz.kd5ujc.models.limits.StateKeyMaxSegments
   val MaxLength: Int = xyz.kd5ujc.models.limits.StateKeyMaxLength
 
-  private val segment = "[a-z0-9][a-z0-9._-]*".r
-
   /**
    * Refusals come in the order of docs/specs/versioned-trie.md §2: empty; over [[MaxLength]] UTF-8 bytes; over
    * [[MaxSegments]] segments; then each segment in order, its grammar before its length. The length is measured before
@@ -66,7 +64,8 @@ object StateKey {
       if (segments.size > MaxSegments) StateKeyError.TooManySegments(Preview.of(s), MaxSegments.toLong).asLeft
       else
         segments.zipWithIndex.collectFirst {
-          case (seg, at) if !segment.matches(seg)         => StateKeyError.InvalidSegment(Preview.of(s), at.toLong)
+          // a segment holds no `/`, so the state-key pattern reads it, once, as `[a-z0-9][a-z0-9._-]*`
+          case (seg, at) if !TextPattern.StateKey.matches(seg) => StateKeyError.InvalidSegment(Preview.of(s), at.toLong)
           case (seg, at) if seg.length > MaxSegmentLength => StateKeyError.SegmentTooLong(Preview.of(s), at.toLong, MaxSegmentLength.toLong)
         }.toLeft(new StateKey(s) {})
     }

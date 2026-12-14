@@ -38,6 +38,26 @@ object SamplerTerminationSuite extends SimpleIOSuite {
       .and(expect(sampler("r = uint / [r]\n", maxDepth = 0).exists(_.sample(r, new Random(1)).isRight)))
   }
 
+  pureTest("an occurrence that is no size is refused as the profile refuses it, before a count is chosen or narrowed") {
+    val refused =
+      (occ: Ast.Occ) => Left(GenError.Unsupported("sampler", UnsupportedFeature.OutsideProfile(ProfileRefusal.ArrayOccurrence(occ))))
+    val wide = BigInt(1) << 32
+    expect
+      .same(refused(Ast.Occ(wide, Some(wide))), sampler(s"r = [$wide*$wide uint]\n").flatMap(_.sample(r, new Random(1))))
+      .and(expect.same(refused(Ast.Occ(BigInt(2), Some(BigInt(1)))), sampler("r = [2*1 uint]\n").flatMap(_.sample(r, new Random(1)))))
+      .and(
+        expect.same(
+          Left(
+            GenError.Unsupported(
+              "sampler",
+              UnsupportedFeature.OutsideProfile(ProfileRefusal.MapEntry(Ast.Occ(BigInt(2), Some(BigInt(1))), Some(RKey.TextKey("key"))))
+            )
+          ),
+          sampler("r = { 2*1 \"key\": uint }\n").flatMap(_.sample(r, new Random(1)))
+        )
+      )
+  }
+
   pureTest("greedy optional samples retain required suffixes through enclosing groups") {
     Vector(
       "r = [? before: uint, after: uint]\n"                      -> 2,

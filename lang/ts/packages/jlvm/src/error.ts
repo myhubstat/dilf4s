@@ -352,6 +352,8 @@ function malformedMessage(r: MalformedReason): string {
   switch (r.kind) {
     case "Canonical":
       return `not canonical JSON or CBOR: ${r.cause.kind}`;
+    case "Data":
+      return `the data: not canonical JSON or CBOR: ${r.cause.kind}`;
     case "Render":
       return r.cause.kind === "TooLarge" ? `the value is too large to render (over ${r.cause.limit.toString()} bytes)` : `no JSON surface form: ${r.cause.cause.kind}`;
     case "Decode":

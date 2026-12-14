@@ -92,9 +92,9 @@ describe("SP1: publicValues is copied only once every check it cannot change has
 });
 
 describe("a raw Merkle leaf is copied only once the head, its weight and the proof have passed", () => {
-  const vectors = loadVectors("merkle_v2.json", models.merkleVectors.MerkleVectors);
+  const vectors = loadVectors("merkle_v3.json", models.merkleVectors.MerkleVectors);
   const tree = vectors.trees.find((t) => t.size === 5n);
-  if (tree === undefined) throw new Error("merkle_v2.json has a tree of five leaves");
+  if (tree === undefined) throw new Error("merkle_v3.json has a tree of five leaves");
   const rfc = expectOk(merkle.Rfc6962MerkleHashing.of("SHA-256"), "rfc");
   const root = bytes(tree.rfc6962Root);
   const proof = valueOf(tree.rfc6962Inclusion[2] ?? "");

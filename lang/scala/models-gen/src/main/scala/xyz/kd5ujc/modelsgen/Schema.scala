@@ -352,10 +352,11 @@ final class Schema(val modules: Map[String, Module]):
     arg match
       case Ast.Ty.Range(lo, hi, inc) =>
         (end(lo), end(hi)).mapN { (a, b) =>
-          Option.when(a.isValidInt && b.isValidInt && a >= 0 && b >= a && (inc || b > a))((a.toInt, if inc then b.toInt else b.toInt - 1))
+          val last = if inc then b else b - 1
+          Option.when(a >= 0 && last >= a && last <= Schema.MaxSizeBound)((a.toInt, last.toInt))
         }
       case Ast.Ty.Literal(_) | Ast.Ty.Name(_, Vector()) =>
-        end(arg).map(n => Option.when(n.isValidInt && n >= 0)((n.toInt, n.toInt)))
+        end(arg).map(n => Option.when(n >= 0 && n <= Schema.MaxSizeBound)((n.toInt, n.toInt)))
       case _ => success(None)
 
   private def composite(
@@ -430,6 +431,14 @@ final class Schema(val modules: Map[String, Module]):
     yield REntry(e.occ, k._1, k._2, v, e.doc)
 
 object Schema:
+
+  /**
+   * The largest size bound a schema may give: the codec ceiling, `canonical-max-encoded-bytes` (2^31 - 9,
+   * shared/schemas/limits.cddl; conformance.md section 6). Any other `.size` bound is unsupported, so no generated codec
+   * holds one its SDK refuses as `schemaSizeBounds`.
+   */
+  val MaxSizeBound: BigInt = BigInt(2147483639)
+
   def build(modules: Vector[(String, Vector[Ast.File])]): Schema =
     val built = modules.map { (name, files) =>
       val rules = files.foldLeft(Map.empty[String, (Vector[Ast.Rule], Scope)]) { (rules, f) =>

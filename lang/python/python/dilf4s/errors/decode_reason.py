@@ -106,7 +106,9 @@ class ByteLength:
     """A byte string outside the schema's size.
 
     Attributes:
-        actual: Its length in bytes.
+        actual: Its length in bytes: 64-bit, past the ceiling the bounds are held to, as the reference measures a
+            caller's bytes, which it may hold as a lazy view as long as 2^63 - 1, against the bounds before reading
+            them.
         lower: The least length.
         upper: The greatest length, if bounded.
     """

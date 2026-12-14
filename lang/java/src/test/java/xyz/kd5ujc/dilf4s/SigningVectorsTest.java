@@ -37,7 +37,7 @@ public class SigningVectorsTest {
 
   @BeforeAll
   static void load() throws IOException {
-    signing = file("signing_v2.json");
+    signing = file("signing_v3.json");
   }
 
   private interface Verify {
@@ -175,6 +175,121 @@ public class SigningVectorsTest {
     };
   }
 
+  /** An address, as an {@code ecrecover} row records it. */
+  private static Value address(byte[] a) {
+    return ok(Value.map(Map.of("address", textValue(hex(a)))), "address");
+  }
+
+  /** A refusal, as a row records it: its whole error. */
+  private static Value refusal(CryptoError e) {
+    return ok(Value.map(Map.of("error", WireViews.of(e))), "refusal");
+  }
+
+  /** What a recovery gave, as an {@code ecrecover} row records it: the address, {@code "noKey"}, or the refusal. */
+  private static Value recovered(Result<Optional<byte[]>, CryptoError> r) {
+    return switch (r) {
+      case Result.Ok<Optional<byte[]>, CryptoError> o ->
+        o.value().map(SigningVectorsTest::address).orElseGet(() -> textValue(Labels.Recovered.NO_KEY.wire()));
+      case Result.Err<Optional<byte[]>, CryptoError> e -> refusal(e.error());
+    };
+  }
+
+  /** What a public key's address gave, as a row records it. */
+  private static Value addressed(Result<byte[], CryptoError> r) {
+    return switch (r) {
+      case Result.Ok<byte[], CryptoError> o -> address(o.value());
+      case Result.Err<byte[], CryptoError> e -> refusal(e.error());
+    };
+  }
+
+  /**
+   * The {@code ecrecover} rows through {@link Ecrecover}: each recovery gives the row's address, {@code noKey} or its
+   * whole error, and each public key its address or its whole error.
+   */
+  @Test
+  void ecrecover() {
+    final Value.Map section = map(get(signing, "ecrecover"));
+    final List<Value.Map> recoveries = rows(section, "recoveries");
+    final List<Value.Map> keys = rows(section, "publicKeys");
+    assertAll(
+      () -> assertEquals(38, recoveries.size(), "recovery rows"),
+      () -> assertEquals(34, keys.size(), "public-key rows")
+    );
+    assertAll(Stream.concat(
+      recoveries.stream().map(r -> (Executable) () -> assertEquals(
+        get(r, "result"),
+        recovered(Ecrecover.recover(hexAt(r, "digest"), hexAt(r, "signature"))),
+        str(r, "name")
+      )),
+      keys.stream().map(r -> (Executable) () -> assertEquals(
+        get(r, "result"),
+        addressed(Ecrecover.address(hexAt(r, "publicKey"))),
+        str(r, "name")
+      ))
+    ));
+  }
+
+  /**
+   * The {@code eip2333} rows through {@link Bls}: EIP-2333's test cases, then a seed shorter than 32 bytes and an index
+   * past 32 bits, each refused with its whole error.
+   */
+  @Test
+  void eip2333() {
+    final Backends b = V.backends();
+    final Value.Map section = map(get(signing, "eip2333"));
+    final List<Value.Map> cases = rows(section, "cases");
+    final List<Value.Map> masters = rows(section, "masterRefusals");
+    final List<Value.Map> children = rows(section, "childRefusals");
+    assertAll(
+      () -> assertEquals(4, cases.size(), "EIP-2333's test cases"),
+      () -> assertEquals(2, masters.size(), "master-key refusals"),
+      () -> assertEquals(3, children.size(), "child-key refusals")
+    );
+    assertAll(Stream.of(
+      cases.stream().map(c -> (Executable) () -> {
+        final byte[] master = ok(Bls.eip2333Master(b, hexAt(c, "seed")), "master");
+        assertEquals(str(c, "masterKey"), hex(master), "master key of " + str(c, "seed"));
+        assertEquals(str(c, "childKey"), hex(ok(Bls.eip2333Child(b, master, num(c, "childIndex")), "child")), "child key");
+      }),
+      masters.stream().map(r -> (Executable) () -> assertEquals(
+        get(r, "error"),
+        WireViews.of(err(Bls.eip2333Master(b, hexAt(r, "seed")), str(r, "name"))),
+        str(r, "name")
+      )),
+      children.stream().map(r -> (Executable) () -> {
+        final CryptoError e = err(Bls.eip2333Child(b, hexAt(r, "parentKey"), num(r, "childIndex")), str(r, "name"));
+        assertEquals(get(r, "error"), WireViews.of(e), str(r, "name"));
+        // the native refusal also holds the index, which the wire drops
+        assertEquals(
+          new CryptoError.InvalidKey(new CryptoError.KeyReason.Eip2333Index(num(r, "childIndex"))),
+          e,
+          str(r, "name") + ", natively"
+        );
+      })
+    ).flatMap(x -> x));
+  }
+
+  /**
+   * A child of a parent given as bytes checks the caller's arguments by their shape first (conformance.md section 5):
+   * the parent's width, then the index, and only then the parent as a key.
+   */
+  @Test
+  void eip2333ChecksTheIndexBeforeTheParentKey() {
+    final Backends b = V.backends();
+    final long past = 1L << 32;
+    final CryptoError index = new CryptoError.InvalidKey(new CryptoError.KeyReason.Eip2333Index(past));
+    final CryptoError width = new CryptoError.InvalidEncoding(
+      new CryptoError.Subject.SigningKey(CryptoError.Scheme.BLS),
+      new CryptoError.EncodingReason.Length(32, 31)
+    );
+    final CryptoError scalar = new CryptoError.InvalidKey(new CryptoError.KeyReason.ScalarRange(CryptoError.Scheme.BLS));
+    assertAll(
+      () -> assertEquals(index, err(Bls.eip2333Child(b, new byte[32], past), "a zero parent and an index past 32 bits")),
+      () -> assertEquals(width, err(Bls.eip2333Child(b, new byte[31], past), "a short parent and an index past 32 bits")),
+      () -> assertEquals(scalar, err(Bls.eip2333Child(b, new byte[32], 0), "a zero parent and index 0"))
+    );
+  }
+
   /** A verification refusal: the input it names (none for one that names no input), and its whole error. */
   private record Refusal(Optional<Labels.Part> part, Value error) {}
 
@@ -215,8 +330,8 @@ public class SigningVectorsTest {
       case BIP340 -> new Scheme(x -> Secp256k1.schnorrFromSeed(b, x), (k, m) -> Secp256k1.bip340Sign(b, k, m, randomness));
       case TAGGED_SCHNORR -> new Scheme(x -> Secp256k1.schnorrFromSeed(b, x), (k, m) -> Secp256k1.taggedSign(b, k, m, randomness));
       case BLS_POP -> new Scheme(x -> Bls.fromSeed(b, x), (k, m) -> Bls.sign(b, k, m));
-      // the strict and libsodium rules only verify: signing_v2.json signs nothing under them
-      case ED25519_STRICT, ED25519_LIBSODIUM -> throw new MisplacedLabel("signing_v2.json's signing rows", scheme);
+      // the strict and libsodium rules only verify: signing_v3.json signs nothing under them
+      case ED25519_STRICT, ED25519_LIBSODIUM -> throw new MisplacedLabel("signing_v3.json's signing rows", scheme);
     };
     final List<Value.Map> rows = rows(signing, "signing");
     assertEquals(7, rows.size());
@@ -489,7 +604,7 @@ public class SigningVectorsTest {
 
   @Test
   void sigma() throws IOException {
-    final Value.Map refusals = file("sigma_refusals_v2.json");
+    final Value.Map refusals = file("sigma_refusals_v3.json");
     final List<Value.Map> rows = rows(refusals, "cases");
     assertEquals(21, rows.size());
     assertAll(rows.stream().map(r -> () -> {

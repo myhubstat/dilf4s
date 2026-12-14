@@ -1,0 +1,7 @@
+; Scala emitter fixture (not a dilf4s format): the records of another module's choice that hold it, and a rule named
+; like the walks' runtime, which no longer shadows it.
+;# import walk-tree as t
+
+branch = { "kids": [* t.tree], ? "first": t.tree, "steps": walks }
+
+walks = { "n": uint }

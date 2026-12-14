@@ -5,7 +5,7 @@ import scala.collection.immutable.TreeMap
 import xyz.kd5ujc.accumulators.ProofInput
 import xyz.kd5ujc.accumulators.versioned.Harness._
 import xyz.kd5ujc.accumulators.versioned.VersionedTrie.Head
-import xyz.kd5ujc.core.canonical.CanonicalValue
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue}
 import xyz.kd5ujc.storage.Batch
 
 import scodec.bits.ByteVector
@@ -154,6 +154,47 @@ object SharedValueSuite extends SimpleIOSuite {
           .and(expect.same(Left(VersionedTrieError.TooLarge(LimitSubject.Delta, ProofInput.MaxProofWeight)), d2))
           .and(expect.same(None, head))
     }
+  }
+
+  pureTest("a delta whose write outweighs the proof weight is refused for it, unless an earlier write's depth is refused first") {
+    // a million removes after it: refused at the first upsert's weight, before any write is converted
+    val head = Head(1L, root, root)
+    val removes = List.fill(1000000)(k)
+    val refused = Left(VersionedTrieError.TooLarge(LimitSubject.Delta, ProofInput.MaxProofWeight))
+    val heavy = CanonicalValue.bytes(ByteVector.fill(ProofInput.MaxProofWeight)(1))
+    // a value `d` levels deep: in the delta it is 3 deeper (its upsert's record, the upserts' array, the delta's map)
+    def deep(d:  Int): CanonicalValue = (1 to d).foldLeft(int(1))((v, _) => get(CanonicalValue.array(Vector(v))))
+    def first(d: Int) = VersionedTrieWire.encodeDelta(Delta[Long, H](None, head, List(k -> deep(d), key("b") -> heavy), Nil))
+    expect
+      .same(refused, VersionedTrieWire.encodeDelta(Delta[Long, H](None, head, List(k -> doubled), removes)))
+      .and(expect.same(refused, VersionedTrieWire.encodeDelta(Delta[Long, H](None, head, List(k -> heavy), Nil))))
+      .and(
+        expect(VersionedTrieWire.encodeDelta(Delta[Long, H](None, head, List(k -> int(1)), removes.take(1000))).isRight, "a light delta")
+      )
+      // the first upsert's record is past the depth bound: refused for it, before the second's weight
+      .and(
+        expect.same(
+          Left(VersionedTrieError.Malformed(MalformedReason.Canonical(CanonicalError.DepthExceeded(CanonicalValue.MaxDepth)))),
+          first(CanonicalValue.MaxDepth)
+        )
+      )
+      // only the delta's map is: built last, after the second upsert's weight is refused, as the sum refuses it
+      .and(expect.same(refused, first(CanonicalValue.MaxDepth - 2)))
+      .and(expect.same(refused, first(CanonicalValue.MaxDepth - 3)))
+      // a first upsert too deep and too heavy: its value is charged before its record's depth is checked
+      .and(
+        expect.same(
+          refused,
+          VersionedTrieWire.encodeDelta(
+            Delta[Long, H](
+              None,
+              head,
+              List(k -> (1 to CanonicalValue.MaxDepth).foldLeft(heavy)((v, _) => get(CanonicalValue.array(Vector(v))))),
+              removes
+            )
+          )
+        )
+      )
   }
 
   pureTest("a proof no verifier would decode is TooLarge, whether one embedded trie proof or the whole record is over") {

@@ -136,6 +136,22 @@ func DecodeZkJlvmCause(v core.Value) (ZkJlvmCause, error) {
 	}
 }
 
+// ZkJlvmCauseCodec is ZkJlvmCause's codec (EncodeZkJlvmCause, DecodeZkJlvmCause), as composites and entry points take it.
+type ZkJlvmCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmCause.
+func (ZkJlvmCauseCodec) Encode(x ZkJlvmCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmCause(x, at)
+}
+
+// Decode is DecodeZkJlvmCause.
+func (ZkJlvmCauseCodec) Decode(v core.Value) (ZkJlvmCause, error) {
+	return DecodeZkJlvmCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmCauseCodec) IsNil() bool { return c == nil }
+
 // ZkJlvmError is `zk-jlvm-error` (shared/schemas/zk-jlvm.cddl).
 //
 // "op" is present exactly for the kinds Type, Arity, Arithmetic, Domain and Crypto: the wire name of the operation that
@@ -162,11 +178,11 @@ func EncodeZkJlvmError(x ZkJlvmError, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeOptional(x.Op, inner, jlvmerrors.EncodeJlvmSite)
+	f1, err := core.EncodeOptional(x.Op, inner, jlvmerrors.JlvmSiteCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.EncodeOptional(x.Cause, inner, EncodeZkJlvmCause)
+	f2, err := core.EncodeOptional(x.Cause, inner, ZkJlvmCauseCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -179,20 +195,36 @@ func DecodeZkJlvmError(v core.Value) (ZkJlvmError, error) {
 	if err != nil {
 		return ZkJlvmError{}, err
 	}
-	f0, err := core.Required(f, "error", jlvmerrors.DecodeJlvmErrorKind)
+	f0, err := core.Required(f, "error", jlvmerrors.JlvmErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmError{}, err
 	}
-	f1, err := core.OptionalField(f, "op", jlvmerrors.DecodeJlvmSite)
+	f1, err := core.OptionalField(f, "op", jlvmerrors.JlvmSiteCodec{})
 	if err != nil {
 		return ZkJlvmError{}, err
 	}
-	f2, err := core.OptionalField(f, "cause", DecodeZkJlvmCause)
+	f2, err := core.OptionalField(f, "cause", ZkJlvmCauseCodec{})
 	if err != nil {
 		return ZkJlvmError{}, err
 	}
 	return ZkJlvmError{Error: f0, Op: f1, Cause: f2}, nil
 }
+
+// ZkJlvmErrorCodec is ZkJlvmError's codec (EncodeZkJlvmError, DecodeZkJlvmError), as composites and entry points take it.
+type ZkJlvmErrorCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmError.
+func (ZkJlvmErrorCodec) Encode(x ZkJlvmError, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmError(x, at)
+}
+
+// Decode is DecodeZkJlvmError.
+func (ZkJlvmErrorCodec) Decode(v core.Value) (ZkJlvmError, error) {
+	return DecodeZkJlvmError(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmErrorCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmGroth16Cause is `zk-jlvm-groth16-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmGroth16Cause struct {
@@ -219,12 +251,28 @@ func DecodeZkJlvmGroth16Cause(v core.Value) (ZkJlvmGroth16Cause, error) {
 	if err != nil {
 		return ZkJlvmGroth16Cause{}, err
 	}
-	f0, err := core.Required(f, "groth16", cryptoerrors.DecodeGroth16ErrorKind)
+	f0, err := core.Required(f, "groth16", cryptoerrors.Groth16ErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmGroth16Cause{}, err
 	}
 	return ZkJlvmGroth16Cause{Groth16: f0}, nil
 }
+
+// ZkJlvmGroth16CauseCodec is ZkJlvmGroth16Cause's codec (EncodeZkJlvmGroth16Cause, DecodeZkJlvmGroth16Cause), as composites and entry points take it.
+type ZkJlvmGroth16CauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmGroth16Cause.
+func (ZkJlvmGroth16CauseCodec) Encode(x ZkJlvmGroth16Cause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmGroth16Cause(x, at)
+}
+
+// Decode is DecodeZkJlvmGroth16Cause.
+func (ZkJlvmGroth16CauseCodec) Decode(v core.Value) (ZkJlvmGroth16Cause, error) {
+	return DecodeZkJlvmGroth16Cause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmGroth16CauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmHashCause is `zk-jlvm-hash-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmHashCause struct {
@@ -251,12 +299,28 @@ func DecodeZkJlvmHashCause(v core.Value) (ZkJlvmHashCause, error) {
 	if err != nil {
 		return ZkJlvmHashCause{}, err
 	}
-	f0, err := core.Required(f, "hash", core.DecodeHashErrorKind)
+	f0, err := core.Required(f, "hash", core.HashErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmHashCause{}, err
 	}
 	return ZkJlvmHashCause{Hash: f0}, nil
 }
+
+// ZkJlvmHashCauseCodec is ZkJlvmHashCause's codec (EncodeZkJlvmHashCause, DecodeZkJlvmHashCause), as composites and entry points take it.
+type ZkJlvmHashCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmHashCause.
+func (ZkJlvmHashCauseCodec) Encode(x ZkJlvmHashCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmHashCause(x, at)
+}
+
+// Decode is DecodeZkJlvmHashCause.
+func (ZkJlvmHashCauseCodec) Decode(v core.Value) (ZkJlvmHashCause, error) {
+	return DecodeZkJlvmHashCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmHashCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmMerkleCause is `zk-jlvm-merkle-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmMerkleCause struct {
@@ -283,12 +347,28 @@ func DecodeZkJlvmMerkleCause(v core.Value) (ZkJlvmMerkleCause, error) {
 	if err != nil {
 		return ZkJlvmMerkleCause{}, err
 	}
-	f0, err := core.Required(f, "merkle", proofserrors.DecodeMerkleErrorKind)
+	f0, err := core.Required(f, "merkle", proofserrors.MerkleErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmMerkleCause{}, err
 	}
 	return ZkJlvmMerkleCause{Merkle: f0}, nil
 }
+
+// ZkJlvmMerkleCauseCodec is ZkJlvmMerkleCause's codec (EncodeZkJlvmMerkleCause, DecodeZkJlvmMerkleCause), as composites and entry points take it.
+type ZkJlvmMerkleCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmMerkleCause.
+func (ZkJlvmMerkleCauseCodec) Encode(x ZkJlvmMerkleCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmMerkleCause(x, at)
+}
+
+// Decode is DecodeZkJlvmMerkleCause.
+func (ZkJlvmMerkleCauseCodec) Decode(v core.Value) (ZkJlvmMerkleCause, error) {
+	return DecodeZkJlvmMerkleCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmMerkleCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmOutcome is `zk-jlvm-outcome` (shared/schemas/zk-jlvm.cddl): a choice of ZkJlvmResult and ZkJlvmError, each held by value (a pointer to one is no alternative).
 //
@@ -337,6 +417,22 @@ func DecodeZkJlvmOutcome(v core.Value) (ZkJlvmOutcome, error) {
 	}
 }
 
+// ZkJlvmOutcomeCodec is ZkJlvmOutcome's codec (EncodeZkJlvmOutcome, DecodeZkJlvmOutcome), as composites and entry points take it.
+type ZkJlvmOutcomeCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmOutcome.
+func (ZkJlvmOutcomeCodec) Encode(x ZkJlvmOutcome, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmOutcome(x, at)
+}
+
+// Decode is DecodeZkJlvmOutcome.
+func (ZkJlvmOutcomeCodec) Decode(v core.Value) (ZkJlvmOutcome, error) {
+	return DecodeZkJlvmOutcome(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmOutcomeCodec) IsNil() bool { return c == nil }
+
 // ZkJlvmPoseidonCause is `zk-jlvm-poseidon-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmPoseidonCause struct {
 	// Poseidon is the `poseidon` entry.
@@ -362,12 +458,28 @@ func DecodeZkJlvmPoseidonCause(v core.Value) (ZkJlvmPoseidonCause, error) {
 	if err != nil {
 		return ZkJlvmPoseidonCause{}, err
 	}
-	f0, err := core.Required(f, "poseidon", proofserrors.DecodePoseidonErrorKind)
+	f0, err := core.Required(f, "poseidon", proofserrors.PoseidonErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmPoseidonCause{}, err
 	}
 	return ZkJlvmPoseidonCause{Poseidon: f0}, nil
 }
+
+// ZkJlvmPoseidonCauseCodec is ZkJlvmPoseidonCause's codec (EncodeZkJlvmPoseidonCause, DecodeZkJlvmPoseidonCause), as composites and entry points take it.
+type ZkJlvmPoseidonCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmPoseidonCause.
+func (ZkJlvmPoseidonCauseCodec) Encode(x ZkJlvmPoseidonCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmPoseidonCause(x, at)
+}
+
+// Decode is DecodeZkJlvmPoseidonCause.
+func (ZkJlvmPoseidonCauseCodec) Decode(v core.Value) (ZkJlvmPoseidonCause, error) {
+	return DecodeZkJlvmPoseidonCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmPoseidonCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmPoseidonMerkleCause is `zk-jlvm-poseidon-merkle-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmPoseidonMerkleCause struct {
@@ -394,12 +506,28 @@ func DecodeZkJlvmPoseidonMerkleCause(v core.Value) (ZkJlvmPoseidonMerkleCause, e
 	if err != nil {
 		return ZkJlvmPoseidonMerkleCause{}, err
 	}
-	f0, err := core.Required(f, "poseidonMerkle", proofserrors.DecodePoseidonMerkleErrorKind)
+	f0, err := core.Required(f, "poseidonMerkle", proofserrors.PoseidonMerkleErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmPoseidonMerkleCause{}, err
 	}
 	return ZkJlvmPoseidonMerkleCause{PoseidonMerkle: f0}, nil
 }
+
+// ZkJlvmPoseidonMerkleCauseCodec is ZkJlvmPoseidonMerkleCause's codec (EncodeZkJlvmPoseidonMerkleCause, DecodeZkJlvmPoseidonMerkleCause), as composites and entry points take it.
+type ZkJlvmPoseidonMerkleCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmPoseidonMerkleCause.
+func (ZkJlvmPoseidonMerkleCauseCodec) Encode(x ZkJlvmPoseidonMerkleCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmPoseidonMerkleCause(x, at)
+}
+
+// Decode is DecodeZkJlvmPoseidonMerkleCause.
+func (ZkJlvmPoseidonMerkleCauseCodec) Decode(v core.Value) (ZkJlvmPoseidonMerkleCause, error) {
+	return DecodeZkJlvmPoseidonMerkleCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmPoseidonMerkleCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmResult is `zk-jlvm-result` (shared/schemas/zk-jlvm.cddl).
 //
@@ -415,7 +543,7 @@ func EncodeZkJlvmResult(x ZkJlvmResult, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f0, err := encodeBytes32(x.Result, inner)
+	f0, err := bytes32{}.Encode(x.Result, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -428,12 +556,28 @@ func DecodeZkJlvmResult(v core.Value) (ZkJlvmResult, error) {
 	if err != nil {
 		return ZkJlvmResult{}, err
 	}
-	f0, err := core.Required(f, "result", decodeBytes32)
+	f0, err := core.Required(f, "result", bytes32{})
 	if err != nil {
 		return ZkJlvmResult{}, err
 	}
 	return ZkJlvmResult{Result: f0}, nil
 }
+
+// ZkJlvmResultCodec is ZkJlvmResult's codec (EncodeZkJlvmResult, DecodeZkJlvmResult), as composites and entry points take it.
+type ZkJlvmResultCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmResult.
+func (ZkJlvmResultCodec) Encode(x ZkJlvmResult, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmResult(x, at)
+}
+
+// Decode is DecodeZkJlvmResult.
+func (ZkJlvmResultCodec) Decode(v core.Value) (ZkJlvmResult, error) {
+	return DecodeZkJlvmResult(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmResultCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmSigmaCause is `zk-jlvm-sigma-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmSigmaCause struct {
@@ -460,12 +604,28 @@ func DecodeZkJlvmSigmaCause(v core.Value) (ZkJlvmSigmaCause, error) {
 	if err != nil {
 		return ZkJlvmSigmaCause{}, err
 	}
-	f0, err := core.Required(f, "sigma", cryptoerrors.DecodeSigmaErrorKind)
+	f0, err := core.Required(f, "sigma", cryptoerrors.SigmaErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmSigmaCause{}, err
 	}
 	return ZkJlvmSigmaCause{Sigma: f0}, nil
 }
+
+// ZkJlvmSigmaCauseCodec is ZkJlvmSigmaCause's codec (EncodeZkJlvmSigmaCause, DecodeZkJlvmSigmaCause), as composites and entry points take it.
+type ZkJlvmSigmaCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmSigmaCause.
+func (ZkJlvmSigmaCauseCodec) Encode(x ZkJlvmSigmaCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmSigmaCause(x, at)
+}
+
+// Decode is DecodeZkJlvmSigmaCause.
+func (ZkJlvmSigmaCauseCodec) Decode(v core.Value) (ZkJlvmSigmaCause, error) {
+	return DecodeZkJlvmSigmaCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmSigmaCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmSigningCause is `zk-jlvm-signing-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmSigningCause struct {
@@ -492,12 +652,28 @@ func DecodeZkJlvmSigningCause(v core.Value) (ZkJlvmSigningCause, error) {
 	if err != nil {
 		return ZkJlvmSigningCause{}, err
 	}
-	f0, err := core.Required(f, "signing", cryptoerrors.DecodeCryptoErrorKind)
+	f0, err := core.Required(f, "signing", cryptoerrors.CryptoErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmSigningCause{}, err
 	}
 	return ZkJlvmSigningCause{Signing: f0}, nil
 }
+
+// ZkJlvmSigningCauseCodec is ZkJlvmSigningCause's codec (EncodeZkJlvmSigningCause, DecodeZkJlvmSigningCause), as composites and entry points take it.
+type ZkJlvmSigningCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmSigningCause.
+func (ZkJlvmSigningCauseCodec) Encode(x ZkJlvmSigningCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmSigningCause(x, at)
+}
+
+// Decode is DecodeZkJlvmSigningCause.
+func (ZkJlvmSigningCauseCodec) Decode(v core.Value) (ZkJlvmSigningCause, error) {
+	return DecodeZkJlvmSigningCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmSigningCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmStatement is `zk-jlvm-statement` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmStatement struct {
@@ -545,15 +721,15 @@ func EncodeZkJlvmStatement(x ZkJlvmStatement, at core.Encoding) (core.Value, err
 	if err != nil {
 		return core.Value{}, err
 	}
-	f3, err := encodeBytes32(x.Program, inner)
+	f3, err := bytes32{}.Encode(x.Program, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := encodeBytes32(x.Input, inner)
+	f4, err := bytes32{}.Encode(x.Input, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
-	f5, err := encodeBytes32(x.Bindings, inner)
+	f5, err := bytes32{}.Encode(x.Bindings, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -578,43 +754,59 @@ func DecodeZkJlvmStatement(v core.Value) (ZkJlvmStatement, error) {
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt(1)); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 1}); err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f1, err := core.Required(f, "language", core.DecodeUint)
+	f1, err := core.Required(f, "language", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f2, err := core.Required(f, "schedule", core.DecodeUint)
+	f2, err := core.Required(f, "schedule", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f3, err := core.Required(f, "program", decodeBytes32)
+	f3, err := core.Required(f, "program", bytes32{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f4, err := core.Required(f, "input", decodeBytes32)
+	f4, err := core.Required(f, "input", bytes32{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f5, err := core.Required(f, "bindings", decodeBytes32)
+	f5, err := core.Required(f, "bindings", bytes32{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f6, err := core.Required(f, "gasLimit", core.DecodeUint)
+	f6, err := core.Required(f, "gasLimit", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f7, err := core.Required(f, "gasUsed", core.DecodeUint)
+	f7, err := core.Required(f, "gasUsed", core.UintCodec{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
-	f8, err := core.Required(f, "outcome", DecodeZkJlvmOutcome)
+	f8, err := core.Required(f, "outcome", ZkJlvmOutcomeCodec{})
 	if err != nil {
 		return ZkJlvmStatement{}, err
 	}
 	return ZkJlvmStatement{Language: f1, Schedule: f2, Program: f3, Input: f4, Bindings: f5, GasLimit: f6, GasUsed: f7, Outcome: f8}, nil
 }
+
+// ZkJlvmStatementCodec is ZkJlvmStatement's codec (EncodeZkJlvmStatement, DecodeZkJlvmStatement), as composites and entry points take it.
+type ZkJlvmStatementCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmStatement.
+func (ZkJlvmStatementCodec) Encode(x ZkJlvmStatement, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmStatement(x, at)
+}
+
+// Decode is DecodeZkJlvmStatement.
+func (ZkJlvmStatementCodec) Decode(v core.Value) (ZkJlvmStatement, error) {
+	return DecodeZkJlvmStatement(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmStatementCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmTrieCause is `zk-jlvm-trie-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmTrieCause struct {
@@ -641,12 +833,28 @@ func DecodeZkJlvmTrieCause(v core.Value) (ZkJlvmTrieCause, error) {
 	if err != nil {
 		return ZkJlvmTrieCause{}, err
 	}
-	f0, err := core.Required(f, "trie", proofserrors.DecodeTrieErrorKind)
+	f0, err := core.Required(f, "trie", proofserrors.TrieErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmTrieCause{}, err
 	}
 	return ZkJlvmTrieCause{Trie: f0}, nil
 }
+
+// ZkJlvmTrieCauseCodec is ZkJlvmTrieCause's codec (EncodeZkJlvmTrieCause, DecodeZkJlvmTrieCause), as composites and entry points take it.
+type ZkJlvmTrieCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmTrieCause.
+func (ZkJlvmTrieCauseCodec) Encode(x ZkJlvmTrieCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmTrieCause(x, at)
+}
+
+// Decode is DecodeZkJlvmTrieCause.
+func (ZkJlvmTrieCauseCodec) Decode(v core.Value) (ZkJlvmTrieCause, error) {
+	return DecodeZkJlvmTrieCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmTrieCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmVrfCause is `zk-jlvm-vrf-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmVrfCause struct {
@@ -673,12 +881,28 @@ func DecodeZkJlvmVrfCause(v core.Value) (ZkJlvmVrfCause, error) {
 	if err != nil {
 		return ZkJlvmVrfCause{}, err
 	}
-	f0, err := core.Required(f, "vrf", cryptoerrors.DecodeVrfErrorKind)
+	f0, err := core.Required(f, "vrf", cryptoerrors.VrfErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmVrfCause{}, err
 	}
 	return ZkJlvmVrfCause{Vrf: f0}, nil
 }
+
+// ZkJlvmVrfCauseCodec is ZkJlvmVrfCause's codec (EncodeZkJlvmVrfCause, DecodeZkJlvmVrfCause), as composites and entry points take it.
+type ZkJlvmVrfCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmVrfCause.
+func (ZkJlvmVrfCauseCodec) Encode(x ZkJlvmVrfCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmVrfCause(x, at)
+}
+
+// Decode is DecodeZkJlvmVrfCause.
+func (ZkJlvmVrfCauseCodec) Decode(v core.Value) (ZkJlvmVrfCause, error) {
+	return DecodeZkJlvmVrfCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmVrfCauseCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmZkCause is `zk-jlvm-zk-cause` (shared/schemas/zk-jlvm.cddl).
 type ZkJlvmZkCause struct {
@@ -705,20 +929,40 @@ func DecodeZkJlvmZkCause(v core.Value) (ZkJlvmZkCause, error) {
 	if err != nil {
 		return ZkJlvmZkCause{}, err
 	}
-	f0, err := core.Required(f, "zk", cryptoerrors.DecodeZkErrorKind)
+	f0, err := core.Required(f, "zk", cryptoerrors.ZkErrorKindCodec{})
 	if err != nil {
 		return ZkJlvmZkCause{}, err
 	}
 	return ZkJlvmZkCause{Zk: f0}, nil
 }
 
-// encodeBytes32 is the byte string holding a copy of x.
-func encodeBytes32(x [32]byte, at core.Encoding) (core.Value, error) {
+// ZkJlvmZkCauseCodec is ZkJlvmZkCause's codec (EncodeZkJlvmZkCause, DecodeZkJlvmZkCause), as composites and entry points take it.
+type ZkJlvmZkCauseCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmZkCause.
+func (ZkJlvmZkCauseCodec) Encode(x ZkJlvmZkCause, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmZkCause(x, at)
+}
+
+// Decode is DecodeZkJlvmZkCause.
+func (ZkJlvmZkCauseCodec) Decode(v core.Value) (ZkJlvmZkCause, error) {
+	return DecodeZkJlvmZkCause(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmZkCauseCodec) IsNil() bool { return c == nil }
+
+// bytes32 is the codec of a byte string of 32 bytes, held as an array, which is copied by value and so never
+// aliased.
+type bytes32 struct{ core.NoMisuse }
+
+// Encode is the byte string holding a copy of x.
+func (bytes32) Encode(x [32]byte, at core.Encoding) (core.Value, error) {
 	return core.EncodeBytes(x[:], at)
 }
 
-// decodeBytes32 is the byte string v, if it is exactly 32 bytes long.
-func decodeBytes32(v core.Value) ([32]byte, error) {
+// Decode is the byte string v, if it is exactly 32 bytes long.
+func (bytes32) Decode(v core.Value) ([32]byte, error) {
 	var x [32]byte
 	err := core.DecodeFixedBytes(v, x[:])
 	return x, err

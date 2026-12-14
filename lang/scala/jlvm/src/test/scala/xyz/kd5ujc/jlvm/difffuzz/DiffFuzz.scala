@@ -532,7 +532,7 @@ object DiffFuzz extends IOApp {
     IO.monotonic.flatMap(loop(0, Stats(), _))
   }
 
-  /** The `jlvm_v2.json` cases, each record checked against its row as well as the reference's against the others'. */
+  /** The `jlvm_v3.json` cases, each record checked against its row as well as the reference's against the others'. */
   private def vectors(runners: Runners): IO[Stats] =
     IO.blocking(new String(Files.readAllBytes(xyz.kd5ujc.jlvm.JlvmVectors.path), UTF_8))
       .flatMap(text =>

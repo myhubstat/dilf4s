@@ -30,8 +30,8 @@ use dilf4s_core::generated::poseidon_vectors::PoseidonVectors;
 use dilf4s_core::hash::{Digest, Hasher, Sha256};
 use dilf4s_core::value::Value;
 use dilf4s_proofs::poseidon::merkle::{
-    MAX_DEPTH, PoseidonEncodingReason, PoseidonMerkleError, PoseidonMerkleProof, compute_root, verify_absence,
-    verify_inclusion, zero_hashes,
+    MAX_DEPTH, PoseidonEncodingReason, PoseidonMerkleError, PoseidonMerkleProof, compute_root, tree_root,
+    verify_absence, verify_inclusion, zero_hashes,
 };
 use dilf4s_proofs::poseidon::{
     self, FULL_ROUNDS, Fr, Params, PoseidonError, compress, constants, fr_from_be_bytes, fr_from_int, fr_to_be_bytes,
@@ -288,46 +288,41 @@ fn field_elements_are_canonical() {
     assert_eq!(fr_from_be_bytes(&fr_to_be_bytes(x)).unwrap(), x);
 }
 
-/// The root of the sparse tree of `depth` holding `leaves`, rebuilt level by level with the zero hashes.
-fn sparse_root(depth: usize, leaves: &BTreeMap<BigUint, Fr>) -> Fr {
-    let zeros = zero_hashes(depth);
-    let mut level: BTreeMap<BigUint, Fr> = leaves.clone();
-    for z in zeros.iter().take(depth) {
-        let mut up: BTreeMap<BigUint, Fr> = BTreeMap::new();
-        for p in level.keys() {
-            let parent = p >> 1u32;
-            if up.contains_key(&parent) {
-                continue;
-            }
-            let l = level.get(&(&parent << 1u32)).copied().unwrap_or(*z);
-            let r = level.get(&((&parent << 1u32) + 1u32)).copied().unwrap_or(*z);
-            up.insert(parent, compress(l, r));
-        }
-        level = up;
-    }
-    level.get(&BigUint::from(0u32)).copied().unwrap_or(zeros[depth])
-}
-
 /// zk.md section 4: entries apply in order, a later entry for a position replacing an earlier one and a later 0
-/// emptying it.
+/// emptying it, through the library's builder.
 #[test]
 fn build_vectors() {
     let v: PoseidonVectors = load("poseidon_v1.json");
     assert_eq!(v.builds.len(), 5);
     for b in &v.builds {
         let depth = usize::try_from(b.depth).unwrap();
-        let mut leaves: BTreeMap<BigUint, Fr> = BTreeMap::new();
-        for e in &b.entries {
-            let position = BigUint::from_str(&e.position).unwrap();
-            let leaf = fr(&e.leaf);
-            if leaf == fr("0") {
-                leaves.remove(&position);
-            } else {
-                leaves.insert(position, leaf);
-            }
-        }
-        assert_eq!(sparse_root(depth, &leaves), fr(&b.root), "{:?}", b.entries);
+        let entries = b.entries.iter().map(|e| (BigUint::from_str(&e.position).unwrap(), fr(&e.leaf)));
+        assert_eq!(tree_root(depth, entries), Ok(fr(&b.root)), "{:?}", b.entries);
     }
+}
+
+/// The builder checks its depth first, as the verifiers check theirs, then each position in order, before anything is
+/// hashed: a depth outside `1..=MAX_DEPTH` is `Depth`, a position not below `2^depth` is `Position`, by its bit length.
+#[test]
+fn the_builder_refuses_a_depth_or_position_out_of_range() {
+    let at = |p: u32| BigUint::from(1u8) << p;
+    let position = |bits, depth| PoseidonMerkleError::Position { negative: false, position_bits: bits, depth };
+    let depth = |bits| PoseidonMerkleError::Depth { negative: false, depth_bits: bits };
+    assert_eq!(tree_root(0, [(at(300), fr("1"))]), Err(depth(0)), "the depth before any position");
+    assert_eq!(tree_root(MAX_DEPTH + 1, []), Err(depth(9)));
+    assert_eq!(tree_root(4, [(BigUint::from(15u8), fr("1")), (at(4), fr("2")), (at(9), fr("3"))]), Err(position(5, 4)));
+    assert_eq!(tree_root(4, [(at(9), fr("3")), (at(4), fr("2"))]), Err(position(10, 4)), "the first refused");
+    // the empty tree's root is the top zero hash, at every depth
+    for d in [1, 8, MAX_DEPTH] {
+        assert_eq!(tree_root(d, []), Ok(zero_hashes(d)[d]), "depth {d}");
+        assert_eq!(tree_root(d, [(BigUint::from(0u8), fr("0"))]), Ok(zero_hashes(d)[d]), "a 0 leaf is empty");
+    }
+    // the deepest tree's last position
+    let last = at(256) - 1u8;
+    let mut path: Vec<Fr> = zero_hashes(MAX_DEPTH)[..MAX_DEPTH].to_vec();
+    path.reverse();
+    let proof = PoseidonMerkleProof::new(last.clone(), path).unwrap();
+    assert_eq!(tree_root(MAX_DEPTH, [(last, fr("9"))]), Ok(compute_root(fr("9"), &proof)));
 }
 
 #[test]
@@ -339,13 +334,14 @@ fn merkle_vectors() {
     let leaves: BTreeMap<BigUint, Fr> = m.leaves.iter().map(|(p, x)| (BigUint::from_str(p).unwrap(), fr(x))).collect();
 
     let zeros = zero_hashes(depth);
-    assert_eq!(sparse_root(depth, &leaves), root);
+    assert_eq!(tree_root(depth, leaves.iter().map(|(p, x)| (p.clone(), *x))), Ok(root));
 
     for p in &m.proofs {
         let position = BigUint::from_str(&p.position).unwrap();
         let siblings: Vec<Fr> = p.siblings.iter().map(|s| fr(s)).collect();
         let proof = PoseidonMerkleProof::new(position.clone(), siblings).unwrap();
         let value = proof.to_value().unwrap();
+        assert_eq!(value, generated(&proof), "the generated encoder's value");
         assert_eq!(PoseidonMerkleProof::from_value(&value).unwrap(), proof);
         if let Some(leaf) = leaves.get(&position) {
             assert_eq!(verify_inclusion(*leaf, &proof, root, depth), Ok(true), "position {position}");
@@ -502,4 +498,32 @@ fn a_refused_position_is_shown_by_its_size_never_its_digits() {
     let e = PoseidonMerkleProof::new(BigUint::from(1u8) << 1_000_000u32, Vec::new()).unwrap_err();
     assert_eq!(e.to_string(), "Position (negative: false, positionBits: 1000001, depth: 0)");
     assert_eq!(format!("{e:?}"), "Position { negative: false, position_bits: 1000001, depth: 0 }");
+}
+
+/// The proof's value as the generated `poseidon-merkle-proof` encoder builds it.
+fn generated(proof: &PoseidonMerkleProof) -> Value {
+    use dilf4s_core::codec::Model;
+    dilf4s_core::generated::poseidon::PoseidonMerkleProof {
+        position: BigInt::from(proof.position().clone()),
+        siblings: proof.siblings().iter().map(|s| fr_to_int(*s)).collect(),
+    }
+    .to_value()
+    .unwrap()
+}
+
+/// A proof is built from its parts, which its type bounds, with no weight budget to refuse it: the widest the type
+/// allows (`MAX_DEPTH` siblings, each the largest field element, and the last position) is the generated encoder's value,
+/// and so is the narrowest.
+#[test]
+fn a_proof_is_the_generated_encoders_value_at_every_size_its_type_allows() {
+    let largest = fr_from_int(&BigInt::from(r() - 1u32)).unwrap();
+    let last = (BigUint::from(1u32) << MAX_DEPTH) - 1u32;
+    for proof in [
+        PoseidonMerkleProof::new(last, vec![largest; MAX_DEPTH]).unwrap(),
+        PoseidonMerkleProof::new(BigUint::from(0u32), Vec::new()).unwrap(),
+    ] {
+        let value = proof.to_value().unwrap();
+        assert_eq!(value, generated(&proof), "depth {}", proof.depth());
+        assert_eq!(PoseidonMerkleProof::from_value(&value), Ok(proof));
+    }
 }

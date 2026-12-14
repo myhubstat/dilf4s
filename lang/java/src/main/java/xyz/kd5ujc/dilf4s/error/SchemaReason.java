@@ -54,7 +54,7 @@ public sealed interface SchemaReason
    * @param lower the least length accepted
    * @param upper the greatest length accepted, if there is one
    */
-  record ByteLength(long actual, long lower, java.util.OptionalLong upper) implements SchemaReason {}
+  record ByteLength(long actual, int lower, java.util.OptionalInt upper) implements SchemaReason {}
 
   /**
    * Text outside its schema's size.
@@ -63,7 +63,7 @@ public sealed interface SchemaReason
    * @param lower the least length accepted
    * @param upper the greatest length accepted, if there is one
    */
-  record TextLength(long actual, long lower, java.util.OptionalLong upper) implements SchemaReason {}
+  record TextLength(long actual, int lower, java.util.OptionalInt upper) implements SchemaReason {}
 
   /**
    * An array outside its schema's size.
@@ -72,7 +72,7 @@ public sealed interface SchemaReason
    * @param lower the fewest accepted
    * @param upper the most accepted, if there is a most
    */
-  record ArrayLength(long actual, long lower, java.util.OptionalLong upper) implements SchemaReason {}
+  record ArrayLength(long actual, int lower, java.util.OptionalInt upper) implements SchemaReason {}
 
   /**
    * Text that does not match its schema's pattern.

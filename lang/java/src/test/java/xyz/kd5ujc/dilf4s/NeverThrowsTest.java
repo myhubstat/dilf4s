@@ -91,6 +91,7 @@ public class NeverThrowsTest {
       Map.entry(Kes.Key.class, new Kes.Key(new byte[0], 0, new byte[0])),
       Map.entry(Jlvm.Program.class, program),
       Map.entry(Jlvm.Compiled.class, V.ok(Jlvm.compile(program), "compiled")),
+      Map.entry(Jlvm.Input.class, V.ok(Jlvm.Input.text("1"), "an input")),
       Map.entry(Bip39.Language.class, Bip39.Language.ENGLISH),
       Map.entry(Bip39.WordList.class, words),
       Map.entry(Bip39.Mnemonic.class, V.ok(Bip39.toMnemonic(new byte[16], words), "mnemonic")),
@@ -125,7 +126,11 @@ public class NeverThrowsTest {
     refusal(TrieError.class, TrieError.TypeMismatch::new),
     refusal(StateKeyError.class, StateKeyError.TypeMismatch::new),
     refusal(VersionedTrieError.class, VersionedTrieError.TypeMismatch::new),
-    refusal(JlvmError.class, JlvmError.TypeMismatch::new)
+    refusal(JlvmError.class, JlvmError.TypeMismatch::new),
+    refusal(Jlvm.Refused.class, a -> new Jlvm.Refused(new JlvmError.TypeMismatch(a), 0L)),
+    refusal(ProvedCall.NoStatement.class, ProvedCall.NoStatement.TypeMismatch::new),
+    refusal(ProvedCall.Undecodable.class, ProvedCall.Undecodable.TypeMismatch::new),
+    refusal(ProvedCall.Refusal.class, ProvedCall.Refusal.TypeMismatch::new)
   );
 
   /** The host type of each Java type a parameter of the API has: the schema's member the binding names it by. */
@@ -149,6 +154,7 @@ public class NeverThrowsTest {
     Map.entry(Kes.Key.class, HostType.KES_KEY),
     Map.entry(Jlvm.Program.class, HostType.PROGRAM),
     Map.entry(Jlvm.Compiled.class, HostType.COMPILED_PROGRAM),
+    Map.entry(Jlvm.Input.class, HostType.INPUT),
     Map.entry(Bip39.Language.class, HostType.WORD_LIST_LANGUAGE),
     Map.entry(Bip39.WordList.class, HostType.WORD_LIST),
     Map.entry(Bip39.Mnemonic.class, HostType.MNEMONIC),
@@ -301,10 +307,10 @@ public class NeverThrowsTest {
   /** A sample of every class of the API with instance methods of its own (records aside: their accessors take nothing). */
   private static List<Object> samples() throws java.io.IOException {
     final Value.Map map = V.ok(Value.map(java.util.Map.of("a", Value.integer(1))), "map");
-    final Value.Map trie = V.file("trie_v2.json");
+    final Value.Map trie = V.file("trie_v3.json");
     final Value.Map fixture = V.rows(trie, "fixtures").get(0);
     final Trie.KeyMode mode = V.ok(Trie.fixed(2), "mode");
-    final Value.Map versioned = V.file("versioned_trie_v2.json");
+    final Value.Map versioned = V.file("versioned_trie_v3.json");
     final Bip39.WordList words = V.ok(Bip39.wordList(Bip39.Language.ENGLISH, java.util.stream.IntStream.range(0, 2048).mapToObj(i -> "w" + i).toList()), "words");
     final Jlvm.Program program = V.ok(Jlvm.parse("{\"+\": [1, 2]}"), "program");
     return List.of(
@@ -357,8 +363,8 @@ public class NeverThrowsTest {
   }
 
   // the exact sizes of the scan: a method added to the API, or a parameter, changes them
-  private static final int STATIC_METHODS = 240;
-  private static final long STATIC_NULLS = 334;
+  private static final int STATIC_METHODS = 250;
+  private static final long STATIC_NULLS = 363;
   private static final int INSTANCE_CALLS = 77;
   private static final long INSTANCE_NULLS = 13;
 }

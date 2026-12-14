@@ -50,7 +50,8 @@ object Shrink {
     (c.source match {
       case FuzzCase.Source.Surface(t) => t.length.toLong
       case FuzzCase.Source.Form(b)    => b.size
-    }) + c.data.length + c.env.map { case (k, v) => k.length + v.length }.sum + c.gasLimit.fold(0)(_ => 1)
+    }) + c.data.length + c.dataCbor.fold(0L)(_.size) + c.env.map { case (k, v) => k.length + v.length }.sum +
+    c.gasLimit.fold(0)(_ => 1)
 
   /** The candidates, the program's first. `asTree` is whether the program's re-printed tree keeps the mismatch. */
   def candidates(c: FuzzCase, asTree: Boolean): LazyList[FuzzCase] = {
@@ -64,8 +65,11 @@ object Shrink {
     }
     // a value's text: its tree reduced and re-printed, then the text itself cut, in case re-printing loses the mismatch
     val value = (t: String) => parsed(t).fold(LazyList.empty[String])(j => tree(j).map(Sj.print(_))) ++ text(t)
+    // data given as its encoding is given as its text first; a changed text is given as text
     val data: LazyList[FuzzCase] =
-      LazyList("null", "{}").filter(_ != c.data).map(d => c.copy(data = d)) ++ value(c.data).map(d => c.copy(data = d))
+      LazyList.from(c.dataCbor).map(_ => c.copy(dataCbor = None)) ++
+      LazyList("null", "{}").filter(_ != c.data).map(d => c.copy(data = d, dataCbor = None)) ++
+      value(c.data).map(d => c.copy(data = d, dataCbor = None))
     val env: LazyList[FuzzCase] =
       LazyList.from(c.env.indices).map(i => c.copy(env = c.env.patch(i, Nil, 1))) ++
       LazyList.from(c.env.indices).flatMap { i =>

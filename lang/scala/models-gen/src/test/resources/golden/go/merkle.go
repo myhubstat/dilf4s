@@ -31,7 +31,7 @@ func EncodeMerkleConsistency(x MerkleConsistency, at core.Encoding) (core.Value,
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[[]byte]{Lo: 0, Hi: -1, Enc: core.EncodeBytes, Dec: core.DecodeBytes}.Encode(x.Path, inner)
+	f2, err := core.VecOf[[]byte]{Lo: 0, Hi: core.None[int](), Elem: core.BytesCodec{}}.Encode(x.Path, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -44,20 +44,36 @@ func DecodeMerkleConsistency(v core.Value) (MerkleConsistency, error) {
 	if err != nil {
 		return MerkleConsistency{}, err
 	}
-	f0, err := core.Required(f, "old", DecodeTreeIndex)
+	f0, err := core.Required(f, "old", TreeIndexCodec{})
 	if err != nil {
 		return MerkleConsistency{}, err
 	}
-	f1, err := core.Required(f, "new", DecodeTreeIndex)
+	f1, err := core.Required(f, "new", TreeIndexCodec{})
 	if err != nil {
 		return MerkleConsistency{}, err
 	}
-	f2, err := core.Required(f, "path", core.VecOf[[]byte]{Lo: 0, Hi: -1, Enc: core.EncodeBytes, Dec: core.DecodeBytes}.Decode)
+	f2, err := core.Required(f, "path", core.VecOf[[]byte]{Lo: 0, Hi: core.None[int](), Elem: core.BytesCodec{}})
 	if err != nil {
 		return MerkleConsistency{}, err
 	}
 	return MerkleConsistency{Old: f0, New: f1, Path: f2}, nil
 }
+
+// MerkleConsistencyCodec is MerkleConsistency's codec (EncodeMerkleConsistency, DecodeMerkleConsistency), as composites and entry points take it.
+type MerkleConsistencyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleConsistency.
+func (MerkleConsistencyCodec) Encode(x MerkleConsistency, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleConsistency(x, at)
+}
+
+// Decode is DecodeMerkleConsistency.
+func (MerkleConsistencyCodec) Decode(v core.Value) (MerkleConsistency, error) {
+	return DecodeMerkleConsistency(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleConsistencyCodec) IsNil() bool { return c == nil }
 
 // MerkleInclusion is `merkle-inclusion` (shared/schemas/merkle.cddl).
 type MerkleInclusion struct {
@@ -85,7 +101,7 @@ func EncodeMerkleInclusion(x MerkleInclusion, at core.Encoding) (core.Value, err
 	if err != nil {
 		return core.Value{}, err
 	}
-	f2, err := core.VecOf[[]byte]{Lo: 0, Hi: -1, Enc: core.EncodeBytes, Dec: core.DecodeBytes}.Encode(x.Path, inner)
+	f2, err := core.VecOf[[]byte]{Lo: 0, Hi: core.None[int](), Elem: core.BytesCodec{}}.Encode(x.Path, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -98,20 +114,36 @@ func DecodeMerkleInclusion(v core.Value) (MerkleInclusion, error) {
 	if err != nil {
 		return MerkleInclusion{}, err
 	}
-	f0, err := core.Required(f, "index", DecodeTreeIndex)
+	f0, err := core.Required(f, "index", TreeIndexCodec{})
 	if err != nil {
 		return MerkleInclusion{}, err
 	}
-	f1, err := core.Required(f, "size", DecodeTreeIndex)
+	f1, err := core.Required(f, "size", TreeIndexCodec{})
 	if err != nil {
 		return MerkleInclusion{}, err
 	}
-	f2, err := core.Required(f, "path", core.VecOf[[]byte]{Lo: 0, Hi: -1, Enc: core.EncodeBytes, Dec: core.DecodeBytes}.Decode)
+	f2, err := core.Required(f, "path", core.VecOf[[]byte]{Lo: 0, Hi: core.None[int](), Elem: core.BytesCodec{}})
 	if err != nil {
 		return MerkleInclusion{}, err
 	}
 	return MerkleInclusion{Index: f0, Size: f1, Path: f2}, nil
 }
+
+// MerkleInclusionCodec is MerkleInclusion's codec (EncodeMerkleInclusion, DecodeMerkleInclusion), as composites and entry points take it.
+type MerkleInclusionCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleInclusion.
+func (MerkleInclusionCodec) Encode(x MerkleInclusion, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleInclusion(x, at)
+}
+
+// Decode is DecodeMerkleInclusion.
+func (MerkleInclusionCodec) Decode(v core.Value) (MerkleInclusion, error) {
+	return DecodeMerkleInclusion(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleInclusionCodec) IsNil() bool { return c == nil }
 
 // MerkleLogState is `merkle-log-state` (shared/schemas/merkle.cddl).
 //
@@ -148,16 +180,32 @@ func DecodeMerkleLogState(v core.Value) (MerkleLogState, error) {
 	if err != nil {
 		return MerkleLogState{}, err
 	}
-	f0, err := core.Required(f, "size", DecodeTreeIndex)
+	f0, err := core.Required(f, "size", TreeIndexCodec{})
 	if err != nil {
 		return MerkleLogState{}, err
 	}
-	f1, err := core.Required(f, "generation", DecodeTreeIndex)
+	f1, err := core.Required(f, "generation", TreeIndexCodec{})
 	if err != nil {
 		return MerkleLogState{}, err
 	}
 	return MerkleLogState{Size: f0, Generation: f1}, nil
 }
+
+// MerkleLogStateCodec is MerkleLogState's codec (EncodeMerkleLogState, DecodeMerkleLogState), as composites and entry points take it.
+type MerkleLogStateCodec struct{ core.NoMisuse }
+
+// Encode is EncodeMerkleLogState.
+func (MerkleLogStateCodec) Encode(x MerkleLogState, at core.Encoding) (core.Value, error) {
+	return EncodeMerkleLogState(x, at)
+}
+
+// Decode is DecodeMerkleLogState.
+func (MerkleLogStateCodec) Decode(v core.Value) (MerkleLogState, error) {
+	return DecodeMerkleLogState(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *MerkleLogStateCodec) IsNil() bool { return c == nil }
 
 // TreeIndex is `tree-index` (shared/schemas/merkle.cddl).
 type TreeIndex = uint64
@@ -171,3 +219,19 @@ func EncodeTreeIndex(x TreeIndex, at core.Encoding) (core.Value, error) {
 func DecodeTreeIndex(v core.Value) (TreeIndex, error) {
 	return core.Uint64In{Lo: 0, Hi: 9223372036854775807}.Decode(v)
 }
+
+// TreeIndexCodec is TreeIndex's codec (EncodeTreeIndex, DecodeTreeIndex), as composites and entry points take it.
+type TreeIndexCodec struct{ core.NoMisuse }
+
+// Encode is EncodeTreeIndex.
+func (TreeIndexCodec) Encode(x TreeIndex, at core.Encoding) (core.Value, error) {
+	return EncodeTreeIndex(x, at)
+}
+
+// Decode is DecodeTreeIndex.
+func (TreeIndexCodec) Decode(v core.Value) (TreeIndex, error) {
+	return DecodeTreeIndex(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *TreeIndexCodec) IsNil() bool { return c == nil }

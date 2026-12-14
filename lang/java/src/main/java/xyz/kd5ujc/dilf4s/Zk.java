@@ -59,7 +59,8 @@ public final class Zk {
    * @return the verdict, or the refusal
    */
   public static Result<Boolean, ZkError> pairing(List<Map.Entry<byte[], byte[]>> pairs) {
-    return Args.of(0, ARRAY, pairs).entries(0, POINT_PAIR, pairs)
+    // the list read once, by the bridge: each pair and its points as they are taken, then every width
+    return Args.of(0, ARRAY, pairs)
       .then(ZkError.TypeMismatch::new, () -> Proofs.bn254Pairing(pairs));
   }
 

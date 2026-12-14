@@ -78,36 +78,36 @@ impl core::fmt::Display for BloomError {
 impl core::error::Error for BloomError {}
 
 impl c::Model for BloomError {
-    fn to_value_at(&self, depth: usize) -> Result<c::Value, c::CanonicalError> {
-        let inner = c::nested(depth)?;
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
         match self {
-            Self::InvalidBits { actual: a0, minimum: a1, maximum: a2 } => c::record([
+            Self::InvalidBits { actual: a0, minimum: a1, maximum: a2 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidBits"), &(), inner)?,
                 c::field("actual", &c::I32In { lo: -2_147_483_648, hi: 2_147_483_647 }, a0, inner)?,
                 c::field("minimum", &c::U32In { lo: 0, hi: 2_147_483_647 }, a1, inner)?,
                 c::field("maximum", &c::U32In { lo: 0, hi: 2_147_483_647 }, a2, inner)?,
             ]),
-            Self::InvalidHashes { actual: a0, maximum: a1 } => c::record([
+            Self::InvalidHashes { actual: a0, maximum: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("InvalidHashes"), &(), inner)?,
                 c::field("actual", &c::I32In { lo: -2_147_483_648, hi: 2_147_483_647 }, a0, inner)?,
                 c::field("maximum", &c::U32In { lo: 0, hi: 2_147_483_647 }, a1, inner)?,
             ]),
-            Self::Mismatch { left_bits: a0, left_hashes: a1, right_bits: a2, right_hashes: a3 } => c::record([
+            Self::Mismatch { left_bits: a0, left_hashes: a1, right_bits: a2, right_hashes: a3 } => inner.record([
                 c::field("kind", &c::LiteralText("Mismatch"), &(), inner)?,
                 c::field("leftBits", &c::U32In { lo: 0, hi: 2_147_483_647 }, a0, inner)?,
                 c::field("leftHashes", &c::U32In { lo: 0, hi: 2_147_483_647 }, a1, inner)?,
                 c::field("rightBits", &c::U32In { lo: 0, hi: 2_147_483_647 }, a2, inner)?,
                 c::field("rightHashes", &c::U32In { lo: 0, hi: 2_147_483_647 }, a3, inner)?,
             ]),
-            Self::ByteLength { expected: a0, actual: a1 } => c::record([
+            Self::ByteLength { expected: a0, actual: a1 } => inner.record([
                 c::field("kind", &c::LiteralText("ByteLength"), &(), inner)?,
                 c::field("expected", &c::U32In { lo: 0, hi: 2_147_483_647 }, a0, inner)?,
                 c::field("actual", &c::U64In { lo: 0, hi: 9_223_372_036_854_775_807 }, a1, inner)?,
             ]),
-            Self::InvalidFields => c::record([
+            Self::InvalidFields => inner.record([
                 c::field("kind", &c::LiteralText("InvalidFields"), &(), inner)?,
             ]),
-            Self::InvalidShape => c::record([
+            Self::InvalidShape => inner.record([
                 c::field("kind", &c::LiteralText("InvalidShape"), &(), inner)?,
             ]),
         }
@@ -168,14 +168,14 @@ pub enum BloomErrorKind {
 }
 
 impl c::Model for BloomErrorKind {
-    fn to_value_at(&self, _depth: usize) -> Result<c::Value, c::CanonicalError> {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
         match self {
-            Self::InvalidBits => Ok(c::Value::text("InvalidBits")),
-            Self::InvalidHashes => Ok(c::Value::text("InvalidHashes")),
-            Self::Mismatch => Ok(c::Value::text("Mismatch")),
-            Self::ByteLength => Ok(c::Value::text("ByteLength")),
-            Self::InvalidFields => Ok(c::Value::text("InvalidFields")),
-            Self::InvalidShape => Ok(c::Value::text("InvalidShape")),
+            Self::InvalidBits => at.leaf(c::Value::text("InvalidBits")),
+            Self::InvalidHashes => at.leaf(c::Value::text("InvalidHashes")),
+            Self::Mismatch => at.leaf(c::Value::text("Mismatch")),
+            Self::ByteLength => at.leaf(c::Value::text("ByteLength")),
+            Self::InvalidFields => at.leaf(c::Value::text("InvalidFields")),
+            Self::InvalidShape => at.leaf(c::Value::text("InvalidShape")),
         }
     }
 

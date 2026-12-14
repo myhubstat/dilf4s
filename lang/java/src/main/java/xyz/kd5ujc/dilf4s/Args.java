@@ -1,28 +1,23 @@
 package xyz.kd5ujc.dilf4s;
 
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.stream.LongStream;
 
 import xyz.kd5ujc.dilf4s.error.HostType;
 import xyz.kd5ujc.dilf4s.error.SchemaReason;
 
 /**
- * A call's arguments checked for null: each in O(1), in the order given, then the parts of each (a list's elements, a
- * record's components, a map's keys and values), each check run only while every one before it has passed. The first
- * that fails is the refused argument, as the schema's {@code ArgumentType}: the parameter's host type and its position
- * in the method's parameter list (from 0, primitives counted, a receiver not), and for a null list element the
- * element's host type and its index. A call with a fixed-cost check of its own (a count, a range, a width) runs it
- * between the two, so no element is read before it: {@code Args.of(...).then(refusal, check).flatMap(ok ->
- * Args.present().each(...).then(refusal, call))}. Internal to this package.
+ * A call's arguments checked for null: each in O(1), in the order given, then the parts of a record the binding
+ * copied when it was built (a proof's path), each check run only while every one before it has passed. The first that
+ * fails is the refused argument, as the schema's {@code ArgumentType}: the parameter's host type and its position in
+ * the method's parameter list (from 0, primitives counted, a receiver not). A call with a fixed-cost check of its own
+ * (a count, a range, a width) runs it between the two: {@code Args.of(...).then(refusal, check).flatMap(ok ->
+ * Args.present().parts(...).then(refusal, call))}. A caller's list or map is never read here: the bridge reads it,
+ * once, and checks each element as it is read ({@code CallerRead}), a null one refused by its index. Internal to this
+ * package.
  *
  * @param refused the first argument found null, if one was
  */
@@ -53,38 +48,8 @@ record Args(Optional<SchemaReason.ArgumentType> refused) {
     return refused.isPresent() || !holdsNull.getAsBoolean() ? this : refuse(expected, position, OptionalLong.empty());
   }
 
-  /** The list at {@code position} (checked present before): its first null element, refused as {@code element}. */
-  Args each(int position, HostType element, List<?> values) {
-    return firstNull(position, element, values, Objects::isNull);
-  }
-
-  /** The list of entries at {@code position} (checked present before): its first entry that is null or holds a null. */
-  Args entries(int position, HostType element, List<? extends Map.Entry<?, ?>> entries) {
-    return firstNull(position, element, entries, Args::holdsNull);
-  }
-
-  /** The map at {@code position} (checked present before) as a whole: refused as {@code expected} for a null key or value. */
-  Args entries(int position, HostType expected, Map<?, ?> map) {
-    return parts(position, expected, () -> map.entrySet().stream().anyMatch(Args::holdsNull));
-  }
-
-  /**
-   * The first element {@code isNull} finds, by its index: one lazy pass over the list's own iterator, whatever kind of
-   * list it is, that ends at that element, reading and copying nothing past it.
-   */
-  private <T> Args firstNull(int position, HostType element, List<T> values, Predicate<? super T> isNull) {
-    if (refused.isPresent()) return this;
-    final Iterator<T> elements = values.iterator();
-    final OptionalLong index = LongStream.iterate(0L, i -> elements.hasNext(), i -> i + 1).filter(i -> isNull.test(elements.next())).findFirst();
-    return index.isPresent() ? refuse(element, position, index) : this;
-  }
-
   private static Args refuse(HostType expected, int position, OptionalLong element) {
     return new Args(Optional.of(new SchemaReason.ArgumentType(expected, position, element)));
-  }
-
-  private static boolean holdsNull(Map.Entry<?, ?> e) {
-    return e == null || e.getKey() == null || e.getValue() == null;
   }
 
   /** The refusal of the refused argument, or, if none is refused, what {@code call} gives. */

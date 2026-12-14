@@ -59,15 +59,12 @@ final class Bls12381 private () {
   implicit val codec: SchemeCodec[BlsPop] = new SchemeCodec[BlsPop] {
     val name: String = "BLS12-381-PoP"
     def signingKey(bytes: ByteVector): Either[CryptoError, SigningKey[BlsPop]] =
-      SchemeCodec
-        .sized(Subject.SigningKey(Scheme.Bls), 32, bytes)
-        .flatMap(b =>
-          Either.cond(
-            BigInt(1, b.toArray) > 0 && BigInt(1, b.toArray) < R,
-            new SigningKey[BlsPop](b),
-            CryptoError.InvalidKey(KeyReason.ScalarRange(Scheme.Bls))
-          )
-        )
+      signingKeyWidth(bytes) >>
+      Either.cond(
+        BigInt(1, bytes.toArray) > 0 && BigInt(1, bytes.toArray) < R,
+        new SigningKey[BlsPop](bytes),
+        CryptoError.InvalidKey(KeyReason.ScalarRange(Scheme.Bls))
+      )
     def verifyingKeyWidth(bytes: ByteVector): Either[CryptoError, Unit] = g1Width(bytes)
     def signatureWidth(bytes:    ByteVector): Either[CryptoError, Unit] = g2Width(bytes)
     def verifyingKey(bytes:      ByteVector): Either[CryptoError, VerifyingKey[BlsPop]] = g1(bytes).as(VerifyingKey[BlsPop](bytes))
@@ -170,8 +167,15 @@ final class Bls12381 private () {
         .flatMap(codec.signingKey)
     }
 
+  /** A signing key's width alone, none of its bytes read: the refusal `codec.signingKey` gives first. */
+  def signingKeyWidth(bytes: ByteVector): Either[CryptoError, Unit] = SchemeCodec.sized(Subject.SigningKey(Scheme.Bls), 32, bytes).void
+
+  /** EIP-2333's child index alone, below 2^32: the refusal `eip2333Child` gives first. */
+  def eip2333Index(index: Long): Either[CryptoError, Long] =
+    Either.cond(index >= 0 && index < (1L << 32), index, CryptoError.InvalidKey(KeyReason.Eip2333Index(index)))
+
   def eip2333Child(parent: SigningKey[BlsPop], index: Long): Either[CryptoError, SigningKey[BlsPop]] =
-    Either.cond(index >= 0 && index < (1L << 32), index, CryptoError.InvalidKey(KeyReason.Eip2333Index(index))).flatMap { i =>
+    eip2333Index(index).flatMap { i =>
       secret(parent)
         .flatMap(p =>
           call(Operation.BlsChild) { val sk = new SecretKey(); sk.derive_child_eip2333(p, i); ByteVector.view(sk.to_bendian()) }

@@ -1,12 +1,15 @@
 package core_test
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/scasplte2/dilf4s/lang/go/core"
@@ -30,9 +33,9 @@ func readVectors(t testing.TB, file string) string {
 }
 
 // load is a vector file parsed with this SDK's JSON parser and decoded into its generated type.
-func load[T any](t testing.TB, file string, dec func(core.Value) (T, error)) T {
+func load[T any](t testing.TB, file string, c core.Codec[T]) T {
 	t.Helper()
-	x, err := core.FromJSON(readVectors(t, file), dec)
+	x, err := core.FromJSON(readVectors(t, file), c)
 	if err != nil {
 		t.Fatalf("%s does not load: %v", file, err)
 	}
@@ -62,7 +65,7 @@ func same[E any](got any, want E, enc func(E, core.Encoding) (core.Value, error)
 }
 
 func canonical(t testing.TB) canonicalvectors.CanonicalVectors {
-	return load(t, "canonical_encoding_v2.json", canonicalvectors.DecodeCanonicalVectors)
+	return load(t, "canonical_encoding_v3.json", canonicalvectors.CanonicalVectorsCodec{})
 }
 
 func knownAlgorithm(t testing.TB, name string) core.HashAlgorithm {
@@ -155,54 +158,246 @@ func TestCanonicalModelCases(t *testing.T) {
 	}
 }
 
-func TestCanonicalLimitCases(t *testing.T) {
-	rows := canonical(t).Limits
-	if len(rows) != 19 {
-		t.Fatalf("limits cases: got %d, want 19", len(rows))
+// limitValue is a limit row's value: its leaf, then each wrap, built with shared parts (a value past the ceiling is a
+// few nodes in memory).
+func limitValue(t *testing.T, name string, leaf string, steps []core.BuildStep) core.Value {
+	t.Helper()
+	value, err := core.Build(fromHex(t, leaf), steps)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
 	}
-	measuredRows := 0
+	return value
+}
+
+// encodeOutcome is an encoder's outcome as a limit row holds it: accepted, or its whole TooLarge.
+func encodeOutcome(t *testing.T, name string, err error) (canonicalvectors.CanonicalLimitOutcome, bool) {
+	t.Helper()
+	var tooLarge core.TooLarge
+	switch {
+	case err == nil:
+		return canonicalvectors.CanonicalLimitOutcomeAccepted{}, true
+	case errors.As(err, &tooLarge):
+		return canonicalvectors.CanonicalLimitEncodeRefusal{EncodeError: tooLarge.EncodeError()}, false
+	default:
+		t.Fatalf("%s: %#v", name, err)
+		return nil, false
+	}
+}
+
+// Each limit row (canonical-encoding.md sections 2, 3 and 4): EncodeWithin, RenderJSONWithin or the content hash
+// within the row's limit gives its outcome and output; where the limit is past the ceiling, so does the form without
+// one. CBOR length measurement gives the same refusal or the output's length.
+func TestCanonicalLimitCases(t *testing.T) {
+	vectors := canonical(t)
+	rows := vectors.Limits
+	if len(rows) != 28 {
+		t.Fatalf("limits cases: got %d, want 28", len(rows))
+	}
+	tag, err := core.NewDomainTag(vectors.ContentHashTag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	algorithm, err := core.ParseHashAlgorithm(vectors.ContentHashAlgorithm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contentHash, err := core.NewTaggedHash(algorithm, tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[canonicalvectors.CanonicalLimitEncoding]int{}
 	for _, c := range rows {
-		value, err := core.Decode(fromHex(t, c.Value))
-		if err != nil {
-			t.Fatalf("%s: %v", c.Name, err)
+		counts[c.Encoding]++
+		var steps []core.BuildStep
+		for _, w := range c.Steps.OrElse(nil) {
+			steps = append(steps, core.BuildStep{Template: fromHex(t, w.Template), Times: w.Times})
 		}
+		value := limitValue(t, c.Name, c.Value, steps)
 		limit := int(min(c.MaxBytes, math.MaxInt)) // a limit past int is past the ceiling, which it is then
+		past := c.MaxBytes >= core.MaxEncodedBytes
 		var output string
-		var got canonicalvectors.CanonicalLimitOutcome = canonicalvectors.CanonicalLimitOutcomeAccepted{}
-		if c.Encoding == canonicalvectors.CanonicalLimitEncodingCbor {
-			measuredRows++
-			var b []byte
-			if b, err = core.EncodeWithin(value, limit); err == nil {
-				output = hexOf(b)
-			}
+		var got canonicalvectors.CanonicalLimitOutcome
+		var accepted bool
+		switch c.Encoding {
+		case canonicalvectors.CanonicalLimitEncodingCbor:
+			b, err := core.EncodeWithin(value, limit)
 			if n, lerr := core.EncodedLengthWithin(value, limit); !reflect.DeepEqual(lerr, err) || (err == nil && n != len(b)) {
 				t.Errorf("%s within %d: measured %d, %v; want %d, %v", c.Name, limit, n, lerr, len(b), err)
 			}
-			var tooLarge core.TooLarge
-			switch {
-			case err == nil:
-			case errors.As(err, &tooLarge):
-				got = canonicalvectors.CanonicalLimitEncodeRefusal{EncodeError: tooLarge.EncodeError()}
-			default:
-				t.Fatalf("%s: %#v", c.Name, err)
+			// the form without a limit only where the limit is past the ceiling: elsewhere it could expand a shared value
+			if past {
+				if whole, werr := core.Encode(value); !reflect.DeepEqual(werr, err) || !bytes.Equal(whole, b) {
+					t.Errorf("%s: without a limit %x, %v; want %x, %v", c.Name, whole, werr, b, err)
+				}
 			}
-		} else {
-			var rerr core.RenderError
-			if output, rerr = core.RenderJSONWithin(value, limit); rerr != nil {
+			got, accepted = encodeOutcome(t, c.Name, err)
+			output = hexOf(b)
+		case canonicalvectors.CanonicalLimitEncodingContentHash:
+			h, err := contentHash.ContentWithin(value, limit)
+			if past {
+				if whole, werr := contentHash.Content(value); !reflect.DeepEqual(werr, err) || !bytes.Equal(whole, h) {
+					t.Errorf("%s: without a limit %x, %v; want %x, %v", c.Name, whole, werr, h, err)
+				}
+			}
+			got, accepted = encodeOutcome(t, c.Name, err)
+			output = hexOf(h)
+		case canonicalvectors.CanonicalLimitEncodingJson:
+			text, rerr := core.RenderJSONWithin(value, limit)
+			got, accepted, output = canonicalvectors.CanonicalLimitOutcomeAccepted{}, rerr == nil, text
+			if rerr != nil {
 				got = canonicalvectors.CanonicalLimitRenderRefusal{RenderError: rerr}
 			}
-			err = rerr
+		default:
+			t.Fatalf("%s: encoding %q", c.Name, c.Encoding)
 		}
 		if !same(got, c.Outcome, canonicalvectors.EncodeCanonicalLimitOutcome) {
 			t.Errorf("%s within %d: %#v, want %#v", c.Name, limit, got, c.Outcome)
 		}
-		want, accepted := c.Output.Get()
-		if accepted != (err == nil) || (accepted && output != want) {
+		want, wanted := c.Output.Get()
+		if wanted != accepted || (accepted && output != want) {
 			t.Errorf("%s within %d: output %q, want %q", c.Name, limit, output, want)
 		}
 	}
-	if measuredRows != 9 {
-		t.Errorf("CBOR measurement rows: got %d, want 9", measuredRows)
+	want := map[canonicalvectors.CanonicalLimitEncoding]int{
+		canonicalvectors.CanonicalLimitEncodingCbor:        11,
+		canonicalvectors.CanonicalLimitEncodingJson:        12,
+		canonicalvectors.CanonicalLimitEncodingContentHash: 5,
+	}
+	if !reflect.DeepEqual(counts, want) {
+		t.Errorf("rows by encoding: got %v, want %v", counts, want)
+	}
+}
+
+// typedMapOutcome is a typed map row's outcome and output for a typed encoder's v and err: the refusal whole, or the
+// encoding's hex.
+func typedMapOutcome(t *testing.T, name string, v core.Value, err error) (canonicalvectors.CanonicalTypedMapOutcome, string) {
+	t.Helper()
+	var tooLarge core.TooLarge
+	var refusal core.CanonicalError
+	switch {
+	case err == nil:
+		b, eerr := core.Encode(v)
+		if eerr != nil {
+			t.Fatalf("%s: %v", name, eerr)
+		}
+		return canonicalvectors.CanonicalTypedMapOutcomeAccepted{}, hexOf(b)
+	case errors.As(err, &tooLarge):
+		return canonicalvectors.CanonicalLimitEncodeRefusal{EncodeError: tooLarge.EncodeError()}, ""
+	case errors.As(err, &refusal):
+		return canonicalvectors.CanonicalTypedMapRefusal{Error: refusal}, ""
+	default:
+		t.Fatalf("%s: %#v", name, err)
+		return nil, ""
+	}
+}
+
+// Each typed map row (canonical-encoding.md section 2), of integers in 0..0 or of maps of nulls: its entries, as
+// TextMaps (which hold them in the canonical order of the encoded keys, whatever order the row gives them in), encoded
+// within the row's budget, give the row's outcome, the refusal of a map's count as it opens or the first refusal in
+// that order, whole, or its encoding exactly.
+func TestCanonicalTypedMapCases(t *testing.T) {
+	rows := canonical(t).TypedMaps
+	zeros := core.TextMapCodec[uint64]{Value: core.Uint64In{Lo: 0, Hi: 0}}
+	nullMaps := core.TextMapCodec[core.TextMap[core.Value]]{Value: core.TextMapCodec[core.Value]{Value: core.AnyCodec{}}}
+	integers, nulls, accepted := 0, 0, 0
+	for _, row := range rows {
+		var name string
+		var v core.Value
+		var err error
+		var outcome canonicalvectors.CanonicalTypedMapOutcome
+		var output core.Optional[string]
+		switch c := row.(type) {
+		case canonicalvectors.CanonicalTypedMapCase:
+			integers++
+			name, outcome, output = c.Name, c.Outcome, c.Output
+			entries := make([]core.TextEntry[uint64], 0, len(c.Entries))
+			for _, e := range c.Entries {
+				entries = append(entries, core.TextEntry[uint64]{Key: e.Key, Value: e.Value})
+			}
+			m, merr := core.NewTextMap(entries...)
+			if merr != nil {
+				t.Fatalf("%s: %v", c.Name, merr)
+			}
+			v, err = zeros.Encode(m, core.EncodingWithin(c.Budget))
+		case canonicalvectors.CanonicalTypedNullMapsCase:
+			nulls++
+			name, outcome, output = c.Name, c.Outcome, c.Output
+			maps := make([]core.TextEntry[core.TextMap[core.Value]], 0, len(c.Maps))
+			for _, m := range c.Maps {
+				inner := make([]core.TextEntry[core.Value], 0, len(m.Nulls))
+				for _, k := range m.Nulls {
+					inner = append(inner, core.TextEntry[core.Value]{Key: strings.Repeat(k.Text, int(k.Times)), Value: core.Null()})
+				}
+				im, merr := core.NewTextMap(inner...)
+				if merr != nil {
+					t.Fatalf("%s: %v", c.Name, merr)
+				}
+				maps = append(maps, core.TextEntry[core.TextMap[core.Value]]{Key: m.Key, Value: im})
+			}
+			m, merr := core.NewTextMap(maps...)
+			if merr != nil {
+				t.Fatalf("%s: %v", c.Name, merr)
+			}
+			v, err = nullMaps.Encode(m, core.EncodingWithin(c.Budget))
+		default:
+			t.Fatalf("a typed map row of no known kind: %#v", row)
+		}
+		got, hex := typedMapOutcome(t, name, v, err)
+		if err == nil {
+			accepted++
+		}
+		if !same(got, outcome, canonicalvectors.EncodeCanonicalTypedMapOutcome) {
+			t.Errorf("%s: %#v, want %#v", name, got, outcome)
+		}
+		want, wanted := output.Get()
+		if wanted != (err == nil) || (err == nil && hex != want) {
+			t.Errorf("%s: output %q, want %q", name, hex, want)
+		}
+	}
+	if len(rows) != 14 || integers != 11 || nulls != 3 || accepted != 2 {
+		t.Errorf("typedMaps cases: got %d (%d of integers, %d of nulls), %d accepted; want 14 (11, 3), 2 accepted",
+			len(rows), integers, nulls, accepted)
+	}
+}
+
+// Each commitment limit row (merkle.md section 2): ValueCommitmentWithin gives its outcome and commitment, its tag and
+// a byte string's raw bytes or any other value's encoding counted; where the limit is past the ceiling, so does
+// ValueCommitment.
+func TestCommitmentLimits(t *testing.T) {
+	rows := load(t, "merkle_v3.json", merklevectors.MerkleVectorsCodec{}).CommitmentLimits
+	if len(rows) != 8 {
+		t.Fatalf("commitmentLimits cases: got %d, want 8", len(rows))
+	}
+	for _, c := range rows {
+		var steps []core.BuildStep
+		for _, w := range c.Steps.OrElse(nil) {
+			steps = append(steps, core.BuildStep{Template: fromHex(t, w.Template), Times: w.Times})
+		}
+		value := limitValue(t, c.Name, c.Value, steps)
+		limit := int(min(c.MaxBytes, math.MaxInt))
+		b, err := core.ValueCommitmentWithin(value, limit)
+		// the form without a limit only where the limit is past the ceiling: elsewhere it could expand a shared value
+		if c.MaxBytes >= core.MaxEncodedBytes {
+			if whole, werr := core.ValueCommitment(value); !reflect.DeepEqual(werr, err) || !bytes.Equal(whole, b) {
+				t.Errorf("%s: without a limit %x, %v; want %x, %v", c.Name, whole, werr, b, err)
+			}
+		}
+		var got merklevectors.MerkleCommitmentOutcome = merklevectors.MerkleCommitmentOutcomeAccepted{}
+		var tooLarge core.TooLarge
+		switch {
+		case err == nil:
+		case errors.As(err, &tooLarge):
+			got = merklevectors.MerkleCommitmentRefusal{EncodeError: tooLarge.EncodeError()}
+		default:
+			t.Fatalf("%s: %#v", c.Name, err)
+		}
+		if !same(got, c.Outcome, merklevectors.EncodeMerkleCommitmentOutcome) {
+			t.Errorf("%s within %d: %#v, want %#v", c.Name, limit, got, c.Outcome)
+		}
+		want, wanted := c.Commitment.Get()
+		if wanted != (err == nil) || (wanted && hexOf(b) != string(want)) {
+			t.Errorf("%s within %d: commitment %x, want %q", c.Name, limit, b, want)
+		}
 	}
 }
 
@@ -231,7 +426,7 @@ func TestCanonicalRenderAndCBORRejections(t *testing.T) {
 // generated kinds.
 func TestEveryCanonicalErrorKindHasARow(t *testing.T) {
 	vectors := canonical(t)
-	stateKeys := load(t, "versioned_trie_v2.json", versionedtrievectors.DecodeVersionedTrieVectors)
+	stateKeys := load(t, "versioned_trie_v3.json", versionedtrievectors.VersionedTrieVectorsCodec{})
 	if missing := uncoveredCanonical(vectors, stateKeys); len(missing) > 0 {
 		t.Errorf("no row for %v", missing)
 	}
@@ -413,11 +608,11 @@ func TestEveryHashErrorKindHasARow(t *testing.T) {
 	}
 }
 
-// versioned_trie_v2.json's state keys: the schema pattern decides, and the encoder agrees, refusing with the row's
+// versioned_trie_v3.json's state keys: the schema pattern decides, and the encoder agrees, refusing with the row's
 // whole CanonicalError (a TypeMismatch).
-func TestStateKeysMatchTheSchemaPattern(t *testing.T) {
-	vectors := load(t, "versioned_trie_v2.json", versionedtrievectors.DecodeVersionedTrieVectors)
-	refused := 0
+func TestStateKeysMatchTheSchema(t *testing.T) {
+	vectors := load(t, "versioned_trie_v3.json", versionedtrievectors.VersionedTrieVectorsCodec{})
+	refused, bySize := 0, 0
 	for _, c := range vectors.StateKeys {
 		text, err := core.Text(c.Key)
 		if err != nil {
@@ -427,14 +622,20 @@ func TestStateKeysMatchTheSchemaPattern(t *testing.T) {
 		if _, accepted := c.Schema.(versionedtrievectors.VtSchemaOutcomeAccepted); (derr == nil) != accepted {
 			t.Errorf("%.40q decodes: %v, want %#v", c.Key, derr, c.Schema)
 		}
-		// the decoder refuses a refused row's text with the encoder's pattern and preview
+		// the decoder refuses a refused row's text with the encoder's reason: the key's size, else its pattern and preview
 		if r, ok := c.Schema.(versionedtrievectors.VtSchemaRefusal); ok {
 			refused++
 			var f core.DecodeFailure
 			mismatch, isMismatch := r.Error.(core.CanonicalErrorTypeMismatch)
-			pattern, isPattern := mismatch.Reason.(core.SchemaReasonPatternMismatch)
-			want := core.DecodeReason(core.DecodeReasonPatternMismatch(pattern))
-			if !isMismatch || !isPattern || !errors.As(derr, &f) || len(f.Path()) != 0 || f.Reason() != want {
+			var want core.DecodeReason
+			switch reason := mismatch.Reason.(type) {
+			case core.SchemaReasonTextLength:
+				bySize++
+				want = core.DecodeReasonTextLength(reason)
+			case core.SchemaReasonPatternMismatch:
+				want = core.DecodeReasonPatternMismatch(reason)
+			}
+			if !isMismatch || want == nil || !errors.As(derr, &f) || len(f.Path()) != 0 || f.Reason() != want {
 				t.Errorf("%.40q decodes: %#v, want the row's %#v", c.Key, derr, r.Error)
 			}
 		}
@@ -452,14 +653,14 @@ func TestStateKeysMatchTheSchemaPattern(t *testing.T) {
 			t.Errorf("%.40q encodes: %#v, want %#v", c.Key, got, c.Schema)
 		}
 	}
-	if len(vectors.StateKeys) != 33 || refused != 21 {
-		t.Errorf("%d state-key rows, %d refused by the schema; want exactly 33 and 21", len(vectors.StateKeys), refused)
+	if len(vectors.StateKeys) != 34 || refused != 23 || bySize != 4 {
+		t.Errorf("%d state-key rows, %d refused by the schema, %d by size; want exactly 34, 23 and 4", len(vectors.StateKeys), refused, bySize)
 	}
 }
 
-// merkle_v2.json's value commitments, built and streamed alike.
+// merkle_v3.json's value commitments, built and streamed alike.
 func TestValueCommitments(t *testing.T) {
-	vectors := load(t, "merkle_v2.json", merklevectors.DecodeMerkleVectors)
+	vectors := load(t, "merkle_v3.json", merklevectors.MerkleVectorsCodec{})
 	leafTag, _ := core.NewDomainTag("dilf4s/merkle/leaf/v1")
 	leaf, _ := core.NewTaggedHash(core.SHA256, leafTag)
 	for _, c := range vectors.ValueCommitments {
@@ -484,7 +685,7 @@ func TestValueCommitments(t *testing.T) {
 // diagnostics_v1.json (conformance.md section 8): each repeated member name is refused as DuplicateKey with this
 // preview.
 func TestDiagnosticPreviews(t *testing.T) {
-	vectors := load(t, "diagnostics_v1.json", diagnosticvectors.DecodeDiagnosticVectors)
+	vectors := load(t, "diagnostics_v1.json", diagnosticvectors.DiagnosticVectorsCodec{})
 	if len(vectors.Previews) == 0 {
 		t.Fatal("no previews")
 	}
@@ -506,4 +707,61 @@ func TestDiagnosticPreviews(t *testing.T) {
 func hexOf(b []byte) string {
 	s, _ := core.ToHex(b)
 	return s
+}
+
+// A state key of a million characters ("a", then 500,000 times "/a") is refused by the schema's size before its pattern
+// reads it: on encode and decode, and in a delta or snapshot chunk, whose decoder is the untrusted path, at that key.
+func TestAnOverLongStateKeyIsRefusedByItsSize(t *testing.T) {
+	many := "a" + strings.Repeat("/a", 500_000)
+	badEnd := many[:len(many)-1] + "A"
+	must := func(v core.Value, err error) core.Value {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	bySize := func(key string) core.DecodeReason {
+		return core.DecodeReasonTextLength{Actual: uint64(len(key)), Lower: 1, Upper: core.Some[uint32](256)}
+	}
+	refused := func(what string, err error, want core.DecodeFailure) {
+		t.Helper()
+		var f core.DecodeFailure
+		if !errors.As(err, &f) || !reflect.DeepEqual(f.Refusal(), want.Refusal()) {
+			t.Errorf("%s: %#v, want %#v", what, err, want)
+		}
+	}
+	for _, key := range []string{many, badEnd} {
+		_, err := versionedtrie.EncodeStateKey(key, core.Encoding{})
+		want := core.CanonicalErrorTypeMismatch{Reason: core.SchemaReasonTextLength{Actual: uint64(len(key)), Lower: 1, Upper: core.Some[uint32](256)}}
+		var ce core.CanonicalError
+		if !errors.As(err, &ce) || ce != core.CanonicalError(want) {
+			t.Errorf("%d characters, encoded: %#v, want %#v", len(key), err, want)
+		}
+		_, err = versionedtrie.DecodeStateKey(must(core.Text(key)))
+		refused(fmt.Sprintf("%d characters, decoded", len(key)), err, core.Failure(bySize(key)))
+	}
+	head := must(core.Map(
+		core.Entry{Key: "v", Value: core.Bytes(make([]byte, 8))},
+		core.Entry{Key: "s", Value: core.Bytes(make([]byte, 32))},
+		core.Entry{Key: "h", Value: core.Bytes(make([]byte, 32))},
+	))
+	upsert := must(core.Map(core.Entry{Key: "k", Value: must(core.Text(badEnd))}, core.Entry{Key: "v", Value: core.Int64(1)}))
+	none := must(core.Array())
+	upserting := must(core.Map(
+		core.Entry{Key: "head", Value: head},
+		core.Entry{Key: "upserts", Value: must(core.Array(upsert))},
+		core.Entry{Key: "removes", Value: none},
+	))
+	removing := must(core.Map(
+		core.Entry{Key: "head", Value: head},
+		core.Entry{Key: "upserts", Value: none},
+		core.Entry{Key: "removes", Value: must(core.Array(must(core.Text(many))))},
+	))
+	_, err := versionedtrie.DecodeVersionedTrieDelta(upserting)
+	refused("a delta upserting it", err, core.Failure(bySize(badEnd)).AtKey("k").AtIndex(0).AtKey("upserts"))
+	_, err = versionedtrie.DecodeVersionedTrieDelta(removing)
+	refused("a delta removing it", err, core.Failure(bySize(many)).AtIndex(0).AtKey("removes"))
+	_, err = versionedtrie.DecodeVersionedTrieSnapshotChunk(must(core.Map(core.Entry{Key: "state", Value: must(core.Array(upsert))})))
+	refused("a snapshot state chunk holding it", err, core.Failure(bySize(badEnd)).AtKey("k").AtIndex(0).AtKey("state"))
 }

@@ -1,6 +1,7 @@
 package xyz.kd5ujc.core.canonical
 
 import xyz.kd5ujc.core.canonical.CanonicalValue._
+import xyz.kd5ujc.core.hash.Hasher
 import xyz.kd5ujc.test.fixture
 
 import scodec.bits.ByteVector
@@ -16,16 +17,15 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
   /** `[x, x]` nested `k` deep over `leaf`: weight about `2^k`, a few hundred bytes in memory. */
   private def doubled(leaf: CanonicalValue, k: Int): CanonicalValue = (1 to k).foldLeft(leaf)((x, _) => arr(x, x))
 
-  /** Counts what reaches it: the bytes, and the calls. */
-  final private case class Count(bytes: Long, calls: Long)
+  /**
+   * What a hash would absorb of `v` within `maxBytes`: nothing unless the whole encoding fits (no source exists to
+   * absorb), and otherwise every byte, in windows of the hash's.
+   */
+  private def absorbed(v: CanonicalValue, maxBytes: Long): Either[Cbor.TooLarge, Absorbed] =
+    Cbor.sourceWithin(v, maxBytes).map(Absorbed.of(_, Hasher.Window))
 
-  private val counting: ByteSink[Count] = new ByteSink[Count] {
-    def byte(s:  Count, b: Int): Count = Count(s.bytes + 1, s.calls + 1)
-    def bytes(s: Count, b: FlatBytes): Count = Count(s.bytes + b.size, s.calls + 1)
-  }
-
-  private def counted(v: CanonicalValue, maxBytes: Long): Either[Cbor.TooLarge, Count] =
-    Cbor.encodeInto(v, maxBytes, Count(0L, 0L))(using counting)
+  /** The byte 0x01, then `v`'s encoding, the two within `maxBytes` (a value commitment's, merkle.md §2). */
+  private def tagged(v: CanonicalValue, maxBytes: Long): Either[Cbor.TooLarge, ByteVector] = Cbor.encodeAfter(0x01, v, maxBytes)
 
   // every kind of node, a text past ASCII, a wide integer and a rational, a map with keys to sort
   private val sample: CanonicalValue = arr(
@@ -44,15 +44,15 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
     val bytes = CanonicalGens.encoded(sample)
     expect
       .same(Right(bytes), Cbor.encodeWithin(sample, bytes.size))
-      .and(expect.same(Left(Cbor.TooLarge(bytes.size - 1)), Cbor.encodeWithin(sample, bytes.size - 1)))
+      .and(expect.same(Left(Cbor.TooLarge((bytes.size - 1).toInt)), Cbor.encodeWithin(sample, bytes.size - 1)))
       .and(expect.same(Right(bytes.size), Cbor.encodedLengthWithin(sample, bytes.size)))
-      .and(expect.same(Left(Cbor.TooLarge(bytes.size - 1)), Cbor.encodedLengthWithin(sample, bytes.size - 1)))
+      .and(expect.same(Left(Cbor.TooLarge((bytes.size - 1).toInt)), Cbor.encodedLengthWithin(sample, bytes.size - 1)))
   }
 
   pureTest("a limit is applied from 0 to the ceiling: a negative one is 0, and none is above MaxEncodedBytes") {
     expect
-      .same(Left(Cbor.TooLarge(0L)), Cbor.encodeWithin(CNull, -1L))
-      .and(expect.same(Left(Cbor.TooLarge(0L)), Cbor.encodeWithin(CNull, 0L)))
+      .same(Left(Cbor.TooLarge(0)), Cbor.encodeWithin(CNull, -1L))
+      .and(expect.same(Left(Cbor.TooLarge(0)), Cbor.encodeWithin(CNull, 0L)))
       .and(expect.same(Right(ByteVector(0xf6)), Cbor.encodeWithin(CNull, Long.MaxValue)))
       .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), Cbor.encodeWithin(doubled(CNull, 62), Long.MaxValue)))
   }
@@ -66,7 +66,8 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
     val heavy = doubled(txt("abc"), 70)
     expect
       .same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), Cbor.encode(heavy))
-      .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), counted(heavy, Cbor.MaxEncodedBytes)))
+      .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), absorbed(heavy, Cbor.MaxEncodedBytes)))
+      .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), tagged(heavy, Cbor.MaxEncodedBytes)))
       .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), Cbor.encodedLengthWithin(heavy, Long.MaxValue)))
   }
 
@@ -74,13 +75,18 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
     // 2^32 - 1 weighs 1 and encodes to 5 bytes; a 1000-byte text weighs 1001 and encodes to 1003
     val wide = CInt((1L << 32) - 1)
     val long = txt("a" * 1000)
+    val longBytes = CanonicalGens.encoded(long)
     expect
-      .same(Left(Cbor.TooLarge(4L)), counted(wide, 4L))
-      .and(expect.same(Right(Count(5L, 5L)), counted(wide, 5L)))
-      .and(expect.same(Left(Cbor.TooLarge(1002L)), counted(long, 1002L)))
-      .and(expect.same(Left(Cbor.TooLarge(1000L)), counted(long, 1000L)))
-      .and(expect.same(Right(1003L), counted(long, 1003L).map(_.bytes)))
-      .and(expect.same(Left(Cbor.TooLarge(10L)), counted(sample, 10L)))
+      .same(Left(Cbor.TooLarge(4)), absorbed(wide, 4L))
+      .and(expect.same(Right(Absorbed(ByteVector(0x1a, 0xff, 0xff, 0xff, 0xff), Vector(5))), absorbed(wide, 5L)))
+      .and(expect.same(Left(Cbor.TooLarge(1002)), absorbed(long, 1002L)))
+      .and(expect.same(Left(Cbor.TooLarge(1000)), absorbed(long, 1000L)))
+      .and(expect.same(Right(Absorbed(longBytes, Vector(512, 491))), absorbed(long, 1003L)))
+      .and(expect.same(Left(Cbor.TooLarge(10)), absorbed(sample, 10L)))
+      .and(expect.same(Left(Cbor.TooLarge(5)), tagged(wide, 5L)))
+      .and(expect.same(Right(ByteVector(0x01, 0x1a, 0xff, 0xff, 0xff, 0xff)), tagged(wide, 6L)))
+      .and(expect.same(Left(Cbor.TooLarge(1003)), tagged(long, 1003L)))
+      .and(expect.same(Right(0x01.toByte +: longBytes), tagged(long, 1004L)))
   }
 
   pureTest("a host's lazy byte string of Long.MaxValue bytes weighs Long.MaxValue, and is refused before anything is written") {
@@ -88,18 +94,39 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
     val lazyBytes = CBytes(ByteVector.low(Long.MaxValue))
     expect
       .same(Long.MaxValue, lazyBytes.weight)
-      .and(expect.same(Left(Cbor.TooLarge(0L)), Cbor.encodeWithin(lazyBytes, 0L)))
-      .and(expect.same(Left(Cbor.TooLarge(0L)), counted(lazyBytes, 0L)))
+      .and(expect.same(Left(Cbor.TooLarge(0)), Cbor.encodeWithin(lazyBytes, 0L)))
+      .and(expect.same(Left(Cbor.TooLarge(0)), absorbed(lazyBytes, 0L)))
+      .and(expect.same(Left(Cbor.TooLarge(0)), tagged(lazyBytes, 0L)))
       .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), Cbor.encode(lazyBytes)))
       .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), Cbor.encode(arr(CNull, lazyBytes))))
-      .and(expect.same(Left(CanonicalJson.RenderError.TooLarge(100L)), CanonicalJson.renderSurfaceWithin(lazyBytes, 100L)))
+      .and(expect.same(Left(CanonicalJson.RenderError.TooLarge(100)), CanonicalJson.renderSurfaceWithin(lazyBytes, 100L)))
   }
 
   pureTest("a byte string past the limit is never appended, however short the rest") {
     val trailing = arr(CNull, CBytes(ByteVector.fill(1 << 20)(1)))
+    val length = 7L + (1 << 20)
     expect
-      .same(Left(Cbor.TooLarge(1000L)), counted(trailing, 1000L))
-      .and(expect.same(Right(Count(7L + (1 << 20), 8L)), counted(trailing, 7L + (1 << 20))))
+      .same(Left(Cbor.TooLarge(1000)), absorbed(trailing, 1000L))
+      .and(expect.same(Left(Cbor.TooLarge(1000)), tagged(trailing, 1000L)))
+      .and(expect.same(Left(Cbor.TooLarge((length - 1).toInt)), absorbed(trailing, length - 1)))
+      .and(expect.same(Right(Vector.fill(2048)(512) :+ 7), absorbed(trailing, length).map(_.calls)))
+      .and(expect.same(Left(Cbor.TooLarge(length.toInt)), tagged(trailing, length)))
+      .and(expect.same(Right(1L + length), tagged(trailing, length + 1).map(_.size)))
+  }
+
+  pureTest("a prefix counts against the limit: it and the encoding are refused together, with the limit as applied") {
+    // a lazy byte string whose encoding (a 5-byte head, then 2^31 - 14 bytes) is exactly the ceiling: it fits alone, but
+    // not after a prefix, and is refused before anything is allocated
+    val atCeiling = CBytes(ByteVector.low(Cbor.MaxEncodedBytes.toLong - 5))
+    expect
+      .same(Left(Cbor.TooLarge(0)), tagged(CNull, 0L))
+      .and(expect.same(Left(Cbor.TooLarge(1)), tagged(CNull, 1L)))
+      .and(expect.same(Right(ByteVector(0x01, 0xf6)), tagged(CNull, 2L)))
+      .and(expect.same(Right(ByteVector(0x01, 0xf6)), tagged(CNull, Long.MaxValue)))
+      .and(expect.same(Left(Cbor.TooLarge(0)), tagged(CNull, -1L)))
+      .and(expect.same(Right(Cbor.MaxEncodedBytes.toLong), Cbor.encodedLengthWithin(atCeiling, Cbor.MaxEncodedBytes)))
+      .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), tagged(atCeiling, Cbor.MaxEncodedBytes)))
+      .and(expect.same(Left(Cbor.TooLarge(Cbor.MaxEncodedBytes)), tagged(atCeiling, Long.MaxValue)))
   }
 
   /**
@@ -118,19 +145,27 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
     )
   }
 
-  pureTest("encodeWithin writes the oracle's bytes past its first array, and into an exact one when measured first") {
+  /** `v`'s encoding, as `encode` keeps it, decodes to `v` (the decoder accepts only the canonical encoding). */
+  private def roundTrip(name: String, v: CanonicalValue): (FlatBytes, weaver.Expectations) = {
+    val bytes = CanonicalGens.encoded(v)
+    (bytes, expect(Cbor.decode(bytes) == Right(v), s"$name: decodes to the value"))
+  }
+
+  pureTest("encodeWithin writes past its first array, and into an exact one when measured first, the same bytes") {
     outgrowing.foldLeft(success) {
       case (acc, (name, v)) =>
-        val oracle = BufferedCbor.encode(v)
+        val (bytes, decoded) = roundTrip(name, v)
         acc
-          .and(expect(oracle.size > v.weight + Filling.Slack, s"$name: ${oracle.size} bytes for weight ${v.weight}"))
-          .and(expect(Cbor.encodeWithin(v, Cbor.MaxEncodedBytes) == Right(oracle), s"$name: sized by its weight"))
-          .and(expect(v.weight > oracle.size / Cbor.EncodingPerWeight, s"$name: measured at a limit of its own length"))
-          .and(expect(Cbor.encodeWithin(v, oracle.size) == Right(oracle), s"$name: measured first"))
+          .and(decoded)
+          .and(expect(bytes.size > v.weight + Filling.Slack, s"$name: ${bytes.size} bytes for weight ${v.weight}"))
+          .and(expect(v.weight > bytes.size / Cbor.EncodingPerWeight, s"$name: measured at a limit of its own length"))
+          .and(expect(Cbor.encodeWithin(v, bytes.size) == Right(bytes), s"$name: measured first"))
+          .and(expect(Cbor.encodeWithin(v, bytes.size - 1) == Left(Cbor.TooLarge((bytes.size - 1).toInt)), s"$name: a byte under it"))
+          .and(expect(Cbor.encodedLength(v) == bytes.size, s"$name: its length"))
     }
   }
 
-  pureTest("nested arrays and maps, as deep as a value may be, are written as the oracle writes them") {
+  pureTest("nested arrays and maps, as deep as a value may be, decode back, and hash and count as their bytes") {
     // a container's last child is entered in its place, and one with children after it is kept above them (the
     // first level is a one-element array, so the empty array and map beside a deeper child never set the depth)
     val deep = (1 to CanonicalValue.MaxDepth).foldLeft[CanonicalValue](CInt(-1)) { (v, i) =>
@@ -140,10 +175,15 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
         case _ => arr(v)
       }
     }
-    expect.same(CanonicalValue.MaxDepth, deep.depth).and(expect.same(Right(BufferedCbor.encode(deep)), Cbor.encode(deep)))
+    val (bytes, decoded) = roundTrip("deep", deep)
+    expect
+      .same(CanonicalValue.MaxDepth, deep.depth)
+      .and(decoded)
+      .and(expect.same(Hasher.sha256.digest(bytes), Hasher.sha256.digestOf(Cbor.source(deep).fixture)))
+      .and(expect.same(bytes.size, Cbor.encodedLength(deep)))
   }
 
-  pureTest("the measure reads containers in groups, whatever their number per level: it is the oracle's length") {
+  pureTest("the length of containers of every number per level, and of uneven depths, is the encoding's") {
     // around one group's size and past it, as arrays and as maps, and a wide level of uneven depths
     val shared = CanonicalValue.map((1 to 20).map(k => s"k$k" -> arr(CInt(k.toLong), EmptyMap))).fixture
     val wide = arr(Vector.fill(1 << 16)(arr(CInt(0)))*)
@@ -157,46 +197,56 @@ object EncodeWithinSuite extends SimpleIOSuite with Checkers {
         s"$n maps of arrays"   -> CanonicalValue.map((1 to n).map(k => s"k$k" -> arr(arr(CBool(true))))).fixture
       )
     } ++ List(
-      "1000 values of uneven depths" -> arr((0 until 1000).map(deep)*),
-      // one map met 100 times: each is listed only when its group reads it
-      "one map of 20 arrays, 100 times" -> arr(Vector.fill(100)(shared)*),
-      // one wide array met 16 times: a full group is read before the rest of its siblings are met
+      "1000 values of uneven depths"                     -> arr((0 until 1000).map(deep)*),
+      "one map of 20 arrays, 100 times"                  -> arr(Vector.fill(100)(shared)*),
       "one array of 65,536 one-element arrays, 16 times" -> arr(Vector.fill(16)(wide)*)
     )
     shapes.foldLeft(success) {
       case (acc, (name, v)) =>
-        val length = BufferedCbor.encode(v).size
-        acc
-          .and(expect(Cbor.encodedLength(v) == length, s"$name: ${Cbor.encodedLength(v)} measured, $length encoded"))
-          .and(expect(Cbor.encode(v) == Right(BufferedCbor.encode(v)), s"$name: written as the oracle writes it"))
+        val (bytes, decoded) = roundTrip(name, v)
+        acc.and(decoded).and(expect(Cbor.encodedLength(v) == bytes.size, s"$name: ${Cbor.encodedLength(v)} counted, ${bytes.size} kept"))
     }
   }
 
-  test("encodeWithin writes the oracle's bytes for generated values, sized by weight or measured") {
+  test("for generated values, sized by weight or measured, encodeWithin writes the bytes that decode back") {
     forall(CanonicalGens.value(4)) { v =>
-      val oracle = BufferedCbor.encode(v)
+      val bytes = CanonicalGens.encoded(v)
       expect
-        .same(Right(oracle), Cbor.encodeWithin(v, Cbor.MaxEncodedBytes))
-        .and(expect.same(Right(oracle), Cbor.encodeWithin(v, oracle.size)))
-        .and(expect.same(oracle.size, Cbor.encodedLength(v)))
+        .same(Right(v), Cbor.decode(bytes))
+        .and(expect.same(Right(bytes), Cbor.encodeWithin(v, bytes.size)))
+        .and(expect.same(Left(Cbor.TooLarge((bytes.size - 1).toInt)), Cbor.encodeWithin(v, bytes.size - 1)))
+        .and(expect.same(bytes.size, Cbor.encodedLength(v)))
     }
   }
 
-  pureTest("Filling keeps every byte across its arrays: single bytes, a byte string spanning several, an empty one") {
+  /** Single bytes, a byte string spanning several arrays or windows, an empty one, and a byte: written in each mode. */
+  private def writes[R]: List[Filling[R] => Filling[R]] = {
     val first = ByteVector.fill(10)(1)
     val spanning = ByteVector((0 until 300).map(_.toByte)*)
-    val written = List[Filling => Filling](
+    List[Filling[R] => Filling[R]](
       s => first.foldLeft(s)((f, b) => f.byte(b & 0xff)),
       s => Filling.bytes(s, FlatBytes(spanning), 0L),
       s => Filling.bytes(s, FlatBytes(ByteVector.empty), 0L),
+      s => Filling.array(s, Array[Byte](7, 8, 9), 0),
       s => s.byte(0xab)
-    ).foldLeft(Filling(1L))((s, w) => w(s)).written
-    val exact = Filling.bytes(Filling(4L), FlatBytes(ByteVector(1, 2, 3, 4)), 0L).written
+    )
+  }
+
+  private val writtenBytes: ByteVector =
+    ByteVector.fill(10)(1) ++ ByteVector((0 until 300).map(_.toByte)*) ++ ByteVector(7, 8, 9, 0xab)
+
+  pureTest("Filling keeps every byte across its arrays, and absorbs each through full windows") {
+    val kept = writes[FlatBytes].foldLeft(Filling.kept(1L))((s, w) => w(s)).ended
+    val exact = Filling.bytes(Filling.kept(4L), FlatBytes(ByteVector(1, 2, 3, 4)), 0L).ended
+    val absorbed = List(1, 9, 64, 313, 314, 512).map { window =>
+      window -> Absorbed.written(window)(s => writes[Unit].foldLeft(s)((f, w) => w(f)))
+    }
     expect
-      .same(first ++ spanning :+ 0xab.toByte, written)
-      .and(expect(FlatBytes.isFlat(written), "joined into one array"))
+      .same(writtenBytes, kept)
+      .and(expect(FlatBytes.isFlat(kept), "joined into one array"))
       .and(expect.same(ByteVector(1, 2, 3, 4), exact))
-      .and(expect.same(ByteVector.empty, Filling(1L).written))
+      .and(expect.same(ByteVector.empty, Filling.kept(1L).ended))
+      .and(expect.same(absorbed.map { case (w, _) => w -> Absorbed.expected(writtenBytes, w) }, absorbed))
   }
 
   /** Every canonical encoding is at most `EncodingPerWeight` bytes per unit of weight, so a light value is never measured. */
