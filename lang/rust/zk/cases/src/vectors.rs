@@ -107,11 +107,11 @@ pub enum VectorError {
     Encode(cbor::TooLarge),
     /// A committed secp256k1 key that has no address.
     Address(CryptoError),
-    /// No `jlvm_v3.json` row has this error kind (the coverage gate, conformance.md section 6).
+    /// No `jlvm_v4.json` row has this error kind (the coverage gate, conformance.md section 6).
     UncoveredKind(JlvmErrorKind),
-    /// No `jlvm_v3.json` row has an error whose `op` is `var`.
+    /// No `jlvm_v4.json` row has an error whose `op` is `var`.
     UncoveredVar,
-    /// A picked `jlvm_v3.json` row past the file's end.
+    /// A picked `jlvm_v4.json` row past the file's end.
     NoRow(usize),
     /// A refusal or view a row expects that its family's codec does not encode, so it cannot be compared with what
     /// crosses the guest's boundary.
@@ -149,9 +149,9 @@ impl fmt::Display for VectorError {
             Self::PoseidonProof(e) => write!(f, "a Poseidon Merkle proof of poseidon_v1.json: {e}"),
             Self::Encode(e) => write!(f, "a vector's value: {e}"),
             Self::Address(e) => write!(f, "a committed secp256k1 key has no address: {e}"),
-            Self::UncoveredKind(k) => write!(f, "jlvm_v3.json: no row has error {k}"),
-            Self::UncoveredVar => f.write_str("jlvm_v3.json: no row has op var"),
-            Self::NoRow(i) => write!(f, "jlvm_v3.json: no row {i}"),
+            Self::UncoveredKind(k) => write!(f, "jlvm_v4.json: no row has error {k}"),
+            Self::UncoveredVar => f.write_str("jlvm_v4.json: no row has op var"),
+            Self::NoRow(i) => write!(f, "jlvm_v4.json: no row {i}"),
             Self::Unencodable(e) => write!(f, "a row's expected outcome: {e}"),
             Self::Program(e) => write!(f, "a value row's program: {e}"),
             Self::ProgramForm(e) => write!(f, "a program's canonical form: {e}"),
@@ -787,7 +787,7 @@ fn root_op(program: &str) -> Result<Option<JlvmOp>, VectorError> {
     })
 }
 
-/// What a `jlvm_v3.json` row shows of one operation, read exactly: from the typed site of the row's error, or from the
+/// What a `jlvm_v4.json` row shows of one operation, read exactly: from the typed site of the row's error, or from the
 /// operation at the root of its program and the value it returned. A row shows nothing of an operation called deeper
 /// down, which may not have run (a branch not taken), nor of one whose name is only text in the row. Ordered by the
 /// schema's order of its kinds and causes ([`Shows::rank`]).
@@ -884,7 +884,7 @@ fn sweep(c: &JlvmCase) -> bool {
     c.sweep.is_some()
 }
 
-/// A `jlvm_v3.json` row the guest runs.
+/// A `jlvm_v4.json` row the guest runs.
 #[derive(Debug, Clone)]
 pub struct JlvmRow {
     /// What it shows, of which operation ([`shows`]).
@@ -893,7 +893,7 @@ pub struct JlvmRow {
     pub named: Named,
 }
 
-/// The `jlvm_v3.json` rows the SP1 guest runs ([`jlvm`]), and what they show of each operation.
+/// The `jlvm_v4.json` rows the SP1 guest runs ([`jlvm`]), and what they show of each operation.
 #[derive(Debug, Clone)]
 pub struct JlvmSample {
     /// The rows, in file order.
@@ -934,7 +934,7 @@ struct Rows {
 /// - every row carrying warnings, including order, previews, deduplication and the cap;
 /// - the first row of each error kind, of the `var` site and of each cause ([`first_errors`]).
 pub fn jlvm(real: impl Fn(JlvmOp) -> usize) -> Result<JlvmSample, VectorError> {
-    let v: JlvmVectors = load("jlvm_v3.json")?;
+    let v: JlvmVectors = load("jlvm_v4.json")?;
     let shown = v.cases.iter().map(shows).collect::<Result<Vec<_>, VectorError>>()?;
     let mut groups: BTreeMap<&(JlvmOp, Shows), Rows> = BTreeMap::new();
     for (i, (c, s)) in v.cases.iter().zip(&shown).enumerate() {

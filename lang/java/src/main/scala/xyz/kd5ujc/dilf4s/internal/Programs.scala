@@ -59,7 +59,7 @@ object Programs {
   def read(program: Input, gasLimit: Long): Result[Compiled, xyz.kd5ujc.dilf4s.Jlvm.Refused] =
     xyz.kd5ujc.dilf4s.internal.Values.result(
       Compiled
-        .read(program, GasLimit.of(gasLimit), GasSchedule.V2)
+        .read(program, GasLimit.of(gasLimit), GasSchedule.V3)
         .left
         .map(r => new xyz.kd5ujc.dilf4s.Jlvm.Refused(Errors.jlvmError(r.error), r.gasUsed.value))
     )
@@ -117,8 +117,8 @@ object Programs {
   ): Result[Vector[(String, CanonicalValue)], SchemaReason.ArgumentType] =
     GasLimit.refusal(c.limit).fold(bindings(env, wrap))(_ => Result.ok(Vector.empty[(String, CanonicalValue)]))
 
-  /** `schedule` 2, the only one published (`GasSchedule.Latest`). The limit as given, so one outside 0 to `MaxGasLimit` is `Limit`. */
-  private def config(gasLimit: Long): Config = Config(limit = GasLimit.of(gasLimit), schedule = GasSchedule.V2)
+  /** `schedule` 3, the only one published (`GasSchedule.Latest`). The limit as given, so one outside 0 to `MaxGasLimit` is `Limit`. */
+  private def config(gasLimit: Long): Config = Config(limit = GasLimit.of(gasLimit), schedule = GasSchedule.V3)
 
   /**
    * Compiles and evaluates, the limit checked before the bindings are read once ([[admitted]]): the reader's refusal for

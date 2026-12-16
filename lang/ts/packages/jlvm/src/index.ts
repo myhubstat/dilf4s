@@ -1,7 +1,7 @@
 /**
  * The dilf4s JLVM: a strict, deterministic, gas-metered expression language for ledgers, written in JsonLogic syntax
- * (language version 1, gas schedule version 2). The normative specification is `docs/specs/jlvm.md`; the conformance
- * vectors `shared/vectors/jlvm_v3.json` are part of it, and the Scala implementation (`lang/scala/jlvm/`) is the reference.
+ * (language version 1, gas schedule version 3). The normative specification is `docs/specs/jlvm.md`; the conformance
+ * vectors `shared/vectors/jlvm_v4.json` are part of it, and the Scala implementation (`lang/scala/jlvm/`) is the reference.
  *
  * A result is a function of the program, the input data, the host bindings, the gas limit, the language version and
  * the gas schedule; an evaluation reports the gas it used whether it succeeds or fails.
@@ -27,8 +27,8 @@ import { Bindings, firstNotText, isBindings } from "./bindings.js";
 import { committedError, limit as limitError, malformed, messageOf, siteOf, toWire } from "./error.js";
 import { ALL_OPS, CRYPTO_OPS, FORM_OPS, isCrypto, isForm, isStrict, isVariadic, opFromWire, opNamed } from "./op.js";
 import type { JlvmError, LimitReason } from "./error.js";
-import { DEFAULT_GAS_LIMIT, LATEST_SCHEDULE, MAX_GAS_LIMIT, SCHEDULE_V2, type GasSchedule } from "./gas.js";
-import { dataCharge, exponentCharge, IO_CHARGES_V2, IO_FREE, programCharge, rationalCharge, rationalUnits, resultCharge } from "./io-charges.js";
+import { DEFAULT_GAS_LIMIT, LATEST_SCHEDULE, MAX_GAS_LIMIT, SCHEDULE_V3, type GasSchedule } from "./gas.js";
+import { dataCharge, exponentCharge, IO_CHARGES_V3, IO_FREE, programCharge, rationalCharge, rationalUnits, resultCharge } from "./io-charges.js";
 import { run, type Warning } from "./machine.js";
 import { compile as compileNode, type Node } from "./node.js";
 import { checkStatement, decodeStatement, publicValues, statement } from "./proved.js";
@@ -65,8 +65,8 @@ export type {
   ValueKind,
 } from "./error.js";
 export { committedError, messageOf, NOT_A_JLVM_ERROR, siteOf, toWire } from "./error.js";
-export { DEFAULT_GAS_LIMIT, GCD_LIMBS, LATEST_SCHEDULE, MAX_GAS_LIMIT, RENDER_LIMBS, SCHEDULE_V2, type GasSchedule, type Merging, type OpCost, type Rate, type Search, type SizeUnit } from "./gas.js";
-export { dataCharge, exponentCharge, IO_CHARGES_V2, programCharge, rationalCharge, rationalUnits, resultCharge, type IoCharges } from "./io-charges.js";
+export { DEFAULT_GAS_LIMIT, GCD_LIMBS, LATEST_SCHEDULE, MAX_GAS_LIMIT, RENDER_LIMBS, SCHEDULE_V3, type GasSchedule, type Merging, type OpCost, type Rate, type Search, type SizeUnit } from "./gas.js";
+export { dataCharge, exponentCharge, IO_CHARGES_V3, programCharge, rationalCharge, rationalUnits, resultCharge, type IoCharges } from "./io-charges.js";
 export { MAX_WARNINGS, type Warning } from "./machine.js";
 export { Input, type ChargeBasis, type Refused } from "./reading.js";
 export { ALL_OPS, CRYPTO_OPS, FORM_OPS, isCrypto, isForm, isStrict, isVariadic, opFromWire, opNamed, type CryptoOp, type FormOp, type JlvmOp, type StrictOp, type VariadicOp } from "./op.js";
@@ -277,7 +277,7 @@ export interface Outcome {
   readonly warnings: readonly Warning[];
 }
 
-const SCHEDULES: readonly GasSchedule[] = [SCHEDULE_V2];
+const SCHEDULES: readonly GasSchedule[] = [SCHEDULE_V3];
 
 const MAX_GAS_LIMIT_EXACT = BigInt(MAX_GAS_LIMIT);
 
@@ -361,7 +361,7 @@ export function evaluate(program: Program | Compiled | Input, data: Value | Inpu
 // evaluation reads, or hang state on the package. An explicit stack; the exports form a small tree of the package's
 // own objects, and a core value they hold is frozen already
 // every export that is an object or a function, listed here (a test checks that none is missed)
-const freezing: unknown[] = [parse, parseValue, render, fromCanonical, decode, compile, evaluate, Compiled, Input, Bindings, isBindings, Program, siteOf, messageOf, toWire, committedError, statement, checkStatement, decodeStatement, publicValues, SCHEDULE_V2, IO_CHARGES_V2, programCharge, dataCharge, rationalCharge, rationalUnits, exponentCharge, resultCharge, ALL_OPS, CRYPTO_OPS, FORM_OPS, isCrypto, isForm, isStrict, isVariadic, opFromWire, opNamed];
+const freezing: unknown[] = [parse, parseValue, render, fromCanonical, decode, compile, evaluate, Compiled, Input, Bindings, isBindings, Program, siteOf, messageOf, toWire, committedError, statement, checkStatement, decodeStatement, publicValues, SCHEDULE_V3, IO_CHARGES_V3, programCharge, dataCharge, rationalCharge, rationalUnits, exponentCharge, resultCharge, ALL_OPS, CRYPTO_OPS, FORM_OPS, isCrypto, isForm, isStrict, isVariadic, opFromWire, opNamed];
 const frozenAlready = new WeakSet();
 for (let x = freezing.pop(); x !== undefined; x = freezing.pop()) {
   if (typeof x !== "object" && typeof x !== "function") continue;

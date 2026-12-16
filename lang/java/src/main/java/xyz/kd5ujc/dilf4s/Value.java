@@ -49,6 +49,16 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
   long weight();
 
   /**
+   * How many nodes the value has: one per null, boolean, integer, text and byte string, two per rational, one per array,
+   * and one per map and one more per key. It is the {@link #weight} without its payload (the UTF-8 bytes of text and
+   * keys, the bytes of byte strings, and each number part's 64-bit limbs past its first). A shared part counts every
+   * time it occurs; it saturates at {@code Long.MAX_VALUE}, as the weight does, and is never more than the weight.
+   *
+   * @return the node count
+   */
+  long nodes();
+
+  /**
    * The nesting depth: 0 for a scalar, one more than the deepest child for an array or a map.
    *
    * @return the depth
@@ -167,6 +177,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     }
 
     @Override
+    public long nodes() {
+      return 1L;
+    }
+
+    @Override
     public int depth() {
       return 0;
     }
@@ -210,6 +225,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     }
 
     @Override
+    public long nodes() {
+      return Values.nodes(scala);
+    }
+
+    @Override
     public int depth() {
       return 0;
     }
@@ -250,6 +270,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     @Override
     public long weight() {
       return Values.weight(scala);
+    }
+
+    @Override
+    public long nodes() {
+      return Values.nodes(scala);
     }
 
     @Override
@@ -305,6 +330,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     }
 
     @Override
+    public long nodes() {
+      return Values.nodes(scala);
+    }
+
+    @Override
     public int depth() {
       return 0;
     }
@@ -345,6 +375,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     @Override
     public long weight() {
       return Values.weight(scala);
+    }
+
+    @Override
+    public long nodes() {
+      return Values.nodes(scala);
     }
 
     @Override
@@ -397,6 +432,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     @Override
     public long weight() {
       return Values.weight(scala);
+    }
+
+    @Override
+    public long nodes() {
+      return Values.nodes(scala);
     }
 
     @Override
@@ -459,6 +499,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     @Override
     public long weight() {
       return Values.weight(scala);
+    }
+
+    @Override
+    public long nodes() {
+      return Values.nodes(scala);
     }
 
     @Override
@@ -555,6 +600,11 @@ public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.R
     @Override
     public long weight() {
       return Values.weight(scala);
+    }
+
+    @Override
+    public long nodes() {
+      return Values.nodes(scala);
     }
 
     @Override

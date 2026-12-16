@@ -220,7 +220,7 @@ final class Jlvm private (crypto: CryptoOps) {
     Outcome(charged.used, returned, charged.warnings)
   }
 
-  /** A schedule with [[IoCharges]] charges a value returned per byte of its encoding, last (jlvm.md §7). */
+  /** A schedule with [[IoCharges]] charges a value returned per node and per byte of its encoding, last (jlvm.md §7). */
   private def resultCharged(
     schedule: GasSchedule,
     meter:    Meter,

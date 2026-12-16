@@ -3,6 +3,8 @@
 #![allow(dead_code, reason = "each test crate uses some of these")]
 #![allow(clippy::panic, reason = "tests fail by panicking")]
 
+pub mod nodes;
+
 use std::path::PathBuf;
 
 use dilf4s_core::codec::Model;

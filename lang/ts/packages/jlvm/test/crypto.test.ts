@@ -1,6 +1,6 @@
 /**
  * The section 6 operations on arguments the machine built: the vectors pass their arguments as data, literals and host
- * bindings (core's values), and only a few build one at run time. Here every `jlvm_v3.json` case that reaches an
+ * bindings (core's values), and only a few build one at run time. Here every `jlvm_v4.json` case that reaches an
  * operation taking a map or an array is run again with each of the operation's arguments rebuilt by the machine (a map
  * merged with itself, an array and each array or map in it rebuilt by `map` and `merge`), so its heads, modes, entries,
  * keys, pairs and proofs are containers built at run time (a merged map holds the tree its updates built, never the
@@ -17,7 +17,7 @@ import { built, compared, expected as expectedOf, expectErr, expectOk, loadVecto
 
 type Case = models.jlvmVectors.JlvmCase;
 
-const vectors = loadVectors("jlvm_v3.json", models.jlvmVectors.JlvmVectors);
+const vectors = loadVectors("jlvm_v4.json", models.jlvmVectors.JlvmVectors);
 
 /** The operations whose arguments are, or hold, maps and arrays. */
 const CONTAINERS = ["merkle_verify", "merkle_consistency_verify", "trie_verify", "trie_prefix_verify", "trie_range_verify", "bls_aggregate_verify", "bn254_pairing", "pmt_verify", "poseidon", "ecvrf_verify", "sigma_verify"] as const;

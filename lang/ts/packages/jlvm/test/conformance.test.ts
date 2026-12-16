@@ -1,5 +1,5 @@
 /**
- * The conformance vectors `shared/vectors/jlvm_v3.json`, run as the reference's `JlvmVectors.run` runs them: parse the
+ * The conformance vectors `shared/vectors/jlvm_v4.json`, run as the reference's `JlvmVectors.run` runs them: parse the
  * program, the data and the host bindings in code-point order of their names (the first failure is the outcome, with no
  * gas, and nothing after it is read), add the bindings built with shared parts, then evaluate with the case's gas
  * limit (the file's when absent) and the latest schedule. Every case must give the same value (canonical CBOR) or the
@@ -14,9 +14,9 @@ import { describe, expect, it } from "vitest";
 import { fromCanonical, opNamed, parse, render } from "../src/index.js";
 import { built, compared, expected, expectOk, hex, jlvmError, loadVectors, readRepoFile, refused, run, same, shown } from "./vectors.js";
 
-const vectors = loadVectors("jlvm_v3.json", models.jlvmVectors.JlvmVectors);
+const vectors = loadVectors("jlvm_v4.json", models.jlvmVectors.JlvmVectors);
 
-describe("jlvm_v3.json", { timeout: 600_000 }, () => {
+describe("jlvm_v4.json", { timeout: 600_000 }, () => {
   it("every case gives the vector's outcome, whole, its gas and its warnings", () => {
     expect(vectors.cases).toHaveLength(3563);
     expect(vectors.cases.filter((c) => "error" in c.outcome)).toHaveLength(2369);
@@ -36,7 +36,7 @@ describe("jlvm_v3.json", { timeout: 600_000 }, () => {
         passed++;
       }
     }
-    console.log(`jlvm_v3.json: ${passed.toString()} of ${vectors.cases.length.toString()} cases pass`);
+    console.log(`jlvm_v4.json: ${passed.toString()} of ${vectors.cases.length.toString()} cases pass`);
     for (const f of failures.slice(0, 60)) console.log(`  ${f}`);
     expect(failures, `${failures.length.toString()} cases differ`).toEqual([]);
     const selected = vectors.cases.filter(c => filter === undefined || c.name.includes(filter)).length;

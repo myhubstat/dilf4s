@@ -79,9 +79,9 @@ object RefusalCoverageSuite extends SimpleIOSuite {
       PoseidonMerkleErrorKind.values.toList,
       kinds[PoseidonMerkleError],
       Map(
-        PoseidonMerkleErrorKind.Depth            -> "building a tree, or a verifier's depth (jlvm_v3.json's pmt_verify rows)",
+        PoseidonMerkleErrorKind.Depth            -> "building a tree, or a verifier's depth (jlvm_v4.json's pmt_verify rows)",
         PoseidonMerkleErrorKind.OccupiedPosition -> "building a tree",
-        PoseidonMerkleErrorKind.DepthMismatch    -> "verifying at the verifier's depth (jlvm_v3.json's pmt_verify rows)"
+        PoseidonMerkleErrorKind.DepthMismatch    -> "verifying at the verifier's depth (jlvm_v4.json's pmt_verify rows)"
       )
     ),
     Family(FamilyName.StateKeys, StateKeyErrorKind.values.toList, kinds[StateKeyError], Map.empty)

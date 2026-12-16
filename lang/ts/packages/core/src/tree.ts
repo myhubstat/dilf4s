@@ -4,10 +4,10 @@
  *
  * Every node is immutable and shared between the maps that hold it. An update copies the path from the root to the key
  * it changes, rebalancing on the way back, so it builds O(log n) nodes and shares every other subtree with the map it
- * came from. Each node caches its subtree's height, its deepest value and its exact weight, so a map's depth and weight
- * stay exact and O(1) through any sequence of updates, a saturated weight included. A node holds its entry rather than
- * being it: a map built from entries in order (decoded, or from `MapValue.of`) keeps them as they were made, so a walk
- * of all of them reads them in the order they lie in memory.
+ * came from. Each node caches its subtree's height, its deepest value and its exact weight and node count, so a map's
+ * depth, weight and node count stay exact and O(1) through any sequence of updates, saturated ones included. A node
+ * holds its entry rather than being it: a map built from entries in order (decoded, or from `MapValue.of`) keeps them
+ * as they were made, so a walk of all of them reads them in the order they lie in memory.
  *
  * Nothing here recurses. Every walk keeps an explicit path or stack of at most the tree's height, and an AVL tree of n
  * entries is lower than `1.4405 log2(n + 2)`: under 77 for any n an engine can hold (2^53), and 92 for any n below
@@ -26,9 +26,9 @@ export interface Entry {
 }
 
 /**
- * An exact sum of weights: a number while it is a safe integer, a bigint from there on. Only a value built from shared
- * parts weighs 2^53 or more, so the bigint is rare, and the sum is exact either way: a map's weight saturates at
- * `MAX_WEIGHT` only when it is read, so removing a heavy entry restores the exact weight of what is left.
+ * An exact sum of weights (or node counts): a number while it is a safe integer, a bigint from there on. Only a value
+ * built from shared parts weighs 2^53 or more, so the bigint is rare, and the sum is exact either way: a map's weight
+ * saturates at `MAX_WEIGHT` only when it is read, so removing a heavy entry restores the exact weight of what is left.
  */
 export type Sum = number | bigint;
 
@@ -43,6 +43,8 @@ export interface Node {
   readonly deepest: number;
   /** The sum over this subtree of each entry's `1 + key UTF-8 length + value weight`, exactly. */
   readonly weight: Sum;
+  /** The sum over this subtree of each entry's `1 + value node count` (its key one node), exactly. */
+  readonly count: Sum;
 }
 
 /**
@@ -58,7 +60,10 @@ const SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** `a + b`, exactly. A double sum of two safe integers past the safe range rounds to at least 2^53, so the test is exact. */
 const plus = (a: Sum, b: Sum): Sum => (typeof a === "number" && typeof b === "number" && a + b <= Number.MAX_SAFE_INTEGER ? a + b : BigInt(a) + BigInt(b));
 
-/** An entry's share of its map's weight: one node, the key's UTF-8 bytes, and the value's weight. */
+/**
+ * An entry's share of its map's weight: one node, the key's UTF-8 bytes, and the value's weight. Its share of the node
+ * count is the share of no bytes and the value's node count.
+ */
 const share = (bytes: number, weight: bigint): Sum => (weight <= SAFE ? plus(1 + bytes, Number(weight)) : 1n + BigInt(bytes) + weight);
 
 const heightOf = (t: Node | undefined): number => t?.height ?? 0;
@@ -72,6 +77,7 @@ function node(entry: Entry, left: Node | undefined, right: Node | undefined): No
     height: Math.max(heightOf(left), heightOf(right)) + 1,
     deepest: Math.max(entry.value.depth, left?.deepest ?? 0, right?.deepest ?? 0),
     weight: plus(plus(left?.weight ?? 0, right?.weight ?? 0), share(entry.utf8.length, entry.value.weight)),
+    count: plus(plus(left?.count ?? 0, right?.count ?? 0), share(0, entry.value.nodes)),
   };
 }
 

@@ -570,7 +570,7 @@ async fn jlvm() {
 }
 
 /// Every operation of the closed list runs in the guest: with a value, with a negative verdict where it gives one, and
-/// with a refusal where it refuses (`gives`); with every outcome `jlvm_v3.json` has of it; and an operation said never
+/// with a refusal where it refuses (`gives`); with every outcome `jlvm_v4.json` has of it; and an operation said never
 /// to refuse has no refusal in the file.
 #[test]
 fn every_operation_runs_in_the_guest() {
@@ -588,7 +588,7 @@ fn every_operation_runs_in_the_guest() {
     assert!(failures.is_empty(), "{} failures:\n{failures:#?}", failures.len());
 }
 
-/// What the rows run in the guest lack of an operation, beside what it gives and what `jlvm_v3.json` shows of it.
+/// What the rows run in the guest lack of an operation, beside what it gives and what `jlvm_v4.json` shows of it.
 #[derive(Debug, PartialEq)]
 enum Uncovered {
     /// No row run in the guest returns a value.
@@ -597,9 +597,9 @@ enum Uncovered {
     NoNegativeVerdict,
     /// It refuses, and no row run in the guest refuses.
     NoRefusal,
-    /// It is said never to refuse, yet `jlvm_v3.json` has these refusals at its site.
+    /// It is said never to refuse, yet `jlvm_v4.json` has these refusals at its site.
     RefusesInFile { refusals: Vec<Shows> },
-    /// `jlvm_v3.json` shows this of it, and no row run in the guest does.
+    /// `jlvm_v4.json` shows this of it, and no row run in the guest does.
     Unrun(Shows),
 }
 
@@ -610,7 +610,7 @@ struct CoverageMiss {
     uncovered: Uncovered,
 }
 
-/// What the rows run in the guest (`run`) lack of `op`, given what it gives and what `jlvm_v3.json` shows of it
+/// What the rows run in the guest (`run`) lack of `op`, given what it gives and what `jlvm_v4.json` shows of it
 /// (`file`), each counted by what it shows.
 fn coverage(
     op: JlvmOp,
@@ -667,7 +667,7 @@ fn an_operation_the_guest_rows_miss_is_a_typed_miss() {
     );
 }
 
-/// The rows the guest runs of `jlvm_v3.json`, exactly (`README.md`, "The JLVM rows"): a row the picks gain or
+/// The rows the guest runs of `jlvm_v4.json`, exactly (`README.md`, "The JLVM rows"): a row the picks gain or
 /// lose shows here, and the README's count moves with this one.
 #[test]
 fn the_jlvm_sample_is_exact() {
@@ -795,7 +795,7 @@ fn warning_expectations_reject_changed_contents_with_the_same_count() {
     }
 }
 
-/// A row as `jlvm_v3.json` has it, of the given program and data texts.
+/// A row as `jlvm_v4.json` has it, of the given program and data texts.
 fn row(program: &str, data: &str, outcome: JlvmOutcome) -> JlvmCase {
     JlvmCase {
         name: String::from("a row"),

@@ -47,4 +47,7 @@ jobs:
         run: |
           ! grep -q "declaration uses 'sorry'" "$RUNNER_TEMP/build.log"
           test "$(grep -c "depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$RUNNER_TEMP/build.log")" -eq 3
+          test "$(grep -c "'Jlvm.node_count' depends on axioms: \[propext, Quot.sound\]" "$RUNNER_TEMP/build.log")" -eq 1
+          test "$(grep -c "'Jlvm.mixed_le' depends on axioms: \[propext, Quot.sound\]" "$RUNNER_TEMP/build.log")" -eq 1
+          test "$(grep -c "'Jlvm.eq_size_le' depends on axioms: \[propext, Quot.sound\]" "$RUNNER_TEMP/build.log")" -eq 1
       - run: lake exe vectorcheck ../shared/vectors

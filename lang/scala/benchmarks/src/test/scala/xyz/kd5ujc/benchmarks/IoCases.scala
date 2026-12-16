@@ -10,16 +10,16 @@ import scodec.bits.ByteVector
 import GasCases.{GasCase, Work}
 
 /**
- * Cases for schedule v2's input and result rates (docs/specs/jlvm.md §7, "Inputs and results"): a node's work on an
+ * Cases for schedule v3's input and result rates (docs/specs/jlvm.md §7, "Inputs and results"): a node's work on an
  * evaluation's inputs (decoding a canonical encoding, parsing a program's or the data's JSON text, checking that a
  * rational is in lowest terms, converting a literal's exponent) and on its result (measuring and encoding it). Each case
  * times one piece of that work against a baseline of the same work on a small or control input, and is charged
- * schedule v2's charge for the difference at one rate ([[IoCharges.V2]]), so its measured gas over its charge is that
+ * schedule v3's charge for the difference at one rate ([[IoCharges.V3]]), so its measured gas over its charge is that
  * rate's multiple. The group names the rate.
  */
 object IoCases {
 
-  private val io = IoCharges.V2
+  private val io = IoCharges.V3
   private val unlimited = Config(limit = GasLimit.Max)
   private def get[E <: FixtureFailure.Cause, A](e: Either[E, A]): A = FixtureFailure.get(e)
   private def t(s:                                 String): CanonicalValue = get(CanonicalValue.text(s))
@@ -279,7 +279,15 @@ object IoCases {
     def result(name: String, program: String, data: CanonicalValue): GasCase = {
       val value = get(jlvm.evaluate(get(Parser.parse(program)), data, Map.empty, unlimited).result)
       val bytes = get(Cbor.encodedLengthWithin(value, Cbor.MaxEncodedBytes))
-      GasCase(s"encode result: $name", "resultByte", program, "null", render(data), io.result(bytes - 1L).value, Work.EncodeResult)
+      GasCase(
+        s"encode result: $name",
+        "resultByte",
+        program,
+        "null",
+        render(data),
+        io.result(value.nodes - 1L, bytes - 1L).value,
+        Work.EncodeResult
+      )
     }
     val sixty = a(Vector.fill(60)(rat((BigInt(1) << 62) - 1, BigInt(1) << 62)))
     // 10 doublings encode to 1.3 MB; 15 and 17, the red team's, to 41 MB and 166 MB, within the weight bound

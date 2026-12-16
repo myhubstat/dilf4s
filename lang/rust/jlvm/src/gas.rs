@@ -55,6 +55,8 @@ pub enum SizeUnit {
     Elements,
     /// The value's weight, for operations that read content.
     Weight,
+    /// The value's node count (jlvm.md section 2): its weight without its payload, for walks that visit every node.
+    Nodes,
     /// For a number, the square of its 64-bit limbs, numerator and denominator together, plus [`GCD_LIMBS`] for a
     /// non-integer rational; 0 for anything else.
     Limbs2,
@@ -79,6 +81,7 @@ impl SizeUnit {
             Self::None => 0,
             Self::Elements => values::elements(v),
             Self::Weight => v.weight(),
+            Self::Nodes => v.nodes(),
             Self::Limbs2 => limbs(v, true),
             Self::RationalLimbs2 => limbs(v, false),
             Self::Arguments => 1,
@@ -156,6 +159,13 @@ pub struct Rate {
     pub unit: SizeUnit,
 }
 
+/// A third extra rate for an [`OpCost`], which holds two: the rates it holds and the one refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TooManyExtraRates {
+    held: [Rate; 2],
+    refused: Rate,
+}
+
 /// What an operation costs: a base charge, plus a charge per unit of each argument's size. Every argument is charged at
 /// the operation's rate, unless `by_argument` gives its position a rate of its own; `extra` rates are charged on every
 /// argument besides.
@@ -194,13 +204,25 @@ impl OpCost {
         Self { by_argument: Some((position, Rate { per_unit, unit })), ..self }
     }
 
+    /// A further rate on every argument, or [`TooManyExtraRates`] when [`OpCost`] already holds two: a third is refused
+    /// rather than replace the second.
+    const fn try_plus(self, per_unit: u64, unit: SizeUnit) -> Result<Self, TooManyExtraRates> {
+        let rate = Rate { per_unit, unit };
+        match self.extra {
+            [None, _] => Ok(Self { extra: [Some(rate), None], ..self }),
+            [first, None] => Ok(Self { extra: [first, Some(rate)], ..self }),
+            [Some(first), Some(second)] => Err(TooManyExtraRates { held: [first, second], refused: rate }),
+        }
+    }
+
+    /// [`OpCost::try_plus`] for a row of the schedule: every row is evaluated at compile time ([`EVERY_ROW_FITS`]), so a
+    /// row with a third extra rate fails to compile.
+    #[allow(clippy::panic, reason = "reached only in const evaluation of the schedule, where it fails the build")]
     const fn plus(self, per_unit: u64, unit: SizeUnit) -> Self {
-        let rate = Some(Rate { per_unit, unit });
-        let extra = match self.extra {
-            [None, _] => [rate, None],
-            [first, _] => [first, rate],
-        };
-        Self { extra, ..self }
+        match self.try_plus(per_unit, unit) {
+            Ok(c) => c,
+            Err(_) => panic!("an operation holds at most two extra rates"),
+        }
     }
 
     /// The rate of argument `position`.
@@ -236,21 +258,21 @@ pub struct GasSchedule {
 }
 
 impl GasSchedule {
-    /// Version 2 (`GasSchedule.V2`): the operations' costs, and the charges for what an evaluation reads and returns.
-    pub const V2: Self = Self {
-        version: 2,
-        costs: v2,
+    /// Version 3 (`GasSchedule.V3`): the operations' costs, and the charges for what an evaluation reads and returns.
+    pub const V3: Self = Self {
+        version: 3,
+        costs: v3,
         literal: Gas::new(10),
         element: Gas::new(11),
         var_access: Gas::new(70),
         per_path_segment: Gas::new(4),
         callback_run: Gas::new(18),
         rendering: Gas::new(2),
-        io: Some(IoCharges::V2),
+        io: Some(IoCharges::V3),
     };
 
     /// The latest schedule.
-    pub const LATEST: Self = Self::V2;
+    pub const LATEST: Self = Self::V3;
 
     /// What `op` costs.
     pub fn cost(&self, op: Op) -> OpCost {
@@ -360,12 +382,12 @@ impl<'v> Sizing<'v> {
     }
 }
 
-/// Schedule version 2, operation by operation (`Gas.scala` `GasSchedule.V2`). An exhaustive match: every operation
+/// Schedule version 3, operation by operation (`Gas.scala` `GasSchedule.V3`). An exhaustive match: every operation
 /// has a cost, so the reference's fallback (`OpCost(1, 0, None)` for an operation missing from the table) is never
 /// used.
 #[allow(clippy::match_same_arms, reason = "one row per operation, as in the reference table")]
-const fn v2(op: Op) -> OpCost {
-    use SizeUnit::{Arguments, Elements, Limbs2, None, RationalLimbs2, RationalWeight, Weight};
+const fn v3(op: Op) -> OpCost {
+    use SizeUnit::{Arguments, Elements, Limbs2, Nodes, None, RationalLimbs2, RationalWeight, Weight};
     let c = OpCost::new;
     match op {
         Op::If => c(20, 0, None),
@@ -375,11 +397,12 @@ const fn v2(op: Op) -> OpCost {
         Op::Truthy => c(25, 0, None),
         Op::Default => c(15, 0, None),
         Op::Let => c(30, 0, None),
-        // a structural walk, priced at its slowest memory layout: a tree whose nodes lie scattered (jlvm.md §7, "Walks")
-        Op::Eq => c(50, 12, Weight),
-        Op::Ne => c(50, 12, Weight),
-        Op::StrictEq => c(50, 12, Weight),
-        Op::StrictNe => c(50, 12, Weight),
+        // a structural walk, priced per node at its slowest memory layout, a tree whose nodes lie scattered, and per unit
+        // of weight for the payload it compares (jlvm.md §7, "Walks")
+        Op::Eq => c(50, 11, Nodes).plus(1, Weight),
+        Op::Ne => c(50, 11, Nodes).plus(1, Weight),
+        Op::StrictEq => c(50, 11, Nodes).plus(1, Weight),
+        Op::StrictNe => c(50, 11, Nodes).plus(1, Weight),
         Op::Lt => c(65, 1, Weight).plus(14, RationalWeight),
         Op::Le => c(65, 1, Weight).plus(14, RationalWeight),
         Op::Gt => c(65, 1, Weight).plus(14, RationalWeight),
@@ -408,13 +431,14 @@ const fn v2(op: Op) -> OpCost {
         Op::Find => c(40, 8, Elements),
         Op::Count => c(45, 2, Elements),
         Op::Merge => c(210, 8, Weight).merging_maps(12, 2),
-        // the needle walked against each element, at the slowest layout (jlvm.md §7, "Walks")
-        Op::In => c(70, 18, Weight).plus(1, Elements),
-        // a typed equality key per element, built and indexed: per element, and per unit of weight (which bounds the
-        // keys' bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an array may hold, and
-        // the weight rate covers trees at their slowest layout (jlvm.md §7, "Walks")
-        Op::Intersect => c(50, 462, Elements).plus(24, Weight),
-        Op::Unique => c(60, 711, Elements).plus(24, Weight),
+        // the needle walked against each element, per node at the slowest layout and per unit of weight for the payload
+        // (jlvm.md §7, "Walks")
+        Op::In => c(70, 17, Nodes).plus(1, Weight).plus(1, Elements),
+        // a typed equality key per element, built and indexed: per element, per node at the slowest layout, and per unit
+        // of weight (which bounds the keys' bytes); both arrays for intersect. The element rate covers
+        // MAX_DEDUP_ELEMENTS, the most an array may hold (jlvm.md §7, "Walks")
+        Op::Intersect => c(50, 462, Elements).plus(20, Nodes).plus(4, Weight),
+        Op::Unique => c(60, 711, Elements).plus(20, Nodes).plus(4, Weight),
         Op::Slice => c(120, 7, Elements),
         Op::Reverse => c(55, 12, Elements),
         Op::Flatten => c(70, 7, Weight),
@@ -467,14 +491,26 @@ const fn v2(op: Op) -> OpCost {
         // the message is only hashed: it pays the hashing rate, not the curve rate
         Op::SchnorrVerify => c(5000, 450, Weight).at(1, 1, Weight),
         Op::SigmaVerify => c(5000, 450, Weight).at(2, 1, Weight),
-        // a tagged leaf's commitment walks the claim's encoding, priced at its slowest layout (jlvm.md §7, "Walks")
-        Op::MerkleVerify => c(1000, 13, Weight),
+        // a tagged leaf's commitment walks the claim's (argument 1's) encoding, per node at its slowest layout and per
+        // unit of weight for the bytes hashed; the head and the proof are hashed bytes (jlvm.md §7, "Walks")
+        Op::MerkleVerify => c(1000, 5, Weight).at(1, 5, Nodes).plus(8, Weight),
         Op::MerkleConsistencyVerify => c(500, 8, Weight),
         Op::TrieVerify => c(500, 15, Weight),
         Op::TriePrefixVerify => c(20000, 17, Weight),
         Op::TrieRangeVerify => c(20000, 17, Weight),
     }
 }
+
+/// Every row of [`v3`], evaluated at compile time: a row that names more extra rates than [`OpCost`] holds fails the
+/// build here (`OpCost::plus`), instead of losing a rate at run time.
+const EVERY_ROW_FITS: () = {
+    let mut ops: &[Op] = &Op::ALL;
+    while let [op, rest @ ..] = ops {
+        let _ = v3(*op);
+        ops = rest;
+    }
+};
+const _: () = EVERY_ROW_FITS;
 
 /// A gas limit for one evaluation: an amount from 0 to [`GasLimit::MAX`]. Evaluation refuses a larger one as `Limit`,
 /// with no gas used, before it charges or reads the program or the data (jlvm.md section 7).
@@ -515,5 +551,39 @@ fn bits_of(amount: u64) -> u64 {
 impl Default for GasLimit {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EVERY_ROW_FITS, OpCost, Rate, SizeUnit, TooManyExtraRates};
+
+    #[test]
+    fn every_row_of_the_schedule_fits_its_extra_rates() {
+        let () = EVERY_ROW_FITS;
+    }
+
+    #[test]
+    fn two_extra_rates_are_kept_in_order() {
+        let c = OpCost::new(1, 2, SizeUnit::Nodes).plus(3, SizeUnit::Weight).plus(4, SizeUnit::Elements);
+        assert_eq!(
+            c.extra,
+            [
+                Some(super::Rate { per_unit: 3, unit: SizeUnit::Weight }),
+                Some(super::Rate { per_unit: 4, unit: SizeUnit::Elements })
+            ]
+        );
+    }
+
+    #[test]
+    fn a_third_extra_rate_is_refused_not_dropped() {
+        let two = OpCost::new(1, 2, SizeUnit::Nodes).plus(3, SizeUnit::Weight).plus(4, SizeUnit::Elements);
+        assert_eq!(
+            two.try_plus(5, SizeUnit::Arguments),
+            Err(TooManyExtraRates {
+                held: [Rate { per_unit: 3, unit: SizeUnit::Weight }, Rate { per_unit: 4, unit: SizeUnit::Elements }],
+                refused: Rate { per_unit: 5, unit: SizeUnit::Arguments },
+            })
+        );
     }
 }

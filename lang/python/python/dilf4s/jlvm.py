@@ -1,6 +1,6 @@
 """The JLVM: a strict, deterministic, gas-metered expression language for ledgers, in JsonLogic syntax.
 
-Language version 1 on gas schedule version 2 (docs/specs/jlvm.md): the Rust SDK's evaluator, over its native
+Language version 1 on gas schedule version 3 (docs/specs/jlvm.md): the Rust SDK's evaluator, over its native
 cryptographic backend. A result is a function of the program, the data, the bindings, the gas limit, the language
 version and the gas schedule; an evaluation reports the gas it used whether it succeeded or failed. A program and data
 are given as text (`str`), canonical CBOR (`bytes`) or the SDK's own objects, and charged as given::

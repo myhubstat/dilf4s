@@ -1,7 +1,7 @@
 # dilf4s proved JLVM calls (v1)
 
 Status: normative. Schema: `shared/schemas/zk-jlvm.cddl` (the statement). Conformance vectors:
-`shared/vectors/zk_jlvm_v3.json` (schema `shared/schemas/zk-jlvm-vectors.cddl`): calls with their statements and public
+`shared/vectors/zk_jlvm_v4.json` (schema `shared/schemas/zk-jlvm-vectors.cddl`): calls with their statements and public
 values, the guest's verifying key, and a real SP1 Groth16 proof.
 
 A JLVM call is proved by running it in an SP1 guest that commits one **statement**: what was run, on what, and what
@@ -17,7 +17,7 @@ A call is exactly the six things a JLVM result is a function of (`jlvm.md`), the
 - the input data;
 - the host bindings, each a name and a value;
 - the gas limit;
-- the language version and the gas schedule, which are the guest's: language 1, the latest schedule (2).
+- the language version and the gas schedule, which are the guest's: language 1, the latest schedule (3).
 
 The guest `dilf4s-zk-jlvm-call` (`lang/rust/zk/guest/src/bin/jlvm_call.rs`) reads the call in canonical form:
 
@@ -32,11 +32,11 @@ then evaluates with the Rust JLVM (`dilf4s-jlvm`, its `Native` backend on the SP
 the statement. The evaluation charges the program and the data as the canonical CBOR the guest read (`jlvm.md` §7,
 "Inputs given as values"): `programByte` per byte of the program's canonical CBOR, `dataByte` per byte of the data's
 (a byte string's head and payload, not its commitment's `0x00 ‖ b`), `inputRationalLimbs2` per non-integer rational in
-either, and no exponent charge. A call's `gasUsed` is therefore that of the same evaluation given those bytes, and
-differs from that of `jlvm_v3.json`'s row of the same name, which gives the program and the data as text, by the
-inputs' charges. Decoding before the evaluation is the prover's work, never metered: bytes that do not decode make a
+either, and no exponent charge. A call's `gasUsed` is therefore that of the same evaluation given those bytes. Where
+`jlvm_v4.json`'s row of the same name gives the program and the data as text, its `gasUsed` differs by the inputs'
+charges; where it gives them as canonical CBOR (`programCbor` and `dataCbor`), it is the same. Decoding before the evaluation is the prover's work, never metered: bytes that do not decode make a
 call with no statement (below). The guest links no JSON parser. Whoever runs the guest writes the call: the host
-(`dilf4s-zk-jlvm`) writes it from surface texts (`jlvm.md` §1, as `jlvm_v3.json` holds them), each parsed as the
+(`dilf4s-zk-jlvm`) writes it from surface texts (`jlvm.md` §1, as `jlvm_v4.json` holds them), each parsed as the
 conformance vectors are run and then encoded.
 
 - **A call with no statement.** The guest halts with exit code 1 when the program's bytes are not a program's
@@ -53,7 +53,7 @@ conformance vectors are run and then encoded.
   canonical form and a value one canonical encoding, so any texts that parse to one program and one input give one
   call, one identity and one evaluation, and no other bytes decode to them.
 - **Why canonical form.** The guest does less work, and links less code, than when it read surface text and parsed it
-  (measured in execute mode, SP1 v6.10.0, 2026-11-08, on the calls of `zk_jlvm_v3.json`):
+  (measured in execute mode, SP1 v6.10.0, 2026-11-08, on the calls of `zk_jlvm_v4.json`):
   - the proved call `contract multisig_wallet: 2 of 3 owners sign` runs in 4,087,928 cycles, not 4,357,118 (6.2%
     fewer); the other contracts' calls, 5.0% to 6.0% fewer; `metakit gas vector 203`, 2.2% fewer; the two calls of
     one operation on a literal, 0.4% more (about 6,500 cycles over 1.77 million);
@@ -135,14 +135,14 @@ zk-jlvm-poseidon-merkle-cause = { "poseidonMerkle": proofs.poseidon-merkle-error
 ```
 
 `zk-jlvm-error` commits an error by its kind, its `op` and its cause's family and kind (`jlvm.md` §3). The typed
-reason the error holds (`jlvm-errors.cddl`), normative in `jlvm_v3.json`, is never committed: a statement's bytes do
+reason the error holds (`jlvm-errors.cddl`), normative in `jlvm_v4.json`, is never committed: a statement's bytes do
 not change when a reason is refined, and a proof does not attest one. An error's message is presentation and never
 committed. `OutOfGas` is pinned by its kind and `gasUsed`, which is then the limit.
 
 | Field | Value |
 |---|---|
 | `language` | the JLVM language version, 1 |
-| `schedule` | the gas schedule's version, 2 |
+| `schedule` | the gas schedule's version, 3 |
 | `program` | the program's identity, `taggedHash_SHA-256("dilf4s/jlvm/program/v1", cbor(program))` |
 | `input` | `taggedHash_SHA-256("dilf4s/zk/jlvm/input/v1", commit(data))` |
 | `bindings` | `taggedHash_SHA-256("dilf4s/zk/jlvm/bindings/v1", e₁ ‖ … ‖ eₙ)`, the bindings in name order (UTF-8 byte order, which is code-point order; an SDK whose names can hold a lone surrogate, which is not text, ranks it as its own code point, the order of the names' WTF-8 encodings, so that every SDK refuses the same one first), each `eᵢ = taggedHash_SHA-256("dilf4s/zk/jlvm/binding/v1", cbor(nameᵢ) ‖ commit(valueᵢ))`; no bindings is the tagged hash of nothing |
@@ -176,7 +176,7 @@ The proof is SP1's Groth16 wrapper (`zk.md` §2, `SP1VerifierGroth16.sol`, circu
 with SP1 v6.10.0. Its public inputs are `[programVKey, sha256(publicValues) & (2^253 − 1), exitCode, vkRoot, nonce]`.
 
 - **`programVKey`** is the guest's verifying-key hash, SP1's `bytes32` of the key `setup` derives from the guest's
-  ELF. `zk_jlvm_v3.json` pins it with the ELF's SHA-256. A verifier must take it from there (or recompute it from the
+  ELF. `zk_jlvm_v4.json` pins it with the ELF's SHA-256. A verifier must take it from there (or recompute it from the
   ELF), never from the prover: another program could commit any bytes.
 - **`exitCode`** must be 0 (§1). **`vkRoot`** is SP1's recursion root, a constant of the circuit.
 - **`nonce`** is a public input the prover chooses (`ProveRequest::with_proof_nonce`), not part of the statement:
@@ -219,6 +219,6 @@ always be the guest's (`lang/rust/zk/README.md`).
   check the guess against the statement. A call that needs hiding puts a random salt in its data.
 - **Cost.** The guest's cycles are the prover's cost, not gas: gas prices the validating nodes that evaluate the call
   (`jlvm.md` §7) and is the same in the guest as anywhere.
-- **Reference values.** Each statement in `zk_jlvm_v3.json` is computed by each SDK's `statement`, from the call's
+- **Reference values.** Each statement in `zk_jlvm_v4.json` is computed by each SDK's `statement`, from the call's
   texts, and the guest commits the same bytes (`lang/rust/zk/host/tests`). The guest's `cases` crate, the SP1 host
   and the Rust SDK share one implementation (`dilf4s_jlvm::proved`).

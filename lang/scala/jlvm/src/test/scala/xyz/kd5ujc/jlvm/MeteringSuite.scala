@@ -28,10 +28,10 @@ object MeteringSuite extends IOSuite {
   def sharedResource: Resource[IO, Jlvm] = Resource.eval(Jlvm.load[IO])
 
   /**
-   * Schedule v2's operation costs without its input and result charges: this suite pins what the operations charge,
+   * Schedule v3's operation costs without its input and result charges: this suite pins what the operations charge,
    * which the inputs' and the result's charges (IoChargesSuite, and the vectors) only add to.
    */
-  private val S = GasSchedule.V2.copy(io = None)
+  private val S = GasSchedule.V3.copy(io = None)
 
   private def get[A](e:     Either[?, A]): A = e.fixture
   private def t(s:          String): CanonicalValue = get(CanonicalValue.text(s))

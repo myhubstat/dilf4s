@@ -84,10 +84,13 @@ final case class OpCost(
  *   - `Elements`: top-level entries of arrays and objects (1 for anything else), for operations that only touch the
  *     outermost collection (structure is shared, never copied);
  *   - `Weight`: [[xyz.kd5ujc.core.canonical.CanonicalValue.weight]], for operations that read content (text, bytes,
- *     numbers, nested values).
+ *     numbers, nested values);
+ *   - `Nodes`: [[xyz.kd5ujc.core.canonical.CanonicalValue.nodes]], the weight without its payload (one per scalar, two
+ *     per rational, one per collection and per map key), for the part of a walk that visits every node whatever its
+ *     payload holds. Cached beside the weight, so O(1) like it.
  */
 enum SizeUnit {
-  case None, Elements, Weight
+  case None, Elements, Weight, Nodes
 
   /**
    * For a number, the square of its 64-bit limbs, numerator and denominator together (`⌊bits/64⌋` each), plus
@@ -196,6 +199,7 @@ object GasSchedule {
       case SizeUnit.None           => 0L
       case SizeUnit.Elements       => Values.elements(v)
       case SizeUnit.Weight         => v.weight
+      case SizeUnit.Nodes          => v.nodes
       case SizeUnit.Limbs2         => limbs(v, integers = true)
       case SizeUnit.RationalLimbs2 => limbs(v, integers = false)
       case SizeUnit.Arguments      => 1L
@@ -254,10 +258,10 @@ object GasSchedule {
   private def c(base: Long, perUnit: Long = 0, unit: SizeUnit = SizeUnit.None): OpCost = OpCost(Gas(base), Gas(perUnit), unit)
 
   import Op.{Map => MapOp, None => NoneOp, Set => SetOp, Some => SomeOp, _}
-  import SizeUnit.{Arguments, Elements, Limbs2, RationalLimbs2, RationalWeight, Weight}
+  import SizeUnit.{Arguments, Elements, Limbs2, Nodes, RationalLimbs2, RationalWeight, Weight}
 
   /**
-   * Version 2. Everything that reads content (comparison, arithmetic, text, bytes, hashing, signature messages) pays by
+   * Version 3. Everything that reads content (comparison, arithmetic, text, bytes, hashing, signature messages) pays by
    * weight, and everything that walks a collection pays per element.
    *
    * Priced against `secp256k1_verify`, the anchor (7,318 gas for an 18-byte message): each charge is at least the work's
@@ -265,8 +269,8 @@ object GasSchedule {
    * JVM's and Rust's), measured with `benchmarks` GasRatios (docs/specs/jlvm.md §7). A per-unit rate of 1 is the floor
    * for work that grows with its input, even where the measured rate is lower.
    */
-  val V2: GasSchedule = GasSchedule(
-    version = 2,
+  val V3: GasSchedule = GasSchedule(
+    version = 3,
     ops = scala.collection.immutable.Map(
       If      -> c(20),
       And     -> c(15),
@@ -276,10 +280,10 @@ object GasSchedule {
       Default -> c(15),
       Let     -> c(30),
       // a structural walk, priced at its slowest memory layout: a tree whose nodes lie scattered (jlvm.md §7, "Walks")
-      Eq       -> c(50, 12, Weight),
-      Ne       -> c(50, 12, Weight),
-      StrictEq -> c(50, 12, Weight),
-      StrictNe -> c(50, 12, Weight),
+      Eq       -> c(50, 11, Nodes).plus(1, Weight),
+      Ne       -> c(50, 11, Nodes).plus(1, Weight),
+      StrictEq -> c(50, 11, Nodes).plus(1, Weight),
+      StrictNe -> c(50, 11, Nodes).plus(1, Weight),
       Lt       -> c(65, 1, Weight).plus(14, RationalWeight),
       Le       -> c(65, 1, Weight).plus(14, RationalWeight),
       Gt       -> c(65, 1, Weight).plus(14, RationalWeight),
@@ -309,14 +313,14 @@ object GasSchedule {
       Count  -> c(45, 2, Elements),
       Merge  -> c(210, 8, Weight).mergingMaps(12, 2),
       // the needle walked against each element, at the slowest layout (jlvm.md §7, "Walks")
-      In -> c(70, 18, Weight).plus(1, Elements),
+      In -> c(70, 17, Nodes).plus(1, Weight).plus(1, Elements),
       // a typed equality key per element, built and indexed: per element, and per unit of weight (which bounds the
       // keys' bytes); both arrays for intersect. The cost per element grows with the array's size, so each array holds
       // at most 2^22 elements (Values.MaxDedupElements) and the rate covers that bound: the highest JVM process at 2^22
       // permuted integers (the calibration's dedup follow-up, 2026-12-03), unique 710.1 and intersect 461.9 an element,
-      // rounded up; the weight rate covers the keys of trees at their slowest layout (jlvm.md §7, "Walks")
-      Intersect -> c(50, 462, Elements).plus(24, Weight),
-      Unique    -> c(60, 711, Elements).plus(24, Weight),
+      // rounded up; the node and weight rates cover the keys of trees at their slowest layout (jlvm.md §7, "Walks")
+      Intersect -> c(50, 462, Elements).plus(20, Nodes).plus(4, Weight),
+      Unique    -> c(60, 711, Elements).plus(20, Nodes).plus(4, Weight),
       Slice     -> c(120, 7, Elements),
       Reverse   -> c(55, 12, Elements),
       Flatten   -> c(70, 7, Weight),
@@ -382,8 +386,9 @@ object GasSchedule {
       SchnorrVerify -> c(5000, 450, Weight).at(1, 1, Weight),
       SigmaVerify   -> c(5000, 450, Weight).at(2, 1, Weight),
       // the listing checks are linear in the proof's weight and their bounds: priced from listings of 16 to 2048 entries
-      // a tagged leaf's commitment walks the claim's encoding, priced at its slowest layout (jlvm.md §7, "Walks")
-      MerkleVerify            -> c(1000, 13, Weight),
+      // a tagged leaf's commitment walks the claim's encoding, priced per node at its slowest layout (jlvm.md §7,
+      // "Walks"); every argument, the claim too, also pays per unit of weight
+      MerkleVerify            -> c(1000, 5, Weight).at(1, 5, Nodes).plus(8, Weight),
       MerkleConsistencyVerify -> c(500, 8, Weight),
       TrieVerify              -> c(500, 15, Weight),
       TriePrefixVerify        -> c(20000, 17, Weight),
@@ -401,10 +406,10 @@ object GasSchedule {
     // per unit of (6 + bits/64)^2 of a decimal expansion: about 1 gas a unit for the widest numbers (Rust's 1/5^1700
     // the most), and the 6 limbs pay for a small integer's ~100
     rendering = Gas(2),
-    io = Some(IoCharges.V2)
+    io = Some(IoCharges.V3)
   )
 
-  val Latest: GasSchedule = V2
+  val Latest: GasSchedule = V3
 }
 
 /**

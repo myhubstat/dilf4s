@@ -62,11 +62,11 @@ object GasRatios extends IOApp {
     Resource.make(IO(Executors.newSingleThreadExecutor()))(e => IO(e.shutdown())).map(ExecutionContext.fromExecutor)
 
   /**
-   * Schedule v2's operation charges alone: an evaluation case times a compiled program on a value, never the reading of
+   * Schedule v3's operation charges alone: an evaluation case times a compiled program on a value, never the reading of
    * an input or the encoding of a result, so its charge holds none of the input and result charges. The `io` cases
    * time that work, each charged its adjustment.
    */
-  private[benchmarks] val unlimited = Config(limit = GasLimit.Max, schedule = GasSchedule.V2.copy(io = None))
+  private[benchmarks] val unlimited = Config(limit = GasLimit.Max, schedule = GasSchedule.V3.copy(io = None))
 
   enum Error {
     case InvalidAdjustment(value: Preview)

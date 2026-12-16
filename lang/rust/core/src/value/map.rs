@@ -4,14 +4,14 @@
 //! way back with at most two rotations per level, so it creates O(log n) nodes and shares every other subtree with the
 //! map it came from. Keys are ordered by [`canonical_key_order`] and never hashed.
 //!
-//! Each node caches its subtree's height, its exact (never saturated) entry weight sum, and its deepest value, so a
-//! map's [`Map::weight`] and [`Map::depth`] are O(1) and stay exact through any sequence of updates.
+//! Each node caches its subtree's height, its exact (never saturated) entry weight and node sums, and its deepest
+//! value, so a map's [`Map::weight`], [`Map::nodes`] and [`Map::depth`] are O(1) and stay exact through any sequence of
+//! updates.
 //!
 //! **Bounds.** An AVL tree of `n` entries is at most `1.44 log2(n + 2)` high: under 92 for any `n` below `2^64`.
 //! Insertion, removal and building recurse at most that deep; iteration keeps an explicit stack of at most that many
 //! nodes. Dropping never recurses: see [`release`].
 
-use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::iter::FusedIterator;
 
-use super::{Array, MAX_DEPTH, MAX_WEIGHT, Text, Value, canonical_key_order};
+use super::{Array, Items, MAX_DEPTH, MAX_WEIGHT, Text, Value, canonical_key_order};
 use crate::error::CanonicalError;
 use crate::preview::Preview;
 
@@ -36,9 +36,13 @@ struct Node {
     /// The sum over this subtree of each entry's `1 + key length + value weight`, exactly: each term is at most
     /// `2^63 + 2^64`, so no tree that fits in memory reaches `u128::MAX`.
     weight: u128,
-    /// The deepest value in this subtree.
-    depth: usize,
+    /// The sum over this subtree of each entry's `1 + value nodes`, exactly: each term is at most `2^63`.
+    nodes: u128,
+    /// The deepest value in this subtree: at most [`MAX_DEPTH`], so a `u16`, which keeps a node 112 bytes.
+    depth: u16,
 }
+
+const _: () = assert!(MAX_DEPTH < 1 << 16, "a node's depth fits its u16");
 
 fn height(link: &Link) -> u8 {
     link.as_ref().map_or(0, |n| n.height)
@@ -48,8 +52,17 @@ fn weight_sum(link: &Link) -> u128 {
     link.as_ref().map_or(0, |n| n.weight)
 }
 
+fn node_sum(link: &Link) -> u128 {
+    link.as_ref().map_or(0, |n| n.nodes)
+}
+
 fn deepest(link: &Link) -> usize {
-    link.as_ref().map_or(0, |n| n.depth)
+    link.as_ref().map_or(0, |n| usize::from(n.depth))
+}
+
+/// A map's own node and its entries' exact `sum`, saturating at [`MAX_WEIGHT`]: its weight or its nodes.
+fn saturated(sum: u128) -> u64 {
+    u64::try_from(sum.saturating_add(1).min(u128::from(MAX_WEIGHT))).unwrap_or(MAX_WEIGHT)
 }
 
 /// An entry's share of its map's weight: one node, the key's UTF-8 bytes, and the value's weight.
@@ -58,12 +71,19 @@ fn entry_weight(key: &str, value: &Value) -> u128 {
     key_len.saturating_add(1).saturating_add(u128::from(value.weight()))
 }
 
+/// An entry's share of its map's nodes: one for the key, and the value's.
+fn entry_nodes(value: &Value) -> u128 {
+    u128::from(value.nodes()).saturating_add(1)
+}
+
 /// A node over `left` and `right`, which must already be balanced against each other.
 fn node(key: Text, value: Value, left: Link, right: Link) -> Arc<Node> {
     let height = height(&left).max(height(&right)).saturating_add(1);
     let weight = weight_sum(&left).saturating_add(weight_sum(&right)).saturating_add(entry_weight(&key, &value));
-    let depth = value.depth().max(deepest(&left)).max(deepest(&right));
-    Arc::new(Node { key, value, left, right, height, weight, depth })
+    let nodes = node_sum(&left).saturating_add(node_sum(&right)).saturating_add(entry_nodes(&value));
+    // within MAX_DEPTH: every value a map holds is checked against it first
+    let depth = u16::try_from(value.depth().max(deepest(&left)).max(deepest(&right))).unwrap_or(u16::MAX);
+    Arc::new(Node { key, value, left, right, height, weight, nodes, depth })
 }
 
 /// `key: value` over `left` and `right`, whose heights differ by at most 2: rebalanced with one or two rotations.
@@ -176,11 +196,11 @@ fn is_container(v: &Value) -> bool {
 
 /// Queues an array's storage if this was its last reference and it holds containers; otherwise the storage is only
 /// let go: shared, it loses a reference; unshared but flat, its drop never recurses.
-fn queue_items(work: &mut Vec<Part>, items: Option<Arc<Box<[Value]>>>) {
+fn queue_items(work: &mut Vec<Part>, items: Option<Arc<Items>>) {
     if let Some(owned) = items.and_then(Arc::into_inner)
-        && owned.iter().any(is_container)
+        && owned.values.iter().any(is_container)
     {
-        work.push(Part::Items(owned.into_vec().into_iter()));
+        work.push(Part::Items(owned.values.into_vec().into_iter()));
     }
 }
 
@@ -386,8 +406,13 @@ impl Map {
     /// See [`Value::weight`]: one, plus each entry's `1 + key length + value weight`, saturating at [`MAX_WEIGHT`].
     /// O(1), and exact through updates: the tree keeps the unsaturated sum.
     pub fn weight(&self) -> u64 {
-        let total = weight_sum(&self.root).saturating_add(1).min(u128::from(MAX_WEIGHT));
-        u64::try_from(total).unwrap_or(MAX_WEIGHT)
+        saturated(weight_sum(&self.root))
+    }
+
+    /// See [`Value::nodes`]: one, plus each entry's `1 + value nodes`, saturating at [`MAX_WEIGHT`]. O(1), and exact
+    /// through updates: the tree keeps the unsaturated sum.
+    pub fn nodes(&self) -> u64 {
+        saturated(node_sum(&self.root))
     }
 
     /// The address of the root node (0 when empty): a key for the equality memo, never a decision by itself.
@@ -558,12 +583,13 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use super::{Link, Map, MapShape, Node, Text, Value, canonical_key_order, entry_weight};
+    use super::{Link, Map, MapShape, Node, Text, Value, canonical_key_order, entry_nodes, entry_weight};
     use crate::value::{MAX_DEPTH, MAX_WEIGHT};
 
-    /// Checks every node's balance, order and caches against a recount; returns (height, weight sum, depth, count).
-    fn check(link: &Link, low: Option<&str>, high: Option<&str>) -> (u8, u128, usize, usize) {
-        let Some(n) = link else { return (0, 0, 0, 0) };
+    /// Checks every node's balance, order and caches against a recount; returns (height, weight sum, node sum, depth,
+    /// count).
+    fn check(link: &Link, low: Option<&str>, high: Option<&str>) -> (u8, u128, u128, usize, usize) {
+        let Some(n) = link else { return (0, 0, 0, 0, 0) };
         if let Some(low) = low {
             assert_eq!(canonical_key_order(low, &n.key), core::cmp::Ordering::Less, "order");
         }
@@ -571,16 +597,22 @@ mod tests {
             assert_eq!(canonical_key_order(&n.key, high), core::cmp::Ordering::Less, "order");
         }
         assert!(!matches!(n.value, Value::Null), "no null values");
-        let (hl, wl, dl, cl) = check(&n.left, low, Some(&n.key));
-        let (hr, wr, dr, cr) = check(&n.right, Some(&n.key), high);
+        let (hl, wl, nl, dl, cl) = check(&n.left, low, Some(&n.key));
+        let (hr, wr, nr, dr, cr) = check(&n.right, Some(&n.key), high);
         assert!(hl.abs_diff(hr) <= 1, "balanced: {hl} vs {hr}");
         let (h, w, d) = (hl.max(hr) + 1, wl + wr + entry_weight(&n.key, &n.value), dl.max(dr).max(n.value.depth()));
-        assert_eq!((n.height, n.weight, n.depth), (h, w, d), "cached height, weight and depth");
-        (h, w, d, cl + cr + 1)
+        let nodes = nl + nr + 1 + u128::from(n.value.nodes());
+        assert_eq!(entry_nodes(&n.value), 1 + u128::from(n.value.nodes()), "an entry's nodes: its key and its value's");
+        assert_eq!(
+            (n.height, n.weight, n.nodes, usize::from(n.depth)),
+            (h, w, nodes, d),
+            "cached height, weight, nodes and depth"
+        );
+        (h, w, nodes, d, cl + cr + 1)
     }
 
     fn checked(m: &Map) -> u8 {
-        let (h, _, _, count) = check(&m.root, None, None);
+        let (h, _, _, _, count) = check(&m.root, None, None);
         assert_eq!(count, m.len(), "len");
         h
     }
@@ -654,6 +686,7 @@ mod tests {
             assert_eq!(map.clone().into_entries(), expected, "step {step}: entries");
             let rebuilt = Map::new(expected.clone()).unwrap();
             assert_eq!(map.weight(), rebuilt.weight(), "step {step}: weight equals a fresh build");
+            assert_eq!(map.nodes(), rebuilt.nodes(), "step {step}: nodes equal a fresh build");
             assert_eq!(map.depth(), rebuilt.depth(), "step {step}: depth equals a fresh build");
             assert!(map == rebuilt, "step {step}: equal to a fresh build of another shape");
             let probe = format!("{}", rng.below(300));
@@ -716,6 +749,37 @@ mod tests {
         assert_eq!(map.len(), 2, "unchanged by a refused update");
     }
 
+    /// The node count saturates and recovers as the weight does: `doubled(k)` is `2^k` texts `"a"` and `2^k - 1` arrays,
+    /// `2^(k + 1) - 1` nodes.
+    #[test]
+    fn the_nodes_stay_exact_through_saturation() {
+        let doubled = |k: usize| (0..k).fold(Value::text("a"), |v, _| Value::array(vec![v.clone(), v]).unwrap());
+        let big = doubled(61);
+        let big_nodes = (1u64 << 62) - 1;
+        assert_eq!(big.nodes(), big_nodes, "not saturated");
+        assert_eq!(doubled(62).nodes(), MAX_WEIGHT, "2^63 - 1 nodes: at the cap, exactly");
+        assert_eq!(doubled(63).nodes(), MAX_WEIGHT, "past the cap: saturated");
+        let entry = |n: u64| 1 + n;
+        let m = Map::new([])
+            .unwrap()
+            .updated(Text::from("x"), big.clone())
+            .and_then(|m| m.updated(Text::from("y"), big.clone()))
+            .and_then(|m| m.updated(Text::from("z"), Value::int(1)))
+            .unwrap();
+        assert_eq!(m.nodes(), MAX_WEIGHT, "two big entries pass the cap");
+        let without_y = m.removed("y");
+        let exact = 1 + entry(big_nodes) + entry(1);
+        assert_eq!(without_y.nodes(), exact, "exact again after a removal");
+        let fresh = Map::new([("x".to_string(), big.clone()), ("z".to_string(), Value::int(1))]).unwrap();
+        assert_eq!(without_y.nodes(), fresh.nodes(), "as a fresh build");
+        assert_eq!(m.updated(Text::from("y"), Value::int(1)).unwrap().nodes(), exact + entry(1), "after a replace");
+        assert_eq!(m.removed("x").removed("y").nodes(), 1 + entry(1), "both removed");
+        let saturated = doubled(63);
+        let s = Map::new([("x".to_string(), saturated), ("z".to_string(), Value::int(1))]).unwrap();
+        assert_eq!(s.nodes(), MAX_WEIGHT, "saturated");
+        assert_eq!(s.removed("x").nodes(), 1 + entry(1), "exact once the saturated entry is gone");
+    }
+
     #[test]
     fn the_weight_stays_exact_through_saturation() {
         // never format or compare these: each holds 2^61 or more leaves
@@ -764,6 +828,7 @@ mod tests {
         .unwrap();
         assert_eq!(Value::Map(built.clone()), Value::Map(expected.clone()));
         assert_eq!(built.weight(), expected.weight());
+        assert_eq!(built.nodes(), expected.nodes());
         assert_eq!(built.depth(), expected.depth());
         // the keys are the shape's own, shared
         let a = shape.keys().get(1).map(|k| k.as_ptr());

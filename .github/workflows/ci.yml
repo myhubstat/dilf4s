@@ -270,7 +270,7 @@ jobs:
           retention-days: 1
 
   # Differential fuzzing of the three JLVMs (tools/difffuzz/README.md), on what the three jobs above built: the Scala
-  # classpath, the Rust runner and the TypeScript packages, so nothing is compiled twice. First every jlvm_v3.json case,
+  # classpath, the Rust runner and the TypeScript packages, so nothing is compiled twice. First every jlvm_v4.json case,
   # each record checked against its row; then a fixed seed and count, capped at five minutes
   difffuzz:
     needs: [changes, scala, rust, typescript]
@@ -450,13 +450,13 @@ jobs:
       # which parallel tests can fill: SP1 reports that as a SIGBUS crash ("CrashDetails { signal: 7 }")
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: df -h /dev/shm
-      # --no-fail-fast: a changed guest fails the key and vector tests until zk_jlvm_v3.json is regenerated, and every
+      # --no-fail-fast: a changed guest fails the key and vector tests until zk_jlvm_v4.json is regenerated, and every
       # other test binary still runs and reports
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo test --locked --release --manifest-path host/Cargo.toml --no-fail-fast -- --nocapture --test-threads=1
       # after the build: under clippy, sp1-build skips the guest build, and the host includes the guest's ELF that the
       # build step made. The tests include tests/jlvm_call.rs: the JLVM call guest against native code, and
-      # shared/vectors/zk_jlvm_v3.json current with the guest's verifying key (a changed guest fails until the file is
+      # shared/vectors/zk_jlvm_v4.json current with the guest's verifying key (a changed guest fails until the file is
       # regenerated); a failed test does not skip these
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo clippy --locked --manifest-path host/Cargo.toml --all-targets -- -D warnings

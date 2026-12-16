@@ -555,7 +555,7 @@ public final class ProvedCall {
 
   /**
    * The statement of a call: its program's id, its data's and bindings' digests, its gas limit, and its run's gas used
-   * and outcome, under schedule 2. Evaluation runs on {@code backends}. Each argument is checked for null first, in
+   * and outcome, under schedule 3. Evaluation runs on {@code backends}. Each argument is checked for null first, in
    * O(1) and in parameter order, then the gas limit's range, then the bindings, read once: each entry for null, then
    * their names for one given twice, before a value is converted or anything is encoded or hashed. Each entry, and its
    * name and value, is taken from the map a single time, so a map whose later reads differ is answered as its first

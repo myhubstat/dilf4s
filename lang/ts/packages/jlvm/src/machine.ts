@@ -355,7 +355,7 @@ class Machine {
     }
   }
 
-  /** A schedule with I/O charges charges the value returned per byte of its encoding, last (jlvm.md section 7). */
+  /** A schedule with I/O charges charges the value returned per node and per byte of its encoding, last (jlvm.md section 7). */
   private returned(value: Value): Ran["result"] {
     const io = this.schedule.io;
     if (io === undefined) return { ok: true, value };

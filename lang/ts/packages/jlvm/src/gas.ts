@@ -28,11 +28,11 @@ export const plus = (a: number, b: number): number => Math.min(a + b, GAS_CAP);
 /** The saturating product. */
 export const times = (a: number, b: number): number => Math.min(a * b, GAS_CAP);
 
-/** A bigint size (a weight) as an amount, saturated. */
+/** A bigint size (a weight or a node count) as an amount, saturated. */
 export const amount = (n: bigint): number => (n >= BigInt(GAS_CAP) ? GAS_CAP : Number(n));
 
 /** How an argument is measured. */
-export type SizeUnit = "None" | "Elements" | "Weight" | "Limbs2" | "RationalLimbs2" | "RationalWeight" | "Arguments";
+export type SizeUnit = "None" | "Elements" | "Weight" | "Nodes" | "Limbs2" | "RationalLimbs2" | "RationalWeight" | "Arguments";
 
 /** The fixed cost of a decimal conversion, in limbs ({@link GasSchedule.rendered}). */
 export const RENDER_LIMBS = 6;
@@ -59,6 +59,8 @@ export function units(unit: SizeUnit, v: Value): number {
       return elements(v);
     case "Weight":
       return amount(v.weight);
+    case "Nodes":
+      return amount(v.nodes);
     case "Limbs2":
       return limbs(v, true);
     case "RationalLimbs2":
@@ -132,10 +134,10 @@ const searching = (cost: OpCost, perLevel: number, perBlock: number): OpCost => 
 const mergingMaps = (cost: OpCost, perLevel: number, perBlock: number): OpCost => ({ ...cost, merging: { perLevel, perBlock } });
 
 /**
- * Schedule version 2, operation by operation (`Gas.scala` `GasSchedule.V2`, jlvm.md section 7's table). Keyed by
+ * Schedule version 3, operation by operation (`Gas.scala` `GasSchedule.V3`, jlvm.md section 7's table). Keyed by
  * every generated operation, so an operation without a cost does not compile.
  */
-const V2: Readonly<Record<JlvmOp, OpCost>> = {
+const V3: Readonly<Record<JlvmOp, OpCost>> = {
   if: c(20, 0, "None"),
   and: c(15, 0, "None"),
   or: c(15, 0, "None"),
@@ -143,11 +145,12 @@ const V2: Readonly<Record<JlvmOp, OpCost>> = {
   "!!": c(25, 0, "None"),
   default: c(15, 0, "None"),
   let: c(30, 0, "None"),
-  // a structural walk, priced at its slowest memory layout: a tree whose nodes lie scattered (jlvm.md §7, "Walks")
-  "==": c(50, 12, "Weight"),
-  "!=": c(50, 12, "Weight"),
-  "===": c(50, 12, "Weight"),
-  "!==": c(50, 12, "Weight"),
+  // a structural walk: per node at its slowest memory layout, a tree whose nodes lie scattered, and per unit of weight
+  // for the payload it compares (jlvm.md §7, "Walks")
+  "==": and(c(50, 11, "Nodes"), 1, "Weight"),
+  "!=": and(c(50, 11, "Nodes"), 1, "Weight"),
+  "===": and(c(50, 11, "Nodes"), 1, "Weight"),
+  "!==": and(c(50, 11, "Nodes"), 1, "Weight"),
   "<": and(c(65, 1, "Weight"), 14, "RationalWeight"),
   "<=": and(c(65, 1, "Weight"), 14, "RationalWeight"),
   ">": and(c(65, 1, "Weight"), 14, "RationalWeight"),
@@ -176,13 +179,13 @@ const V2: Readonly<Record<JlvmOp, OpCost>> = {
   find: c(40, 8, "Elements"),
   count: c(45, 2, "Elements"),
   merge: mergingMaps(c(210, 8, "Weight"), 12, 2),
-  // the needle walked against each element, at the slowest layout (jlvm.md §7, "Walks")
-  in: and(c(70, 18, "Weight"), 1, "Elements"),
-  // a typed equality key per element, built and indexed: per element, and per unit of weight (which bounds the keys'
-  // bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an array may hold, and the weight
-  // rate covers trees at their slowest layout (jlvm.md §7, "Walks")
-  intersect: and(c(50, 462, "Elements"), 24, "Weight"),
-  unique: and(c(60, 711, "Elements"), 24, "Weight"),
+  // the needle walked against each element: per node at the slowest layout, and per unit of weight (jlvm.md §7, "Walks")
+  in: and(and(c(70, 17, "Nodes"), 1, "Weight"), 1, "Elements"),
+  // a typed equality key per element, built and indexed: per element, per node at the slowest layout, and per unit of
+  // weight (which bounds the keys' bytes); both arrays for intersect. The rate covers MAX_DEDUP_ELEMENTS, the most an
+  // array may hold (jlvm.md §7, "Walks")
+  intersect: and(and(c(50, 462, "Elements"), 20, "Nodes"), 4, "Weight"),
+  unique: and(and(c(60, 711, "Elements"), 20, "Nodes"), 4, "Weight"),
   slice: c(120, 7, "Elements"),
   reverse: c(55, 12, "Elements"),
   flatten: c(70, 7, "Weight"),
@@ -235,8 +238,9 @@ const V2: Readonly<Record<JlvmOp, OpCost>> = {
   // the message is only hashed: it pays the hashing rate, not the curve rate
   schnorr_verify: at(c(5000, 450, "Weight"), 1, 1, "Weight"),
   sigma_verify: at(c(5000, 450, "Weight"), 2, 1, "Weight"),
-  // a tagged leaf's commitment walks the claim's encoding, priced at its slowest layout (jlvm.md §7, "Walks")
-  merkle_verify: c(1000, 13, "Weight"),
+  // a tagged leaf's commitment walks the claim's (argument 1's) encoding: per node at its slowest layout, and per unit
+  // of weight for the bytes hashed; the head and the proof are hashed, 13 per unit of weight (jlvm.md §7, "Walks")
+  merkle_verify: and(at(c(1000, 5, "Weight"), 1, 5, "Nodes"), 8, "Weight"),
   merkle_consistency_verify: c(500, 8, "Weight"),
   trie_verify: c(500, 15, "Weight"),
   trie_prefix_verify: c(20000, 17, "Weight"),
@@ -261,7 +265,7 @@ export interface GasSchedule {
   readonly callbackRun: number;
   /** Per unit of `(RENDER_LIMBS + floor(bits / 64))^2` of each number `cat` and `join` render. */
   readonly rendering: number;
-  /** From schedule v2, the charges for what an evaluation reads and returns (`IoCharges`). */
+  /** The charges for what an evaluation reads and returns (`IoCharges`). */
   readonly io?: IoCharges;
 }
 
@@ -288,32 +292,34 @@ export interface IoCharges {
   readonly inputRationalLimbs2: number;
   /** Per unit of each number literal's exponent magnitude, before it is converted. */
   readonly literalExponent: number;
+  /** Per node of the result (its cached node count), taken before its encoding is measured. */
+  readonly resultNode: number;
   /** Per byte of the result's canonical encoding. */
   readonly resultByte: number;
 }
 
-/** Schedule v2's (`IoCharges.V2`): the highest JVM process's gas per unit in the hosted-runner campaign of 2026-12-02, `resultByte` in those of 2026-12-05 and `inputRationalLimbs2` in those of 2026-12-10, rounded up (the JVM is the higher backend for each). */
-export const IO_CHARGES_V2: IoCharges = Object.freeze({ programByte: 208, dataByte: 49, inputRationalLimbs2: 5, literalExponent: 6, resultByte: 27 });
+/** Schedule v3's (`IoCharges.V3`): the highest JVM process's gas per unit in the hosted-runner campaign of 2026-12-02, `inputRationalLimbs2` in those of 2026-12-10, rounded up (the JVM is the higher backend for each); the result's 27 a byte of 2026-12-05 split into `resultNode` and `resultByte`, so a result of one byte per node pays as before (jlvm.md section 7, "Inputs and results"). */
+export const IO_CHARGES_V3: IoCharges = Object.freeze({ programByte: 208, dataByte: 49, inputRationalLimbs2: 5, literalExponent: 6, resultNode: 25, resultByte: 2 });
 
 /**
- * Version 2 (`GasSchedule.V2`): the operations' costs, and the charges for what an evaluation reads and returns.
+ * Version 3 (`GasSchedule.V3`): the operations' costs, and the charges for what an evaluation reads and returns.
  * Frozen throughout, its costs, rates, searches and merges included. `evaluate` takes only a published schedule, by
  * identity, so a schedule a caller builds, or copies, is refused.
  */
-export const SCHEDULE_V2: GasSchedule = frozen({
-  version: 2,
-  costs: V2,
+export const SCHEDULE_V3: GasSchedule = frozen({
+  version: 3,
+  costs: V3,
   literal: 10,
   element: 11,
   varAccess: 70,
   perPathSegment: 4,
   callbackRun: 18,
   rendering: 2,
-  io: IO_CHARGES_V2,
+  io: IO_CHARGES_V3,
 });
 
 /** The latest schedule. */
-export const LATEST_SCHEDULE: GasSchedule = SCHEDULE_V2;
+export const LATEST_SCHEDULE: GasSchedule = SCHEDULE_V3;
 
 /** The rate of argument `position`. */
 function rate(cost: OpCost, position: number): Rate {

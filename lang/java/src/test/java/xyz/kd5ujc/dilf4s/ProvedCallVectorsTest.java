@@ -45,7 +45,7 @@ import xyz.kd5ujc.dilf4s.error.Preview;
 import xyz.kd5ujc.dilf4s.error.SchemaReason;
 
 /**
- * {@code shared/vectors/zk_jlvm_v3.json} (docs/specs/zk-jlvm.md) through the Java API, as the reference's
+ * {@code shared/vectors/zk_jlvm_v4.json} (docs/specs/zk-jlvm.md) through the Java API, as the reference's
  * {@code ZkJlvmVectorsSuite} runs it: each call's statement is the file's, {@link ProvedCall#checkStatement} accepts
  * each call's public values and refuses each field changed, naming it, in its order, and a call the guest cannot read,
  * or public values that are not a statement, are refused with their typed case.
@@ -56,7 +56,7 @@ public class ProvedCallVectorsTest {
 
   @BeforeAll
   static void load() throws IOException {
-    vectors = file("zk_jlvm_v3.json");
+    vectors = file("zk_jlvm_v4.json");
   }
 
   private static final List<String> CALLS = List.of(

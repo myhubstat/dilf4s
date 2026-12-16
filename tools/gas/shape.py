@@ -57,6 +57,9 @@ class Suite(enum.Enum):
     LAYOUT_RESULT = 'layout-result'
     LAYOUT_PROOFS = 'layout-proofs'
     PROOFS = 'proofs'
+    GATHERED = 'gathered'
+    PAYLOAD = 'payload'
+    KEYED_MAPS = 'keyed-maps'
 
 
 class Proof(enum.Enum):
@@ -172,6 +175,47 @@ LAYOUT_COMMITMENTS = ((Proof.MERKLE, 'leaf 2 of 16,'), (Proof.TRIE, 'present, 32
 LAYOUT_COMMITTED = 192
 TRIE_LISTINGS = (64, 512, 2048)
 TRIE_CHAINS = ((64, 16), (2048, 16), (256, 255))
+
+# the gathered suite's arrays (`EqualityCases.scattered`): their scalars, and the evaluations of the walks (`==`, `in`)
+# and of the deduplications (`unique`, `intersect`)
+GATHERED_SCALARS = ('small integers', '64-bit integers', '8-character texts')
+GATHERED_WALKS = 2048
+GATHERED_DEDUPLICATIONS = 256
+
+
+def gathered(scalars, layout, what='arrays'):
+    return f'{what} of 32,768 {scalars} gathered {layout.value}'
+
+
+# the payload suite's values (`EqualityCases.payloads`), each read from the data twice, and the evaluations of `==` and
+# `in`, then of `unique` and `intersect`; its commitments of a long text (`EqualityCases.payloadCommitments`)
+PAYLOADS = ('texts of 65,535 bytes', 'byte strings of 65,535 bytes')
+NUMBER_ARRAYS = ('arrays of 64 integers of 33,219 bits', 'arrays of 64 rationals of 23,201 bits over 5^9990')
+PAYLOAD_WALKS = 1024
+PAYLOAD_DEDUPLICATIONS = 512
+PAYLOAD_COMMITMENTS = ((Proof.MERKLE, 'leaf 2 of 16,'), (Proof.TRIE, 'present, 32-byte keys, its value'))
+PAYLOAD_COMMITTED = 192
+# the keyed-maps suite's maps (`EqualityCases.keyedMaps`), and the evaluations of `==` and `in`, then of the others
+KEYED_MAP = 'maps of 8192 keys of 1-3 characters, each [[1, 1], [1, 1]]'
+KEYED_WALKS = 256
+KEYED_DEDUPLICATIONS = 128
+
+
+def elementwise(what, deduplications):
+    """`unique` and `intersect` on arrays of numbers read from the data, each number its own key."""
+    return (('unique', f'data x, {what.replace("arrays", "an array", 1)}, unshared, {deduplications} times'),
+            ('intersect', f'data x in y, {what}, unshared, {deduplications} times'))
+
+
+# the level-built map trees of the gathered suite (`EqualityCases.mapLayouts`)
+MAP_TREES = 'map trees {a, b}'
+
+
+def over_data(what, walks, deduplications):
+    """`==`, `in`, `unique` and `intersect` on two equal values read from the data, as `EqualityCases` names them."""
+    return (('==', f'data {what}, unshared, {walks} times'), ('in', f'data x in [y], {what}, unshared, {walks} times'),
+            ('unique', f'data [x, y], {what}, unshared, {deduplications} times'),
+            ('intersect', f'data [x] in [y], {what}, unshared, {deduplications} times'))
 
 
 SUITES = {
@@ -322,12 +366,48 @@ SUITES = {
             (Proof.TRIE_PREFIX.value, f'all {n} entries, 32-byte keys'),
             (Proof.TRIE_RANGE.value, f'the middle {n // 2} of {n} entries, 32-byte keys'))),
         *((Proof.TRIE.value, f'present, a chain of {n} branches every {step} bytes') for n, step in TRIE_CHAINS)),
+    # nodes against payload units. Arrays of 32,768 scalars (one node each) a program gathers from a source array the
+    # data holds, by paths in order or shuffled, as the layout suite's trees are built: does a scattered scalar leaf
+    # cost as a container node does? Both layouts gather the same scalars in the same order; only where they lie
+    # differs. Rust caches a small integer's value in the array, so its shuffled small-integer `==` and `in` rows are
+    # contiguous controls; it reads a 64-bit integer or a text through a pointer. Each operation is evaluated over
+    # arrays the baseline gathers too. Then map trees built a level at a time, in order and shuffled, as the layout
+    # suite's arrays are. Indicative on the JVM, as the layout suite is: every evaluation gathers or builds its values
+    Suite.GATHERED: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        *(c for s in GATHERED_SCALARS for how in Layout for c in (
+            ('==', f'x and y, {gathered(s, how)}, {GATHERED_WALKS} times'),
+            ('in', f'x in [y], {gathered(s, how)}, {GATHERED_WALKS} times'),
+            ('unique', f'x, {gathered(s, how, "an array")}, {GATHERED_DEDUPLICATIONS} times'),
+            ('intersect', f'x in y, {gathered(s, how)}, {GATHERED_DEDUPLICATIONS} times'))),
+        *(c for how in Layout for c in (
+            ('==', f'{built(14, how, MAP_TREES)}, compared 512 times'),
+            ('in', f'{built(14, how, "map tree {a, b}")}, against 4 copies differing in the last leaf, 256 times',
+             Outcome.FALSE)))),
+    # values whose weight is nearly all payload, read from the data twice: a text and a byte string of 65,535 bytes,
+    # one node each, arrays of 64 integers of 33,219 bits and of 64 wide rationals (deduplicated whole and element by
+    # element), then the Merkle and trie verifications committing that text
+    Suite.PAYLOAD: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        *(c for what in PAYLOADS for c in over_data(what, PAYLOAD_WALKS, PAYLOAD_DEDUPLICATIONS)),
+        *(c for what in NUMBER_ARRAYS for c in over_data(what, PAYLOAD_WALKS, PAYLOAD_DEDUPLICATIONS)
+          + elementwise(what, PAYLOAD_DEDUPLICATIONS)),
+        *((op.value, f'{what} a text of 65,535 bytes from the data, {PAYLOAD_COMMITTED} times')
+          for op, what in PAYLOAD_COMMITMENTS)),
+    # maps of many short keys, whose bytes Weight counts as payload and the map walk compares: the equality and dedup
+    # suites' flat maps of 16,384 keys, then maps of 8192 keys each holding a nested value
+    Suite.KEYED_MAPS: evaluated(
+        ('==', 'equal 8000-int arrays'), ('===', 'equal 8000-int arrays'),
+        ('==', 'data maps of 16,384 short keys, unshared'),
+        ('unique', 'data [x, y], maps of 16,384 keys of 1-3 characters, unshared'),
+        *over_data(KEYED_MAP, KEYED_WALKS, KEYED_DEDUPLICATIONS)),
 }
 
 
 # the suites that hold the Merkle and trie verifications' cases: `proofs` every one priced on byte-string claims,
-# `layout-proofs` those committing level-built trees; between them every such case of the export (`verify`)
-PROOF_SUITES = (Suite.PROOFS, Suite.LAYOUT_PROOFS)
+# `layout-proofs` those committing level-built trees, `payload` those committing a long text; between them every such
+# case of the export (`verify`)
+PROOF_SUITES = (Suite.PROOFS, Suite.LAYOUT_PROOFS, Suite.PAYLOAD)
 
 
 class ShapeError(Exception):
@@ -633,8 +713,8 @@ def selftest():
         'trie_verify: present, a chain of 2048 branches every 16 bytes',
         'trie_verify: present, a chain of 256 branches every 255 bytes'], proofs
     assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in proofs] == [
-        [Suite.EQUALITY, Suite.WALK_ORDER, Suite.HELD_REPEATED, Suite.LAYOUT, Suite.LAYOUT_PROOFS, Suite.PROOFS]] * 2 + \
-        [[Suite.PROOFS]] * 25
+        [Suite.EQUALITY, Suite.WALK_ORDER, Suite.HELD_REPEATED, Suite.LAYOUT, Suite.LAYOUT_PROOFS, Suite.PROOFS,
+         Suite.GATHERED, Suite.PAYLOAD, Suite.KEYED_MAPS]] * 2 + [[Suite.PROOFS]] * 25
     # the level-built commitments, each operation shuffled then in order, by exact name, after the flat rows
     committed = [e.case.name for e in SUITES[Suite.LAYOUT_PROOFS]][2:]
     assert committed == [f'{op}: {what} a binary tree of depth 16 built a level at a time, children taken {how}, 192 times'
@@ -650,9 +730,52 @@ def selftest():
     assert {p: [e.case.group for e in SUITES[Suite.PROOFS]].count(p.value) for p in Proof} == {
         Proof.MERKLE: 2, Proof.MERKLE_CONSISTENCY: 2, Proof.TRIE: 7, Proof.TRIE_PREFIX: 7, Proof.TRIE_RANGE: 7}
     assert outcomes(Named(Suite.PROOFS)) == [Outcome.OK] * 29
+    # nodes against payload units, by exact name after the flat rows: each gathered array's four operations, shuffled
+    # then in order, small integers, 64-bit integers, then texts; each payload's four operations, then its two commitments; the shared flat maps,
+    # then the keyed maps' four operations
+    gathered_rows = [e.case.name for e in SUITES[Suite.GATHERED]][2:]
+    assert gathered_rows == [n for s in ('small integers', '64-bit integers', '8-character texts')
+                             for how in ('in a shuffled order', 'in order')
+                             for n in (f'==: x and y, arrays of 32,768 {s} gathered {how}, 2048 times',
+                                       f'in: x in [y], arrays of 32,768 {s} gathered {how}, 2048 times',
+                                       f'unique: x, an array of 32,768 {s} gathered {how}, 256 times',
+                                       f'intersect: x in y, arrays of 32,768 {s} gathered {how}, 256 times')] + [
+        n for how in ('in a shuffled order', 'in order')
+        for n in (f'==: map trees {{a, b}} of depth 14 built a level at a time, children taken {how}, compared 512 times',
+                  f'in: map tree {{a, b}} of depth 14 built a level at a time, children taken {how}, against 4 copies '
+                  'differing in the last leaf, 256 times')], gathered_rows
+    payload_rows = [e.case.name for e in SUITES[Suite.PAYLOAD]][2:]
+    def four(what):
+        return (f'==: data {what}, unshared, 1024 times', f'in: data x in [y], {what}, unshared, 1024 times',
+                f'unique: data [x, y], {what}, unshared, 512 times', f'intersect: data [x] in [y], {what}, unshared, 512 times')
+    assert payload_rows == [*four('texts of 65,535 bytes'), *four('byte strings of 65,535 bytes')] + [
+        n for what, one in (('arrays of 64 integers of 33,219 bits', 'an array of 64 integers of 33,219 bits'),
+                            ('arrays of 64 rationals of 23,201 bits over 5^9990',
+                             'an array of 64 rationals of 23,201 bits over 5^9990'))
+        for n in (*four(what), f'unique: data x, {one}, unshared, 512 times', f'intersect: data x in y, {what}, unshared, 512 times')
+    ] + [
+        'merkle_verify: leaf 2 of 16, a text of 65,535 bytes from the data, 192 times',
+        'trie_verify: present, 32-byte keys, its value a text of 65,535 bytes from the data, 192 times'], payload_rows
+    keyed_rows = [e.case.name for e in SUITES[Suite.KEYED_MAPS]][2:]
+    maps = 'maps of 8192 keys of 1-3 characters, each [[1, 1], [1, 1]]'
+    assert keyed_rows == ['==: data maps of 16,384 short keys, unshared',
+                          'unique: data [x, y], maps of 16,384 keys of 1-3 characters, unshared',
+                          f'==: data {maps}, unshared, 256 times', f'in: data x in [y], {maps}, unshared, 256 times',
+                          f'unique: data [x, y], {maps}, unshared, 128 times',
+                          f'intersect: data [x] in [y], {maps}, unshared, 128 times'], keyed_rows
+    assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in gathered_rows + payload_rows + keyed_rows] == \
+        [[Suite.GATHERED]] * 28 + [[Suite.PAYLOAD]] * 22 + [[Suite.EQUALITY, Suite.KEYED_MAPS],
+                                                             [Suite.DEDUP_NESTED, Suite.KEYED_MAPS]] + [[Suite.KEYED_MAPS]] * 4
+    assert [e.case.group for e in SUITES[Suite.GATHERED]] == ['==', '==='] + ['==', 'in', 'unique', 'intersect'] * 6 + \
+        ['==', 'in'] * 2
+    assert [e.case.group for e in SUITES[Suite.PAYLOAD]] == ['==', '==='] + ['==', 'in', 'unique', 'intersect'] * 2 + \
+        ['==', 'in', 'unique', 'intersect', 'unique', 'intersect'] * 2 + [Proof.MERKLE.value, Proof.TRIE.value]
+    assert [e.case.group for e in SUITES[Suite.KEYED_MAPS]] == ['==', '===', '==', 'unique', '==', 'in', 'unique', 'intersect']
+    # the units and every case print ok, but the level-built map trees' `in` against near-copies, false
+    assert [o.value for s in (Suite.GATHERED, Suite.PAYLOAD, Suite.KEYED_MAPS) for o in outcomes(Named(s))] == \
+        ['ok'] * 29 + ['false', 'ok', 'false'] + ['ok'] * 26 + ['ok'] * 10
     last = distinct[-1]
-    assert last == Case('trie_verify: present, a chain of 256 branches every 255 bytes', 'trie_verify',
-                        Work.EVALUATE), last
+    assert last == Case(f'intersect: data [x] in [y], {KEYED_MAP}, unshared, 128 times', 'intersect', Work.EVALUATE), last
     # a case of a Merkle or trie verification operation the suite does not name, whatever its place, refuses the
     # export; a case of another operation does not, though its group holds or extends a proof operation's name
     stray = Case('trie_range_verify: the middle 4096 of 8192 entries, 32-byte keys, from the data', 'trie_range_verify',
@@ -691,12 +814,13 @@ def selftest():
             raise AssertionError(f'expected {expected!r}')
     # resolving one suite alone, a case it names that is not seven fields is a mismatch
     try:
-        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.PROOFS))
+        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.KEYED_MAPS))
     except ShapeError as error:
         assert error == MismatchedCase(named), repr(error)
     else:
         raise AssertionError('expected MismatchedCase')
-    assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27], [
+    assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27, 30, 24,
+                                               8], [
         len(SUITES[s]) for s in Suite]
     assert all(len({e.case.name for e in SUITES[s]}) == len(SUITES[s]) for s in Suite)
     # the cases whose answer is false by design, each an evaluation (other work prints ok once it completes)
@@ -711,7 +835,9 @@ def selftest():
         Suite.LAYOUT: [f'in: binary tree of depth 14 built a level at a time, children taken {how}, against {c} '
                        f'differing in the last leaf, {n} times'
                        for c, n in (('1 copy', 512), ('4 copies', 256), ('16 copies', 192))
-                       for how in ('in a shuffled order', 'in order')]}, falses
+                       for how in ('in a shuffled order', 'in order')],
+        Suite.GATHERED: [f'in: map tree {{a, b}} of depth 14 built a level at a time, children taken {how}, against 4 '
+                         'copies differing in the last leaf, 256 times' for how in ('in a shuffled order', 'in order')]}, falses
     assert all(e.case.work == Work.EVALUATE for s in Suite for e in SUITES[s] if e.outcome == Outcome.FALSE)
     assert [copies(k) for k in SWEEP] == ['1 copy', '2 copies', '4 copies', '8 copies', '16 copies']
     assert [o.value for o in outcomes(Named(Suite.DEDUP_NESTED))] == ['ok'] * 14 + ['false'] + ['ok'] * 5

@@ -17,8 +17,8 @@ object GasSuite extends SimpleIOSuite {
       .and(expect.same(12L, (Gas(4) * 3).value))
   }
 
-  pureTest("schedule v2 prices every operation of language version 1") {
-    val unpriced = Op.values.toList.filterNot(GasSchedule.V2.ops.contains)
+  pureTest("schedule v3 prices every operation of language version 1") {
+    val unpriced = Op.values.toList.filterNot(GasSchedule.V3.ops.contains)
     expect(unpriced.isEmpty, s"unpriced: ${unpriced.map(_.wire).mkString(", ")}")
   }
 
@@ -26,7 +26,7 @@ object GasSuite extends SimpleIOSuite {
     import xyz.kd5ujc.core.canonical.CanonicalValue.CBytes
     import scodec.bits.ByteVector
     def sized(prop: Int, proof: Int, message: Int) =
-      GasSchedule.V2
+      GasSchedule.V3
         .sized(
           Op.SigmaVerify,
           Vector(
@@ -38,16 +38,16 @@ object GasSuite extends SimpleIOSuite {
         .value
     expect
       .same(1000L, sized(10, 56, 1032) - sized(10, 56, 32))
-      .and(expect.same(GasSchedule.V2.cost(Op.SigmaVerify).perUnit.value * 1000, sized(10, 1056, 32) - sized(10, 56, 32)))
+      .and(expect.same(GasSchedule.V3.cost(Op.SigmaVerify).perUnit.value * 1000, sized(10, 1056, 32) - sized(10, 56, 32)))
       .and(
         expect.same(
           // per unit of weight (2 each), and per operand: bytes have no limbs
-          GasSchedule.V2.cost(Op.Add).perUnit.value * 4 + 2 * GasSchedule.V2
+          GasSchedule.V3.cost(Op.Add).perUnit.value * 4 + 2 * GasSchedule.V3
             .cost(Op.Add)
             .extra
             .map(r => GasSchedule.units(r.unit, CBytes(ByteVector(1))) * r.perUnit.value)
             .sum,
-          GasSchedule.V2.sized(Op.Add, Vector(CBytes(ByteVector(1)), CBytes(ByteVector(1)))).value
+          GasSchedule.V3.sized(Op.Add, Vector(CBytes(ByteVector(1)), CBytes(ByteVector(1)))).value
         )
       )
   }
@@ -70,6 +70,27 @@ object GasSuite extends SimpleIOSuite {
       .and(expect.same(0L, GasSchedule.units(SizeUnit.RationalWeight, big)))
   }
 
+  pureTest("schedule v3's walks pay per node and per unit of weight; merkle_verify's claim alone pays per node") {
+    import xyz.kd5ujc.core.canonical.CanonicalValue
+    import xyz.kd5ujc.core.canonical.CanonicalValue.CBytes
+    import scodec.bits.ByteVector
+    // {"abc": "defgh"}: the map, its key and its value are 3 nodes; the key's 3 bytes and the value's 5 are its payload
+    val m = CanonicalValue.map(Vector("abc" -> CanonicalValue.text("defgh").fixture)).fixture
+    val pair = CanonicalValue.array(Vector(m, m)).fixture
+    val one = CanonicalValue.array(Vector(m)).fixture
+    val (head, proof) = (CBytes(ByteVector.fill(32L)(1)), CBytes(ByteVector.fill(10L)(1)))
+    def sized(op: Op, args: CanonicalValue*): Long = GasSchedule.V3.sized(op, args.toVector).value
+    expect
+      .same((3L, 11L), (GasSchedule.units(SizeUnit.Nodes, m), GasSchedule.units(SizeUnit.Weight, m)))
+      .and(expect.same((7L, 23L), (GasSchedule.units(SizeUnit.Nodes, pair), GasSchedule.units(SizeUnit.Weight, pair))))
+      .and(expect.same(2L * (11L * 3L + 11L), sized(Op.Eq, m, m)))
+      .and(expect.same(2L * (11L * 3L + 11L), sized(Op.StrictNe, m, m)))
+      .and(expect.same((17L * 3L + 11L + 1L) + (17L * 4L + 12L + 1L), sized(Op.In, m, one)))
+      .and(expect.same(711L * 2L + 20L * 7L + 4L * 23L, sized(Op.Unique, pair)))
+      .and(expect.same(2L * (462L * 2L + 20L * 7L + 4L * 23L), sized(Op.Intersect, pair, pair)))
+      .and(expect.same(13L * head.weight + (5L * 3L + 8L * 11L) + 13L * proof.weight, sized(Op.MerkleVerify, head, m, proof)))
+  }
+
   pureTest("a map's depth bound is ceil(log2(n + 1)); a search pays one level more, for the key") {
     expect
       .same(List(0L, 1L, 2L, 2L, 3L, 3L, 4L, 24L, 25L), List(0L, 1L, 2L, 3L, 4L, 6L, 8L, (1L << 24) - 1, 1L << 24).map(GasSchedule.depth))
@@ -83,12 +104,12 @@ object GasSuite extends SimpleIOSuite {
     val map = CanonicalValue.map((0 until 1000).map(i => s"k$i" -> CanonicalValue.CInt(i))).fixture
     val key = text("k" * (3 * Values.SearchBlock + 5))
     List(Op.Get, Op.Has, Op.Set, Op.Unset).foldLeft(success) { (acc, op) =>
-      val s = GasSchedule.V2.cost(op).search.get
+      val s = GasSchedule.V3.cost(op).search.get
       val levels = GasSchedule.levels(1000L)
       acc
-        .and(expect.same(((s.perLevel + s.perBlock * 3L) * levels).value, GasSchedule.V2.sized(op, Vector(map, key)).value))
-        .and(expect.same((s.perLevel * levels).value, GasSchedule.V2.sized(op, Vector(map, text("k"))).value))
-        .and(expect.same(0L, GasSchedule.V2.sized(op, Vector(text("m"), key)).value))
+        .and(expect.same(((s.perLevel + s.perBlock * 3L) * levels).value, GasSchedule.V3.sized(op, Vector(map, key)).value))
+        .and(expect.same((s.perLevel * levels).value, GasSchedule.V3.sized(op, Vector(map, text("k"))).value))
+        .and(expect.same(0L, GasSchedule.V3.sized(op, Vector(text("m"), key)).value))
     }
   }
 
@@ -96,21 +117,21 @@ object GasSuite extends SimpleIOSuite {
     import xyz.kd5ujc.core.canonical.CanonicalValue
     def m(n: Int) = CanonicalValue.map((0 until n).map(i => s"k$i" -> CanonicalValue.CInt(i))).fixture
     val (a, b, c) = (m(100), m(30), m(5))
-    val mg = GasSchedule.V2.cost(Op.Merge).merging.get
-    val perUnit = GasSchedule.V2.cost(Op.Merge).perUnit
+    val mg = GasSchedule.V3.cost(Op.Merge).merging.get
+    val perUnit = GasSchedule.V3.cost(Op.Merge).perUnit
     val plain = perUnit * (a.weight + b.weight + c.weight)
     val merged = (mg.perLevel * 35L + mg.perBlock * ((b.weight + c.weight) / Values.SearchBlock)) * GasSchedule.levels(135L)
     val arr = CanonicalValue.array(Vector(CanonicalValue.CInt(1))).fixture
     expect
-      .same((plain + merged).value, GasSchedule.V2.sized(Op.Merge, Vector(a, b, c)).value)
-      .and(expect.same((perUnit * a.weight).value, GasSchedule.V2.sized(Op.Merge, Vector(a)).value))
-      .and(expect.same((perUnit * (a.weight + arr.weight)).value, GasSchedule.V2.sized(Op.Merge, Vector(a, arr)).value))
+      .same((plain + merged).value, GasSchedule.V3.sized(Op.Merge, Vector(a, b, c)).value)
+      .and(expect.same((perUnit * a.weight).value, GasSchedule.V3.sized(Op.Merge, Vector(a)).value))
+      .and(expect.same((perUnit * (a.weight + arr.weight)).value, GasSchedule.V3.sized(Op.Merge, Vector(a, arr)).value))
   }
 
   pureTest("sizedWithin is sized's sum when the cap pays for it, and otherwise the first prefix's sum above the cap") {
     import xyz.kd5ujc.core.canonical.CanonicalValue
     import xyz.kd5ujc.numerics.Ratio
-    val V1 = GasSchedule.V2
+    val V1 = GasSchedule.V3
     val text = CanonicalValue.text("k" * 300).fixture
     val small = CanonicalValue.map(Vector("a" -> CanonicalValue.CInt(1))).fixture
     val large = CanonicalValue.map((0 until 40).map(i => s"key$i" -> CanonicalValue.CInt(i))).fixture

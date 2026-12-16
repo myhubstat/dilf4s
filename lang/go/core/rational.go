@@ -31,7 +31,7 @@ func rationalValue(n, d *big.Int) (Value, bool) {
 		return Value{}, false
 	}
 	weight := addWeight(addWeight(2, nb/64), db/64)
-	return Value{&node{kind: KindRational, num: Int{v: n, bits: nb}, den: Int{v: d, bits: db}, weight: weight}}, true
+	return Value{&node{kind: KindRational, num: Int{v: n, bits: nb}, den: Int{v: d, bits: db}, weight: weight, nodes: 2}}, true
 }
 
 // Number is the number numerator / denominator in the single numeric domain: an integer when it is one (refused as

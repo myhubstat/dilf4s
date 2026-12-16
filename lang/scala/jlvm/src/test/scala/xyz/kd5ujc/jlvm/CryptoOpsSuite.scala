@@ -32,10 +32,10 @@ object CryptoOpsSuite extends IOSuite with Checkers {
     )
 
   /**
-   * Schedule v2's operation costs without its input and result charges, for the tests that compare what operations
+   * Schedule v3's operation costs without its input and result charges, for the tests that compare what operations
    * charge: the inputs' and the result's charges (IoChargesSuite, and the vectors) only add to them.
    */
-  private val OpsOnly = Config(schedule = GasSchedule.V2.copy(io = None))
+  private val OpsOnly = Config(schedule = GasSchedule.V3.copy(io = None))
 
   private def seed(n: Int): ByteVector = ByteVector.fill(32)(n.toByte)
   private val message = ByteVector("transfer 10 to bob".getBytes("UTF-8"))
@@ -256,7 +256,7 @@ object CryptoOpsSuite extends IOSuite with Checkers {
         .and(
           expect(
             math.abs(separate.gasUsed.value - single.gasUsed.value) <=
-              GasSchedule.V2.cost(Op.Bn254Pairing).perUnit.value + GasSchedule.V2.literal.value + 2 * GasSchedule.V2.element.value,
+              GasSchedule.V3.cost(Op.Bn254Pairing).perUnit.value + GasSchedule.V3.literal.value + 2 * GasSchedule.V3.element.value,
             s"${separate.gasUsed} vs ${single.gasUsed}"
           )
         )

@@ -71,13 +71,13 @@
       "name" : "dilf4s gas boundary: var lookup: at its cost",
       "program" : "{\"var\":\"x\"}",
       "data" : "{\"x\":42}",
-      "gasLimit" : 2808
+      "gasLimit" : 2783
     },
     {
       "name" : "dilf4s gas boundary: var lookup: one short",
       "program" : "{\"var\":\"x\"}",
       "data" : "{\"x\":42}",
-      "gasLimit" : 2807
+      "gasLimit" : 2782
     },
     {
       "name" : "dilf4s gas boundary: map callback: at its cost",
@@ -95,13 +95,13 @@
       "name" : "dilf4s gas boundary: a 100-character text, its result charged last: at its cost",
       "program" : "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
       "data" : "null",
-      "gasLimit" : 24176
+      "gasLimit" : 21651
     },
     {
       "name" : "dilf4s gas boundary: a 100-character text, its result charged last: one short",
       "program" : "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
       "data" : "null",
-      "gasLimit" : 24175
+      "gasLimit" : 21650
     },
     {
       "name" : "dilf4s gas boundary: nested +, refused after the inner +'s size charge: at its cost, refused",

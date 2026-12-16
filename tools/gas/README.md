@@ -57,15 +57,29 @@ binary tree of depth 16 built a level at a time, shuffled and in order, under pr
 times each after the two flat rows: each streams the claim's encoding into its hash, the walk the result encoding
 takes, which `proofs`' byte-string claims never time. Its JVM jobs are indicative, as `layout`'s are.
 `proofs` times every `merkle_verify`, `merkle_consistency_verify`, `trie_verify`, `trie_prefix_verify` and
-`trie_range_verify` case of the export but `layout-proofs`' eight, in its order, after the two flat rows: Merkle
-inclusion and consistency in trees of 16 and 65,536 leaves, a present key and a 16-entry prefix and range under keys of
-32 to 65,535 bytes, the whole trie and its middle half under 32-byte keys at 64, 512 and 2048 entries, and chains of
-branches along one key.
+`trie_range_verify` case of the export but `layout-proofs`' eight and `payload`'s two, in its order, after the two flat
+rows: Merkle inclusion and consistency in trees of 16 and 65,536 leaves, a present key and a 16-entry prefix and range
+under keys of 32 to 65,535 bytes, the whole trie and its middle half under 32-byte keys at 64, 512 and 2048 entries, and
+chains of branches along one key. `gathered`, `payload` and `keyed-maps` separate a walk's cost per node from its cost
+per payload unit (a text's, byte string's or key's bytes, a number's limbs past its first), each after the two flat
+rows. `gathered` times `==`, `in` (a needle against one equal copy), `unique` and `intersect` on arrays of 32,768 small
+integers, 64-bit integers or 8-character texts, one node each, that a program gathers from a source array the data holds
+by paths, in order or shuffled, as `layout`'s trees are built (`==` and `in` 2048 times, `unique` and `intersect` 256):
+both layouts gather the same scalars in the same order, and only where they lie differs. Rust caches a small integer's
+value in the array, so on Rust the shuffled small-integer `==` and `in` rows are contiguous controls (`unique` copies
+each integer, which updates its shared payload's count where the source put it); it reads a 64-bit integer or a text
+through a pointer. Then map trees `{a, b}` of depth 14 built a level at a time, in order and shuffled (`==` 512 times,
+`in` against 4 near-copies 256); its JVM jobs are indicative, as `layout`'s are. `payload` times the same operations on
+values read from the data twice: a text and a byte string of 65,535 bytes, one node each, and arrays of 64 integers of
+33,219 bits and of 64 rationals of about 23,200-bit parts (`==` and `in` 1024 times, `unique` and `intersect` 512, on
+the numbers' arrays also element by element), then `merkle_verify` and `trie_verify` committing that text (192 times).
+`keyed-maps` times the equality and dedup suites' flat maps of 16,384 short keys, then the four operations on maps of
+8192 keys of 1 to 3 characters, each holding `[[1, 1], [1, 1]]` (`==` and `in` 256 times, `unique` and `intersect` 128).
 `shape.py --verify` checks that every suite's names are in an export, each once, that every line after the anchor and
-the reference is a case, and that `proofs` or `layout-proofs` names every case of those operations the export holds
-(`pmt_verify`, the Poseidon Merkle tree's, is not one of them). Each suite case names the outcome its check must print
-(`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by design, as a needle's against its
-near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
+the reference is a case, and that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
+holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them). Each suite case names the outcome its check must
+print (`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by design, as a needle's against
+its near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
 
 A case's seventh field names the work it times (`GasCases.Work`): an evaluation (`evaluate`), or a node's work on an
 input or a result: a program's text parsed and compiled (`parse-program`), its canonical form decoded and compiled

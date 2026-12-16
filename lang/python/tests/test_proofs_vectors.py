@@ -1,4 +1,4 @@
-"""`merkle_v3.json`, `trie_v3.json`, `poseidon_v1.json`, `zk_v2.json` and `zk_jlvm_v3.json` through the Python API."""
+"""`merkle_v3.json`, `trie_v3.json`, `poseidon_v1.json`, `zk_v2.json` and `zk_jlvm_v4.json` through the Python API."""
 
 import os
 import subprocess
@@ -1180,9 +1180,9 @@ def test_a_groth16_key_with_an_identity_point_is_refused() -> None:
     )
 
 
-# ------------------------------------------------------------------------------------------------ zk_jlvm_v3.json
+# ------------------------------------------------------------------------------------------------ zk_jlvm_v4.json
 
-ZK_JLVM: Final = load("zk_jlvm_v3.json")
+ZK_JLVM: Final = load("zk_jlvm_v4.json")
 
 
 def commitment_digest(tag: str, v: Value) -> str:
@@ -1207,7 +1207,7 @@ def statement_of(call: Json) -> Json:
             result = {"error": e.kind, "op": getattr(e, "op", None)}
     return {
         "language": 1,
-        "schedule": 2,
+        "schedule": 3,
         "program": ok(program.id(), "id").hex(),
         "input": commitment_digest("dilf4s/zk/jlvm/input/v1", data),
         "bindings": ok(tagged_hash("SHA-256", "dilf4s/zk/jlvm/bindings/v1", parts), "bindings").hex(),
@@ -1218,7 +1218,7 @@ def statement_of(call: Json) -> Json:
 
 
 def test_each_statement_is_its_call_and_the_public_values_its_encoding() -> None:
-    assert len(ZK_JLVM["calls"]) == 8, "zk_jlvm_v3.json call coverage"
+    assert len(ZK_JLVM["calls"]) == 8, "zk_jlvm_v4.json call coverage"
     for c in ZK_JLVM["calls"]:
         expected = dict(c["statement"])
         if "error" in expected["outcome"]:

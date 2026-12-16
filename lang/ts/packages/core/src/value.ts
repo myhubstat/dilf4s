@@ -51,11 +51,26 @@ export const MAX_DEPTH = CANONICAL_MAX_DEPTH;
  * byte string, and the whole 64-bit limbs of each number (Java `bitLength / 64`, numerator and denominator). A shared
  * part counts every time it occurs, so the weight bounds the work of any full traversal, and every canonical encoding
  * is at least as long as its value's weight.
+ *
+ * A value's `nodes` is its weight without the payload: one per node (two for a rational, one for each map key),
+ * none for bytes or limbs. It is cached beside the weight, computed in the same construction (and so the same decoding)
+ * walk, and saturates here too; `weight - nodes` is the payload's units until the weight saturates (the count never
+ * exceeds the weight, so it saturates only after it). The JLVM's `Nodes` size unit and its result charge read it.
  */
 export const MAX_WEIGHT: bigint = CANONICAL_MAX_WEIGHT;
 
 /** `w`, saturated at {@link MAX_WEIGHT}: every term is non-negative, so clamping the exact sum once is saturating each step. */
 const saturated = (w: bigint): bigint => (w > MAX_WEIGHT ? MAX_WEIGHT : w);
+
+/**
+ * A scalar's node count, by its kind: read through a getter on its class, never a field, so a scalar holds nothing more
+ * for it.
+ */
+const ONE_NODE = 1n;
+const TWO_NODES = 2n;
+
+/** A container's node count beside its weight: the weight's own bigint when they are equal (no payload), so it costs none. */
+const countBeside = (count: bigint, weight: bigint): bigint => (count === weight ? weight : count);
 
 /** The whole 64-bit limbs of a number of `bits` (Java) bits: its share of the weight. */
 const limbs = (bits: number): bigint => BigInt(Math.floor(bits / 64));
@@ -229,6 +244,10 @@ export class NullValue {
   readonly kind = "null";
   readonly weight: bigint = 1n;
   readonly #depth = 0;
+  /** One node. */
+  get nodes(): bigint {
+    return ONE_NODE;
+  }
   static readonly instance: NullValue = new NullValue(KEY);
   private constructor(key: symbol) {
     if (key === KEY) stamp(this);
@@ -251,6 +270,10 @@ export class BoolValue {
   readonly kind = "bool";
   readonly depth = 0;
   readonly weight: bigint = 1n;
+  /** One node. */
+  get nodes(): bigint {
+    return ONE_NODE;
+  }
   readonly #value: boolean;
   static readonly true: BoolValue = new BoolValue(KEY, true);
   static readonly false: BoolValue = new BoolValue(KEY, false);
@@ -297,6 +320,10 @@ export class IntValue {
   readonly depth = 0;
   /** `1 + bitLength / 64`. */
   readonly weight: bigint;
+  /** One node, whatever its limbs. */
+  get nodes(): bigint {
+    return ONE_NODE;
+  }
   readonly #value: bigint;
   readonly #bitLength: number;
   readonly #magnitudeBits: number;
@@ -431,6 +458,10 @@ export class RationalValue {
   readonly depth = 0;
   /** `2 + bitLengthOf(n) / 64 + bitLengthOf(d) / 64`. */
   readonly weight: bigint;
+  /** Two nodes, its parts, whatever their limbs. */
+  get nodes(): bigint {
+    return TWO_NODES;
+  }
   readonly #numerator: bigint;
   readonly #denominator: bigint;
   readonly #numeratorBits: number;
@@ -561,6 +592,10 @@ export class TextValue {
   readonly depth = 0;
   /** `1 +` the UTF-8 length. */
   readonly weight: bigint;
+  /** One node, whatever its length. */
+  get nodes(): bigint {
+    return ONE_NODE;
+  }
   /** The UTF-8 encoding. */
   readonly #utf8: Uint8Array;
   /** `utf8`, when given, is `value`'s UTF-8 already, which the text then shares (a map's key: see `codePointKeys`). */
@@ -606,6 +641,10 @@ export class BytesValue {
   readonly depth = 0;
   /** `1 +` the length. */
   readonly weight: bigint;
+  /** One node, whatever its length. */
+  get nodes(): bigint {
+    return ONE_NODE;
+  }
   readonly #bytes: Uint8Array;
   /** `bytes` is a fresh copy, which the value now owns. */
   private constructor(key: symbol, bytes: Uint8Array) {
@@ -657,10 +696,19 @@ export class ArrayValue {
     readonly depth: number,
     /** One plus each element's weight. */
     readonly weight: bigint,
+    /** One plus each element's node count. */
+    readonly nodes: bigint,
   ) {
     if (key === KEY) stamp(this);
     this.#items = items;
     Object.freeze(this);
+  }
+
+  /** The array of `kept`, whose deepest item is `deepest`, of the exact sums `weight` and `count`: saturated only here. */
+  static #closed(kept: Value[], deepest: number, weight: bigint, count: bigint): Result<ArrayValue, CanonicalError> {
+    if (deepest >= MAX_DEPTH) return err(depthExceeded);
+    const w = saturated(weight);
+    return ok(new ArrayValue(KEY, Object.freeze(kept), deepest + 1, w, countBeside(saturated(count), w)));
   }
 
   /** The elements, in order (a frozen array). */
@@ -676,14 +724,14 @@ export class ArrayValue {
   /**
    * The array of `items`, if within the depth limit. Its length is read once and each item once, by index (never
    * through its iterator): `items` that is not an array, or an item that is not a canonical value (see {@link isValue}),
-   * is a `TypeMismatch`, found in the one pass that copies the items and adds up their depth and weight.
+   * is a `TypeMismatch`, found in the one pass that copies the items and adds up their depth, weight and node count.
    */
   static of(items: readonly Value[]): Result<ArrayValue, CanonicalError> {
     // the length read once: a real array's is a number, a Proxy's need not be (and comparing a symbol throws)
     const length: unknown = isReadableArray(items) ? items.length : undefined;
     if (!isArrayLength(length)) return err(notAnArray);
     const kept: Value[] = [];
-    let [deepest, weight] = [0, 1n];
+    let [deepest, weight, count] = [0, 1n, 1n];
     for (let i = 0; i < length; i++) {
       // guarded: an earlier item's read (a Proxy's trap) may have revoked the array, and no value is REVOKED
       const v: unknown = readGuarded(items, i);
@@ -691,8 +739,9 @@ export class ArrayValue {
       kept.push(v);
       deepest = Math.max(deepest, v.depth);
       weight += v.weight;
+      count += v.nodes;
     }
-    return deepest >= MAX_DEPTH ? err(depthExceeded) : ok(new ArrayValue(KEY, Object.freeze(kept), deepest + 1, saturated(weight)));
+    return ArrayValue.#closed(kept, deepest, weight, count);
   }
 
   static {
@@ -700,15 +749,16 @@ export class ArrayValue {
       // each item read once, by index, into an array of this module's own, and checked there: every caller holds values
       // this module made, so the check is O(1) and never refuses, but nothing else is ever minted into an array
       const kept: Value[] = [];
-      let [deepest, weight] = [0, 1n];
+      let [deepest, weight, count] = [0, 1n, 1n];
       for (let i = 0; i < items.length; i++) {
         const v: unknown = items[i];
         if (!isValue(v)) return err(argumentType("value", 0, i));
         kept.push(v);
         if (v.depth > deepest) deepest = v.depth;
         weight += v.weight;
+        count += v.nodes;
       }
-      return deepest >= MAX_DEPTH ? err(depthExceeded) : ok(new ArrayValue(KEY, Object.freeze(kept), deepest + 1, saturated(weight)));
+      return ArrayValue.#closed(kept, deepest, weight, count);
     };
   }
   toString(): string {
@@ -724,13 +774,16 @@ Object.freeze(ArrayValue.prototype);
 /** A map's weight: one, plus its entries' exact sum, saturated at {@link MAX_WEIGHT} only here. */
 const mapWeight = (root: Node | undefined): bigint => saturated(BigInt(root?.weight ?? 0) + 1n);
 
+/** A map's node count beside its `weight`: one, plus its entries' exact sum, saturated as the weight is. */
+const mapCount = (root: Node | undefined, weight: bigint): bigint => countBeside(saturated(BigInt(root?.count ?? 0) + 1n), weight);
+
 /**
  * A map: its entries in canonical key order, as a persistent AVL tree (tree.ts), the order Rust's `Map` keeps. Keys are
  * compared, never hashed (see keyset.ts).
  *
  * {@link get} and {@link has} search the tree, O(log n) comparisons. {@link set} and {@link delete} return a new map in
  * O(log n): they build one node per level of the search and share every other one with this map, which they leave as
- * it is. The depth and weight are kept by the tree, so they are O(1) and exact through any updates.
+ * it is. The depth, weight and node count are kept by the tree, so they are O(1) and exact through any updates.
  *
  * A map holds nothing but its tree, and the list of entries it was built from, if it was (decoded, or from
  * {@link of}): never a listing made later, so versions that share their nodes share their memory too, however many are
@@ -758,6 +811,8 @@ export class MapValue {
     readonly depth: number,
     /** One plus each entry's `1 + key UTF-8 length + value weight`. */
     readonly weight: bigint,
+    /** One plus each entry's `1 + value node count`: a key is one node. */
+    readonly nodes: bigint,
   ) {
     if (key === KEY) stamp(this);
     this.#root = root;
@@ -768,7 +823,8 @@ export class MapValue {
 
   /** The map of the tree `root`, of `size` entries, nesting within the limit. */
   static #rooted(root: Node | undefined, size: number, canonical?: readonly Entry[]): MapValue {
-    return new MapValue(KEY, root, size, canonical, (root?.deepest ?? 0) + 1, mapWeight(root));
+    const weight = mapWeight(root);
+    return new MapValue(KEY, root, size, canonical, (root?.deepest ?? 0) + 1, weight, mapCount(root, weight));
   }
 
   /** The empty map. */
@@ -891,7 +947,9 @@ export class MapValue {
   static #sorted(entries: readonly Entry[]): Result<MapValue, CanonicalError> {
     const root = built(entries);
     const depth = (root?.deepest ?? 0) + 1;
-    return depth > MAX_DEPTH ? err(depthExceeded) : ok(new MapValue(KEY, root, entries.length, Object.freeze(entries), depth, mapWeight(root)));
+    if (depth > MAX_DEPTH) return err(depthExceeded);
+    const weight = mapWeight(root);
+    return ok(new MapValue(KEY, root, entries.length, Object.freeze(entries), depth, weight, mapCount(root, weight)));
   }
 
   static {

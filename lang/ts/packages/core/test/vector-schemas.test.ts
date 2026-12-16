@@ -22,7 +22,7 @@ const schemas: Readonly<Record<string, (value: Value) => Result<Value, RoundTrip
   "bloom_v1.json": roundTrip(models.bloomVectors.BloomVectors),
   "canonical_encoding_v3.json": roundTrip(models.canonicalVectors.CanonicalVectors),
   "diagnostics_v1.json": roundTrip(models.diagnosticVectors.DiagnosticVectors),
-  "jlvm_v3.json": roundTrip(models.jlvmVectors.JlvmVectors),
+  "jlvm_v4.json": roundTrip(models.jlvmVectors.JlvmVectors),
   "kes_v2.json": roundTrip(models.kesVectors.KesVectors),
   "merkle_v3.json": roundTrip(models.merkleVectors.MerkleVectors),
   "poseidon_v1.json": roundTrip(models.poseidonVectors.PoseidonVectors),
@@ -34,7 +34,7 @@ const schemas: Readonly<Record<string, (value: Value) => Result<Value, RoundTrip
   "trie_v3.json": roundTrip(models.trieVectors.TrieVectors),
   "versioned_trie_v3.json": roundTrip(models.versionedTrieVectors.VersionedTrieVectors),
   "vrf_v2.json": roundTrip(models.vrfVectors.VrfVectors),
-  "zk_jlvm_v3.json": roundTrip(models.zkJlvmVectors.ZkJlvmVectors),
+  "zk_jlvm_v4.json": roundTrip(models.zkJlvmVectors.ZkJlvmVectors),
   "zk_v2.json": roundTrip(models.zkVectors.ZkVectors),
 };
 

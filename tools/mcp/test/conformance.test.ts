@@ -1,5 +1,5 @@
 /**
- * Every textual conformance vector in `shared/vectors/jlvm_v3.json`, called through `jlvm_evaluate` by an MCP client,
+ * Every textual conformance vector in `shared/vectors/jlvm_v4.json`, called through `jlvm_evaluate` by an MCP client,
  * each giving the vector's value (canonical CBOR, and its surface JSON exactly when the vector records one) or its
  * error's record (kind, `op`, cause's family and kind, as a statement commits to it), its gas and its warnings. A text
  * that does not parse is a refusal, which the vectors record as that error with no gas. Each error, and each refusal
@@ -7,7 +7,7 @@
  * with the file's own JSON, never with what an implementation gives. The rows the server refuses before the JLVM reads
  * them are pinned by name with their whole refusals. Each case's gas limit is sent exactly: as a number when a
  * JavaScript number holds it, else as its digits on the stdio transport. Every proved call of
- * `shared/vectors/zk_jlvm_v3.json` gives the file's statement, whose canonical CBOR is the proof's public values.
+ * `shared/vectors/zk_jlvm_v4.json` gives the file's statement, whose canonical CBOR is the proof's public values.
  *
  * The cases whose bindings are built with shared parts (`built`) are heavier than any text the server accepts: each is
  * checked to be so. The cases that give their program or data as canonical CBOR, which the server takes only as text,
@@ -24,8 +24,8 @@ import { built, connected, loadVectors, repoDir, serve, settle, type Called } fr
 
 type Case = models.jlvmVectors.JlvmCase;
 
-const vectors = loadVectors("jlvm_v3.json", models.jlvmVectors.JlvmVectors);
-const zk = loadVectors("zk_jlvm_v3.json", models.zkJlvmVectors.ZkJlvmVectors);
+const vectors = loadVectors("jlvm_v4.json", models.jlvmVectors.JlvmVectors);
+const zk = loadVectors("zk_jlvm_v4.json", models.zkJlvmVectors.ZkJlvmVectors);
 
 /**
  * Each row's committed error, by name, as the file's JSON holds it: the typed reason a result must hold, read apart
@@ -33,7 +33,7 @@ const zk = loadVectors("zk_jlvm_v3.json", models.zkJlvmVectors.ZkJlvmVectors);
  * requires of an error's.
  */
 const committed: ReadonlyMap<string, unknown> = new Map(
-  (JSON.parse(readFileSync(`${repoDir}shared/vectors/jlvm_v3.json`, "utf8")) as { readonly cases: readonly { readonly name: string; readonly outcome: { readonly error?: unknown } }[] }).cases.map(
+  (JSON.parse(readFileSync(`${repoDir}shared/vectors/jlvm_v4.json`, "utf8")) as { readonly cases: readonly { readonly name: string; readonly outcome: { readonly error?: unknown } }[] }).cases.map(
     (c) => [c.name, c.outcome.error],
   ),
 );
@@ -180,7 +180,7 @@ async function calledOverStdio(c: Case, limit: bigint): Promise<Called> {
   return { structured: result.structuredContent, isError: result.isError === true, text: result.content[0]?.text ?? "" };
 }
 
-describe("jlvm_v3.json through jlvm_evaluate", { timeout: 600_000 }, () => {
+describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
   it("the file holds exactly the textual and built cases this test covers", () => {
     expect(vectors.cases.length, "cases").toBe(3563);
     expect(textual.length, "textual cases").toBe(3510);
@@ -251,7 +251,7 @@ describe("jlvm_v3.json through jlvm_evaluate", { timeout: 600_000 }, () => {
   });
 });
 
-describe("zk_jlvm_v3.json through jlvm_evaluate", { timeout: 120_000 }, () => {
+describe("zk_jlvm_v4.json through jlvm_evaluate", { timeout: 120_000 }, () => {
   it("each call's statement is the file's, and its canonical CBOR is the proof's public values", async () => {
     const { call, close } = await connected();
     expect(zk.calls.length).toBe(8);

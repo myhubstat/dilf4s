@@ -17,7 +17,7 @@ import weaver.SimpleIOSuite
 
 /**
  * The coverage gate of docs/specs/conformance.md §6 for the JLVM's errors: every case of `JlvmError` has a row of
- * `jlvm_v3.json` pinning it whole, both kinds of `Site` (an operation, and the `var` read of a computed path) have a
+ * `jlvm_v4.json` pinning it whole, both kinds of `Site` (an operation, and the `var` read of a computed path) have a
  * row pinning an error's `op` (jlvm.md §3), and the reasons, roles, constructs, path refusals, call names and counts
  * no row pins are exactly the listed unreachable ones. The cases come
  * from the compiler (`Mirror.SumOf`) and the generated kinds, so a new kind, site or reason fails this suite until a

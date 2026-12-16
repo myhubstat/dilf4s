@@ -1,4 +1,4 @@
-//! `shared/vectors/zk_jlvm_v3.json` (docs/specs/zk-jlvm.md): each call's statement, computed from its texts by this
+//! `shared/vectors/zk_jlvm_v4.json` (docs/specs/zk-jlvm.md): each call's statement, computed from its texts by this
 //! crate's `proved::statement`, is the file's, and its public values are that statement's canonical CBOR;
 //! `proved::check_statement` accepts each call's public values and refuses each field changed, naming it; each real SP1 Groth16
 //! proof the file pins verifies under the guest's key, by the Rust SDK's verifier and through the JLVM's
@@ -35,7 +35,7 @@ use dilf4s_jlvm::{Config, Jlvm, JlvmError, Native, decode, parse, parse_value};
 use dilf4s_proofs::zk::groth16;
 
 fn load() -> ZkJlvmVectors {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/zk_jlvm_v3.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/zk_jlvm_v4.json");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     ZkJlvmVectors::from_value(&json::parse(&text).unwrap()).unwrap()
 }
@@ -85,7 +85,7 @@ const CALLS: [&str; 8] = [
 fn each_statement_is_its_calls_and_the_public_values_are_its_encoding() {
     let v = load();
     let jlvm = Jlvm::new(Native::new().unwrap());
-    assert_eq!(v.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), CALLS, "zk_jlvm_v3.json's calls");
+    assert_eq!(v.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), CALLS, "zk_jlvm_v4.json's calls");
     for c in &v.calls {
         let s = proved::statement(&jlvm, &call(c)).unwrap();
         assert_eq!(as_hex(&s), c.statement, "{}: the statement", c.name);

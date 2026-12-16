@@ -536,7 +536,7 @@ export function ops(given: unknown, cap: number = DEFAULT_GAS_CAP): ToolResult {
       rendering: s.rendering,
       ...(s.io === undefined
         ? {}
-        : { programByte: s.io.programByte, dataByte: s.io.dataByte, resultByte: s.io.resultByte, literalExponent: s.io.literalExponent, inputRationalLimbs2: s.io.inputRationalLimbs2 }),
+        : { programByte: s.io.programByte, dataByte: s.io.dataByte, resultNode: s.io.resultNode, resultByte: s.io.resultByte, literalExponent: s.io.literalExponent, inputRationalLimbs2: s.io.inputRationalLimbs2 }),
       defaultLimit: Math.min(DEFAULT_GAS_LIMIT, cap),
       cap,
     },

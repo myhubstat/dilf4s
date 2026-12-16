@@ -3,11 +3,11 @@ package xyz.kd5ujc.jlvm
 import xyz.kd5ujc.core.canonical.{CanonicalValue, Cbor}
 
 /**
- * Schedule v2's charges for what an evaluation reads and what it returns (docs/specs/jlvm.md §7, "Inputs and
+ * Schedule v3's charges for what an evaluation reads and what it returns (docs/specs/jlvm.md §7, "Inputs and
  * results"). Each is taken before the work it pays for, and each is computed from sizes known before that work: the
  * bytes of an input as given, a rational's part lengths as its encoding states them, a literal's exponent as written,
- * the result's encoded length. Priced from the hosted-runner calibration campaign of 2026-12-02, `resultByte` from
- * those of 2026-12-05 and `inputRationalLimbs2` from those of 2026-12-10.
+ * the result's node count and encoded length. Priced from the hosted-runner calibration campaign of 2026-12-02,
+ * `resultByte` from those of 2026-12-05 and `inputRationalLimbs2` from those of 2026-12-10.
  *
  * @param programByte
  *   per byte of the program as given (its text or canonical form): read, then compiled
@@ -20,10 +20,19 @@ import xyz.kd5ujc.core.canonical.{CanonicalValue, Cbor}
  * @param literalExponent
  *   per unit of each number literal's exponent magnitude (the units the JSON exponent budget counts), before it is
  *   converted
+ * @param resultNode
+ *   per node of the result ([[CanonicalValue.nodes]], cached): its encoding is a walk that visits every node
  * @param resultByte
  *   per byte of the result's canonical encoding, which every host encodes, hashes or stores
  */
-final case class IoCharges(programByte: Gas, dataByte: Gas, inputRationalLimbs2: Gas, literalExponent: Gas, resultByte: Gas) {
+final case class IoCharges(
+  programByte:         Gas,
+  dataByte:            Gas,
+  inputRationalLimbs2: Gas,
+  literalExponent:     Gas,
+  resultNode:          Gas,
+  resultByte:          Gas
+) {
 
   /** A program of `bytes` bytes, as text or canonical form. */
   def program(bytes: Long): Gas = programByte * bytes
@@ -43,29 +52,37 @@ final case class IoCharges(programByte: Gas, dataByte: Gas, inputRationalLimbs2:
   /** Number literals whose exponents' magnitudes total `magnitude`. */
   def exponents(magnitude: Long): Gas = literalExponent * magnitude
 
-  /** A result whose canonical encoding is `bytes` bytes. */
-  def result(bytes: Long): Gas = resultByte * bytes
+  /** A result of `nodes` nodes whose canonical encoding is `bytes` bytes. */
+  def result(nodes: Long, bytes: Long): Gas = resultNode * nodes + resultByte * bytes
 
   /**
-   * The result charge on `value` with `left` gas left: `Right` of it when `value`'s encoding is at most the bytes `left`
-   * pays for, and otherwise `Left` of the smallest charge over `left`, one byte more than it pays for. The encoding is
-   * measured only that far ([[Cbor.encodedLengthWithin]]), so a shared structure that expands past it is not walked.
-   * A result's weight bound keeps its encoding far below [[Cbor.MaxEncodedBytes]].
+   * The result charge on `value` with `left` gas left. Its node charge is taken first, from the cached count: over
+   * `left`, it is `Left` of that charge alone. Otherwise the charge is `Right` of the whole when `value`'s encoding is at
+   * most the bytes the rest pays for, and `Left` of the smallest charge over `left`, the node charge and one byte more
+   * than the rest pays for. The encoding is measured only that far ([[Cbor.encodedLengthWithin]]), so a shared
+   * structure that expands past it is not walked. A result's weight bound keeps its encoding far below
+   * [[Cbor.MaxEncodedBytes]].
    */
-  def resulted(value: CanonicalValue, left: Gas): Either[Gas, Gas] =
-    if (resultByte == Gas.Zero) Right(Gas.Zero)
+  def resulted(value: CanonicalValue, left: Gas): Either[Gas, Gas] = {
+    val walked = resultNode * value.nodes
+    if (!(walked <= left)) Left(walked)
+    else if (resultByte == Gas.Zero) Right(walked)
     else {
-      val payable = left.value / resultByte.value
+      val payable = (left - walked).value / resultByte.value
       Cbor
         .encodedLengthWithin(value, payable.min(Cbor.MaxEncodedBytes))
-        .fold(_ => Left(resultByte * (Gas(payable) + Gas(1L)).value), bytes => Right(result(bytes)))
+        .fold(
+          _ => Left(walked + resultByte * (Gas(payable) + Gas(1L)).value),
+          bytes => Right(walked + resultByte * bytes)
+        )
     }
+  }
 }
 
 object IoCharges {
 
   /** No charge for inputs or results: a schedule without [[GasSchedule.io]] reads and returns as this one does. */
-  val Free: IoCharges = IoCharges(Gas.Zero, Gas.Zero, Gas.Zero, Gas.Zero, Gas.Zero)
+  val Free: IoCharges = IoCharges(Gas.Zero, Gas.Zero, Gas.Zero, Gas.Zero, Gas.Zero, Gas.Zero)
 
   /**
    * A rational's units, `(GcdLimbs + L(n) + L(d))^2`, for its parts' encoded widths `n` and `d` in bytes, saturating
@@ -92,7 +109,7 @@ object IoCharges {
     if (bytes <= 8L) 0L else (bytes - 1L) / 8L + 1L
 
   /**
-   * Schedule v2's. Each rate is the highest JVM process's gas per unit in the hosted-runner campaign of 2026-12-02,
+   * Schedule v3's. Each rate is the highest JVM process's gas per unit in the hosted-runner campaign of 2026-12-02,
    * `resultByte` in those of 2026-12-05 and `inputRationalLimbs2` in those of 2026-12-10 (GasRatios against the
    * anchor, jlvm.md §7 "Calibration"), rounded up: the JVM is the higher backend for each, Rust about 1.7 to 1.8 times
    * lower for exponents, 1.8 to 3.8 for rationals of bignum parts (more for wider ones) and 1.8 to 10 for parts in
@@ -105,15 +122,19 @@ object IoCharges {
    *     binary gcd iterations; run 48667793456, whose bignum parts measure at most 4.21);
    *   - `literalExponent`: `7e-9999` in a program's text, 5.62 a unit (Xeon 6973P-C; other models 3.7 to 4.6); `7e-9`
    *     measures 12.9 a unit, a fixed cost of about 116 gas a literal that its 4 bytes pay at `programByte`;
-   *   - `resultByte`: 1024 chains of 250 nested arrays, built a level at a time, encoded, 26.2 a byte (Xeon 6975P-C),
-   *     the highest of 360 JVM processes on seven CPU models in runs 47580313205 and 47583292770; no model above 26.2,
-   *     EPYC at most 13.9, every other result shape at most 8.2.
+   *   - `resultNode` and `resultByte` together: 1024 chains of 250 nested arrays, built a level at a time, encoded,
+   *     26.2 a byte (Xeon 6975P-C), one node a byte, the highest of 360 JVM processes on seven CPU models in runs
+   *     47580313205 and 47583292770; no model above 26.2, EPYC at most 13.9, every other result shape at most 8.2.
+   *     Split as 25 a node and 2 a byte: a result of one byte a node pays the 27 of schedule v2, and none pays more.
+   *     Run 49695133733 confirms the split for results with payload; `resultNode` stays 25 by the exception the
+   *     spec's "Changing a rate", rule 1, names (`docs/specs/jlvm.md`).
    */
-  val V2: IoCharges = IoCharges(
+  val V3: IoCharges = IoCharges(
     programByte = Gas(208),
     dataByte = Gas(49),
     inputRationalLimbs2 = Gas(5),
     literalExponent = Gas(6),
-    resultByte = Gas(27)
+    resultNode = Gas(25),
+    resultByte = Gas(2)
   )
 }

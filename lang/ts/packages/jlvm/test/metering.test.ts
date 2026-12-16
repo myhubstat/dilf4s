@@ -8,7 +8,7 @@
 import { ArrayValue, MapValue, Preview, Value, type Value as V } from "@kd5ujc/dilf4s-core";
 import { describe, expect, it } from "vitest";
 
-import { compared, sized, type GasSchedule } from "../src/gas.js";
+import { base, compared, sized, units, type GasSchedule } from "../src/gas.js";
 import { run } from "../src/machine.js";
 import { compile } from "../src/node.js";
 import {
@@ -17,7 +17,7 @@ import {
   messageOf,
   parse,
   parseValue,
-  SCHEDULE_V2,
+  SCHEDULE_V3,
   siteOf,
   toWire,
   type JlvmError,
@@ -26,11 +26,11 @@ import {
 import { expectOk } from "./vectors.js";
 
 /**
- * Schedule v2's operation costs without its input and result charges: these tests pin what the operations charge,
+ * Schedule v3's operation costs without its input and result charges: these tests pin what the operations charge,
  * which the inputs' and the result's charges (io-charges.test.ts, and the vectors) only add to. No published schedule
  * is this one, so the machine runs it directly, after the program is compiled.
  */
-const S: GasSchedule = { ...SCHEDULE_V2, io: undefined };
+const S: GasSchedule = { ...SCHEDULE_V3, io: undefined };
 
 const t = (s: string): V => expectOk(Value.text(s), "text");
 const int = (n: number | bigint): V => expectOk(Value.int(BigInt(n)), "an integer");
@@ -105,6 +105,34 @@ describe("metering", { timeout: 120_000 }, () => {
     expect(o.gasUsed).toBeGreaterThanOrEqual(S.costs["*"].perUnit * accumulators);
   });
 
+  it("walks pay per node and per unit of weight, merkle_verify's claim alone per node", () => {
+    const long = t("x".repeat(64_000));
+    const texts = arr(repeat(long, 3));
+    const rational = json("2.5");
+    const record = obj([["owner", t("0".repeat(42))], ["amount", int(7)]]);
+    // [value, nodes, weight]: a text is one node, a rational two, a map one per key; the rest is payload
+    const sizes: readonly (readonly [V, number, number])[] = [
+      [long, 1, 64_001],
+      [texts, 4, 192_004],
+      [rational, 2, 2],
+      [record, 5, 58],
+    ];
+    for (const [v, n, w] of sizes) expect([units("Nodes", v), units("Weight", v)], `${n.toString()} nodes`).toEqual([n, w]);
+    for (const op of ["==", "!=", "===", "!=="] as const) {
+      expect(sized(S, op, [long, long]), op).toBe(2 * (11 * 1 + 64_001));
+      expect(sized(S, op, [record, record]), op).toBe(2 * (11 * 5 + 58));
+    }
+    // in: 17 per node, 1 per unit of weight and 1 per element of each argument
+    expect(sized(S, "in", [long, texts])).toBe(17 * 1 + 64_001 + 1 + (17 * 4 + 192_004 + 3));
+    // unique and intersect: their per-element rate, 20 per node and 4 per unit of weight
+    expect(sized(S, "unique", [texts])).toBe(711 * 3 + 20 * 4 + 4 * 192_004);
+    expect(sized(S, "intersect", [texts, texts])).toBe(2 * (462 * 3 + 20 * 4 + 4 * 192_004));
+    // merkle_verify: the head and the proof 5 + 8 per unit of weight, the claim (argument 1) 5 per node and 8 per unit
+    const head = expectOk(Value.bytes(new Uint8Array(32)), "a head");
+    expect(sized(S, "merkle_verify", [head, texts, record])).toBe(13 * 33 + (5 * 4 + 8 * 192_004) + 13 * 58);
+    expect(base(S, "merkle_verify")).toBe(1000);
+  });
+
   it("min and max pay 1 per unit of the accumulator's weight for each comparison after the first", () => {
     // a wide rational stays the accumulator (the largest for max, the smallest for min): each operand after it adds its
     // literal, its size charge and one comparison, which pays the operation's own rate on it and not <'s rational rate
@@ -125,8 +153,8 @@ describe("metering", { timeout: 120_000 }, () => {
   });
 
   it("unique and intersect cost the same for colliding strings", () => {
-    // unique within the default limit; intersect keys both arrays of 2^13 strings, past it at its weight rate
-    const limited = (program: string, data: V): Outcome => evalLimit(program, data, 2 ** 25);
+    // both within the default limit: intersect keys both arrays of 2^13 strings, each string one node and 27 units of
+    // weight, about 9.7 million gas at schedule v3's rates (past the limit at schedule v2's 24 per unit of weight)
     const same = arr(colliding(13).map(t));
     const other = arr(control(13).map(t));
     const unique = '{"unique": {"var": "xs"}}';
@@ -134,9 +162,9 @@ describe("metering", { timeout: 120_000 }, () => {
     const u = evaluated(unique, obj([["xs", same]]));
     expect(Value.equals(valueOf(u), same)).toBe(true);
     expect(u.gasUsed).toBe(evaluated(unique, obj([["xs", other]])).gasUsed);
-    const i = limited(intersect, obj([["xs", same]]));
+    const i = evaluated(intersect, obj([["xs", same]]));
     expect(Value.equals(valueOf(i), json("true"))).toBe(true);
-    expect(i.gasUsed).toBe(limited(intersect, obj([["xs", other]])).gasUsed);
+    expect(i.gasUsed).toBe(evaluated(intersect, obj([["xs", other]])).gasUsed);
   });
 
   it("an array past the dedup bound is refused from its length, before any element is keyed", () => {

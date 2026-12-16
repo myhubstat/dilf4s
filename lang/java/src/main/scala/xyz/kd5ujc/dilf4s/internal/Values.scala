@@ -64,6 +64,7 @@ object Values {
     m.entries.toVector.map { case (k, v) => java.util.Map.entry(k, v) }.asJava
 
   def weight(v:  CanonicalValue): Long = v.weight
+  def nodes(v:   CanonicalValue): Long = v.nodes
   def depth(v:   CanonicalValue): Int = v.depth
   def inspect(v: CanonicalValue): String = CanonicalValue.inspect(v)
   def same(a:    CanonicalValue, b: CanonicalValue): Boolean = a == b

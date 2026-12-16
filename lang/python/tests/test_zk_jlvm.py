@@ -1,4 +1,4 @@
-"""`shared/vectors/zk_jlvm_v3.json` (docs/specs/zk-jlvm.md) through `dilf4s.jlvm`, as the reference's
+"""`shared/vectors/zk_jlvm_v4.json` (docs/specs/zk-jlvm.md) through `dilf4s.jlvm`, as the reference's
 `ZkJlvmVectorsSuite` runs it: each call's statement is the file's, `check_statement` accepts each call's public values
 and refuses each field changed, naming it, in its order, and a call the guest cannot read, or public values that are not
 a statement, are refused with their typed case."""
@@ -54,7 +54,7 @@ from dilf4s.jlvm import (
 from .support import Json, argument, load, ok, untyped
 from .support import mismatch as type_mismatch
 
-FILE: Final = load("zk_jlvm_v3.json")
+FILE: Final = load("zk_jlvm_v4.json")
 
 CALLS: Final = (
     "contract multisig_wallet: 2 of 3 owners sign",

@@ -25,7 +25,7 @@ object FixtureFailureSuite extends FunSuite {
   private def outcome(fields: (String, Json)*): Json = Json.obj("outcome" -> Json.obj(fields*))
 
   /**
-   * Errors as jlvm_v3.json writes them, copied from its cases "metakit AllOperatorsComparisonSuite: let: object form
+   * Errors as jlvm_v4.json writes them, copied from its cases "metakit AllOperatorsComparisonSuite: let: object form
    * references outer scope" and "contract erc721: mint with too little gas"; `kind` names the error's kind.
    */
   private val typeError: Json = Json.obj(

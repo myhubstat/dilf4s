@@ -1,4 +1,4 @@
-"""`shared/vectors/jlvm_v3.json` through the Python API, as the reference's `JlvmVectors.run` runs it.
+"""`shared/vectors/jlvm_v4.json` through the Python API, as the reference's `JlvmVectors.run` runs it.
 
 Each case: parse the host bindings (the first failure is the outcome, with no gas), add the bindings built with shared
 parts, then evaluate the program and the data as the case gives them (text, or `programCbor` and `dataCbor`), which the
@@ -51,14 +51,16 @@ from tests.support import VECTORS as VECTOR_DIR
 from tests.support import Json, Mismatch, argument, built, err, failures, load, ok, untyped, wire
 from tests.support import mismatch as type_mismatch
 
-VECTORS: Final = load("jlvm_v3.json")
+VECTORS: Final = load("jlvm_v4.json")
 
 PROGRAM_BYTE: Final = 208
-"""Schedule v2's charge per byte of a program (jlvm.md section 7)."""
+"""Schedule v3's charge per byte of a program (jlvm.md section 7)."""
 DATA_BYTE: Final = 49
-"""Schedule v2's charge per byte of data."""
-RESULT_BYTE: Final = 27
-"""Schedule v2's charge per byte of a result's encoding."""
+"""Schedule v3's charge per byte of data."""
+RESULT_NODE: Final = 25
+"""Schedule v3's charge per node of a result."""
+RESULT_BYTE: Final = 2
+"""Schedule v3's charge per byte of a result's encoding."""
 
 
 def failed(error: JlvmError | TypeMismatch) -> Outcome:
@@ -142,7 +144,7 @@ def test_every_case_gives_its_outcome_gas_and_warnings() -> None:
 
 
 def test_the_file_is_the_version_and_schedule_this_sdk_runs() -> None:
-    assert VECTORS["version"] == 3, "vector version"
+    assert VECTORS["version"] == 4, "vector version"
     assert VECTORS["language"] == jlvm.VERSION, "language version"
     assert VECTORS["schedule"] == jlvm.GAS_SCHEDULE, "gas schedule"
 
@@ -497,9 +499,9 @@ def test_a_gas_limit_outside_its_range_is_limit_through_both_entry_points() -> N
     c = ok(jlvm.compile(p), "compile")
     data = ok(parse_value("null"), "data")
     assert jlvm.MAX_GAS_LIMIT == 2**53 - 1, "the largest limit"
-    # the operations' 148, the program's encoding and the one-byte data and result at their rates: a compiled program
-    # is charged its basis again, the same as the program it was compiled from
-    charged = 148 + PROGRAM_BYTE * len(ok(p.encode(), "encode")) + DATA_BYTE * 1 + RESULT_BYTE * 1
+    # the operations' 148, the program's encoding, the one-byte data and the one-node, one-byte result at their rates:
+    # a compiled program is charged its basis again, the same as the program it was compiled from
+    charged = 148 + PROGRAM_BYTE * len(ok(p.encode(), "encode")) + DATA_BYTE * 1 + RESULT_NODE * 1 + RESULT_BYTE * 1
     assert charged == 7712, "the program's encoding is 36 bytes"
     for target in (p, c):
         at_max = ok(evaluate(target, data, None, jlvm.MAX_GAS_LIMIT), "at the maximum")

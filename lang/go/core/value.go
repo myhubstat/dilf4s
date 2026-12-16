@@ -82,6 +82,7 @@ type node struct {
 	vals   []Value
 	depth  int
 	weight uint64
+	nodes  uint64
 }
 
 // addWeight is a + b, saturating at MaxWeight.
@@ -100,10 +101,10 @@ func sizedWeight(n int) uint64 { return addWeight(1, uint64(n)) }
 func Null() Value { return Value{} }
 
 // Bool is the boolean b.
-func Bool(b bool) Value { return Value{&node{kind: KindBool, b: b, weight: 1}} }
+func Bool(b bool) Value { return Value{&node{kind: KindBool, b: b, weight: 1, nodes: 1}} }
 
 // IntValue is the integer i: every Int is within MaxIntegerBits.
-func IntValue(i Int) Value { return Value{&node{kind: KindInt, num: i, weight: i.weight()}} }
+func IntValue(i Int) Value { return Value{&node{kind: KindInt, num: i, weight: i.weight(), nodes: 1}} }
 
 // Int64 is the integer n.
 func Int64(n int64) Value { return IntValue(IntOf(n)) }
@@ -131,7 +132,7 @@ func Text(s string) (Value, error) {
 
 // textOf is the text s, which is well-formed UTF-8.
 func textOf(s string) Value {
-	return Value{&node{kind: KindText, text: s, weight: sizedWeight(len(s))}}
+	return Value{&node{kind: KindText, text: s, weight: sizedWeight(len(s)), nodes: 1}}
 }
 
 // invalidUTF8 is the offset of the first byte of s that does not start a well-formed UTF-8 sequence, if any.
@@ -157,7 +158,7 @@ func bytesOf(b []byte) Value {
 	if b == nil {
 		b = []byte{}
 	}
-	return Value{&node{kind: KindBytes, bytes: b, weight: sizedWeight(len(b))}}
+	return Value{&node{kind: KindBytes, bytes: b, weight: sizedWeight(len(b)), nodes: 1}}
 }
 
 // Array is the array of items (the slice is copied), or CanonicalErrorDepthExceeded past MaxDepth.
@@ -165,10 +166,11 @@ func Array(items ...Value) (Value, error) { return arrayOf(slices.Clone(items)) 
 
 // arrayOf is the array of items, which this package made and gives to no one.
 func arrayOf(items []Value) (Value, CanonicalError) {
-	depth, weight := 0, uint64(1)
+	depth, weight, nodes := 0, uint64(1), uint64(1)
 	for _, v := range items {
 		depth = max(depth, v.Depth())
 		weight = addWeight(weight, v.Weight())
+		nodes = addWeight(nodes, v.Nodes())
 	}
 	if depth+1 > MaxDepth {
 		return Value{}, depthExceeded()
@@ -176,7 +178,7 @@ func arrayOf(items []Value) (Value, CanonicalError) {
 	if items == nil {
 		items = []Value{}
 	}
-	return Value{&node{kind: KindArray, items: items, depth: depth + 1, weight: weight}}, nil
+	return Value{&node{kind: KindArray, items: items, depth: depth + 1, weight: weight, nodes: nodes}}, nil
 }
 
 func depthExceeded() CanonicalError { return CanonicalErrorDepthExceeded{Limit: MaxDepth} }
@@ -217,10 +219,11 @@ func Map(entries ...Entry) (Value, error) {
 // mapOfSorted is the map of keys (unique, well-formed and in canonical order) to vals (none null), which this package
 // made and gives to no one.
 func mapOfSorted(keys []string, vals []Value) (Value, CanonicalError) {
-	depth, weight := 0, uint64(1)
+	depth, weight, nodes := 0, uint64(1), uint64(1)
 	for i, v := range vals {
 		depth = max(depth, v.Depth())
 		weight = addWeight(weight, addWeight(sizedWeight(len(keys[i])), v.Weight()))
+		nodes = addWeight(nodes, addWeight(1, v.Nodes()))
 	}
 	if depth+1 > MaxDepth {
 		return Value{}, depthExceeded()
@@ -228,7 +231,7 @@ func mapOfSorted(keys []string, vals []Value) (Value, CanonicalError) {
 	if keys == nil {
 		keys, vals = []string{}, []Value{}
 	}
-	return Value{&node{kind: KindMap, keys: keys, vals: vals, depth: depth + 1, weight: weight}}, nil
+	return Value{&node{kind: KindMap, keys: keys, vals: vals, depth: depth + 1, weight: weight, nodes: nodes}}, nil
 }
 
 // canonicalKeyOrder is the order of keys in an encoded map: their encodings compared bytewise (RFC 8949 section
@@ -278,6 +281,17 @@ func (v Value) Weight() uint64 {
 		return 1
 	}
 	return v.n.weight
+}
+
+// Nodes is the number of nodes in the value, as the reference's CanonicalValue.nodes: one for null, a boolean, an
+// integer, a text or a byte string, two for a rational, one plus its items' for an array, and one plus one per key and
+// its value's for a map. A shared part counts every time it occurs; it saturates at MaxWeight and never exceeds
+// Weight. O(1): cached.
+func (v Value) Nodes() uint64 {
+	if v.n == nil {
+		return 1
+	}
+	return v.n.nodes
 }
 
 // AsBool is the boolean, if v is one.

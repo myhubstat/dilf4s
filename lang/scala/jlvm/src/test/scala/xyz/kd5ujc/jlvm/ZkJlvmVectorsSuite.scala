@@ -24,7 +24,7 @@ import scodec.bits.ByteVector
 import weaver.{Expectations, IOSuite}
 
 /**
- * shared/vectors/zk_jlvm_v3.json (docs/specs/zk-jlvm.md) against the reference: each call's statement, computed from
+ * shared/vectors/zk_jlvm_v4.json (docs/specs/zk-jlvm.md) against the reference: each call's statement, computed from
  * its texts by [[ProvedCall.statement]], is the file's, and its public values are that statement's canonical CBOR
  * (through the generated codec); [[ProvedCall.checkStatement]] accepts each call's public values and refuses each field
  * changed, naming it, in its order. Each pinned SP1 Groth16 proof verifies through the JLVM's own `groth16_verify` under
@@ -84,7 +84,7 @@ object ZkJlvmVectorsSuite extends IOSuite {
 
   type Res = (Jlvm, File)
 
-  private val path = Paths.get("shared", "vectors", "zk_jlvm_v3.json")
+  private val path = Paths.get("shared", "vectors", "zk_jlvm_v4.json")
 
   def sharedResource: Resource[IO, Res] =
     Resource.eval(

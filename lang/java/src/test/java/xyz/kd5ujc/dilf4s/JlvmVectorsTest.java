@@ -28,7 +28,7 @@ import xyz.kd5ujc.dilf4s.error.RenderError;
 import xyz.kd5ujc.dilf4s.error.ZkError;
 
 /**
- * {@code shared/vectors/jlvm_v3.json} through the Java API: every case evaluated by {@link Jlvm#evaluate} on the
+ * {@code shared/vectors/jlvm_v4.json} through the Java API: every case evaluated by {@link Jlvm#evaluate} on the
  * loaded backends, its outcome (the value's CBOR and JSON surface, or the refusal whole), gas and warnings exactly as
  * the vector has them; and every alias and decoding row, a refused one's error whole. The binding's BN254 engine is
  * gnark, whose own refusal ({@code Backend}) no row holds (conformance.md section 6): its one row is accounted for by
@@ -40,7 +40,7 @@ public class JlvmVectorsTest {
 
   @BeforeAll
   static void load() throws IOException {
-    vectors = file("jlvm_v3.json");
+    vectors = file("jlvm_v4.json");
   }
 
   @Test

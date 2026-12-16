@@ -11,7 +11,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { Bindings, evaluate, MAX_GAS_LIMIT, MAX_RESULT_WEIGHT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, PROGRAM_TAG, toWire, type JlvmError, type JlvmWireError } from "../src/index.js";
-import { DEFAULT_GAS_LIMIT, GAS_CAP, SCHEDULE_V2 } from "../src/gas.js";
+import { DEFAULT_GAS_LIMIT, GAS_CAP, SCHEDULE_V3 } from "../src/gas.js";
 import { run } from "../src/machine.js";
 import { compile } from "../src/node.js";
 import { built, expectErr, expectOk, hex, loadVectors } from "./vectors.js";
@@ -130,7 +130,7 @@ describe("the JLVM's errors are typed", () => {
 
 const NO_DATA: Value = expectOk(parseValue("{}"), "data");
 
-const VECTORS = loadVectors("jlvm_v3.json", models.jlvmVectors.JlvmVectors);
+const VECTORS = loadVectors("jlvm_v4.json", models.jlvmVectors.JlvmVectors);
 
 /** The error the shared vector `name` fails with, run as the conformance suite runs it. */
 function vector(name: string): JlvmError {
@@ -417,7 +417,7 @@ describe("toWire and messageOf are total: what is not a JLVM error is NOT_A_JLVM
 
   it("reads an evaluation the meter stopped at its saturation, 2^53, as the error it is", () => {
     const node = expectOk(compile(expectOk(parse("1"), "parses")), "compiles");
-    const saturated = run({ ...SCHEDULE_V2, literal: GAS_CAP }, node, NO_DATA, undefined, DEFAULT_GAS_LIMIT, 0).result;
+    const saturated = run({ ...SCHEDULE_V3, literal: GAS_CAP }, node, NO_DATA, undefined, DEFAULT_GAS_LIMIT, 0).result;
     expect(saturated).toStrictEqual({ ok: false, error: { kind: "OutOfGas", required: GAS_CAP, available: DEFAULT_GAS_LIMIT } });
     const e = expectErr(saturated, "out of gas");
     expect(toWire(e)).toStrictEqual({ kind: "OutOfGas", available: DEFAULT_GAS_LIMIT });

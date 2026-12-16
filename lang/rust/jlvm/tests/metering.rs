@@ -19,10 +19,10 @@ use dilf4s_jlvm::{
     parse_value,
 };
 
-/// Schedule v2's operation costs without its input and result charges: these tests pin what the operations charge,
+/// Schedule v3's operation costs without its input and result charges: these tests pin what the operations charge,
 /// which the inputs' and the result's charges (`io_charges.rs` and the vectors) only add to.
 const S: GasSchedule = {
-    let mut s = GasSchedule::V2;
+    let mut s = GasSchedule::V3;
     s.io = None;
     s
 };
@@ -155,6 +155,48 @@ fn min_and_max_pay_one_per_unit_of_the_accumulators_weight_for_each_comparison_a
     assert_eq!(run("max", 3) - run("max", 2), step(Op::Max, &largest));
     assert_eq!(run("min", 3) - run("min", 2), step(Op::Min, &smallest));
     assert_eq!(run("max", 1) - run("max", 0), S.literal.value() + S.sized(Op::Max, [&int(1)]).value());
+}
+
+/// Schedule v3's walks (jlvm.md section 7, "Walks"): each argument pays per node at the slowest layout and per unit of
+/// weight for its payload, so a value without payload pays the sum of the two per node, schedule v2's rate per unit of
+/// weight, and a text's bytes pay the weight rate alone. `merkle_verify` charges its claim (argument 1) so, and its head
+/// and proof at the sum per unit of weight.
+#[test]
+fn walks_pay_per_node_and_per_unit_of_weight() {
+    let long = t(&"x".repeat(64_000));
+    let short = t("x");
+    let tree = arr(vec![int(1), arr(vec![int(2), int(3)])]);
+    let record = obj(vec![("owner", t(&"a".repeat(42))), ("amount", int(7))]);
+    let texts = arr(vec![short.clone(); 16]);
+    assert_eq!((long.nodes(), long.weight()), (1, 64_001));
+    assert_eq!((short.nodes(), short.weight()), (1, 2));
+    assert_eq!((tree.nodes(), tree.weight()), (5, 5));
+    assert_eq!((texts.nodes(), texts.weight()), (17, 33));
+    assert_eq!(record.nodes(), 5);
+    let walk = |v: &Value, per_node: u64, per_weight: u64| per_node * v.nodes() + per_weight * v.weight();
+    for op in [Op::Eq, Op::Ne, Op::StrictEq, Op::StrictNe] {
+        assert_eq!(S.sized(op, [&long, &long]).value(), 2 * (11 + 64_001), "{op:?}: a text's bytes pay 1 each");
+        assert_eq!(S.sized(op, [&tree, &tree]).value(), 2 * 12 * 5, "{op:?}: without payload, 12 a node");
+        assert_eq!(S.sized(op, [&record, &tree]).value(), walk(&record, 11, 1) + walk(&tree, 11, 1), "{op:?}");
+    }
+    assert_eq!(S.sized(Op::In, [&short, &texts]).value(), (17 + 2 + 1) + (17 * 17 + 33 + 16), "in");
+    assert_eq!(S.sized(Op::In, [&long, &long]).value(), 2 * (17 + 64_001 + 1), "in, text in text");
+    assert_eq!(S.sized(Op::Unique, [&texts]).value(), 711 * 16 + 20 * 17 + 4 * 33, "unique");
+    assert_eq!(
+        S.sized(Op::Intersect, [&texts, &tree]).value(),
+        (462 * 16 + 20 * 17 + 4 * 33) + (462 * 2 + 20 * 5 + 4 * 5),
+        "intersect"
+    );
+    let (head, proof) = (obj(vec![("root", t("r")), ("size", int(1))]), arr(vec![]));
+    assert_eq!(
+        S.sized(Op::MerkleVerify, [&head, &record, &proof]).value(),
+        13 * head.weight() + walk(&record, 5, 8) + 13 * proof.weight(),
+        "merkle_verify: the claim per node and per unit of weight, the head and the proof per unit of weight"
+    );
+    // in an evaluation: two equal texts 63,999 bytes longer cost that many units of weight more, and no more nodes
+    let run =
+        |v: &Value| gas(&eval(r#"{"==":[{"var":"a"},{"var":"b"}]}"#, &obj(vec![("a", v.clone()), ("b", v.clone())])));
+    assert_eq!(run(&long) - run(&short), 2 * 63_999);
 }
 
 // ---- 3. unique and intersect

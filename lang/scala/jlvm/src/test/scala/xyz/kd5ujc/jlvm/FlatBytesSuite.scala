@@ -32,11 +32,11 @@ object FlatBytesSuite extends IOSuite {
   private def obj(kvs:  (String, CanonicalValue)*): CanonicalValue = get(CanonicalValue.map(kvs.toVector))
 
   /**
-   * Evaluated on schedule v2's operation costs without its input and result charges: the depth a program reaches is
+   * Evaluated on schedule v3's operation costs without its input and result charges: the depth a program reaches is
    * what its operations' charges allow, the same for a result of one byte or of thousands.
    */
   private def eval(jlvm: Jlvm, json: String, data: CanonicalValue): Outcome =
-    jlvm.evaluate(get(Parser.parse(json)), data, Map.empty, Config(schedule = GasSchedule.V2.copy(io = None)))
+    jlvm.evaluate(get(Parser.parse(json)), data, Map.empty, Config(schedule = GasSchedule.V3.copy(io = None)))
 
   private val one: CanonicalValue = CBytes(ByteVector(1))
 

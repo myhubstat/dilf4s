@@ -8,7 +8,7 @@ import { ArrayValue, MapValue, models, Value, type Value as V } from "@kd5ujc/di
 import { treeStats, unsharedNodes } from "@kd5ujc/dilf4s-core/internal";
 import { describe, expect, it } from "vitest";
 
-import { Bindings, Compiled, compile, evaluate, fromCanonical, IO_CHARGES_V2, MAX_GAS_LIMIT, parse, Program } from "../src/index.js";
+import { Bindings, Compiled, compile, evaluate, fromCanonical, IO_CHARGES_V3, MAX_GAS_LIMIT, parse, Program } from "../src/index.js";
 import { expectErr, expectOk } from "./vectors.js";
 
 const int = (n: number): V => expectOk(Value.int(BigInt(n)), "an integer");
@@ -160,8 +160,8 @@ describe("updating a host map", { timeout: 120_000 }, () => {
     const lengthOf = expectOk(parse('{"length": {"unset": [{"var": "$h"}, "huge"]}}'), "p");
     const length = expectOk(evaluate(lengthOf, Value.null, { env }), "evaluates");
     expect(length.result).toEqual({ ok: true, value: int(1) });
-    // the run's gas, past the program's encoding and the one-byte data and result
-    const io = IO_CHARGES_V2.programByte * expectOk(lengthOf.encode(), "encodes").length + IO_CHARGES_V2.dataByte + IO_CHARGES_V2.resultByte;
+    // the run's gas, past the program's encoding, the one-byte data and the one-node, one-byte result
+    const io = IO_CHARGES_V3.programByte * expectOk(lengthOf.encode(), "encodes").length + IO_CHARGES_V3.dataByte + IO_CHARGES_V3.resultNode + IO_CHARGES_V3.resultByte;
     expect(length.gasUsed - io).toBeLessThan(1000);
   });
 });

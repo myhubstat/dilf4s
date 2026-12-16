@@ -44,7 +44,7 @@ it occupies.
 | Values | `Value` (builders and accessors), `Cbor` (canonical CBOR), `Json` (the JSON mapping), `Hashing` (the seven hashes, digests, domain tags, tagged and content hashes, `expand_message_xmd`), `ValueCommitment` |
 | Signing | `Ed25519` (ZIP-215, RFC 8032 strict, libsodium), `P256`, `Ristretto255`, `Icarus` (Ed25519-BIP32), `Ecrecover`, `Signing` (key pairs, SLIP-10, derivation paths), `Bip39`, `Vrf` (TAI, ELL2, draft-03), `Kes` (dilf4s sum and product, Cardano sum), `Sigma`; on `Backends`: `Secp256k1` (ECDSA, BIP-340, tagged Schnorr, BIP-32) and `Bls` (BLS12-381, aggregation, proofs of possession, EIP-2333) |
 | Proofs | `Merkle` (dilf4s and RFC 6962), `Trie`, `VersionedTrie`, `Poseidon`, `Zk` (BN254 and SP1's Groth16) |
-| JLVM | `Jlvm`: parse and render the surface, the canonical form and its CBOR, the program id, compile (a program, or a `Jlvm.Input`, text or canonical CBOR, read within a gas limit), the JSON surface of values; on `Backends` (`Backends.load()`): `evaluate` of a program, a compiled program or an `Input` on data or an `Input`, each charged as given (gas schedule 2), with gas and bindings, to an `Outcome` (a value or a refusal with its kind, op and cause, the gas used and the warnings) |
+| JLVM | `Jlvm`: parse and render the surface, the canonical form and its CBOR, the program id, compile (a program, or a `Jlvm.Input`, text or canonical CBOR, read within a gas limit), the JSON surface of values; on `Backends` (`Backends.load()`): `evaluate` of a program, a compiled program or an `Input` on data or an `Input`, each charged as given (gas schedule 3), with gas and bindings, to an `Outcome` (a value or a refusal with its kind, op and cause, the gas used and the warnings) |
 
 ## The native backends
 
@@ -160,7 +160,7 @@ switch (parsed) {
 `tools/sbt javaApi/test` runs the JUnit Jupiter suites (`sbt-jupiter-interface`), each in a fresh JVM of its own at a 1 MB
 thread stack, so no suite is warmed by another; `DeepInputTest` runs the deepest inputs first, cold. They read the shared vectors through this API: all of `canonical_encoding_v3.json` but its `typedMaps`, a typed
 text-keyed map's rows, which no entry point here takes (each is left out by exact name, its whole outcome asserted);
-all of `jlvm_v3.json`
+all of `jlvm_v4.json`
 (every case evaluated, with its exact outcome, gas and warnings; the aliases; the decodings); and the signing, VRF,
 KES, sigma, Merkle, trie, versioned trie, Poseidon and BN254/SP1 files. Three more suites scan the public API by
 reflection (no foreign type, every family sealed), call every method and record constructor with nulls (no throw),

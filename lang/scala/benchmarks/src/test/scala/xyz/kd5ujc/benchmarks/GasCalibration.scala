@@ -14,7 +14,7 @@ import xyz.kd5ujc.numerics.Ratio
 import scodec.bits.ByteVector
 
 /**
- * A quick, single-process look at JLVM gas schedule v2 against wall-clock time, at a nominal [[Rate]] gas per
+ * A quick, single-process look at JLVM gas schedule v3 against wall-clock time, at a nominal [[Rate]] gas per
  * microsecond. The schedule is priced by [[GasRatios]] instead (ratios to the `secp256k1_verify` anchor on both node
  * backends, docs/specs/jlvm.md §7): absolute rates drift with the machine and its clock, ratios do not. What remains
  * useful here is the shape of a fit (every operation timed through `Jlvm.evaluate` at a small and a large argument size,
@@ -27,8 +27,8 @@ object GasCalibration extends IOApp {
 
   val Rate: Double = 150.0
 
-  /** Schedule v2's operation charges alone: the cases time evaluations of compiled programs, never an input's read. */
-  private val schedule = GasSchedule.V2.copy(io = None)
+  /** Schedule v3's operation charges alone: the cases time evaluations of compiled programs, never an input's read. */
+  private val schedule = GasSchedule.V3.copy(io = None)
   private val unlimited = Config(limit = GasLimit.Max, schedule = schedule)
 
   private def get[E <: FixtureFailure.Cause, A](e: Either[E, A]): A = FixtureFailure.get(e)
@@ -91,9 +91,6 @@ object GasCalibration extends IOApp {
       math.max(x - b, 0.0)
     )
   }
-
-  private def units(op: Op, args: Vector[CanonicalValue]): Long =
-    args.zipWithIndex.foldLeft(0L) { case (n, (v, i)) => n + GasSchedule.units(schedule.cost(op).rate(i).unit, v) }
 
   private def charged(op: Op, args: Vector[CanonicalValue]): Long = (schedule.cost(op).base + schedule.sized(op, args)).value
 
@@ -180,13 +177,27 @@ object GasCalibration extends IOApp {
       n + l * l
     }
 
+  private def shownTerm(t: CalibrationFit.Term): String = t match {
+    case CalibrationFit.Term.Sized(rate, _, _) => rate.unit.toString
+    case _: CalibrationFit.Term.Searched       => "search"
+    case _: CalibrationFit.Term.Merged         => "merge"
+  }
+
+  /** The case's fit ([[CalibrationFit]]): a slope only for the one term whose units differ between its sizes. */
   private def fit(jlvm: Jlvm, c: Case): IO[String] =
     (opTime(jlvm, c.op, c.small), opTime(jlvm, c.op, c.large)).mapN { (ts, tl) =>
-      val (us, ul) = (units(c.op, c.small), units(c.op, c.large))
-      val per = if (ul > us) math.max((tl - ts) * Rate / (ul - us), 0.0) else 0.0
-      val base = math.max(ts * Rate - per * us, 0.0)
       val cost = schedule.cost(c.op)
-      f"${c.op.wire}%-12s suggest c(${math.round(base)}%7d, ${math.round(per)}%5d, ${cost.unit}%-8s) now c(${cost.base.value}%6d, ${cost.perUnit.value}%4d)" +
+      val shown = CalibrationFit.fit(CalibrationFit.terms(cost, c.small, c.large), ts, tl, Rate) match {
+        case Fit.Flat(base) => f"flat    c(${math.round(base)}%7d)"
+        case Fit.Slope(CalibrationFit.Term.Sized(rate, _, _), base, per) =>
+          f"suggest c(${math.round(base)}%7d, ${math.round(per)}%5d, ${rate.unit}%-8s) now ${rate.perUnit.value}%4d"
+        case Fit.Slope(CalibrationFit.Term.Searched(s, _, _), base, per) =>
+          f"search  c(${math.round(base)}%7d) at ${per}%.2f a scheduled gas: now ${s.perLevel.value} a level, ${s.perBlock.value} a block"
+        case Fit.Slope(CalibrationFit.Term.Merged(m, _, _), base, per) =>
+          f"merge   c(${math.round(base)}%7d) at ${per}%.2f a scheduled gas: now ${m.perLevel.value} a level, ${m.perBlock.value} a block"
+        case Fit.Underdetermined(varying) => s"underdetermined: ${varying.map(shownTerm).mkString(", ")} vary together"
+      }
+      f"${c.op.wire}%-12s $shown, base now ${cost.base.value}%6d" +
       f"  ${ts}%9.2f us / ${tl}%10.2f us  charged ${charged(c.op, c.small)}%7d / ${charged(c.op, c.large)}%9d  ${c.note}"
     }
 

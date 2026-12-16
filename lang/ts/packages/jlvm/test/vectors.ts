@@ -151,7 +151,7 @@ function given(text: string, hex: string | undefined, what: string): Input {
 }
 
 /**
- * A `jlvm_v3.json` case run as the reference's `JlvmVectors.run` runs it: the first binding's parse failure, in
+ * A `jlvm_v4.json` case run as the reference's `JlvmVectors.run` runs it: the first binding's parse failure, in
  * code-point order of their names (`jlvm-vectors.cddl` `env`), is the outcome, with no gas; else the bindings built
  * with shared parts are added and the program and the data, as given (text, or `programCbor` and `dataCbor`), are
  * evaluated with the case's gas limit, or `defaultLimit` when it has none.

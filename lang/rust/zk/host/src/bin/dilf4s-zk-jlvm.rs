@@ -7,10 +7,10 @@
 //! dilf4s-zk-jlvm vector [--proof NAME=FILE]... [--check]
 //! ```
 //!
-//! A call is a row of `zk_jlvm_v3.json` by name (`--case`), or a JSON file `{"program": text, "data": text, "env":
-//! {name: text}, "gasLimit": n}`, each text JLVM surface as `jlvm_v3.json` holds it; the host parses the texts and
+//! A call is a row of `zk_jlvm_v4.json` by name (`--case`), or a JSON file `{"program": text, "data": text, "env":
+//! {name: text}, "gasLimit": n}`, each text JLVM surface as `jlvm_v4.json` holds it; the host parses the texts and
 //! writes the guest's stdin in canonical form (`Call::of_surface`). `prove` uses the CUDA prover when
-//! built with the `cuda` feature, unless `--cpu`; `vector` rewrites `shared/vectors/zk_jlvm_v3.json`, taking each
+//! built with the `cuda` feature, unless `--cpu`; `vector` rewrites `shared/vectors/zk_jlvm_v4.json`, taking each
 //! `--proof` file (`proof-groth16.bin` from `prove`) for the call it names, or with `--check` only compares.
 //!
 //! The command line is parsed once, into typed values ([`Invocation`]): a word that is no flag of the command, a flag
@@ -173,7 +173,7 @@ enum Usage {
     TwoProofs(String),
 }
 
-/// A call to run: a row of `zk_jlvm_v3.json` by its name, or a call file.
+/// A call to run: a row of `zk_jlvm_v4.json` by its name, or a call file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CallSource {
     /// `--case NAME`.

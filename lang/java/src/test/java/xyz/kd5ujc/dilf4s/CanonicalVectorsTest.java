@@ -92,8 +92,33 @@ public class CanonicalVectorsTest {
         assertEquals(str(r, "contentHash"), contentHash(v), "the content hash of " + text);
         assertEquals(v, cbor(str(r, "cbor")), "the CBOR of " + text + " reads back");
         assertEquals(str(r, "render"), ok(Json.render(v), text), "the rendering of " + text);
+        assertNodes(v, cbor(str(r, "cbor")), text);
       }
     });
+  }
+
+  /**
+   * The node count's definition, walked through the public API: 1 a scalar, 2 a rational, 1 and its items an array, 1
+   * and, for each key, 1 and its value a map. The vectors' values are far from saturating it.
+   */
+  private static long referenceNodes(Value v) {
+    return switch (v) {
+      case Value.Null n -> 1L;
+      case Value.Bool b -> 1L;
+      case Value.Int i -> 1L;
+      case Value.Rational q -> 2L;
+      case Value.Text t -> 1L;
+      case Value.Bytes b -> 1L;
+      case Value.Array a -> 1L + a.items().stream().mapToLong(CanonicalVectorsTest::referenceNodes).sum();
+      case Value.Map m -> 1L + m.entries().values().stream().mapToLong(x -> 1L + referenceNodes(x)).sum();
+    };
+  }
+
+  /** A value's node count is the definition's, at most its weight, and the same read back from its CBOR. */
+  private static void assertNodes(Value v, Value decoded, String name) {
+    assertEquals(referenceNodes(v), v.nodes(), "the node count of " + name);
+    assertTrue(v.nodes() <= v.weight(), "the node count of " + name + " is at most its weight");
+    assertEquals(v.nodes(), decoded.nodes(), "the node count of " + name + " read back");
   }
 
   private static Labels.LimitEncoding encoding(Value.Map r) {
@@ -122,6 +147,7 @@ public class CanonicalVectorsTest {
       final Value v = cbor(str(r, "cbor"));
       assertEquals(str(r, "cbor"), hex(ok(Cbor.encode(v), "encode")), str(r, "value"));
       assertEquals(str(r, "contentHash"), contentHash(v), str(r, "value"));
+      assertNodes(v, cbor(hex(ok(Cbor.encode(v), "encode"))), str(r, "value"));
     });
   }
 

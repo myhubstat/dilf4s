@@ -10,13 +10,13 @@ import xyz.kd5ujc.test.FixtureFault
 import weaver.SimpleIOSuite
 
 /**
- * Schedule v2's input and result charges as docs/specs/jlvm.md §7 states them, between two markers: [[IoChargesSuite]]
+ * Schedule v3's input and result charges as docs/specs/jlvm.md §7 states them, between two markers: [[IoChargesSuite]]
  * fails when they are stale. Regenerate with `tools/sbt "jlvm/Test/runMain xyz.kd5ujc.jlvm.IoChargesGen"`. Rust's
  * `io_charges` test and TypeScript's `io-charges.test.ts` render the same line from their own constants.
  */
 object IoChargesTable {
 
-  val Begin: String = "<!-- io-charges: generated from IoCharges.V2 by IoChargesGen; do not edit -->"
+  val Begin: String = "<!-- io-charges: generated from IoCharges.V3 by IoChargesGen; do not edit -->"
   val End: String = "<!-- io-charges: end -->"
 
   def render(io: IoCharges): String = {
@@ -25,12 +25,13 @@ object IoChargesTable {
       "dataByte"            -> io.dataByte,
       "inputRationalLimbs2" -> io.inputRationalLimbs2,
       "literalExponent"     -> io.literalExponent,
+      "resultNode"          -> io.resultNode,
       "resultByte"          -> io.resultByte
     )
     List(
       Begin,
       "",
-      "Schedule v2, inputs and results: " + rates.map { case (k, g) => s"`$k` ${g.value}" }.mkString(", ") + ".",
+      "Schedule v3, inputs and results: " + rates.map { case (k, g) => s"`$k` ${g.value}" }.mkString(", ") + ".",
       "",
       End
     ).mkString("\n")
@@ -45,7 +46,7 @@ object IoChargesTable {
 object IoChargesGen extends IOApp {
   def run(args: List[String]): IO[ExitCode] =
     GasTable.read.flatMap { spec =>
-      IO.fromOption(IoChargesTable.replaced(spec, IoChargesTable.render(IoCharges.V2)))(
+      IO.fromOption(IoChargesTable.replaced(spec, IoChargesTable.render(IoCharges.V3)))(
         FixtureFault.Absent(s"io-charges markers in ${GasTable.path}")
       ).flatMap(s => IO.blocking(Files.write(GasTable.path, s.getBytes(UTF_8))))
     }.as(ExitCode.Success)
@@ -53,10 +54,10 @@ object IoChargesGen extends IOApp {
 
 object IoChargesSuite extends SimpleIOSuite {
 
-  test("the spec's input and result charges are IoCharges.V2") {
+  test("the spec's input and result charges are IoCharges.V3") {
     GasTable.read.map { spec =>
       expect(
-        IoChargesTable.replaced(spec, IoChargesTable.render(IoCharges.V2)).contains(spec),
+        IoChargesTable.replaced(spec, IoChargesTable.render(IoCharges.V3)).contains(spec),
         s"${GasTable.path}'s io-charges block is stale; regenerate with: tools/sbt \"jlvm/Test/runMain xyz.kd5ujc.jlvm.IoChargesGen\""
       )
     }
@@ -64,12 +65,12 @@ object IoChargesSuite extends SimpleIOSuite {
 
   pureTest("a program pays programByte per byte, and the data dataByte per byte") {
     expect
-      .eql(0L, IoCharges.V2.program(0L).value)
-      .and(expect.eql(208L * 4096L, IoCharges.V2.program(4096L).value))
-      .and(expect.eql(Gas.Max.value, IoCharges.V2.program(Long.MaxValue).value))
-      .and(expect.eql(0L, IoCharges.V2.data(0L).value))
-      .and(expect.eql(49L * 4096L, IoCharges.V2.data(4096L).value))
-      .and(expect.eql(Gas.Max.value, IoCharges.V2.data(Long.MaxValue).value))
+      .eql(0L, IoCharges.V3.program(0L).value)
+      .and(expect.eql(208L * 4096L, IoCharges.V3.program(4096L).value))
+      .and(expect.eql(Gas.Max.value, IoCharges.V3.program(Long.MaxValue).value))
+      .and(expect.eql(0L, IoCharges.V3.data(0L).value))
+      .and(expect.eql(49L * 4096L, IoCharges.V3.data(4096L).value))
+      .and(expect.eql(Gas.Max.value, IoCharges.V3.data(Long.MaxValue).value))
   }
 
   pureTest("a rational pays per unit of its squared limbs: gcd limbs, none for a head's part, a bignum's rounded up") {
@@ -95,28 +96,29 @@ object IoChargesSuite extends SimpleIOSuite {
       (4160L, 4160L, 1048L),
       (-1L, -8L, 8L)
     )
-    edges.map { case (n, d, limbs) => expect.same((n, d, 5L * limbs * limbs), (n, d, IoCharges.V2.rational(n, d).value)) }
+    edges.map { case (n, d, limbs) => expect.same((n, d, 5L * limbs * limbs), (n, d, IoCharges.V3.rational(n, d).value)) }
       .reduce(_ and _)
-      .and(expect.eql(Gas.Max.value, IoCharges.V2.rational(Long.MaxValue, Long.MaxValue).value))
+      .and(expect.eql(Gas.Max.value, IoCharges.V3.rational(Long.MaxValue, Long.MaxValue).value))
   }
 
   pureTest("literals pay literalExponent per unit of exponent magnitude") {
     expect
-      .eql(6L * 503L * 9999L, IoCharges.V2.exponents(503L * 9999L).value)
-      .and(expect.eql(Gas.Max.value, IoCharges.V2.exponents(Long.MaxValue).value))
+      .eql(6L * 503L * 9999L, IoCharges.V3.exponents(503L * 9999L).value)
+      .and(expect.eql(Gas.Max.value, IoCharges.V3.exponents(Long.MaxValue).value))
   }
 
-  pureTest("a result pays resultByte per byte of its encoding") {
+  pureTest("a result pays resultNode per node and resultByte per byte of its encoding") {
     expect
-      .eql(27L, IoCharges.V2.result(1L).value)
-      .and(expect.eql(27L * 165000000L, IoCharges.V2.result(165000000L).value))
-      .and(expect.eql(Gas.Max.value, IoCharges.V2.result(Long.MaxValue).value))
+      .eql(27L, IoCharges.V3.result(1L, 1L).value)
+      .and(expect.eql(25L * 3L + 2L * 165000000L, IoCharges.V3.result(3L, 165000000L).value))
+      .and(expect.eql(Gas.Max.value, IoCharges.V3.result(Long.MaxValue, 0L).value))
+      .and(expect.eql(Gas.Max.value, IoCharges.V3.result(0L, Long.MaxValue).value))
   }
 }
 
 /**
- * A schedule with [[IoCharges]] charges the returned value per byte of its encoding, last, measured only as far as the
- * gas left pays for. These run schedule v2's operations with its result rate alone, against the same operations with
+ * A schedule with [[IoCharges]] charges the returned value per node, from its cached count, then per byte of its
+ * encoding, last, measured only as far as the gas left after the node charge pays for. These run schedule v3's operations with its result rate alone, against the same operations with
  * none, so the inputs' charges do not move the gas compared.
  */
 object IoChargesEvaluationSuite extends weaver.IOSuite {
@@ -129,11 +131,12 @@ object IoChargesEvaluationSuite extends weaver.IOSuite {
   type Res = Jlvm
   def sharedResource: Resource[IO, Jlvm] = Resource.eval(Jlvm.load[IO])
 
-  /** Schedule v2's operations with no input or result charge: the baseline the result charge is measured against. */
-  private val NoIo = GasSchedule.V2.copy(io = None)
+  /** Schedule v3's operations with no input or result charge: the baseline the result charge is measured against. */
+  private val NoIo = GasSchedule.V3.copy(io = None)
 
-  /** Schedule v2's operations with its result charge alone, so the inputs' charges do not move the gas compared. */
-  private val WithIo = GasSchedule.V2.copy(io = Some(IoCharges.Free.copy(resultByte = IoCharges.V2.resultByte)))
+  /** Schedule v3's operations with its result charge alone, so the inputs' charges do not move the gas compared. */
+  private val WithIo =
+    GasSchedule.V3.copy(io = Some(IoCharges.Free.copy(resultNode = IoCharges.V3.resultNode, resultByte = IoCharges.V3.resultByte)))
   private val Limit = GasLimit.Default.amount.value
 
   private def program(json: String): Program = Parser.parse(json).fixture
@@ -153,17 +156,20 @@ object IoChargesEvaluationSuite extends weaver.IOSuite {
       val data = doubled(2)
       val used = run(jlvm, data, NoIo).gasUsed.value
       val bytes = Cbor.encode(data).map(_.size).fixture
-      val exact = run(jlvm, data, WithIo, used + 27L * bytes)
-      val short = run(jlvm, data, WithIo, used + 27L * bytes - 1L)
-      expect(data.weight < bytes, s"the weight ${data.weight} fits under the $bytes-byte budget, so the length is measured")
+      val charge = 25L * data.nodes + 2L * bytes
+      val exact = run(jlvm, data, WithIo, used + charge)
+      val short = run(jlvm, data, WithIo, used + charge - 1L)
+      expect
+        .same(4L * 61L + 3L, data.nodes)
+        .and(expect(data.weight < bytes, s"the weight ${data.weight} fits under the $bytes-byte budget, so the length is measured"))
         .and(expect.same(Right(data), exact.result))
-        .and(expect.eql(used + 27L * bytes, exact.gasUsed.value))
-        .and(expect.same(Left(JlvmError.OutOfGas(used + 27L * bytes, used + 27L * bytes - 1L)), short.result))
-        .and(expect.eql(used + 27L * bytes - 1L, short.gasUsed.value))
+        .and(expect.eql(used + charge, exact.gasUsed.value))
+        .and(expect.same(Left(JlvmError.OutOfGas(used + charge, used + charge - 1L)), short.result))
+        .and(expect.eql(used + charge - 1L, short.gasUsed.value))
     }
   }
 
-  test("a result within the gas left pays resultByte per byte of its encoding") { jlvm =>
+  test("a result within the gas left pays resultNode per node and resultByte per byte of its encoding") { jlvm =>
     IO {
       val data = doubled(2)
       val v1 = run(jlvm, data, NoIo)
@@ -172,29 +178,46 @@ object IoChargesEvaluationSuite extends weaver.IOSuite {
       expect
         .same(Right(data), v1.result)
         .and(expect.same(Right(data), v2.result))
-        .and(expect.eql(v1.gasUsed.value + 27L * bytes.toLong, v2.gasUsed.value))
+        .and(expect.eql(v1.gasUsed.value + 25L * data.nodes + 2L * bytes.toLong, v2.gasUsed.value))
     }
   }
 
   test("a shared result whose encoding the gas left cannot pay for is OutOfGas, one byte past what it pays for") { jlvm =>
     IO {
-      val data = doubled(12)
+      val data = doubled(13)
       val v1 = run(jlvm, data, NoIo)
       val v2 = run(jlvm, data, WithIo)
-      val payable = (Limit - v1.gasUsed.value) / 27L
+      val walked = 25L * data.nodes
+      val payable = (Limit - v1.gasUsed.value - walked) / 2L
       expect
         .same(Right(data), v1.result)
+        .and(expect(v1.gasUsed.value + walked <= Limit, s"the gas left pays the node charge $walked"))
         .and(
           expect(Cbor.encodedLengthWithin(data, payable).isLeft, s"the encoding is longer than the $payable bytes the gas left pays for")
         )
-        .and(expect.same(Left(JlvmError.OutOfGas(v1.gasUsed.value + 27L * (payable + 1L), Limit)), v2.result))
+        .and(expect.same(Left(JlvmError.OutOfGas(v1.gasUsed.value + walked + 2L * (payable + 1L), Limit)), v2.result))
+        .and(expect.eql(Limit, v2.gasUsed.value))
+    }
+  }
+
+  test("a result whose node charge alone is over the gas left is OutOfGas at that charge, its encoding not measured") { jlvm =>
+    IO {
+      val data = doubled(14)
+      val v1 = run(jlvm, data, NoIo)
+      val v2 = run(jlvm, data, WithIo)
+      val walked = 25L * data.nodes
+      expect
+        .same(Right(data), v1.result)
+        .and(expect.same(16384L * 61L + 16383L, data.nodes))
+        .and(expect(v1.gasUsed.value + walked > Limit, s"the node charge $walked is over the gas left"))
+        .and(expect.same(Left(JlvmError.OutOfGas(v1.gasUsed.value + walked, Limit)), v2.result))
         .and(expect.eql(Limit, v2.gasUsed.value))
     }
   }
 
   test("a lone surrogate in a program's or the data's text is charged as WTF-8 counts it, 3 bytes, before the text is read") { jlvm =>
     IO {
-      val io = IoCharges.V2
+      val io = IoCharges.V3
       // each text's WTF-8 length, by hand: `["` 2, the surrogate 3, `"]` 2 is 7; `"` 1, 3, `x"` 2 is 6;
       // `{"cat":["a","` 13, 3, `"]}` 3 is 19; `null` and `true` 4
       def charged(programBytes: Long, dataBytes: Long): Long = io.program(programBytes).value + io.data(dataBytes).value

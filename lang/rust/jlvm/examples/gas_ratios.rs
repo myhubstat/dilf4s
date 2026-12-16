@@ -12,8 +12,8 @@
 //! A case's seventh field names what it times (`GasCases.Work`): an evaluation, or a node's work on an evaluation's
 //! inputs (a program's text or canonical form parsed or decoded and compiled, the data's encoding or text read) or on
 //! its result (its encoded length measured as the result charge measures it, then encoded). Only an evaluation is
-//! charged by its gas, under schedule v2's operation charges alone ([`OPS`]); any other case is charged its adjustment,
-//! schedule v2's charge for the work.
+//! charged by its gas, under schedule v3's operation charges alone ([`OPS`]); any other case is charged its adjustment,
+//! schedule v3's charge for the work.
 //!
 //! The system allocator defers work: glibc keeps freed small blocks in fastbins and consolidates them only when a later
 //! request needs it, so a case that frees millions of small keys hands tens of milliseconds to whichever batch next
@@ -57,11 +57,11 @@ const PROBE_STEPS: u32 = 1 << 17;
 /// The settle's request: past glibc's thread cache (1032 bytes) and its small bins (1024), below its mmap threshold
 /// (128 KiB), so the allocator serves it from the large bins, which first consolidates every fastbin.
 const SETTLE_BYTES: usize = 4096;
-/// Schedule v2's operation charges alone: an evaluation case times a compiled program on a value, never the reading of
+/// Schedule v3's operation charges alone: an evaluation case times a compiled program on a value, never the reading of
 /// an input or the encoding of a result, so its charge holds none of the input and result charges. The `io` cases time
 /// that work, each charged its adjustment.
 const OPS: GasSchedule = {
-    let mut s = GasSchedule::V2;
+    let mut s = GasSchedule::V3;
     s.io = None;
     s
 };

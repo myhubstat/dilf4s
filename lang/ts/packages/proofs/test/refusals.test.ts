@@ -395,7 +395,7 @@ describe("every kind of the proof families has a row, or is exempt", () => {
     Position: "row",
     Depth: "exempt",
     OccupiedPosition: "exempt",
-    // only verifying reaches it, which no refusals_v3.json row does: jlvm_v3.json's pmt_verify rows pin it
+    // only verifying reaches it, which no refusals_v3.json row does: jlvm_v4.json's pmt_verify rows pin it
     DepthMismatch: "exempt",
     Encoding: "row",
   };

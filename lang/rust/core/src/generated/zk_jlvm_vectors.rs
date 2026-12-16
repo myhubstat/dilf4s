@@ -178,7 +178,7 @@ impl c::Model for ZkJlvmVectors {
         let inner = at.nested()?;
         inner.record([
             c::field("spec", &c::LiteralText("docs/specs/zk-jlvm.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(3), &(), inner)?,
+            c::field("version", &c::LiteralInt(4), &(), inner)?,
             c::field("sp1", &c::Text, &self.sp1, inner)?,
             c::field("circuit", &c::Text, &self.circuit, inner)?,
             c::field("programVKey", &HEX, &self.program_vkey, inner)?,
@@ -190,7 +190,7 @@ impl c::Model for ZkJlvmVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "sp1", "circuit", "programVKey", "elfSha256", "calls"])?;
         fields.required("spec", &c::LiteralText("docs/specs/zk-jlvm.md"))?;
-        fields.required("version", &c::LiteralInt(3))?;
+        fields.required("version", &c::LiteralInt(4))?;
         let f2 = fields.required("sp1", &c::Text)?;
         let f3 = fields.required("circuit", &c::Text)?;
         let f4 = fields.required("programVKey", &HEX)?;

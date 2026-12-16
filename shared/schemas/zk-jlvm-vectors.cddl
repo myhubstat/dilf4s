@@ -1,16 +1,17 @@
 ;# import zk-jlvm as zk
-; Schema of shared/vectors/zk_jlvm_v3.json (conformance vectors for docs/specs/zk-jlvm.md). Each call is a row of
-; jlvm_v3.json, by name, with its program and data as JSON surface text, its host bindings (each JSON surface text)
+; Schema of shared/vectors/zk_jlvm_v4.json (conformance vectors for docs/specs/zk-jlvm.md). Each call is a row of
+; jlvm_v4.json, by name, with its program and data as JSON surface text, its host bindings (each JSON surface text)
 ; and its gas limit; its statement (zk-jlvm.cddl, with digests as hex); and the public values the SP1 guest commits
 ; for it, the statement's canonical CBOR. "programVKey" is the guest's SP1 verifying-key hash (bytes32), "elfSha256"
 ; the SHA-256 of the guest ELF it was computed from. A call with "proofBytes" carries a real SP1 Groth16 proof
 ; (zk.md section 2, SP1VerifierGroth16.sol circuit "circuit") of its public values under "programVKey". A statement's
-; "gasUsed" charges the program and the data as the canonical CBOR the guest reads (zk-jlvm.md section 1), so it
-; differs from the gasUsed of the jlvm_v3.json row of the same name, which gives them as text, by the inputs' charges.
+; "gasUsed" charges the program and the data as the canonical CBOR the guest reads (zk-jlvm.md section 1): it differs
+; from the gasUsed of the jlvm_v4.json row of the same name by the inputs' charges where that row gives them as text,
+; and equals it where that row gives them as canonical CBOR ("programCbor" and "dataCbor").
 
 zk-jlvm-vectors = {
   "spec": "docs/specs/zk-jlvm.md",
-  "version": 3,
+  "version": 4,
   "sp1": text,
   "circuit": text,
   "programVKey": hex,

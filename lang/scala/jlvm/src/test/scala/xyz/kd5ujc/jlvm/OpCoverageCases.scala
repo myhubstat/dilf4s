@@ -655,7 +655,7 @@ object OpCoverageCases extends IOApp {
   }
 
   /**
-   * The charges of schedule v2 that grow with more than one argument, or with a number's limbs, pinned across languages
+   * The charges of schedule v3 that grow with more than one argument, or with a number's limbs, pinned across languages
    * (docs/specs/jlvm.md §7): map searches over maps of 0 to 1000 entries with keys sharing a 300-unit prefix, merging maps,
    * rational arithmetic and comparison (the gcd's fixed cost), a substring search at KMP's worst, and a verified
    * `ecvrf_verify`. `set` and `unset` of the 1000-entry map return it, and its data and result charges are past the

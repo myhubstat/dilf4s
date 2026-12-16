@@ -442,7 +442,7 @@ mod tests {
     }
 
     fn vector_programs() -> (Vec<Program>, Vec<Program>) {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/jlvm_v3.json");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/jlvm_v4.json");
         let text = std::fs::read_to_string(path).unwrap();
         let v = JlvmVectors::from_value(&json::parse(&text).unwrap()).unwrap();
         let programs = programs::read(&v, |text| crate::parse(text).map_err(|e| e.kind()));

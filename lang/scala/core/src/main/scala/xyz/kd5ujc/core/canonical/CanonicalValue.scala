@@ -29,6 +29,15 @@ sealed trait CanonicalValue extends Product with Serializable {
    */
   def weight: Long
 
+  /**
+   * How many nodes the value has, cached at construction beside [[weight]] and in the same pass: one per null, boolean,
+   * integer, text and byte string, two per rational, one per array, and one per map and one more per key. It is the
+   * weight without its payload (the UTF-8 bytes of text and keys, the bytes of byte strings, and each number part's
+   * 64-bit limbs past its first), so `weight - nodes` is that payload while neither saturates. Shared sub-values count
+   * every time they occur; it saturates at `Long.MaxValue`, as the weight does, and is never more than the weight.
+   */
+  def nodes: Long
+
   /** A readable form, bounded however often the value repeats a shared part ([[CanonicalValue.inspect]]). */
   final override def toString: String = CanonicalValue.inspect(this)
 }
@@ -145,15 +154,18 @@ object CanonicalValue {
 
   case object CNull extends Scalar {
     final val weight: Long = 1L
+    final def nodes: Long = 1L
   }
 
   final case class CBool(value: Boolean) extends Scalar {
     final val weight: Long = 1L
+    final def nodes: Long = 1L
   }
 
   /** An integer within [[MaxIntegerBits]]: built by [[int]], which checks the width, or from a `Long`, which fits. */
   sealed abstract case class CInt(value: BigInt) extends Scalar {
     final val weight: Long = 1L + value.bitLength / 64
+    final def nodes: Long = 1L
   }
 
   object CInt {
@@ -164,16 +176,19 @@ object CanonicalValue {
 
   sealed abstract case class CRational(value: Ratio) extends Scalar {
     final val weight: Long = 2L + value.numerator.bitLength / 64 + value.denominator.bitLength / 64
+    final def nodes: Long = 2L
   }
 
   sealed abstract case class CText(value: String) extends Scalar {
     final val weight: Long = 1L + Utf16.utf8Length(value)
+    final def nodes: Long = 1L
   }
 
   /** A byte string, flat by construction ([[FlatBytes]]): no rope or buffer reaches a canonical value. */
   sealed abstract case class CBytes(value: FlatBytes) extends Scalar {
     // saturating: a host's lazy view (`ByteVector.low`) can be as long as `Long.MaxValue`
     final val weight: Long = Weight.add(1L, value.size)
+    final def nodes: Long = 1L
   }
 
   object CBytes {
@@ -182,16 +197,31 @@ object CanonicalValue {
     def apply(value: ByteVector): CBytes = new CBytes(FlatBytes(value)) {}
   }
 
-  sealed abstract case class CArray(values: Vector[CanonicalValue]) extends CanonicalValue {
-    final val depth: Int = 1 + values.foldLeft(0)((d, v) => math.max(d, v.depth))
-    final val weight: Long = values.foldLeft(1L)((w, v) => Weight.add(w, v.weight))
+  /**
+   * An array, with its depth, weight and node count, which [[arrayOf]] measures in one pass over its values. They are
+   * outside the case class's own parameters, so equality, hashing and matching see the values alone.
+   */
+  sealed abstract case class CArray(values: Vector[CanonicalValue])(final val depth: Int, final val weight: Long, final val nodes: Long)
+      extends CanonicalValue
+
+  /** An array of `values`, its depth, weight and node count measured in one pass over them. */
+  private def arrayOf(values: Vector[CanonicalValue]): CArray = {
+    @tailrec
+    def go(rest: Iterator[CanonicalValue], deepest: Int, weight: Long, nodes: Long): CArray =
+      if (!rest.hasNext) new CArray(values)(1 + deepest, weight, nodes) {}
+      else {
+        val v = rest.next()
+        go(rest, math.max(deepest, v.depth), Weight.add(weight, v.weight), Weight.add(nodes, v.nodes))
+      }
+    go(values.iterator, 0, 1L, 1L)
   }
 
   /**
-   * Besides its entries, a map keeps how many of its values have each depth, and its weight: [[updated]] and [[removed]]
-   * then change one entry in O(log n) instead of a pass over all of them. Its entries are [[CanonicalEntries]], in
-   * [[KeyOrder.Default]] (UTF-16 order) and no other: keys are compared, never hashed, so keys chosen to collide cannot
-   * slow a map down. They iterate in that order, not the encoding's. Equality is on the entries alone.
+   * Besides its entries, a map keeps how many of its values have each depth, its weight and its node count: [[updated]]
+   * and [[removed]] then change one entry in O(log n) instead of a pass over all of them. Its entries are
+   * [[CanonicalEntries]], in [[KeyOrder.Default]] (UTF-16 order) and no other: keys are compared, never hashed, so keys
+   * chosen to collide cannot slow a map down. They iterate in that order, not the encoding's. Equality is on the entries
+   * alone.
    */
   sealed abstract case class CMap(entries: CanonicalEntries[CanonicalValue]) extends CanonicalValue {
     private[canonical] def childDepths: TreeMap[Int, Int]
@@ -204,7 +234,8 @@ object CanonicalValue {
     entries:         CanonicalEntries[CanonicalValue],
     val keys:        KeyOrder,
     val childDepths: TreeMap[Int, Int],
-    val weight:      Long
+    val weight:      Long,
+    val nodes:       Long
   ) extends CMap(entries) {
     val depth: Int = 1 + childDepths.lastOption.fold(0)(_._1)
   }
@@ -214,49 +245,79 @@ object CanonicalValue {
     if (n <= 0) h - depth else h.updated(depth, n)
   }
 
-  /** The weight of `entries`, measuring each key once: for keys known to be well-formed. */
-  private def recounted(entries: CanonicalEntries[CanonicalValue], keys: KeyOrder): Long =
-    entries.foldLeft(1L) { case (w, (k, v)) => Weight.add(w, Weight.add(1L + keys.measure(k), v.weight)) }
+  /** A map's weight and node count. */
+  final private case class Sizes(weight: Long, nodes: Long)
 
-  /** A map from entries in `keys`'s order with well-formed keys: one pass for the depth counts and the weight. */
-  private def mapOf(entries: CanonicalEntries[CanonicalValue], keys: KeyOrder): CMap =
+  /**
+   * The weight and node count of a map of `entries`, in one pass: a key `k` weighs `key(k)` (1 and its UTF-8 length)
+   * and is one node, and each value adds its own.
+   */
+  private def sized[K](entries: Iterator[(K, CanonicalValue)], key: K => Long): Sizes = {
+    @tailrec
+    def go(weight: Long, nodes: Long): Sizes =
+      if (!entries.hasNext) Sizes(weight, nodes)
+      else {
+        val (k, v) = entries.next()
+        go(Weight.add(weight, Weight.add(key(k), v.weight)), Weight.add(nodes, Weight.add(1L, v.nodes)))
+      }
+    go(1L, 1L)
+  }
+
+  /** The weight and node count of `entries`, measuring each key once: for keys known to be well-formed. */
+  private def recounted(entries: CanonicalEntries[CanonicalValue], keys: KeyOrder): Sizes =
+    sized[String](entries.iterator, k => 1L + keys.measure(k))
+
+  /** A map from entries in `keys`'s order with well-formed keys: one pass for the depth counts, one for the sizes. */
+  private def mapOf(entries: CanonicalEntries[CanonicalValue], keys: KeyOrder): CMap = {
+    val sizes = recounted(entries, keys)
     new MapNode(
       entries,
       keys,
       entries.valuesIterator.foldLeft(TreeMap.empty[Int, Int])((h, v) => counted(h, v.depth, 1)),
-      recounted(entries, keys)
+      sizes.weight,
+      sizes.nodes
     )
+  }
 
   /**
    * A map of unique text keys and non-null values: each key's weight is the one its [[CText]] cached, so no key is
    * rescanned; the keys are only compared, O(n log n) times.
    */
-  private def ofText(entries: Vector[(CText, CanonicalValue)], keys: KeyOrder): CMap =
+  private def ofText(entries: Vector[(CText, CanonicalValue)], keys: KeyOrder): CMap = {
+    val sizes = sized[CText](entries.iterator, _.weight)
     new MapNode(
       CanonicalEntries.inserted(entries.iterator.map { case (k, v) => k.value -> v }, keys),
       keys,
       entries.foldLeft(TreeMap.empty[Int, Int]) { case (h, (_, v)) => counted(h, v.depth, 1) },
-      entries.foldLeft(1L) { case (w, (k, v)) => Weight.add(w, Weight.add(k.weight, v.weight)) }
+      sizes.weight,
+      sizes.nodes
     )
+  }
 
   /**
-   * `m` with entry `key` changed from `before` to `after`; a saturated weight is recounted. The key's weight is the one
-   * its [[CText]] cached, so a change never rescans the key.
+   * `m` with entry `key` changed from `before` to `after`; a saturated weight is recounted, with the node count. The
+   * key's weight is the one its [[CText]] cached, so a change never rescans the key. A node count is never more than
+   * the weight, so below a saturated weight neither is saturated, and both change by the entry exactly.
    */
   private def changed(m: CMap, key: CText, before: Option[CanonicalValue], after: Option[CanonicalValue]): CMap = {
     val entries = after.fold(m.entries.removed(key.value))(m.entries.updated(key.value, _))
     val without = before.fold(m.childDepths)(v => counted(m.childDepths, v.depth, -1))
     val depths = after.fold(without)(v => counted(without, v.depth, 1))
-    def entry(v: CanonicalValue): Long = Weight.add(key.weight, v.weight)
-    val weight =
+    def entry(v:      CanonicalValue): Long = Weight.add(key.weight, v.weight)
+    def entryNodes(v: CanonicalValue): Long = Weight.add(1L, v.nodes)
+    val sizes =
       if (m.weight == Weight.Max) recounted(entries, m.keys)
-      else Weight.add(m.weight - before.fold(0L)(entry), after.fold(0L)(entry))
-    new MapNode(entries, m.keys, depths, weight)
+      else
+        Sizes(
+          Weight.add(m.weight - before.fold(0L)(entry), after.fold(0L)(entry)),
+          Weight.add(m.nodes - before.fold(0L)(entryNodes), after.fold(0L)(entryNodes))
+        )
+    new MapNode(entries, m.keys, depths, sizes.weight, sizes.nodes)
   }
 
   val True: CanonicalValue = CBool(true)
   val False: CanonicalValue = CBool(false)
-  val EmptyArray: CArray = new CArray(Vector.empty) {}
+  val EmptyArray: CArray = arrayOf(Vector.empty)
   val EmptyMap: CMap = mapOf(CanonicalEntries.empty, KeyOrder.Default)
 
   /** The integer `value`, refused when it is wider than [[MaxIntegerBits]] (the only constructor of a wider [[CInt]]). */
@@ -283,7 +344,7 @@ object CanonicalValue {
   def bytes(value: ByteVector): CanonicalValue = CBytes(value)
 
   def array(values: Vector[CanonicalValue]): Either[CanonicalError, CArray] =
-    withinDepth(new CArray(values) {})
+    withinDepth(arrayOf(values))
 
   /**
    * Builds a map, dropping null-valued entries; invalid or duplicate keys are rejected, the first in input order. Each
@@ -293,7 +354,7 @@ object CanonicalValue {
 
   /** [[map]] in `keys`'s order: production passes [[KeyOrder.Default]]. */
   private[canonical] def map(entries: Iterable[(String, CanonicalValue)], keys: KeyOrder): Either[CanonicalError, CMap] =
-    collect(entries.toList, keys, CanonicalEntries.emptyIn(keys), TreeMap.empty, 1L).flatMap(withinDepth)
+    collect(entries.toList, keys, CanonicalEntries.emptyIn(keys), TreeMap.empty, 1L, 1L).flatMap(withinDepth)
 
   /**
    * A map whose keys are text values already, each once: for keys checked once and reused, such as a program's
@@ -346,7 +407,7 @@ object CanonicalValue {
     mapOf(CanonicalEntries.inserted(entries.filter { case (_, v) => v != CNull }, KeyOrder.Default), KeyOrder.Default)
 
   /** For the strict decoder, which bounds depth and has verified unique, ordered text keys and non-null values. */
-  private[canonical] def decodedArray(values: Vector[CanonicalValue]): CArray = new CArray(values) {}
+  private[canonical] def decodedArray(values: Vector[CanonicalValue]): CArray = arrayOf(values)
   private[canonical] def decodedMap(entries:  Vector[(CText, CanonicalValue)], keys: KeyOrder): CMap = ofText(entries, keys)
 
   /**
@@ -386,7 +447,7 @@ object CanonicalValue {
       case (Open(s: Scalar), _)  => rebuilt(Done(f(s)), open, f)
       case (Advance(Items(items, next, built)), _) =>
         if (next < items.size) rebuilt(Open(items(next)), Items(items, next + 1, built) :: open, f)
-        else rebuilt(Done(new CArray(built) {}), open, f)
+        else rebuilt(Done(arrayOf(built)), open, f)
       case (Advance(Entries(m, entries, next, built)), _) =>
         if (next < entries.size) rebuilt(Open(entries(next)._2), Entries(m, entries, next + 1, built) :: open, f)
         else rebuilt(Done(mapOf(CanonicalEntries.inserted(built.iterator.filter(_._2 != CNull), m.keys), m.keys)), open, f)
@@ -503,7 +564,7 @@ object CanonicalValue {
 
   /**
    * One insertion per entry, in input order: `acc` holds every key so far, null-valued ones too (a repeat of one is
-   * still a duplicate), and the weight and depth counts of the rest. The nulls are dropped at the end.
+   * still a duplicate), and the weight, node count and depth counts of the rest. The nulls are dropped at the end.
    */
   @tailrec
   private def collect(
@@ -511,18 +572,27 @@ object CanonicalValue {
     keys:    KeyOrder,
     acc:     CanonicalEntries[CanonicalValue],
     depths:  TreeMap[Int, Int],
-    weight:  Long
+    weight:  Long,
+    nodes:   Long
   ): Either[CanonicalError, CMap] =
     entries match {
-      case Nil => (new MapNode(acc.filter { case (_, v) => v != CNull }, keys, depths, weight): CMap).asRight
+      case Nil => (new MapNode(acc.filter { case (_, v) => v != CNull }, keys, depths, weight, nodes): CMap).asRight
       case (k, v) :: rest =>
         val next = acc.updated(k, v)
         if (next.size == acc.size) CanonicalError.DuplicateKey(Preview.of(k)).asLeft
         else {
           val length = keys.measure(k)
           if (length < 0) CanonicalError.UnpairedSurrogate.asLeft
-          else if (v == CNull) collect(rest, keys, next, depths, weight)
-          else collect(rest, keys, next, counted(depths, v.depth, 1), Weight.add(weight, Weight.add(1L + length, v.weight)))
+          else if (v == CNull) collect(rest, keys, next, depths, weight, nodes)
+          else
+            collect(
+              rest,
+              keys,
+              next,
+              counted(depths, v.depth, 1),
+              Weight.add(weight, Weight.add(1L + length, v.weight)),
+              Weight.add(nodes, Weight.add(1L, v.nodes))
+            )
         }
     }
 }

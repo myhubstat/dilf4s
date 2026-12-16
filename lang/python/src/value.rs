@@ -426,6 +426,12 @@ impl PyValue {
         self.0.weight()
     }
 
+    /// The node count: the weight without its payload (`jlvm.md` §2), cached beside the weight and saturating as it does.
+    #[getter]
+    fn nodes(&self) -> u64 {
+        self.0.nodes()
+    }
+
     /// The boolean, if this is one.
     fn as_bool(&self) -> Option<bool> {
         if let Value::Bool(b) = self.0 { Some(b) } else { None }

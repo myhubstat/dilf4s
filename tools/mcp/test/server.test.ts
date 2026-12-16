@@ -6,7 +6,7 @@
 import { PassThrough, Writable } from "node:stream";
 
 import { json, models, Preview, type Result, type TypeMismatch } from "@kd5ujc/dilf4s-core";
-import { compile, DEFAULT_GAS_LIMIT, evaluate as evaluateProgram, Input, IO_CHARGES_V2, MAX_GAS_LIMIT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, toWire, type JlvmError } from "@kd5ujc/dilf4s-jlvm";
+import { compile, DEFAULT_GAS_LIMIT, evaluate as evaluateProgram, Input, IO_CHARGES_V3, MAX_GAS_LIMIT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, toWire, type JlvmError } from "@kd5ujc/dilf4s-jlvm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { check, createServer, DEFAULT_GAS_CAP, evaluateCall, EXPONENT_CEILING, GAS_CAP_CEILING, MAX_BINDINGS, MAX_BINDINGS_BYTES, MAX_TEXT_BYTES, measure, toCallToolResult, TOOL_NAMES, TOOLS, type ToolResult } from "../src/index.js";
@@ -121,7 +121,7 @@ describe("the tools", { timeout: 60_000 }, () => {
     expect(unparsed.structured).toStrictEqual({
       ok: true,
       outcome: { error: { error: "Malformed", reason: { kind: "Malformed", reason: { kind: "Data", cause: { kind: "JsonSyntax", offset: 1, reason: "expectedMemberName" } } }, message: messageOf(evaluated("1", undefined, "{")) } },
-      gasUsed: IO_CHARGES_V2.programByte + IO_CHARGES_V2.dataByte,
+      gasUsed: IO_CHARGES_V3.programByte + IO_CHARGES_V3.dataByte,
       gasLimit: DEFAULT_GAS_CAP,
       warnings: [],
       omitted: { statement: "Unparsed" },
@@ -156,8 +156,9 @@ describe("the tools", { timeout: 60_000 }, () => {
     const all = await call("jlvm_ops", {});
     expect((all.structured["ops"] as readonly unknown[]).length).toBe(94);
     expect(all.structured["gas"]).toMatchObject({ defaultLimit: DEFAULT_GAS_LIMIT, cap: DEFAULT_GAS_CAP, literal: 10 });
-    const io = IO_CHARGES_V2;
-    expect(all.structured["gas"], "the schedule's input and result charges").toMatchObject({ programByte: io.programByte, dataByte: io.dataByte, resultByte: io.resultByte, literalExponent: io.literalExponent, inputRationalLimbs2: io.inputRationalLimbs2 });
+    const io = IO_CHARGES_V3;
+    expect(all.structured["schedule"]).toBe(3);
+    expect(all.structured["gas"], "the schedule's input and result charges").toMatchObject({ programByte: io.programByte, dataByte: io.dataByte, resultNode: io.resultNode, resultByte: io.resultByte, literalExponent: io.literalExponent, inputRationalLimbs2: io.inputRationalLimbs2 });
     const one = await call("jlvm_ops", { op: "size" });
     expect((one.structured["ops"] as readonly { readonly op: string }[]).map((e) => e.op)).toEqual(["length"]);
     expect(refusalKind(await call("jlvm_ops", { op: "noop" }))).toBe("InvalidArguments");
@@ -230,7 +231,7 @@ describe("arguments of the wrong type, missing or unknown are structured refusal
       0,
       0,
       // the program's byte at its rate: none is read past what the limit pays for
-      { error: { error: "OutOfGas", reason: { available: 0, kind: "OutOfGas" }, required: IO_CHARGES_V2.programByte, available: 0 } },
+      { error: { error: "OutOfGas", reason: { available: 0, kind: "OutOfGas" }, required: IO_CHARGES_V3.programByte, available: 0 } },
     ]);
     expect(evaluateCall(hidden({ program: "1" }, "extra", 1)), "an unknown field that is not enumerable is no argument").toStrictEqual(evaluateCall({ program: "1" }));
   });
@@ -325,7 +326,7 @@ describe("the size caps", { timeout: 120_000 }, () => {
 
 describe("a typed reason the wire cannot hold", () => {
   it("is left out and said to be NotEncodable: a count past its schema's bound, which no wire view holds", () => {
-    // no input reaches this: every reason the JLVM gives encodes, as jlvm_v3.json's rows show (conformance.test.ts)
+    // no input reaches this: every reason the JLVM gives encodes, as jlvm_v4.json's rows show (conformance.test.ts)
     const e: JlvmError = { kind: "Arity", op: "abs", expected: { kind: "Exactly", count: 1 }, actual: 2 ** 53 };
     expect(models.jlvmErrors.JlvmError.encode({ kind: "Arity", op: "abs", expected: { kind: "Exactly", count: 1 }, actual: 2 ** 53 }), "the codec's refusal").toStrictEqual({
       ok: false,

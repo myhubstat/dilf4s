@@ -1,7 +1,7 @@
 //! `signing.md` §4: real outputs have exactly the sizes of `shared/schemas/crypto.cddl`. Each output decodes through
 //! its generated sized codec (`dilf4s_core::generated::crypto`) to the same bytes, and one byte less does not decode.
 //! The Groth16 and SP1 sizes are checked against the SP1 host's proofs and verifying key, committed in
-//! `zk_jlvm_v3.json`: this crate verifies them but does not make them.
+//! `zk_jlvm_v4.json`: this crate verifies them but does not make them.
 
 #![cfg(feature = "sign")]
 #![allow(
@@ -151,7 +151,7 @@ fn cardano_sum6_kes() {
 /// selector, then the exit code, vkRoot and nonce, then the Groth16 proof).
 #[test]
 fn the_sp1_hosts_proofs_and_verifying_key() {
-    let v: ZkJlvmVectors = load("zk_jlvm_v3.json");
+    let v: ZkJlvmVectors = load("zk_jlvm_v4.json");
     fits("sp1 program vkey", &crypto::SP1_PROGRAM_VKEY, &bytes(&v.program_vkey));
     let proofs: Vec<Vec<u8>> = v.calls.iter().filter_map(|c| c.proof_bytes.as_deref().map(bytes)).collect();
     assert_eq!(proofs.len(), 1, "the one call committed with its proof");

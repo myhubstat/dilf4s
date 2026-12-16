@@ -35,17 +35,18 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       allowedCpus = Some(1)
     )
 
-  test("the export holds exactly 516 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)]") {
-    // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads. A result
-    // case is charged its bytes past its baseline's, `null`'s one
+  test("the export holds exactly 570 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)]") {
+    // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads, 1 + 1024
+    // x 251 nodes. A result case is charged its nodes and bytes past its baseline's, `null`'s one and one
     val chains = (ByteVector(0x99, 0x04, 0x00) +: Vector.fill(1024)(ByteVector.fill(250)(0x81) :+ 0.toByte)).reduce(_ ++ _)
     // a binary tree of depth 17 over ones in a one-element array: a pair's head before each pair's halves, 2^18 bytes
+    // and as many nodes
     val tree = ByteVector(0x81) ++ (1 to 17).foldLeft(ByteVector(0x01))((t, _) => ByteVector(0x82) ++ t ++ t)
     val nested = List(
-      "encode result: 1024 chains of 250 nested arrays"                                                      -> chains,
-      "encode result: 1024 chains of 250 nested arrays, built a level at a time"                             -> chains,
-      "encode result: a binary tree of depth 17 built a level at a time, children taken in a shuffled order" -> tree,
-      "encode result: a binary tree of depth 17 built a level at a time, children taken in order"            -> tree
+      "encode result: 1024 chains of 250 nested arrays"                                                      -> (chains, 257025L),
+      "encode result: 1024 chains of 250 nested arrays, built a level at a time"                             -> (chains, 257025L),
+      "encode result: a binary tree of depth 17 built a level at a time, children taken in a shuffled order" -> (tree, 262144L),
+      "encode result: a binary tree of depth 17 built a level at a time, children taken in order"            -> (tree, 262144L)
     )
     GasRatios.load.map {
       case (jlvm, cases) =>
@@ -57,12 +58,14 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           }
         }
         expect
-          .same(516, cases.size)
+          .same(570, cases.size)
           .and(expect.same((257027L, 262144L), (chains.size, tree.size)))
           .and(
             expect.same(
-              nested
-                .map((n, bytes) => n -> Some((IoCharges.V2.result(bytes.size - 1L).value, Work.EncodeResult, Right(Some(Right(bytes)))))),
+              nested.map {
+                case (n, (bytes, nodes)) =>
+                  n -> Some((IoCharges.V3.result(nodes - 1L, bytes.size - 1L).value, Work.EncodeResult, Right(Some(Right(bytes)))))
+              },
               encoded
             )
           )
@@ -87,7 +90,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
   pureTest("each Jacobsthal rational case: consecutive, coprime, that wide, charged exactly, at an end of its charge's widths") {
     // J(n) = (2^n - (-1)^n) / 3 is n - 1 bits wide, so the pair whose larger is `bits` wide is (J(bits + 1), J(bits))
     def j(n: Int): BigInt = ((BigInt(1) << n) - (if (n % 2 == 0) 1 else -1)) / 3
-    val io = IoCharges.V2
+    val io = IoCharges.V3
     val cases = IoCases.rationalCases
     def named(name: String) = cases.find(_.name == s"decode rationals: $name")
     def decoded(c:  GasCase) = ByteVector.fromHex(c.program).map(Cbor.decode(_))
@@ -184,7 +187,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
 
   pureTest("the rationals whose parts are held in their heads are charged the gcd limbs alone, 64 units each") {
     // a part of at most 8 bytes counts no limbs, whatever its head's argument width (8 bytes here, none for 1 and 3)
-    val io = IoCharges.V2
+    val io = IoCharges.V3
     def named(name: String) = IoCases.rationalCases.find(_.name == s"decode rationals: $name")
     def shown(name: String) = named(name).map(c => (c.adjust, c.group, c.work))
     def charged(n:  Long) = Some((io.inputRationalLimbs2.value * 64L * n, "inputRationalLimbs2", Work.DecodeData))
@@ -208,7 +211,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       .and(expect.same(charged(65536L), shown("65,536 rationals 1/3")))
   }
 
-  test("the BN254, Poseidon and Merkle path cases take their fixtures from the committed jlvm_v3.json: exactly these") {
+  test("the BN254, Poseidon and Merkle path cases take their fixtures from the committed jlvm_v4.json: exactly these") {
     // the export reads the committed vectors' outcomes, so a change in their format fails here, not in a campaign's bundle
     GasCases.zk.map { cases =>
       expect.same(

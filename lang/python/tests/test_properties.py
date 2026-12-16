@@ -186,6 +186,28 @@ def test_a_number_is_checked_once_reduced() -> None:
     assert Value.number(untyped(True), 0) == Err(number.TypeMismatch(reason=argument("integer", 0))), "the types first"
 
 
+# ------------------------------------------------------------------------------------------------ node count
+
+
+def test_the_node_count_is_the_weight_without_its_payload() -> None:
+    cases: list[tuple[Data, int, int]] = [
+        (None, 1, 1),
+        (True, 1, 1),
+        (5, 1, 1),
+        (2**100, 1, 2),
+        (Fraction(1, 3), 2, 2),
+        ("abc", 1, 4),
+        (b"ab", 1, 3),
+        ([], 1, 1),
+        ([1, "ab"], 3, 5),
+        ({"ab": [1, 2]}, 5, 7),
+    ]
+    for x, nodes, weight in cases:
+        v = value_of(x)
+        assert v.nodes == nodes, f"nodes of {x!r}: {v.nodes}"
+        assert v.weight == weight, f"weight of {x!r}: {v.weight}"
+
+
 # ------------------------------------------------------------------------------------------------ sharing and cycles
 
 
@@ -196,6 +218,7 @@ def test_shared_python_data_is_converted_once_and_shared() -> None:
     v = value_of(x)
     assert v.depth == 201
     assert v.weight == core.MAX_WEIGHT, "2**201 - 1 nodes, saturated: built from 200 lists, never expanded"
+    assert v.nodes == core.MAX_WEIGHT, "the node count saturates as the weight does"
     deeper: Data = []
     for _ in range(MAX_DEPTH):
         deeper = [deeper, deeper]

@@ -104,6 +104,13 @@ pub(crate) fn sized_weight(len: usize) -> u64 {
     add_weight(1, u64::try_from(len).unwrap_or(MAX_WEIGHT))
 }
 
+/// The nodes of a null, a boolean, an integer, a text or a byte string: its weight without its payload, whatever its
+/// width or length (see [`Value::nodes`]).
+pub(crate) const SCALAR_NODES: u64 = 1;
+
+/// The nodes of a rational: its numerator and its denominator, whatever their widths (see [`Value::nodes`]).
+pub(crate) const RATIONAL_NODES: u64 = 2;
+
 /// A number's bit length as a refusal names it (docs/specs/conformance.md section 8), beside its sign: its magnitude's,
 /// `|n|`'s, so 0 has 0 bits, 1 and -1 have 1, and `2^k` and `-2^k` have `k + 1`. Never its digits. Not [`bit_length`]
 /// (Java's), which the data model's width bounds and weights keep.
@@ -173,6 +180,22 @@ impl Value {
             Self::Bytes(b) => sized_weight(b.len()),
             Self::Array(a) => a.weight,
             Self::Map(m) => m.weight(),
+        }
+    }
+
+    /// The value's [`weight`](Value::weight) without its payload: one per null, boolean, integer, text and byte string,
+    /// two per rational (its numerator and denominator), and one per array and map plus their elements', each map key
+    /// one. So `weight - nodes` is the value's payload, the UTF-8 length of each text and map key, the length of each
+    /// byte string and the whole 64-bit limbs of each number, whenever the weight has not saturated. A shared sub-value
+    /// counts every time it occurs; the count saturates at [`MAX_WEIGHT`], as the weight does, and never exceeds the
+    /// weight. O(1): cached at construction, in the same walk as the weight.
+    pub fn nodes(&self) -> u64 {
+        match self {
+            Self::Null | Self::Bool(_) | Self::Text(_) | Self::Bytes(_) => SCALAR_NODES,
+            Self::Int(n) => n.nodes(),
+            Self::Rational(r) => r.nodes(),
+            Self::Array(a) => a.nodes(),
+            Self::Map(m) => m.nodes(),
         }
     }
 
@@ -486,6 +509,11 @@ impl Int {
     /// `1 + bitLength / 64` (see [`Value::weight`]): at most 520, within [`MAX_INTEGER_BITS`].
     pub const fn weight(&self) -> u64 {
         int_weight(self.bit_length)
+    }
+
+    /// One, whatever the width (see [`Value::nodes`]).
+    pub const fn nodes(&self) -> u64 {
+        SCALAR_NODES
     }
 
     /// Java's `BigInteger.bitLength` (the Scala reference's): the bits of the minimal two's-complement form without
@@ -814,6 +842,11 @@ impl Rational {
         self.0.weight
     }
 
+    /// Two, its numerator and its denominator, whatever their widths (see [`Value::nodes`]).
+    pub const fn nodes(&self) -> u64 {
+        RATIONAL_NODES
+    }
+
     /// The numerator's Java `bitLength` (see [`Int::bit_length`]). O(1).
     pub fn numerator_bit_length(&self) -> u64 {
         self.0.numerator_bits
@@ -842,14 +875,21 @@ impl fmt::Display for Rational {
 
 // ------------------------------------------------------------------------------------------------ containers
 
-/// An array whose nesting is within [`MAX_DEPTH`]. Shared: clones in O(1); its depth and weight are cached.
+/// An array whose nesting is within [`MAX_DEPTH`]. Shared: clones in O(1); its depth, weight and nodes are cached.
 #[derive(Clone)]
 pub struct Array {
     /// Always present but while the array is dropped: the storage is taken out then, so its last owner can be found
-    /// atomically (`Arc::into_inner`, which needs a sized payload, hence the box) and released without recursion.
-    items: Option<Arc<Box<[Value]>>>,
+    /// atomically (`Arc::into_inner`) and released without recursion.
+    items: Option<Arc<Items>>,
     depth: usize,
     weight: u64,
+}
+
+/// An array's shared storage: its elements, and their node count ([`Value::nodes`]). The count is kept here rather
+/// than beside the weight in [`Array`], which would make every [`Value`] 40 bytes instead of 32.
+struct Items {
+    values: Box<[Value]>,
+    nodes: u64,
 }
 
 impl Array {
@@ -859,14 +899,15 @@ impl Array {
         if depth > MAX_DEPTH {
             Err(CanonicalError::DepthExceeded { limit: crate::error::size(MAX_DEPTH) })
         } else {
-            let weight = items.iter().fold(1, |w, v| add_weight(w, v.weight()));
-            Ok(Self { items: Some(Arc::new(items.into_boxed_slice())), depth, weight })
+            let (weight, nodes) =
+                items.iter().fold((1, 1), |(w, n), v| (add_weight(w, v.weight()), add_weight(n, v.nodes())));
+            Ok(Self { items: Some(Arc::new(Items { values: items.into_boxed_slice(), nodes })), depth, weight })
         }
     }
 
     /// The elements, in order.
     pub fn items(&self) -> &[Value] {
-        self.items.as_deref().map_or(&[], |b| b)
+        self.items.as_deref().map_or(&[], |s| &s.values)
     }
 
     /// The address of the shared storage: a key for the equality memo, never a decision by itself.
@@ -897,6 +938,12 @@ impl Array {
     /// See [`Value::weight`].
     pub const fn weight(&self) -> u64 {
         self.weight
+    }
+
+    /// See [`Value::nodes`]. O(1): cached in the shared storage.
+    pub fn nodes(&self) -> u64 {
+        // the storage is absent only while the array is dropped, when it holds no elements
+        self.items.as_ref().map_or(1, |s| s.nodes)
     }
 }
 

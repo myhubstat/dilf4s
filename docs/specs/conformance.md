@@ -223,7 +223,7 @@ A refusal costs no more than the spec says, whatever the input:
 - **Verifier inputs** are bounded by weight before they are decoded (§5).
 - **Deduplication.** `unique`'s array and each of `intersect`'s hold at most 2^22 elements (`jlvm.md` §2). One more is
   `Limit`, read from the array's length after the operation's size charge and kind checks and before any element is
-  keyed, so the refusal costs the size charge and nothing more. `jlvm_v3.json` pins the bound with host-built arrays of
+  keyed, so the refusal costs the size charge and nothing more. `jlvm_v4.json` pins the bound with host-built arrays of
   zeros: 2^22 + 1 is `Limit` in `unique` and in either array of `intersect`; a first array of 2^22 is accepted
   (`intersect` keys its first array only up to its first element missing from the second); and `intersect`'s null
   operands answer before the bound. Keying a whole array at the bound takes seconds and gigabytes on some backends,
@@ -368,7 +368,7 @@ key (`{"merkle": merkle-error}`). Every refusal kind a spec defines must have a 
 | zk | `ZkError`, `Groth16Error` | `zk_v2.json`, each refusal whole |
 | canonical codecs | `CanonicalError`, `EncodeError`, `RenderError` | `canonical_encoding_v3.json`: `json` and `cborRejections` (the whole `canonical-error`), `renderRejections` (the whole `render-error`), and `limits` (the byte budgets of encoding and rendering: the whole `encode-error` or `render-error`, `TooLarge` with its `limit`, or what JSON refuses first); `TypeMismatch`, a typed encoder's refusal, by the `schema` outcome of `versioned_trie_v3.json`'s `stateKeys` (the whole error, its `PatternMismatch` reason) and by `typedMaps` (a typed text-keyed map's refusal by its count as it opens, or its first refusal in the encoded keys' order: the whole `canonical-error`, its `IntegerRange` reason, or the whole `encode-error`) |
 | state keys | `StateKeyError` | `versioned_trie_v3.json`: `stateKeys`, `stateKeyBytes` and `namespaces`; the `error` of `refusals_v3.json`'s `Key` rows; each refusal whole |
-| JLVM | `JlvmError` (`jlvm-errors.cddl`) | `jlvm_v3.json`: each failing case's `outcome` and each refused `decodings` row, the error whole under `error`; the cases whose program text does not parse, by `jlvm_parse_refusals_v3.tsv` (the parse refusal is the case's outcome, after the inputs' byte charges) |
+| JLVM | `JlvmError` (`jlvm-errors.cddl`) | `jlvm_v4.json`: each failing case's `outcome` and each refused `decodings` row, the error whole under `error`; the cases whose program text does not parse, by `jlvm_parse_refusals_v3.tsv` (the parse refusal is the case's outcome, after the inputs' byte charges) |
 | hashing | `HashError` | `canonical_encoding_v3.json`: `domainTags`, `algorithms` (names), `digestHex` (digest lengths and hex, `InvalidHex` with its normative `offset`) and `expansions` (`expand_message_xmd`, `InvalidExpansion` with its normative `refusal`) |
 | Bloom filter | `BloomError` (`bloom-errors.cddl`) | `bloom_v1.json`: `params` (the bits before the hashes), `combinations` (`Mismatch`, the left filter first) and `decodings` (shape, fields, bits, hashes, then length), each refusal whole |
 
@@ -379,7 +379,7 @@ Each kind of these families has a row, except the kinds below, which no input re
 | versioned trie | `Empty`, `VersionConflict`, `CommitRewrite`, `NotRetained`, `Store` | the store's own refusals: committing and serving, not verifying |
 | trie | `MissingNode`, `InvalidNode` | a store read that finds no node, or an invalid one |
 | Poseidon tree | `OccupiedPosition` | building a tree, not decoding or verifying a proof |
-| Poseidon tree | `Depth`, `DepthMismatch` | building a tree, or verifying at the verifier's depth (`zk.md` §4), not decoding a proof: `jlvm_v3.json`'s `pmt_verify` rows pin both, each whole as a `Crypto` refusal's `PoseidonMerkle` cause |
+| Poseidon tree | `Depth`, `DepthMismatch` | building a tree, or verifying at the verifier's depth (`zk.md` §4), not decoding a proof: `jlvm_v4.json`'s `pmt_verify` rows pin both, each whole as a `Crypto` refusal's `PoseidonMerkle` cause |
 | signatures | `BackendFailure` | a library's own failure on input it should accept (the reference's JVM providers, Rust's HKDF and ECDSA signing); no input is known to reach it |
 | VRF | `HashToCurveFailed` | no input is known that reaches it (TAI: all 256 counters fail, probability about 2^-256) |
 
@@ -636,7 +636,7 @@ caller wrote is a preview (§8), a caller's gas limit its bit length, a kind a `
 render or trie-key refusal its own family's error. A `Crypto` error's `cause` is present exactly when its reason is
 `Refused`, and holds the family's refusal whole (`jlvm-crypto-cause`). Scala's native `JlvmError` and `CryptoCause`
 project onto their views (`WireProjection`); Rust's `JlvmError::view()`, TypeScript's `toWire`, the Java binding's
-records and the Python binding's refusals give the same value. The rows of `jlvm_v3.json` record each error whole:
+records and the Python binding's refusals give the same value. The rows of `jlvm_v4.json` record each error whole:
 the reference, Rust, TypeScript, the Java binding and the Python binding compare every case's outcome, each refused
 `decodings` row and each parse refusal whole. Every harness reads a case's binding texts first, in code-point order of
 their names, none after the first refusal, which is the outcome, with no gas; a row with two bindings that do not parse

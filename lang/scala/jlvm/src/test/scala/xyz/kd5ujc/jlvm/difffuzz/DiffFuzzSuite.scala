@@ -224,7 +224,7 @@ object DiffFuzzSuite extends IOSuite {
       }
   }
 
-  test("the reference's record of every jlvm_v3.json case is the case's row: its outcome, gas and warnings") { res =>
+  test("the reference's record of every jlvm_v4.json case is the case's row: its outcome, gas and warnings") { res =>
     val cases = res.corpus.all
     cases.traverse(c => IO.defer(res.attempt(c).leftMap(Fault.Failure(_)).liftTo[IO]).tupleLeft(c)).map { records =>
       val coverage = expect

@@ -316,7 +316,7 @@
       "env" : {
         "sender" : "\"trader\""
       },
-      "gasLimit" : 654034
+      "gasLimit" : 651236
     },
     {
       "name" : "contract uniswap_v2: swap with one gas too few",
@@ -325,7 +325,7 @@
       "env" : {
         "sender" : "\"trader\""
       },
-      "gasLimit" : 654033
+      "gasLimit" : 651235
     }
   ]
 }

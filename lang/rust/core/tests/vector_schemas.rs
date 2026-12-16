@@ -49,7 +49,7 @@ const SCHEMAS: [(&str, Check); 17] = [
     ("bloom_v1.json", round_trip::<bloom_vectors::BloomVectors>),
     ("canonical_encoding_v3.json", round_trip::<canonical_vectors::CanonicalVectors>),
     ("diagnostics_v1.json", round_trip::<diagnostic_vectors::DiagnosticVectors>),
-    ("jlvm_v3.json", round_trip::<jlvm_vectors::JlvmVectors>),
+    ("jlvm_v4.json", round_trip::<jlvm_vectors::JlvmVectors>),
     ("kes_v2.json", round_trip::<kes_vectors::KesVectors>),
     ("merkle_v3.json", round_trip::<merkle_vectors::MerkleVectors>),
     ("poseidon_v1.json", round_trip::<poseidon_vectors::PoseidonVectors>),
@@ -61,7 +61,7 @@ const SCHEMAS: [(&str, Check); 17] = [
     ("trie_v3.json", round_trip::<trie_vectors::TrieVectors>),
     ("versioned_trie_v3.json", round_trip::<versioned_trie_vectors::VersionedTrieVectors>),
     ("vrf_v2.json", round_trip::<vrf_vectors::VrfVectors>),
-    ("zk_jlvm_v3.json", round_trip::<zk_jlvm_vectors::ZkJlvmVectors>),
+    ("zk_jlvm_v4.json", round_trip::<zk_jlvm_vectors::ZkJlvmVectors>),
     ("zk_v2.json", round_trip::<zk_vectors::ZkVectors>),
 ];
 

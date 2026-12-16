@@ -29,7 +29,7 @@ pub const RESULT_TAG: &str = "dilf4s/zk/jlvm/result/v1";
 
 /// One JLVM call, as the guest reads it (`docs/specs/zk-jlvm.md` section 1): the program's canonical form and the
 /// input data and each host binding's value, each as its canonical CBOR, and the gas limit. It runs under the latest
-/// gas schedule. [`Call::of_surface`] makes one from JSON surface texts, as `jlvm_v3.json` holds them.
+/// gas schedule. [`Call::of_surface`] makes one from JSON surface texts, as `jlvm_v4.json` holds them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     /// The program's canonical CBOR (jlvm.md section 1).
@@ -129,7 +129,7 @@ impl core::error::Error for Unparsed {
 }
 
 impl Call {
-    /// The call surface texts write (the program, the input data and each binding's value, as `jlvm_v3.json` holds
+    /// The call surface texts write (the program, the input data and each binding's value, as `jlvm_v4.json` holds
     /// them), parsed as the conformance vectors are run and written in canonical form. The bindings keep their order,
     /// a name given twice included: the guest refuses that call.
     pub fn of_surface(program: &str, data: &str, env: &[(String, String)], gas_limit: u64) -> Result<Self, Unparsed> {

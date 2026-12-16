@@ -163,6 +163,50 @@ where
 is the reference's `foldLeft(1L)(Weight.add)` (core `CanonicalValue.weight`). -/
 def weight (v : Value) : Nat := min v.rawWeight satMax
 
+/-- The node count of a value written out in full, before saturation: its weight with every payload term removed.
+A null, boolean, integer, text or byte string is one node, a rational two (numerator and denominator), and each map
+key one. No charge reads it. -/
+def rawNodes : Value → Nat
+  | .null => 1
+  | .bool _ => 1
+  | .num q => if q.den = 1 then 1 else 2
+  | .text _ => 1
+  | .bytes _ => 1
+  | .arr xs => 1 + rawNodesList xs
+  | .map es => 1 + rawNodesEntries es
+where
+  rawNodesList : List Value → Nat
+    | [] => 0
+    | x :: xs => rawNodes x + rawNodesList xs
+  rawNodesEntries : List (String × Value) → Nat
+    | [] => 0
+    | (_, v) :: es => 1 + rawNodes v + rawNodesEntries es
+
+/-- The payload units of a value written out in full, before saturation: the terms of its weight that `rawNodes`
+drops. These are the UTF-8 bytes of its texts and keys, the bytes of its byte strings, and the 64-bit limbs of each
+number part beyond its first. -/
+def rawPayload : Value → Nat
+  | .null => 0
+  | .bool _ => 0
+  | .num q => if q.den = 1 then bitLength q.num / 64 else bitLength q.num / 64 + natBits q.den / 64
+  | .text s => s.utf8ByteSize
+  | .bytes b => b.length
+  | .arr xs => rawPayloadList xs
+  | .map es => rawPayloadEntries es
+where
+  rawPayloadList : List Value → Nat
+    | [] => 0
+    | x :: xs => rawPayload x + rawPayloadList xs
+  rawPayloadEntries : List (String × Value) → Nat
+    | [] => 0
+    | (k, v) :: es => k.utf8ByteSize + rawPayload v + rawPayloadEntries es
+
+/-- The node count, saturating at `2^63 - 1` as `weight` does. -/
+def nodes (v : Value) : Nat := min v.rawNodes satMax
+
+/-- The payload units, saturating at `2^63 - 1` as `weight` does. -/
+def payload (v : Value) : Nat := min v.rawPayload satMax
+
 /-- Nesting depth: 0 for scalars, one more than the deepest element for arrays and maps (1 when empty). -/
 def depth : Value → Nat
   | .arr xs => 1 + depthList xs
@@ -220,6 +264,152 @@ def insertEntry (k : String) (v : Value) : List (String × Value) → List (Stri
 
 /-- A map from entries in any order, later keys winning, nulls dropped. -/
 def mapOf (es : List (String × Value)) : Value := .map (es.foldl (fun acc (k, v) => insertEntry k v acc) [])
+
+/-! ### The node count against the weight -/
+
+mutual
+/-- A value's weight written out in full is its node count plus its payload units. -/
+theorem rawWeight_eq_rawNodes_add_rawPayload : ∀ v : Value, v.rawWeight = v.rawNodes + v.rawPayload
+  | .null => rfl
+  | .bool _ => rfl
+  | .num q => by
+    by_cases h : q.den = 1 <;> simp only [rawWeight, rawNodes, rawPayload, h, ite_true, ite_false] <;> omega
+  | .text _ => by simp only [rawWeight, rawNodes, rawPayload]
+  | .bytes _ => by simp only [rawWeight, rawNodes, rawPayload]
+  | .arr xs => by
+    simp only [rawWeight, rawNodes, rawPayload, rawWeightList_eq_rawNodesList_add_rawPayloadList xs]; omega
+  | .map es => by
+    simp only [rawWeight, rawNodes, rawPayload, rawWeightEntries_eq_rawNodesEntries_add_rawPayloadEntries es]; omega
+theorem rawWeightList_eq_rawNodesList_add_rawPayloadList : ∀ xs : List Value,
+    rawWeight.rawWeightList xs = rawNodes.rawNodesList xs + rawPayload.rawPayloadList xs
+  | [] => rfl
+  | x :: xs => by
+    simp only [rawWeight.rawWeightList, rawNodes.rawNodesList, rawPayload.rawPayloadList,
+      rawWeight_eq_rawNodes_add_rawPayload x, rawWeightList_eq_rawNodesList_add_rawPayloadList xs]
+    omega
+theorem rawWeightEntries_eq_rawNodesEntries_add_rawPayloadEntries : ∀ es : List (String × Value),
+    rawWeight.rawWeightEntries es = rawNodes.rawNodesEntries es + rawPayload.rawPayloadEntries es
+  | [] => rfl
+  | (_, v) :: es => by
+    simp only [rawWeight.rawWeightEntries, rawNodes.rawNodesEntries, rawPayload.rawPayloadEntries,
+      rawWeight_eq_rawNodes_add_rawPayload v, rawWeightEntries_eq_rawNodesEntries_add_rawPayloadEntries es]
+    omega
+end
+
+theorem one_le_rawNodes (v : Value) : 1 ≤ v.rawNodes := by
+  cases v with
+  | num q => by_cases h : q.den = 1 <;> simp only [rawNodes, h, ite_true, ite_false] <;> omega
+  | arr xs => simp only [rawNodes]; omega
+  | map es => simp only [rawNodes]; omega
+  | null | bool _ | text _ | bytes _ => simp only [rawNodes]; omega
+
+/-- Every value is at least one node. -/
+theorem one_le_nodes (v : Value) : 1 ≤ v.nodes := by
+  have := one_le_rawNodes v
+  unfold nodes satMax; omega
+
+/-- A value's node count never exceeds its weight. -/
+theorem nodes_le_weight (v : Value) : v.nodes ≤ v.weight := by
+  have := rawWeight_eq_rawNodes_add_rawPayload v
+  unfold nodes weight; omega
+
+/-- The weight is the node count plus the payload units, added as weights add: saturating at `2^63 - 1`. -/
+theorem weight_eq_sat_nodes_add_payload (v : Value) : v.weight = min (v.nodes + v.payload) satMax := by
+  have := rawWeight_eq_rawNodes_add_rawPayload v
+  unfold weight nodes payload; omega
+
+/-- Below the saturation point, which every value an operation builds lies far below (its weight is at most 2^24), the
+weight is exactly the node count plus the payload units. -/
+theorem weight_eq_nodes_add_payload (v : Value) (h : v.weight < satMax) : v.weight = v.nodes + v.payload := by
+  have := rawWeight_eq_rawNodes_add_rawPayload v
+  unfold weight nodes payload at *; omega
+
+/-- A left fold whose step adds a term and saturates, started from a saturated value, is the saturated sum of the
+terms: saturating at every step or once at the end is the same. -/
+theorem foldl_saturating {α : Type} (step : Nat → α → Nat) (t : α → Nat)
+    (h : ∀ a x, step (min a satMax) x = min (a + t x) satMax) :
+    ∀ (xs : List α) (a : Nat), xs.foldl step (min a satMax) = min (a + (xs.map t).sum) satMax
+  | [], a => by simp
+  | x :: xs, a => by
+    simp only [List.foldl, h, List.map_cons, List.sum_cons]
+    rw [foldl_saturating step t h xs (a + t x), Nat.add_assoc]
+
+theorem rawWeightList_eq_sum : ∀ xs : List Value, rawWeight.rawWeightList xs = (xs.map rawWeight).sum
+  | [] => rfl
+  | x :: xs => by simp only [rawWeight.rawWeightList, List.map_cons, List.sum_cons, rawWeightList_eq_sum xs]
+
+theorem rawWeightEntries_eq_sum : ∀ es : List (String × Value),
+    rawWeight.rawWeightEntries es = (es.map (fun e => 1 + e.1.utf8ByteSize + e.2.rawWeight)).sum
+  | [] => rfl
+  | (_, _) :: es => by
+    simp only [rawWeight.rawWeightEntries, List.map_cons, List.sum_cons, rawWeightEntries_eq_sum es]
+
+theorem rawNodesList_eq_sum : ∀ xs : List Value, rawNodes.rawNodesList xs = (xs.map rawNodes).sum
+  | [] => rfl
+  | x :: xs => by simp only [rawNodes.rawNodesList, List.map_cons, List.sum_cons, rawNodesList_eq_sum xs]
+
+theorem rawNodesEntries_eq_sum : ∀ es : List (String × Value),
+    rawNodes.rawNodesEntries es = (es.map (fun e => 1 + e.2.rawNodes)).sum
+  | [] => rfl
+  | (_, _) :: es => by
+    simp only [rawNodes.rawNodesEntries, List.map_cons, List.sum_cons, rawNodesEntries_eq_sum es]
+
+/-- An array's weight written out in full is 1 plus its elements'. -/
+theorem rawWeight_arr (xs : List Value) : (Value.arr xs).rawWeight = 1 + (xs.map rawWeight).sum := by
+  simp only [rawWeight, rawWeightList_eq_sum]
+
+/-- A map's weight written out in full is 1 plus, for each entry, 1, its key's UTF-8 length and its value's weight. -/
+theorem rawWeight_map (es : List (String × Value)) :
+    (Value.map es).rawWeight = 1 + (es.map (fun e => 1 + e.1.utf8ByteSize + e.2.rawWeight)).sum := by
+  simp only [rawWeight, rawWeightEntries_eq_sum]
+
+/-- An array's node count written out in full is 1 plus its elements', as its weight is. -/
+theorem rawNodes_arr (xs : List Value) : (Value.arr xs).rawNodes = 1 + (xs.map rawNodes).sum := by
+  simp only [rawNodes, rawNodesList_eq_sum]
+
+/-- A map's node count written out in full is 1 plus, for each entry, 1 for its key and its value's count, as its
+weight is with the key's length removed. -/
+theorem rawNodes_map (es : List (String × Value)) :
+    (Value.map es).rawNodes = 1 + (es.map (fun e => 1 + e.2.rawNodes)).sum := by
+  simp only [rawNodes, rawNodesEntries_eq_sum]
+
+/-- An array's weight is the saturating sum, from 1, of its elements' weights: computed from the weights its elements
+hold, as the reference's `foldLeft(1L)(Weight.add)` computes it. -/
+theorem weight_arr (xs : List Value) :
+    (Value.arr xs).weight = xs.foldl (fun n x => min (n + x.weight) satMax) 1 := by
+  have h := foldl_saturating (fun n x => min (n + x.weight) satMax) rawWeight
+    (fun a x => by unfold weight; omega) xs 1
+  have h1 : min 1 satMax = 1 := by unfold satMax; omega
+  rw [h1] at h
+  rw [h]; unfold weight; rw [rawWeight_arr]
+
+/-- A map's weight is the saturating sum, from 1, of 1, the key's UTF-8 length and the value's weight per entry. -/
+theorem weight_map (es : List (String × Value)) :
+    (Value.map es).weight = es.foldl (fun n e => min (n + (1 + e.1.utf8ByteSize + e.2.weight)) satMax) 1 := by
+  have h := foldl_saturating (fun n e => min (n + (1 + e.1.utf8ByteSize + e.2.weight)) satMax)
+    (fun e => 1 + e.1.utf8ByteSize + e.2.rawWeight) (fun a e => by unfold weight; omega) es 1
+  have h1 : min 1 satMax = 1 := by unfold satMax; omega
+  rw [h1] at h
+  rw [h]; unfold weight; rw [rawWeight_map]
+
+/-- An array's node count is the saturating sum, from 1, of its elements' counts, as its weight is (`weight_arr`). -/
+theorem nodes_arr (xs : List Value) :
+    (Value.arr xs).nodes = xs.foldl (fun n x => min (n + x.nodes) satMax) 1 := by
+  have h := foldl_saturating (fun n x => min (n + x.nodes) satMax) rawNodes
+    (fun a x => by unfold nodes; omega) xs 1
+  have h1 : min 1 satMax = 1 := by unfold satMax; omega
+  rw [h1] at h
+  rw [h]; unfold nodes; rw [rawNodes_arr]
+
+/-- A map's node count is the saturating sum, from 1, of 1 for the key and the value's count per entry, as its
+weight is (`weight_map`) with the key's length removed. -/
+theorem nodes_map (es : List (String × Value)) :
+    (Value.map es).nodes = es.foldl (fun n e => min (n + (1 + e.2.nodes)) satMax) 1 := by
+  have h := foldl_saturating (fun n e => min (n + (1 + e.2.nodes)) satMax)
+    (fun e => 1 + e.2.rawNodes) (fun a e => by unfold nodes; omega) es 1
+  have h1 : min 1 satMax = 1 := by unfold satMax; omega
+  rw [h1] at h
+  rw [h]; unfold nodes; rw [rawNodes_map]
 
 end Value
 
