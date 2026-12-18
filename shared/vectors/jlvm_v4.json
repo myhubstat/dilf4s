@@ -73777,6 +73777,78 @@
       ]
     },
     {
+      "name" : "dilf4s refusal order: cat of a rational with no terminating decimal, then a map, is Type: every piece's kind before any is rendered",
+      "program" : "{\"cat\": [{\"/\": [1, 3]}, {}]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "kind" : "Type",
+          "op" : "cat",
+          "reason" : {
+            "actual" : "map",
+            "kind" : "TextRendering"
+          }
+        }
+      },
+      "gasUsed" : 6566,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s refusal order: cat of a rational with no terminating decimal, then a too-wide integer, is Limit: every piece's width before any is rendered",
+      "program" : "{\"cat\": [{\"/\": [1, 3]}, 8e9999]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "kind" : "Limit",
+          "reason" : {
+            "kind" : "NumberBits",
+            "max" : 4096,
+            "op" : "cat"
+          }
+        }
+      },
+      "gasUsed" : 619165,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s refusal order: join of a rational with no terminating decimal, then a map, is Type: every piece's kind before any is rendered",
+      "program" : "{\"join\": [[{\"/\": [1, 3]}, {}], \",\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "kind" : "Type",
+          "op" : "join",
+          "reason" : {
+            "actual" : "map",
+            "kind" : "TextRendering"
+          }
+        }
+      },
+      "gasUsed" : 8330,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s refusal order: join of a rational with no terminating decimal, then a too-wide integer, is Limit: every piece's width before any is rendered",
+      "program" : "{\"join\": [[{\"/\": [1, 3]}, 8e9999], \",\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "kind" : "Limit",
+          "reason" : {
+            "kind" : "NumberBits",
+            "max" : 4096,
+            "op" : "join"
+          }
+        }
+      },
+      "gasUsed" : 620925,
+      "warnings" : [
+      ]
+    },
+    {
       "name" : "dilf4s refusal order: unique of an array past 2^22 elements and a second argument is Arity, before the length",
       "program" : "{\"unique\": [{\"var\": \"$xs\"}, 1]}",
       "data" : "null",

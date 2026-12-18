@@ -182,8 +182,8 @@ async function calledOverStdio(c: Case, limit: bigint): Promise<Called> {
 
 describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
   it("the file holds exactly the textual and built cases this test covers", () => {
-    expect(vectors.cases.length, "cases").toBe(3569);
-    expect(textual.length, "textual cases").toBe(3516);
+    expect(vectors.cases.length, "cases").toBe(3573);
+    expect(textual.length, "textual cases").toBe(3520);
     expect(vectors.cases.filter((c) => c.built !== undefined).length, "built cases").toBe(31);
     expect(encoded.length, "cases given as canonical CBOR").toBe(22);
     expect(encoded.filter((c) => c.built !== undefined).length, "of them built").toBe(0);
@@ -191,7 +191,7 @@ describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
       encoded.map((c) => c.name.slice(0, c.name.indexOf(":"))).reduce((n, g) => n.set(g, (n.get(g) ?? 0) + 1), new Map<string, number>()),
       "their groups",
     ).toEqual(new Map([["contract erc721", 1], ["dilf4s input charges", 20], ["dilf4s gas limit", 1]]));
-    expect(committed.size, "the file's rows, each named once").toBe(3569);
+    expect(committed.size, "the file's rows, each named once").toBe(3573);
   });
 
   it("every text of every case a text carries is within the server's caps, but the rows past the exponent budget", () => {
@@ -233,9 +233,9 @@ describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
     ]);
     // every textual case the vectors record as an error holds the row's error as its reason, but the seven of those
     // the server refuses before the JLVM reads them
-    expect(textual.filter((c) => "error" in c.outcome).length, "the textual error cases").toBe(2344);
+    expect(textual.filter((c) => "error" in c.outcome).length, "the textual error cases").toBe(2348);
     expect([...ADMITTED.keys()].filter((name) => committed.get(name) !== undefined).length, "the error rows refused before the JLVM").toBe(7);
-    expect(reasoned, "the cases whose result holds the row's error as its typed reason").toBe(2337);
+    expect(reasoned, "the cases whose result holds the row's error as its typed reason").toBe(2341);
   });
 
   it("each case whose bindings are built with shared parts has a binding no text within the cap can carry", () => {

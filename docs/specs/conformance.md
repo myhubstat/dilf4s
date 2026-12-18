@@ -309,7 +309,8 @@ a fixed order, the same in every implementation, in three stages:
    number, each input's width and its field membership (`zk.md` §1 and §2 Order). The JLVM's `sigma_verify` checks
    that its proof, then its message, is bytes before it decodes the proposition (`sigma.md` §3), so a proposition that
    does not decode is refused only once both are (`jlvm.md` §3; `jlvm_v4.json`'s `dilf4s refusal order` rows pin each
-   pair).
+   pair). `cat` of text and `join` check every piece's kind and, for a number, its width before they render any piece,
+   so a rational with no terminating decimal is refused only once every piece is (`jlvm.md` §3; the same rows).
 2. **The untrusted input's shape.** The record (a proof, head, delta or chunk) is checked whole, as its schema in
    `shared/schemas` states it: any shape fault, the weight cap on a proof included, is the family's malformed kind,
    `Encoding` or `Malformed`, before any field's meaning is read. A Poseidon proof's siblings not below `r` are such a

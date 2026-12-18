@@ -156,7 +156,7 @@ fn mismatch(case: &JlvmCase, o: &Outcome) -> Option<(&'static str, String)> {
 #[test]
 fn conformance_vectors() {
     let vectors = load();
-    assert_eq!(vectors.cases.len(), 3569, "conformance corpus");
+    assert_eq!(vectors.cases.len(), 3573, "conformance corpus");
     // the operation sweep, by its typed field: each of the 94 operations on no arguments, and on 1 to 3 copies of a
     // sample of each of the 8 kinds
     let sweeps: Vec<&JlvmSweep> = vectors.cases.iter().filter_map(|c| c.sweep.as_ref()).collect();
@@ -231,7 +231,7 @@ fn error_rows(vectors: &JlvmVectors) -> (ErrorRows<'_>, ErrorRows<'_>) {
 fn every_jlvm_error_kind_has_a_row() {
     let vectors = load();
     let (cases, decodings) = error_rows(&vectors);
-    assert_eq!(cases.len(), 2375, "case error rows");
+    assert_eq!(cases.len(), 2379, "case error rows");
     assert_eq!(decodings.len(), 32, "decoding error rows");
     for k in JlvmErrorKind::ALL {
         assert!(cases.iter().any(|(_, e)| e.kind() == k), "no jlvm_v4.json row has error {k:?}");
@@ -474,7 +474,7 @@ fn every_form_of_an_input_is_charged_as_given() {
         ]),
         "the cases not compared, by why"
     );
-    assert_eq!(compared, 3454, "cases compared in every form");
+    assert_eq!(compared, 3458, "cases compared in every form");
 }
 
 /// Why a case is not compared in every form: it is given as CBOR, or its program, data, a binding or its limit is

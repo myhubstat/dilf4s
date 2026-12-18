@@ -830,7 +830,8 @@ object OpCoverageCases extends IOApp {
    * Which refusal comes first when an operation's arguments fail more than one check (jlvm.md §3, "Which refusal comes
    * first"): `+`, `-` and `*` check each operand's kind and width left to right before any arithmetic, and `-` its arity
    * after; `unique` its arity before its array's length; `intersect` both arguments' kinds, first then second, before
-   * either length; `sigma_verify` its proof's and its message's kinds before it decodes the proposition. `!`, `!!` and
+   * either length; `sigma_verify` its proof's and its message's kinds before it decodes the proposition; `cat` and
+   * `join` every piece's kind and width before any piece is rendered. `!`, `!!` and
    * the equality operations check only their arity: the sweep's rows of two and of one argument of each kind pin that.
    */
   val refusalOrder: List[Case] = {
@@ -851,6 +852,22 @@ object OpCoverageCases extends IOApp {
       order(
         "sigma_verify of a proposition that does not decode and a message that is not bytes is Type: the message's kind first",
         """{"sigma_verify": [{"type": "xor", "children": []}, "0x00", 1]}"""
+      ),
+      order(
+        "cat of a rational with no terminating decimal, then a map, is Type: every piece's kind before any is rendered",
+        """{"cat": [{"/": [1, 3]}, {}]}"""
+      ),
+      order(
+        "cat of a rational with no terminating decimal, then a too-wide integer, is Limit: every piece's width before any is rendered",
+        """{"cat": [{"/": [1, 3]}, 8e9999]}"""
+      ),
+      order(
+        "join of a rational with no terminating decimal, then a map, is Type: every piece's kind before any is rendered",
+        """{"join": [[{"/": [1, 3]}, {}], ","]}"""
+      ),
+      order(
+        "join of a rational with no terminating decimal, then a too-wide integer, is Limit: every piece's width before any is rendered",
+        """{"join": [[{"/": [1, 3]}, 8e9999], ","]}"""
       ),
       dedup(
         "unique of an array past 2^22 elements and a second argument is Arity, before the length",

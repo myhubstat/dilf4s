@@ -331,8 +331,20 @@ fn power(op: Op, base: &Ratio, exponent: &Ratio) -> Result<Ratio> {
 
 // ---- text
 
+/// A piece's kind and, when it is a number, its bound: checked for every piece of `cat` or `join` before any is rendered
+/// (cheap checks first, conformance.md section 5), so a later piece's kind or size is refused before an earlier number's
+/// decimal is written.
+fn renderable(op: Op, v: &Value) -> Result<()> {
+    match v {
+        Value::Text(_) | Value::Null | Value::Bool(_) => Ok(()),
+        Value::Int(_) => integer(op, v).map(drop),
+        Value::Rational(_) => numeric(op, v).map(drop),
+        other => type_error(op, TypeReason::TextRendering(kind_of(other))),
+    }
+}
+
 /// A piece of `cat` or `join`, with its UTF-8 length: a string (shared, not copied), a number (exact decimal, paid for
-/// by the rendering charge) or a boolean; null is empty.
+/// by the rendering charge) or a boolean; null is empty. Every piece is [`renderable`] first.
 fn piece(op: Op, v: Value) -> Result<(Text, u64)> {
     let rendered = |s: String| {
         let n = n_args(s.len());
@@ -427,6 +439,7 @@ fn cat(op: Op, args: Vec<Value>) -> Result<Value> {
         }
         return bounded(op, Value::bytes(out));
     }
+    args.iter().try_for_each(|v| renderable(op, v))?;
     let pieces = args.into_iter().map(|v| piece(op, v)).collect::<Result<Vec<_>>>()?;
     let weight = projected(&pieces, 0);
     fits(op, weight)?;
@@ -491,12 +504,14 @@ pub(crate) fn joining(args: Vec<Value>) -> Result<Joining> {
     let Ok([a, sep]) = <[Value; 2]>::try_from(args) else {
         return Err(JlvmError::arity(op, ArgumentCount::Exactly(2), n));
     };
-    let vs = arr(op, a)?;
+    // every kind and bound before the pieces are copied out or any is rendered
+    let vs = arr_ref(op, &a)?;
     let separator = match sep {
         Value::Text(s) => s,
         other => return mismatch(op, &[ValueKind::Text], &other),
     };
-    let pieces = vs.into_iter().map(|v| piece(op, v)).collect::<Result<Vec<_>>>()?;
+    vs.iter().try_for_each(|v| renderable(op, v))?;
+    let pieces = vs.iter().map(|v| piece(op, v.clone())).collect::<Result<Vec<_>>>()?;
     let j = Joining { pieces, separator };
     fits(op, projected(&j.pieces, j.separator_bytes()))?;
     Ok(j)

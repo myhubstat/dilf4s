@@ -273,8 +273,21 @@ object PureOps {
     )
 
   /**
+   * A piece's kind and, when it is a number, its bound: checked for every piece of `cat` or `join` before any is
+   * rendered (cheap checks first, conformance.md section 5), so a later piece's kind or size is refused before an
+   * earlier number's decimal is written.
+   */
+  private def renderable(op: Op, v: CanonicalValue): Either[JlvmError, Unit] =
+    v match {
+      case CText(_) | CNull | CBool(_) => ().asRight
+      case CInt(_)                     => integer(op, v).void
+      case other =>
+        number(other).fold(tpe[Unit](op, TypeReason.TextRendering(ValueKind.of(other))))(_ => numeric(op, other).void)
+    }
+
+  /**
    * A piece of `cat` or `join`, with its UTF-8 length: a string, a number (exact decimal) or a boolean; null (absent) is
-   * empty.
+   * empty. Every piece is [[renderable]] first.
    */
   private def piece(op: Op, v: CanonicalValue): Either[JlvmError, (String, Long)] =
     v match {
@@ -326,7 +339,11 @@ object PureOps {
     if (args.nonEmpty && args.forall(isArray)) array(op, args.flatMap(spread))
     else if (args.nonEmpty && bytes.size == args.size)
       fits(op, bytes.foldLeft(1L)((n, b) => plus(n, b.size))).flatMap(_ => Values.bytesValue(op, FlatBytes.concat(bytes)))
-    else args.traverse(piece(op, _)).flatMap(ps => fits(op, projected(ps, 0L)).flatMap(_ => text(op, ps.map(_._1).mkString)))
+    else
+      args
+        .traverse_(renderable(op, _))
+        .flatMap(_ => args.traverse(piece(op, _)))
+        .flatMap(ps => fits(op, projected(ps, 0L)).flatMap(_ => text(op, ps.map(_._1).mkString)))
   }
 
   /** `[text, start]` or `[text, start, length]`, counted in code points; a negative length drops from the end. */
@@ -372,7 +389,10 @@ object PureOps {
         }
         (arr(Op.Join, a), separator).tupled.flatMap {
           case (vs, s) =>
-            vs.traverse(piece(Op.Join, _)).map(Joining(_, s)).flatMap(j => fits(Op.Join, projected(j.pieces, j.separatorBytes)).as(j))
+            vs.traverse_(renderable(Op.Join, _))
+              .flatMap(_ => vs.traverse(piece(Op.Join, _)))
+              .map(Joining(_, s))
+              .flatMap(j => fits(Op.Join, projected(j.pieces, j.separatorBytes)).as(j))
         }
       case _ => arity(Op.Join, ArgumentCount.Exactly(2), args.size)
     }
