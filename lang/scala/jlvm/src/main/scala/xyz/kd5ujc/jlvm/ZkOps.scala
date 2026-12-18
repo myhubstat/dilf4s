@@ -133,7 +133,7 @@ final class ZkOps(engine: Bn254Engine) {
             case Left(e @ VrfError.Malformed(_, _, _)) => JlvmError.Crypto(op, CryptoReason.Refused(CryptoCause.Vrf(e))).asLeft
             case Left(
                   VrfError.InvalidPublicKey | VrfError.SmallOrderPublicKey | VrfError.InvalidGamma | VrfError.NonCanonicalScalar |
-                  VrfError.ChallengeMismatch | VrfError.KeyMismatch | VrfError.HashToCurveFailed(_)
+                  VrfError.ChallengeMismatch | VrfError.KeyMismatch | VrfError.HashToCurveFailed(_) | VrfError.ZeroNonce
                 ) =>
               Values.map(op, List("valid" -> False))
           }

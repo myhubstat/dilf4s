@@ -172,6 +172,12 @@ A refusal costs no more than the spec says, whatever the input:
   copied (for a type, the form's decoding or weight, or, in a fixed-seed call, secrets that do not satisfy the
   proposition) copies neither the message nor the seed; a drawing call whose secrets do not satisfy the proposition is
   refused after its message is copied and its seed drawn.
+- The VRF provers (`vrf.md`) refuse in this order: their arguments' types, each in O(1) (TypeScript: the suite's
+  signing key, then `alpha` as bytes; Java: each argument for null; Python: `alpha` as bytes), then, where a binding
+  takes the signing key's bytes (Java), that key's width and draft-03's stored public key as its decoding refuses
+  them (`Malformed`, `KeyMismatch`); then hashing to the curve (`HashToCurveFailed`, the reference's `pointDecode`
+  included); then the nonce, reduced from `prefix ‖ H` and refused if zero (`ZeroNonce`) before `Gamma`, `k·B` or
+  `k·H` is computed. The nonce comes last because it is a hash of `H`.
 
 - **`let`.** Compiling a `let` checks its arguments' shape, `[bindings, body]`, in O(1) before it reads any binding
   (`jlvm.md` §4.2), so arguments other than those are refused as `BindingsShape` without reading the bindings.
@@ -309,7 +315,14 @@ a fixed order, the same in every implementation, in three stages:
    parent's scalar (`signing.md` §1.6). BN254's operations check every argument's width (addition's two
    points, multiplication's point then scalar, each pair's G1 then G2 point) before any point is decoded, and Groth16
    makes the proof's own checks (its width, an identity among `A`, `B` and `C`, `A`'s coordinates) before the inputs'
-   number, each input's width and its field membership (`zk.md` §1 and §2 Order).
+   number, each input's width and its field membership (`zk.md` §1 and §2 Order). The JLVM's `sigma_verify` checks
+   that its proof, then its message, is bytes before it decodes the proposition (`sigma.md` §3), so a proposition that
+   does not decode is refused only once both are (`jlvm.md` §3; `jlvm_v4.json`'s `dilf4s refusal order` rows pin each
+   pair). `cat` of text and `join` check every piece's kind and, for a number, its width before they render any piece,
+   so a rational with no terminating decimal is refused only once every piece is (`jlvm.md` §3; the same rows). In
+   general a JLVM operation checks every argument's kind and bounds before any comparison or conversion: a
+   three-argument `<` or `<=` checks both pairs before it compares either, and `int_to_bytes` checks its width's kind
+   and range, and then the fit from the integer's bit length, before it converts the integer.
 2. **The untrusted input's shape.** The record (a proof, head, delta or chunk) is checked whole, as its schema in
    `shared/schemas` states it: any shape fault, the weight cap on a proof included, is the family's malformed kind,
    `Encoding` or `Malformed`, before any field's meaning is read. A Poseidon proof's siblings not below `r` are such a
@@ -385,6 +398,7 @@ Each kind of these families has a row, except the kinds below, which no input re
 | Poseidon tree | `Depth`, `DepthMismatch` | building a tree, or verifying at the verifier's depth (`zk.md` §4), not decoding a proof: `jlvm_v4.json`'s `pmt_verify` rows pin both, each whole as a `Crypto` refusal's `PoseidonMerkle` cause |
 | signatures | `BackendFailure` | a library's own failure on input it should accept (the reference's JVM providers, Rust's HKDF and ECDSA signing); no input is known to reach it |
 | VRF | `HashToCurveFailed` | no input is known that reaches it (TAI: all 256 counters fail, probability about 2^-256) |
+| VRF | `ZeroNonce` | a prover's refusal, not a verifier's, and no input is known that reaches it (the nonce `k` zero, probability about 2^-252; `vrf.md`) |
 
 Within the families whose rows record the whole error, some reasons have no row by design: zk's `Backend` and
 `BackendFailure` (the reference's gnark engine only; the vectors are the pure engines'), the KES inconsistency

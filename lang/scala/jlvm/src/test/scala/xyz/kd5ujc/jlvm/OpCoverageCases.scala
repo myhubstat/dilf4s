@@ -830,8 +830,9 @@ object OpCoverageCases extends IOApp {
    * Which refusal comes first when an operation's arguments fail more than one check (jlvm.md §3, "Which refusal comes
    * first"): `+`, `-` and `*` check each operand's kind and width left to right before any arithmetic, and `-` its arity
    * after; `unique` its arity before its array's length; `intersect` both arguments' kinds, first then second, before
-   * either length. `!`, `!!` and the equality operations check only their arity: the sweep's rows of two and of one
-   * argument of each kind pin that.
+   * either length; `sigma_verify` its proof's and its message's kinds before it decodes the proposition; `cat` and
+   * `join` every piece's kind and width before any piece is rendered. `!`, `!!` and
+   * the equality operations check only their arity: the sweep's rows of two and of one argument of each kind pin that.
    */
   val refusalOrder: List[Case] = {
     val over = BuiltValues.of(int(0)).copies(Values.MaxDedupElements + 1)
@@ -844,6 +845,30 @@ object OpCoverageCases extends IOApp {
       order("+ of two 4096-bit integers, then text, is Type: before the too-wide sum", """{"+": [1e1233, 1e1233, "a"]}"""),
       order("* of a too-wide integer, then text, is Limit: the first operand's width", """{"*": [8e9999, "a"]}"""),
       order("- of a too-wide integer and two more operands is Limit, before its arity", """{"-": [8e9999, 1, 2]}"""),
+      order(
+        "sigma_verify of a proposition that does not decode and a proof that is not bytes is Type: the proof's kind first",
+        """{"sigma_verify": [{"type": "xor", "children": []}, 1, "0x00"]}"""
+      ),
+      order(
+        "sigma_verify of a proposition that does not decode and a message that is not bytes is Type: the message's kind first",
+        """{"sigma_verify": [{"type": "xor", "children": []}, "0x00", 1]}"""
+      ),
+      order(
+        "cat of a rational with no terminating decimal, then a map, is Type: every piece's kind before any is rendered",
+        """{"cat": [{"/": [1, 3]}, {}]}"""
+      ),
+      order(
+        "cat of a rational with no terminating decimal, then a too-wide integer, is Limit: every piece's width before any is rendered",
+        """{"cat": [{"/": [1, 3]}, 8e9999]}"""
+      ),
+      order(
+        "join of a rational with no terminating decimal, then a map, is Type: every piece's kind before any is rendered",
+        """{"join": [[{"/": [1, 3]}, {}], ","]}"""
+      ),
+      order(
+        "join of a rational with no terminating decimal, then a too-wide integer, is Limit: every piece's width before any is rendered",
+        """{"join": [[{"/": [1, 3]}, 8e9999], ","]}"""
+      ),
       dedup(
         "unique of an array past 2^22 elements and a second argument is Arity, before the length",
         """{"unique": [{"var": "$xs"}, 1]}""",
@@ -864,6 +889,45 @@ object OpCoverageCases extends IOApp {
         """{"intersect": [{"var": "$xs"}, {"var": "$ys"}]}""",
         "xs" -> over,
         "ys" -> over
+      )
+    )
+  }
+
+  /**
+   * The sigma refusals metakit's rows pinned through `sigma_verify` before its proof's and message's kinds came first
+   * (#298): those rows pass a proof as a map, so they are now refused for its kind. Each proposition here is a metakit
+   * row's (named in each), with that row's proof as the bytes of its fields and its message, so the proposition is what
+   * is refused: a 64-byte (BN254 G1) key or `g` is `InvalidPoint` of its width, `xor` and a third field are
+   * `InvalidProposition`. The first is a proved call (`zk_jlvm_v4.json`): its `Crypto` error commits a cause.
+   */
+  val sigmaReasons: List[Case] = {
+    val message = "0x617574686f72697a65207369676d61"
+    def verify(name: String, proposition: String, proof: String): Case =
+      Case(s"dilf4s sigma_verify: $name", s"""{"sigma_verify": [$proposition, "0x$proof", "$message"]}""", CNull)
+    List(
+      // metakit gas vector 203
+      verify(
+        "a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+        """{"type": "dlog", "pk": "0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31"}""",
+        "c96165908da06f904b1a9daac294f7da4130bf3ed75e21a94b6baaf90a6d9e00f5311178e486968e899fc065809d9d77c44b1377ec18be8bd25be121546888"
+      ),
+      // metakit gas vector 204
+      verify(
+        "a dhtuple's 64-byte g (metakit's encoding) is InvalidPoint, its proof and message bytes",
+        """{"u": "0x2eba7a08251112136606485e9ef2e55c89618b022ba2026780f015eb009781e320142996aa0765cc8c5ecbc54fe1d745894e84e61a65a8be30e940299d267428", "v": "0x1bc98a3a15f93ae006e031b63507c00fd6f754a3d6f3412f8aada736ee976c0218fc62bcab6e3d356c9dd7946c656177f41c17ef2cd02a3955df2c75ab227d70", "g": "0x0769bf9ac56bea3ff40232bcb1b6bd159315d84715b8e679f2d355961915abf02ab799bee0489429554fdb7c8d086475319e63b40b9c5b57cdf1ff3dd9fe2261", "h": "0x17c139df0efee0f766bc0204762b774362e4ded88953a39ce849a8a7fa163fa901e0559bacb160664764a357af8a9fe70baa9258e0b959273ffc5718c6d4cc7c", "type": "dhtuple"}""",
+        "3fe0d0b1df6a0bf4002ee511d375e9061b7d624dcae191541fbbf063e424160bfa271d61751a25e3bb37de9a120cb1651c2d90b6c8e15855c86cadd49f223c"
+      ),
+      // metakit zk_opcode vector 364
+      verify(
+        "an unknown connective (metakit's xor) is InvalidProposition, its proof and message bytes",
+        """{"type": "xor", "children": [{"type": "dlog", "pk": "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002"}]}""",
+        "00000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001"
+      ),
+      // metakit zk_opcode vector 370
+      verify(
+        "a dlog with a third field (metakit's) is InvalidProposition, its proof and message bytes",
+        """{"type": "dlog", "pk": "0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31", "bogus": "0x01"}""",
+        "5b1ab763a390cd43666d48136d50088e6800a73c84a98aa5caa2ba2b3d38da11431bb1abb4b2bfe32d68f5bd25326bdbeab9dbc9718e371b83d26b78d30b7a"
       )
     )
   }
@@ -1095,7 +1159,7 @@ object OpCoverageCases extends IOApp {
           tr
         ) ++ sigmaBounds ++
         frameLookups ++ nonCanonicalEd25519 ++ surfaceReading ++ gasShapes ++ errorSites ++ gasLimits ++ exponentBudget ++ sortKeyCeiling ++ hostBindings ++ lookupBounds ++ resultBounds ++ unboundedWork ++
-        verdicts(sg) ++ rootVerifiers(sg) ++ dedupBound ++ refusalOrder ++ resultCeiling ++ bn254Scalars
+        verdicts(sg) ++ rootVerifiers(sg) ++ dedupBound ++ refusalOrder ++ sigmaReasons ++ resultCeiling ++ bn254Scalars
       )
       .map(render)
 

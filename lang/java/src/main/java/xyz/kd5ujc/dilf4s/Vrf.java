@@ -86,7 +86,8 @@ public final class Vrf {
   }
 
   /**
-   * The proof of {@code alpha} and its output.
+   * The proof of {@code alpha} and its output. A nonce of zero, whose proof would give the secret scalar away, is
+   * refused as {@link VrfError.ZeroNonce}; no input is known to reach it.
    *
    * @param suite the suite
    * @param signingKey 32 bytes (64 for draft-03)

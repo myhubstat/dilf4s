@@ -42,7 +42,7 @@ fn every_vector_program_reads_back_from_its_rendering() {
         assert_eq!(render(&back).unwrap(), surface, "rendering is a fixed point");
         rendered += 1;
     }
-    assert_eq!(rendered, 3498, "programs rendered, aliases included");
+    assert_eq!(rendered, 3508, "programs rendered, aliases included");
 }
 
 #[test]

@@ -7,10 +7,11 @@
  *
  * The JLVM checks what needs no cryptographic library: arity, kinds, fixed widths, canonical Poseidon field elements,
  * Merkle tree heads, trie key modes and key lengths, the Merkle profile, and the claims' weight. The packages decode
- * keys, signatures and proofs, and verify. The checks interleave as the reference's do, so the first refusal is the
- * same: where the reference decodes something before checking a later argument's kind (`sigma_verify`'s proposition),
- * so does this. A refusal that a family's library made is a `Crypto` error whose `cause` is that family's typed error
- * (jlvm.md section 3); the operations' own shape checks carry no cause, as the reference's do.
+ * keys, signatures, propositions and proofs, and verify. Cheap checks come first (`conformance.md` section 5, "Decoding
+ * order"): every argument's kind, in argument order, before any argument is decoded (`sigma_verify`'s proposition after
+ * its proof's and message's kinds, `merkle_verify`'s proof after its RFC 6962 leaf's kind), as the reference checks
+ * them, so the first refusal is the same. A refusal that a family's library made is a `Crypto` error whose `cause` is
+ * that family's typed error (jlvm.md section 3); the operations' own shape checks carry no cause, as the reference's do.
  *
  * Arguments are values the machine owns, so no caller bytes cross here: a byte string is read through core's
  * `bytesView`, uncopied, and measured before the packages copy it, so a fixed-width argument charged per argument (an
@@ -207,19 +208,19 @@ const blsAggregate: CryptoHandler = (args) => {
 // ------------------------------------------------------------------ sigma protocols (sigma.md)
 
 /**
- * `sigma_verify [proposition, proof, message]`: the proposition decoded first (its refusal is `Sigma`'s, whatever the
- * later arguments' kinds), then the proof's and the message's kinds, then the proof checked.
+ * `sigma_verify [proposition, proof, message]`: the proof's and the message's kinds first, each O(1), then the
+ * proposition decoded (its refusal is `Sigma`'s), then the proof checked (cheap checks first).
  */
 const sigmaVerify: CryptoHandler = (args) => {
   const op = "sigma_verify";
   const [p, pf, m] = args;
   if (args.length !== 3 || p === undefined || pf === undefined || m === undefined) return arityError(op, 3, args);
-  const proposition = from(op, "Sigma", sigma.Proposition.fromValue(p));
-  if (!proposition.ok) return proposition;
   const proof = raw(op, pf);
   if (!proof.ok) return proof;
   const message = raw(op, m);
   if (!message.ok) return message;
+  const proposition = from(op, "Sigma", sigma.Proposition.fromValue(p));
+  if (!proposition.ok) return proposition;
   const r = from(op, "Sigma", sigma.verify(proposition.value, proof.value, message.value));
   return r.ok ? good(bool(r.value)) : r;
 };

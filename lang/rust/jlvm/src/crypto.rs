@@ -3,9 +3,9 @@
 //!
 //! The JLVM checks what needs no cryptographic library: arity, kinds, fixed widths, canonical BN254 scalars, Merkle
 //! tree heads, trie key modes and key lengths, and the Merkle profile. The backend decodes keys, signatures,
-//! propositions and proofs, and verifies. The calls interleave exactly as the reference's checks do, so the first error
-//! is the same: where the reference decodes something cryptographic before checking a later argument's kind (a sigma
-//! proposition, a Merkle proof), the backend is called at that point. Every backend failure is a `Crypto` error.
+//! propositions and proofs, and verifies. Cheap checks come first (`conformance.md` section 5, "Decoding order"): every
+//! argument's kind is checked, in argument order, before the backend decodes any of them (a sigma proposition, a Merkle
+//! proof), as the reference checks them, so the first error is the same. Every backend failure is a `Crypto` error.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -195,9 +195,8 @@ pub trait CryptoBackend {
     fn ecrecover(&self, digest: &[u8], signature: &[u8]) -> core::result::Result<Vec<u8>, CryptoFailure>;
     /// A one-leaf `dlog` sigma proof (Ergo's P2PK signature): decode the 33-byte key, then verify.
     fn schnorr_verify(&self, key: &[u8], message: &[u8], proof: &[u8]) -> core::result::Result<bool, CryptoFailure>;
-    /// Decodes a sigma proposition (`sigma.md` section 3), before the JLVM checks the proof's and message's kinds.
-    fn sigma_proposition(&self, proposition: &Value) -> core::result::Result<(), CryptoFailure>;
-    /// Verifies a sigma proof of a proposition [`CryptoBackend::sigma_proposition`] accepted.
+    /// Decodes a sigma proposition (`sigma.md` section 3) and verifies a proof of it, once the JLVM has checked that
+    /// the proof and the message are bytes.
     fn sigma_verify(
         &self,
         proposition: &Value,
@@ -338,7 +337,7 @@ pub(crate) fn apply(backend: &dyn CryptoBackend, op: Op, args: &[Value]) -> Resu
         },
         Op::SigmaVerify => match args {
             [p, proof, message] => {
-                backend.sigma_proposition(p).map_err(fail)?;
+                // cheap checks first: the proof's and the message's kinds, O(1), before the proposition is decoded
                 let pf = bytes(op, proof)?;
                 let m = bytes(op, message)?;
                 backend.sigma_verify(p, pf, m).map(Value::Bool).map_err(fail)

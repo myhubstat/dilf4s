@@ -95,6 +95,30 @@ fn join_charges_its_output_before_building_it() {
 }
 
 #[test]
+fn cat_of_byte_strings_checks_their_summed_length_before_copying() {
+    // n bytes weigh n + 1: arguments of MAX_WEIGHT - 1 bytes in all make the heaviest result, and one byte more is
+    // refused at the weight bound. The gas is the size charge, paid before `cat` runs: these are the amounts from
+    // before the summed length was checked first. Far past the bound, one shared 8 MiB string 2^20 times would copy
+    // 8 TiB had the copy come before the check, which no allocation can hold; the refusal is the same
+    let half = usize::try_from(MAX_WEIGHT / 2).unwrap();
+    let p = r#"{"cat": {"var": "xs"}}"#;
+    let run = |xs: Vec<Value>| eval_limit(p, &obj(vec![("xs", arr(xs))]), GasLimit::MAX.0.value());
+    let over = Err(JlvmError::Limit(LimitReason::ValueWeight { at: Construct::Operation(Op::Cat), max: MAX_WEIGHT }));
+    let ones = Value::bytes(vec![1u8; half]);
+    let fits = run(vec![ones.clone(), Value::bytes(vec![2u8; half - 1])]);
+    let mut joined = vec![1u8; half];
+    joined.resize(2 * half - 1, 2);
+    assert_eq!(fits.result, Ok(Value::bytes(joined)), "MAX_WEIGHT - 1 bytes fit");
+    assert_eq!(gas(&fits), 16_777_414, "gas at the bound");
+    let past = run(vec![ones.clone(), Value::bytes(vec![2u8; half])]);
+    assert_eq!(past.result, over, "MAX_WEIGHT bytes weigh one past the bound");
+    assert_eq!(gas(&past), 16_777_415, "gas one byte past the bound");
+    let far = run(vec![ones; 1 << 20]);
+    assert_eq!(far.result, over, "2^20 shared strings of MAX_WEIGHT / 2 bytes");
+    assert_eq!(gas(&far), 8_796_124_479_627, "gas far past the bound");
+}
+
+#[test]
 fn cat_and_join_charge_for_rendering_numbers() {
     let fifth = Value::number(&BigInt::from(1), &num_traits::pow(BigInt::from(5), 1764)).unwrap();
     let half = Value::number(&BigInt::from(1), &(BigInt::from(1) << 4095)).unwrap();

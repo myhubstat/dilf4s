@@ -460,7 +460,7 @@ mod tests {
     fn the_reader_reads_every_form_as_the_generated_decoder_does() {
         let (programs, aliases) = vector_programs();
         assert_eq!(aliases.len(), 8, "both spellings of each alias are mutated");
-        assert_eq!(programs.len(), 3498, "vector programs including aliases");
+        assert_eq!(programs.len(), 3508, "vector programs including aliases");
         let mut forms: Vec<Value> = programs.iter().map(|p| p.canonical().unwrap()).collect();
         for p in programs.iter().step_by(20).chain(&aliases) {
             let f = p.canonical().unwrap();
@@ -488,8 +488,8 @@ mod tests {
             assert_eq!(from_canonical(f), reference, "{f:?}");
         }
         std::println!("{accepted} forms accepted and {refused} refused alike");
-        assert_eq!(accepted, 9658, "accepted canonical forms");
-        assert_eq!(refused, 18150, "refused canonical forms");
+        assert_eq!(accepted, 9780, "accepted canonical forms");
+        assert_eq!(refused, 18368, "refused canonical forms");
     }
 
     /// The tree is built only while it is within the size bound: a form of 2^20 shared nulls (about 2^20 in weight,

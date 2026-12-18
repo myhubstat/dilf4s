@@ -1239,7 +1239,7 @@ export const SigningScheme: c.Codec<SigningScheme> = c.union<SigningScheme>("Sig
  *
  * A VRF refusal (vrf.md section 3). Malformed is a wrong length (the proof's is checked before the key's); KeyMismatch a
  * draft-03 signing key whose stored public key is not its seed's; HashToCurveFailed is hashing to the curve finding no
- * point (for TAI, probability about 2^-256).
+ * point (for TAI, probability about 2^-256); ZeroNonce a prover's nonce of zero (probability about 2^-252).
  */
 export type VrfError =
   /** A key, proof or seed of the wrong length: not one of the suite's at all. */
@@ -1269,7 +1269,13 @@ export type VrfError =
       readonly kind: "HashToCurveFailed";
       /** Which step found none. */
       readonly reason: VrfHashToCurveReason;
-    };
+    }
+  /**
+   * A proof whose nonce k reduces to zero mod L (vrf.md): its s would be c times the secret scalar, and c is in the
+   * proof, so the prover refuses it before anything is multiplied by k, as the signers refuse theirs
+   * (crypto-key-reason's ZeroNonce). No input is known to reach it.
+   */
+  | { readonly kind: "ZeroNonce" };
 
 export const VrfError: c.Codec<VrfError> = c.family<VrfError>("VrfError", {
   Malformed: c.record<Extract<VrfError, { readonly kind: "Malformed" }>>({ kind: c.required("kind", c.literalText("Malformed")), subject: c.required("subject", c.defer(() => VrfSubject)), expected: c.required("expected", c.safeInteger(0n, 9007199254740991n)), actual: c.required("actual", c.intRange(0n, 9223372036854775807n)) }),
@@ -1280,12 +1286,13 @@ export const VrfError: c.Codec<VrfError> = c.family<VrfError>("VrfError", {
   ChallengeMismatch: c.record<Extract<VrfError, { readonly kind: "ChallengeMismatch" }>>({ kind: c.required("kind", c.literalText("ChallengeMismatch")) }),
   KeyMismatch: c.record<Extract<VrfError, { readonly kind: "KeyMismatch" }>>({ kind: c.required("kind", c.literalText("KeyMismatch")) }),
   HashToCurveFailed: c.record<Extract<VrfError, { readonly kind: "HashToCurveFailed" }>>({ kind: c.required("kind", c.literalText("HashToCurveFailed")), reason: c.required("reason", c.defer(() => VrfHashToCurveReason)) }),
+  ZeroNonce: c.record<Extract<VrfError, { readonly kind: "ZeroNonce" }>>({ kind: c.required("kind", c.literalText("ZeroNonce")) }),
 });
 
 /** `vrf-error-kind` (`shared/schemas/crypto-errors.cddl`). */
-export type VrfErrorKind = "Malformed" | "InvalidPublicKey" | "SmallOrderPublicKey" | "InvalidGamma" | "NonCanonicalScalar" | "ChallengeMismatch" | "KeyMismatch" | "HashToCurveFailed";
+export type VrfErrorKind = "Malformed" | "InvalidPublicKey" | "SmallOrderPublicKey" | "InvalidGamma" | "NonCanonicalScalar" | "ChallengeMismatch" | "KeyMismatch" | "HashToCurveFailed" | "ZeroNonce";
 
-export const VrfErrorKind: c.Codec<VrfErrorKind> = c.union<VrfErrorKind>("VrfErrorKind", [], ["Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed"]);
+export const VrfErrorKind: c.Codec<VrfErrorKind> = c.union<VrfErrorKind>("VrfErrorKind", [], ["Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed", "ZeroNonce"]);
 
 /**
  * `vrf-hash-to-curve-reason` (`shared/schemas/crypto-errors.cddl`).

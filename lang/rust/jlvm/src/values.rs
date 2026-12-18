@@ -111,12 +111,14 @@ pub(crate) fn too_large(op: Op) -> JlvmError {
 /// The bound is checked on the borrowed number, before it is copied out: an operation charged by its base alone (`abs`,
 /// `pow`) must not copy a huge input to find it too large.
 pub(crate) fn numeric(op: Op, v: &Value) -> Result<Ratio, JlvmError> {
+    within(op, v)?;
+    Ratio::from_value(v).ok_or_else(|| too_large(op))
+}
+
+/// What [`numeric`] checks, on the borrowed number: that it is one, within [`MAX_NUMBER_BITS`].
+pub(crate) fn within(op: Op, v: &Value) -> Result<(), JlvmError> {
     let (n, d) = bit_lengths(v).ok_or_else(|| JlvmError::expected(op, Role::Argument, NUMBER, v))?;
-    if n <= MAX_NUMBER_BITS && d <= MAX_NUMBER_BITS {
-        Ratio::from_value(v).ok_or_else(|| too_large(op))
-    } else {
-        Err(too_large(op))
-    }
+    if n <= MAX_NUMBER_BITS && d <= MAX_NUMBER_BITS { Ok(()) } else { Err(too_large(op)) }
 }
 
 /// An integer operand, within [`MAX_NUMBER_BITS`].
@@ -215,12 +217,20 @@ fn index(seg: &str) -> Option<usize> {
 /// Text compares by Unicode code point (the order of UTF-8 bytes); numbers numerically; anything else cannot be
 /// ordered.
 pub(crate) fn compare(op: Op, a: &Value, b: &Value) -> Result<Ordering, JlvmError> {
+    comparable(op, a, b)?;
     match (a, b) {
         (Value::Text(x), Value::Text(y)) => Ok(x.as_str().cmp(y.as_str())),
+        _ => Ok(numeric(op, a)?.cmp(&numeric(op, b)?)),
+    }
+}
+
+/// What [`compare`] checks before it compares: both text, or both numbers within the bound, first then second.
+pub(crate) fn comparable(op: Op, a: &Value, b: &Value) -> Result<(), JlvmError> {
+    match (a, b) {
+        (Value::Text(_), Value::Text(_)) => Ok(()),
         _ if is_number(a) && is_number(b) => {
-            let x = numeric(op, a)?;
-            let y = numeric(op, b)?;
-            Ok(x.cmp(&y))
+            within(op, a)?;
+            within(op, b)
         }
         _ => Err(JlvmError::type_error(op, TypeReason::Ordering(kind_of(a), kind_of(b)))),
     }

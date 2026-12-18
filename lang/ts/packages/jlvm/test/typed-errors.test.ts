@@ -10,7 +10,8 @@ import { MAX_PROOF_WEIGHT } from "@kd5ujc/dilf4s-proofs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { Bindings, evaluate, MAX_GAS_LIMIT, MAX_RESULT_WEIGHT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, PROGRAM_TAG, toWire, type JlvmError, type JlvmWireError } from "../src/index.js";
+import { Bindings, evaluate, MAX_GAS_LIMIT, MAX_RESULT_WEIGHT, messageOf, NOT_A_JLVM_ERROR, parse, parseValue, PROGRAM_TAG, toWire, type JlvmError, type JlvmOp, type JlvmWireError } from "../src/index.js";
+import type { DomainReason, ValueKind } from "../src/error.js";
 import { DEFAULT_GAS_LIMIT, GAS_CAP, SCHEDULE_V3 } from "../src/gas.js";
 import { run } from "../src/machine.js";
 import { compile } from "../src/node.js";
@@ -321,6 +322,52 @@ describe("each failure carries its typed reason and retained cause, and its wire
     const cause = { kind: "Hash", error: { kind: "InvalidLength", algorithm: "SHA-256", expected: 32, actual: 1n } } as const;
     expect(e).toStrictEqual({ kind: "Crypto", op: "merkle_verify", reason: { kind: "Refused", role: { kind: "HeadRoot", head: "head" } }, cause });
     expect(wire(e)).toStrictEqual(e);
+  });
+
+  it("sigma_verify checks the proof's and the message's kinds before it decodes the proposition (#298)", () => {
+    const bad = '{"type": "xor", "children": []}';
+    const notBytes = (actual: ValueKind): JlvmError => ({ kind: "Type", op: "sigma_verify", reason: { kind: "Expected", expected: ["bytes"], actual, role: { kind: "Argument" } } });
+    expect(failure(`{"sigma_verify": [${bad}, 1, "0x00"]}`)).toStrictEqual(notBytes("int"));
+    expect(failure(`{"sigma_verify": [${bad}, "0x00", "m"]}`)).toStrictEqual(notBytes("text"));
+    expect(failure(`{"sigma_verify": [${bad}, null, true]}`)).toStrictEqual(notBytes("null"));
+    const refused: JlvmError = {
+      kind: "Crypto",
+      op: "sigma_verify",
+      reason: { kind: "Refused", role: { kind: "Argument" } },
+      cause: { kind: "Sigma", error: { kind: "InvalidProposition", reason: { kind: "UnknownType" } } },
+    };
+    const e = failure(`{"sigma_verify": [${bad}, "0x00", "0x00"]}`);
+    expect(e).toStrictEqual(refused);
+    expect(wire(e)).toStrictEqual(e);
+  });
+
+  it("< and <= of three and int_to_bytes refuse in argument order before their work (#298)", () => {
+    // both pairs' kinds and widths before either comparison; the integer's kind and sign, the width's kind and range,
+    // then the fit from the bit length, before the integer is converted
+    const ordering = (op: JlvmOp, left: ValueKind, right: ValueKind): JlvmError => ({ kind: "Type", op, reason: { kind: "Ordering", left, right } });
+    const tooWide = (op: JlvmOp): JlvmError => ({ kind: "Limit", reason: { kind: "NumberBits", op, max: 4096 } });
+    expect(failure('{"<": ["a", 1, {}]}')).toStrictEqual(ordering("<", "text", "int"));
+    expect(failure('{"<": [8e9999, 1, "a"]}')).toStrictEqual(tooWide("<"));
+    expect(failure('{"<": [1, 2, "a"]}')).toStrictEqual(ordering("<", "int", "text"));
+    expect(failure('{"<=": [1, 2, 8e9999]}')).toStrictEqual(tooWide("<="));
+    expect(failure('{"<=": ["b", "a", 1]}')).toStrictEqual(ordering("<=", "text", "int"));
+    const domain = (reason: DomainReason): JlvmError => ({ kind: "Domain", op: "int_to_bytes", reason });
+    const negative = expectErr(cbor.magnitudeBytes(-1n), "-1 has no magnitude");
+    expect(failure('{"int_to_bytes": [-1, "w"]}')).toStrictEqual(domain({ kind: "NegativeInteger", cause: negative }));
+    const notInt: JlvmError = { kind: "Type", op: "int_to_bytes", reason: { kind: "Expected", expected: ["int"], actual: "text", role: { kind: "Argument" } } };
+    expect(failure('{"int_to_bytes": [256, "w"]}')).toStrictEqual(notInt);
+    expect(failure('{"int_to_bytes": [8e9999, 2000]}')).toStrictEqual(tooWide("int_to_bytes"));
+    expect(failure('{"int_to_bytes": [256, 2000]}')).toStrictEqual(domain({ kind: "IntegerWidth", max: 1024 }));
+    expect(failure('{"int_to_bytes": [256, 1]}')).toStrictEqual(domain({ kind: "IntegerDoesNotFit", width: 1 }));
+    expect(failure('{"int_to_bytes": [65536, 2]}')).toStrictEqual(domain({ kind: "IntegerDoesNotFit", width: 2 }));
+    const bytesOf = (text: string): number[] => {
+      const v = expectOk(expectOk(evaluate(expectOk(parse(text), text), NO_DATA, {}), "evaluates").result, text);
+      return v.kind === "bytes" ? [...v.bytes] : expect.unreachable(`${text}: not bytes`);
+    };
+    expect(bytesOf('{"int_to_bytes": [0, 0]}')).toStrictEqual([]);
+    expect(bytesOf('{"int_to_bytes": [0, 2]}')).toStrictEqual([0, 0]);
+    expect(bytesOf('{"int_to_bytes": [255, 1]}')).toStrictEqual([0xff]);
+    expect(bytesOf('{"int_to_bytes": [65535, 3]}')).toStrictEqual([0, 0xff, 0xff]);
   });
 
   it("a tree head's shape and size are Crypto with no cause, naming the head", () => {

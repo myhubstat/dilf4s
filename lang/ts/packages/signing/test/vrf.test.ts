@@ -92,6 +92,8 @@ describe("vrf_v2.json", { timeout: 60_000 }, () => {
       KeyMismatch: "row",
       // no input is known that reaches it (TAI: all 256 counters fail, probability about 2^-256)
       HashToCurveFailed: "exempt",
+      // a prover's refusal, which no input is known to reach (probability about 2^-252): zero-nonce.test.ts
+      ZeroNonce: "exempt",
     };
     const pinned = new Set([...vectors.rejections.map((r) => refusedKind(r.result)), ...vectors.keyDecoding.map((c) => refusedKind(c.result))]);
     expect(Object.entries(coverage).filter(([k, v]) => (v === "row") !== pinned.has(k))).toEqual([]);

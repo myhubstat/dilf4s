@@ -415,6 +415,7 @@ object Errors {
       case xyz.kd5ujc.crypto.vrf.VrfError.KeyMismatch         => new xyz.kd5ujc.dilf4s.error.VrfError.KeyMismatch()
       case xyz.kd5ujc.crypto.vrf.VrfError.HashToCurveFailed(reason) =>
         new xyz.kd5ujc.dilf4s.error.VrfError.HashToCurveFailed(hashToCurve(reason))
+      case xyz.kd5ujc.crypto.vrf.VrfError.ZeroNonce => new xyz.kd5ujc.dilf4s.error.VrfError.ZeroNonce()
     }
 
   def vrfSubject(s: xyz.kd5ujc.crypto.vrf.VrfError.Subject): xyz.kd5ujc.dilf4s.error.VrfError.Subject =

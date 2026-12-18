@@ -226,7 +226,7 @@ object Draft03CorpusSuite extends SimpleIOSuite {
     case Left(VrfError.Malformed(_, _, _)) => Verdict.Malformed
     case Left(
           VrfError.InvalidPublicKey | VrfError.SmallOrderPublicKey | VrfError.InvalidGamma | VrfError.NonCanonicalScalar |
-          VrfError.ChallengeMismatch | VrfError.KeyMismatch | VrfError.HashToCurveFailed(_)
+          VrfError.ChallengeMismatch | VrfError.KeyMismatch | VrfError.HashToCurveFailed(_) | VrfError.ZeroNonce
         ) =>
       Verdict.Invalid
   }

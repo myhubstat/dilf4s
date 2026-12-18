@@ -481,6 +481,36 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
       .and(expect(run(Op.IntToBytes, i(-1)).isLeft, "unsigned"))
   }
 
+  pureTest("< and <= of three and int_to_bytes refuse in argument order before their work (#298)") {
+    // both pairs' kinds and widths before either comparison; the integer's kind and sign, the width's kind and range,
+    // then the fit from the bit length, before the integer is converted
+    val wide = CanonicalGens.int(BigInt(2).pow(4096))
+    def ordering(op:   Op, l: ValueKind, r: ValueKind) = Left(JlvmError.Type(op, TypeReason.Ordering(l, r)))
+    def tooWide(op:    Op) = Left(JlvmError.Limit(LimitReason.NumberBits(op, 4096)))
+    def domain(reason: DomainReason) = Left(JlvmError.Domain(Op.IntToBytes, reason))
+    expect
+      .same(ordering(Op.Lt, ValueKind.Text, ValueKind.Int), run(Op.Lt, t("a"), i(1), m()))
+      .and(expect.same(tooWide(Op.Lt), run(Op.Lt, wide, i(1), t("a"))))
+      .and(expect.same(ordering(Op.Lt, ValueKind.Int, ValueKind.Text), run(Op.Lt, i(1), i(2), t("a"))))
+      .and(expect.same(tooWide(Op.Le), run(Op.Le, i(1), i(2), wide)))
+      .and(expect.same(ordering(Op.Le, ValueKind.Text, ValueKind.Int), run(Op.Le, t("b"), t("a"), i(1))))
+      .and(expect.same(domain(DomainReason.NegativeInteger), run(Op.IntToBytes, i(-1), t("w"))))
+      .and(
+        expect.same(
+          Left(JlvmError.Type(Op.IntToBytes, TypeReason.Expected(Vector(ValueKind.Int), ValueKind.Text))),
+          run(Op.IntToBytes, i(256), t("w"))
+        )
+      )
+      .and(expect.same(tooWide(Op.IntToBytes), run(Op.IntToBytes, wide, i(2000))))
+      .and(expect.same(domain(DomainReason.IntegerWidth(1024)), run(Op.IntToBytes, i(256), i(2000))))
+      .and(expect.same(domain(DomainReason.IntegerDoesNotFit(1)), run(Op.IntToBytes, i(256), i(1))))
+      .and(expect.same(domain(DomainReason.IntegerDoesNotFit(2)), run(Op.IntToBytes, i(65536), i(2))))
+      .and(expect.same(ok(CBytes(ByteVector.empty)), run(Op.IntToBytes, i(0), i(0))))
+      .and(expect.same(ok(CBytes(hex"0000")), run(Op.IntToBytes, i(0), i(2))))
+      .and(expect.same(ok(CBytes(hex"ff")), run(Op.IntToBytes, i(255), i(1))))
+      .and(expect.same(ok(CBytes(hex"00ffff")), run(Op.IntToBytes, i(65535), i(3))))
+  }
+
   pureTest("hex_to_int reads 0x text and bytes alike, unsigned and arbitrarily wide; malformed text is a Domain error") {
     // metakit's HexOpsSuite vectors; text reaches hex_to_int when a program builds it, e.g. with cat
     val vectors = List(

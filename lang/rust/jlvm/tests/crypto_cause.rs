@@ -100,3 +100,35 @@ fn an_rfc6962_leaf_that_is_not_bytes_is_refused_before_the_proof() {
         Ok(v) => panic!("{source}: accepted as {v:?}"),
     }
 }
+
+/// Cheap checks first (#298): `sigma_verify` checks that its proof and its message are bytes, each in O(1), before it
+/// decodes the proposition, so a proposition that does not decode is refused only once both are bytes.
+#[test]
+fn sigma_verify_checks_the_proof_and_the_message_before_decoding_the_proposition() {
+    use dilf4s_jlvm::{CryptoReason, Op, Role, Site, TypeReason, ValueKind};
+    use dilf4s_signing::error::{SigmaError, SigmaPropositionReason};
+    let op = Site::JlvmOp(Op::SigmaVerify);
+    let bad = r#"{"type": "xor", "children": []}"#;
+    let not_bytes = |actual| JlvmError::Type {
+        op,
+        reason: TypeReason::Expected { expected: &[ValueKind::Bytes], actual, role: Role::Argument },
+    };
+    assert_eq!(refused(&format!(r#"{{"sigma_verify": [{bad}, 1, {{"unhex": "0x00"}}]}}"#)), not_bytes(ValueKind::Int));
+    assert_eq!(
+        refused(&format!(r#"{{"sigma_verify": [{bad}, {{"unhex": "0x00"}}, "m"]}}"#)),
+        not_bytes(ValueKind::Text)
+    );
+    assert_eq!(refused(&format!(r#"{{"sigma_verify": [{bad}, null, true]}}"#)), not_bytes(ValueKind::Null));
+    assert_eq!(
+        refused(&format!(r#"{{"sigma_verify": [{bad}, {{"unhex": "0x00"}}, {{"unhex": "0x00"}}]}}"#)),
+        JlvmError::Crypto {
+            op,
+            reason: CryptoReason::Refused {
+                cause: Box::new(CryptoCause::Sigma {
+                    error: SigmaError::InvalidProposition { reason: SigmaPropositionReason::UnknownType },
+                }),
+                role: Role::Argument,
+            },
+        }
+    );
+}

@@ -6,7 +6,8 @@ import xyz.kd5ujc.models.{crypto_errors => wire}
 
 /**
  * A VRF refusal (docs/specs/vrf.md section 3). `Malformed` is a wrong length (the input is not a key, proof or seed of
- * the suite at all); `HashToCurveFailed` is hashing to the curve finding no point (for TAI, probability about 2^-256).
+ * the suite at all); `HashToCurveFailed` is hashing to the curve finding no point (for TAI, probability about 2^-256);
+ * `ZeroNonce` is a prover's nonce of zero, whose proof would give the secret scalar away (probability about 2^-252).
  * Its kind is generated from `shared/schemas/crypto-errors.cddl`, and it projects onto its generated wire view
  * ([[VrfError.wireProjection]]); [[message]] renders it for presentation only.
  */
@@ -14,6 +15,7 @@ enum VrfError {
   case Malformed(subject: VrfError.Subject, expected: Long, actual: Long)
   case InvalidPublicKey, SmallOrderPublicKey, InvalidGamma, NonCanonicalScalar, ChallengeMismatch, KeyMismatch
   case HashToCurveFailed(reason: VrfError.HashToCurveReason)
+  case ZeroNonce
 
   def kind: VrfErrorKind = this match {
     case Malformed(_, _, _)   => VrfErrorKind.Malformed
@@ -24,6 +26,7 @@ enum VrfError {
     case ChallengeMismatch    => VrfErrorKind.ChallengeMismatch
     case KeyMismatch          => VrfErrorKind.KeyMismatch
     case HashToCurveFailed(_) => VrfErrorKind.HashToCurveFailed
+    case ZeroNonce            => VrfErrorKind.ZeroNonce
   }
 
   def message: String = this match {
@@ -35,6 +38,7 @@ enum VrfError {
     case ChallengeMismatch                    => "the challenge does not match"
     case KeyMismatch                          => "the stored public key is not the seed's"
     case HashToCurveFailed(reason)            => reason.message
+    case ZeroNonce                            => "the nonce is zero: its proof would give the secret key away"
   }
 }
 
@@ -98,5 +102,6 @@ object VrfError {
     case ChallengeMismatch                    => wire.VrfError.ChallengeMismatch
     case KeyMismatch                          => wire.VrfError.KeyMismatch
     case HashToCurveFailed(reason)            => wire.VrfError.HashToCurveFailed(reason.view)
+    case ZeroNonce                            => wire.VrfError.ZeroNonce
   }
 }

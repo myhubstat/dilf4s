@@ -156,7 +156,10 @@ object CryptoRefusalCoverageSuite extends SimpleIOSuite {
       VrfErrorKind.values.toList,
       _.wire,
       kinds[VrfError],
-      Map(VrfErrorKind.HashToCurveFailed -> "no input is known that reaches it"),
+      Map(
+        VrfErrorKind.HashToCurveFailed -> "no input is known that reaches it",
+        VrfErrorKind.ZeroNonce         -> "a prover's refusal, which no input is known to reach"
+      ),
       vrfRows.map { v =>
         (v.rejections.flatMap(_.result match {
           case vv.VrfRefusal(e)   => Some(e.kind)
