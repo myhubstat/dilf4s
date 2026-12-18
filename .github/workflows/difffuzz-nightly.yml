@@ -9,10 +9,10 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: "seed (default: today's date, yyyymmdd)"
+        description: "seed, up to 18 digits (default: today's date, yyyymmdd)"
         required: false
       minutes:
-        description: "minutes of fuzzing"
+        description: "minutes of fuzzing, 1 to 60"
         required: false
         default: "45"
 
@@ -57,9 +57,15 @@ jobs:
         env:
           SEED_INPUT: ${{ github.event.inputs.seed }}
           MINUTES_INPUT: ${{ github.event.inputs.minutes }}
+        # each is refused unless it is digits, before it reaches $GITHUB_ENV: a seed of at most 18 digits (DiffFuzz reads
+        # a Long), and 1 to 60 minutes, which with the builds fits the job's 90
         run: |
-          echo "SEED=${SEED_INPUT:-$(date -u +%Y%m%d)}" >> "$GITHUB_ENV"
-          echo "MINUTES=${MINUTES_INPUT:-45}" >> "$GITHUB_ENV"
+          seed="${SEED_INPUT:-$(date -u +%Y%m%d)}"
+          minutes="${MINUTES_INPUT:-45}"
+          [[ "$seed" =~ ^[0-9]{1,18}$ ]] || { echo "the seed must be 1 to 18 digits" >&2; exit 1; }
+          [[ "$minutes" =~ ^([1-9]|[1-5][0-9]|60)$ ]] || { echo "minutes must be a whole number from 1 to 60" >&2; exit 1; }
+          echo "SEED=$seed" >> "$GITHUB_ENV"
+          echo "MINUTES=$minutes" >> "$GITHUB_ENV"
       - run: tools/difffuzz/run.sh --seed "$SEED" --cases 100000000 --minutes "$MINUTES" --out target/difffuzz
       - if: always()
         uses: actions/upload-artifact@v4

@@ -18,8 +18,19 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
+      # the measuring jobs pick their runner by its label and pass their counts to job.sh: the plan is refused unless
+      # plan.py printed one line, `matrix=` and an array whose every label is a hosted image allowed here (as measure's
+      # runs-on) and every count an integer. jq writes the output itself, its own rendering of what it checked
       - id: plan
-        run: python3 tools/gas/plan.py tools/gas/campaign.json >> "$GITHUB_OUTPUT"
+        env:
+          RUNNERS: '["ubuntu-latest", "ubuntu-24.04"]'
+        run: |
+          python3 tools/gas/plan.py tools/gas/campaign.json > "$RUNNER_TEMP/plan"
+          jq -R -s -e -r --argjson runners "$RUNNERS" \
+            'rtrimstr("\n") | split("\n") | select(length == 1) | .[0] | select(startswith("matrix=")) | ltrimstr("matrix=")
+              | fromjson | select(type == "array" and length > 0 and all(.[]; (.runner | IN($runners[]))
+                and ([.rounds, .processes, .heap, .job] | all(type == "number" and . == floor))))
+              | "matrix=" + tojson' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
 
   # built on the oldest runner image a plan names, so its Rust harness runs against either image's glibc
   bundle:
@@ -63,7 +74,8 @@ jobs:
 
   measure:
     needs: [plan, bundle]
-    runs-on: ${{ matrix.runner }}
+    # one of the plan job's allowed labels, chosen here as a literal: never the matrix's text
+    runs-on: ${{ matrix.runner == 'ubuntu-24.04' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     # the job's six hours less setup and upload: the check and every process share 330 minutes (job.sh's timeouts)
     timeout-minutes: 355
     strategy:
@@ -82,16 +94,21 @@ jobs:
           name: gas-bundle
           path: ${{ runner.temp }}/bundle
       - run: chmod +x "$RUNNER_TEMP/bundle/gas_ratios"
+      # the matrix's values reach the shell through the environment only, never as the script's text
       - env:
           JOB_ID: ${{ matrix.id }}
           PRICING: ${{ matrix.pricing }}
           CHECK_TIMEOUT: 2400
+          MODE: ${{ matrix.mode }}
+          BACKEND: ${{ matrix.backend }}
+          SHAPE: ${{ matrix.shape }}
+          ROUNDS: ${{ matrix.rounds }}
           PROCESSES: ${{ matrix.processes }}
+          HEAP: ${{ matrix.heap }}
         run: |
           # what remains of 330 minutes after the check, shared by the processes
           export PROCESS_TIMEOUT=$(( (330 - 40) * 60 / (PROCESSES > 0 ? PROCESSES : 1) ))
-          tools/gas/job.sh "$RUNNER_TEMP/bundle" "gas/${{ matrix.id }}" ${{ matrix.mode }} ${{ matrix.backend }} \
-            ${{ matrix.shape }} ${{ matrix.rounds }} ${{ matrix.processes }} ${{ matrix.heap }}
+          tools/gas/job.sh "$RUNNER_TEMP/bundle" "gas/$JOB_ID" "$MODE" "$BACKEND" "$SHAPE" "$ROUNDS" "$PROCESSES" "$HEAP"
       - if: always()
         env:
           DIR: gas/${{ matrix.id }}
