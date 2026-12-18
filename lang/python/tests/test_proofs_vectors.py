@@ -1147,7 +1147,7 @@ def test_sp1_groth16() -> None:
 
 
 def test_groth16_under_a_key_built_from_its_points() -> None:
-    assert len(ZK["groth16"]) == 14
+    assert len(ZK["groth16"]) == 17
     for c in ZK["groth16"]:
         k = c["key"]
         alpha, beta, gamma, delta = (bytes.fromhex(k[f]) for f in ("alpha", "beta", "gamma", "delta"))

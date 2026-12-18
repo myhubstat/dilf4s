@@ -62,12 +62,14 @@ or the subgroup; a Groth16 refusal names the input and its width, `A`'s coordina
 first input outside `[0, r)` by its position, the identity among `A`, `B` and `C`, or the BN254 refusal met decoding a
 point (step 5), and SP1's framing as `selector`, `exitCode` or `vkRoot`.
 
-A verifying key a caller builds is checked before any proof or input is read. Of points of their widths (64 bytes for
-`α` and each `IC` point, 128 for `β`, `γ` and `δ`), an empty `IC` is refused first (`EmptyIc`), then the points in the
-order `α`, `β`, `γ`, `δ`, `IC₀`, `IC₁`, …, each decoded whole (§1) and then refused if it is the identity
-(`KeyIdentity`, an IC point by its position). The reference builds its keys from typed points, which cannot be the
-identity, so `KeyIdentity` is the other SDKs' alone. `zk_v2.json`'s `groth16` rows, which SP1's framing cannot reach,
-pin that order (an empty `IC` before an identity, and the first identity by position) and the inputs' number beside the
+A verifying key a caller builds is checked before any proof or input is read, cheapest first: each point's width, in
+field order (64 bytes for `α`, 128 for `β`, `γ` and `δ`, then 64 for each `IC` point; `Width` names the first that
+differs, an `IC` point by its position); then that `IC` is not empty (`EmptyIc`); then the points in the order `α`,
+`β`, `γ`, `δ`, `IC₀`, `IC₁`, …, each decoded whole (§1) and then refused if it is the identity (`KeyIdentity`, an IC
+point by its position). The reference builds its keys from typed points, which hold neither a wrong width nor the
+identity, so a key point's `Width` and `KeyIdentity` are the other SDKs' alone. `zk_v2.json`'s `groth16` rows, which
+SP1's framing cannot reach, pin that order (a width before an empty `IC` and before an identity, the first width in
+field order, an empty `IC` before an identity, and the first identity by position) and the inputs' number beside the
 steps around it.
 
 **SP1's order.** `programVKey`'s width, then `proofBytes`'; then the framing, the selector, the exit code, then the VK

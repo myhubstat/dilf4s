@@ -88,19 +88,21 @@ fn sp1_groth16() {
     }
 }
 
-/// Every `groth16` row: the key built from its points, then the proof verified for the row's inputs, the outcome the
-/// row's whole result.
+/// Every `groth16` row: the key built from its points as bytes (`VerifyingKey::from_slices`, every width first), then
+/// the proof verified for the row's inputs, the outcome the row's whole result.
 #[test]
 fn groth16_under_a_key_built_from_its_points() {
     use dilf4s_proofs::zk::groth16::{VerifyingKey, verify};
     let v = vectors();
-    assert_eq!(v.groth16.len(), 14);
+    assert_eq!(v.groth16.len(), 17);
     for c in v.groth16 {
-        let ic: Vec<[u8; 64]> = c.key.ic.iter().map(|p| g1(p)).collect();
+        let ic: Vec<Vec<u8>> = c.key.ic.iter().map(|p| bytes(p)).collect();
+        let ic: Vec<&[u8]> = ic.iter().map(Vec::as_slice).collect();
         let inputs: Vec<[u8; 32]> = c.inputs.iter().map(|x| bytes(x).try_into().unwrap()).collect();
-        let r =
-            VerifyingKey::from_bytes(&g1(&c.key.alpha), &g2(&c.key.beta), &g2(&c.key.gamma), &g2(&c.key.delta), &ic)
-                .and_then(|vk| verify(&vk, &bytes(&c.proof), &inputs));
+        let (alpha, beta, gamma, delta) =
+            (bytes(&c.key.alpha), bytes(&c.key.beta), bytes(&c.key.gamma), bytes(&c.key.delta));
+        let r = VerifyingKey::from_slices(&alpha, &beta, &gamma, &delta, &ic)
+            .and_then(|vk| verify(&vk, &bytes(&c.proof), &inputs));
         assert_eq!(outcome(&r), c.result, "{}: {r:?}", c.name);
     }
 }

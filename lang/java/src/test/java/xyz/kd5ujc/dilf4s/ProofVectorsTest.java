@@ -668,9 +668,10 @@ public class ProofVectorsTest {
   void zk() throws IOException {
     final Value.Map z = file("zk_v2.json");
     // the groth16 rows build a key from its points, which this binding has no call for (it verifies SP1's proofs under
-    // SP1's key, as the reference's typed key is built): counted, and run by the Rust, TypeScript and Python SDKs
+    // SP1's key, as the reference's typed key is built): counted, and run by the Rust, TypeScript and Python SDKs and
+    // the SP1 guest
     assertEquals(
-      List.of(21, 24, 22, 31, 14),
+      List.of(21, 24, 22, 31, 17),
       Stream.of("add", "mul", "pairing", "sp1Groth16", "groth16").map(s -> rows(z, s).size()).toList()
     );
     assertAll(Stream.of(

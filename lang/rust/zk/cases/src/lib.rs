@@ -111,6 +111,24 @@ pub enum Case {
         /// The proof bytes.
         proof: Vec<u8>,
     },
+    /// A Groth16 proof under a key given as its points, of any width (`VerifyingKey::from_slices`), for its public
+    /// inputs.
+    Groth16 {
+        /// `alpha`, a G1 point.
+        alpha: Vec<u8>,
+        /// `beta`, a G2 point.
+        beta: Vec<u8>,
+        /// `gamma`, a G2 point.
+        gamma: Vec<u8>,
+        /// `delta`, a G2 point.
+        delta: Vec<u8>,
+        /// `IC_0`, then one G1 point per public input.
+        ic: Vec<Vec<u8>>,
+        /// The proof, `A || B || C`.
+        proof: Vec<u8>,
+        /// The public inputs, 32-byte big-endian words.
+        inputs: Vec<[u8; 32]>,
+    },
     /// Poseidon of 1 to 4 field elements (big-endian).
     Poseidon {
         /// The inputs.
@@ -807,6 +825,15 @@ pub fn run(cases: &[Case]) -> Result<Vec<Outcome>, Unencodable> {
             Case::Sp1Groth16 { program_vkey, public_values, proof } => {
                 let key = groth16_key.get_or_init(groth16::sp1::verifying_key);
                 settle(groth16_case(key, program_vkey, public_values, proof))
+            }
+            Case::Groth16 { alpha, beta, gamma, delta, ic, proof, inputs } => {
+                let ic: Vec<&[u8]> = ic.iter().map(Vec::as_slice).collect();
+                settle(
+                    groth16::VerifyingKey::from_slices(alpha, beta, gamma, delta, &ic)
+                        .and_then(|key| groth16::verify(&key, proof, inputs))
+                        .map(|()| Output::Unit)
+                        .map_err(Refusal::from),
+                )
             }
             Case::Poseidon { inputs } => {
                 settle(inputs.iter().map(|x| field(x)).collect::<Result<Vec<_>, _>>().and_then(|xs| {

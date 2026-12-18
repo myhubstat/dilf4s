@@ -80,10 +80,10 @@ CI runs the same commands in the `sp1-guest` job of `.github/workflows/ci.yml`.
 | BLS | Including the proofs of possession |
 | ecrecover | Every committed secp256k1 signature at both parities, plus go-ethereum's vector and its refusals |
 | Sigma | Both vector files |
-| BN254 and SP1 Groth16 | Every add, mul, pairing and `sp1Groth16` case; not the 14 `groth16` rows, which build a key from its points (counted) |
+| BN254 and Groth16 | Every add, mul, pairing, `sp1Groth16` and `groth16` case (a key built from its points) |
 | Poseidon | Hashes and Merkle roots |
 | VRF (TAI, ELL2, draft-03) | Every committed proof and rejection row of `vrf_v2.json`, one family per suite; also prints the guest's cycles and gas per verification |
-| JLVM | 771 of the 3577 rows of `jlvm_v4.json`, picked by operation so every operation runs ("The JLVM rows" below); one family per operation that reaches an SP1 patch (22), and one of the rest |
+| JLVM | 773 of the 3577 rows of `jlvm_v4.json`, picked by operation so every operation runs ("The JLVM rows" below); one family per operation that reaches an SP1 patch (22), and one of the rest |
 
 For each family the test asserts four things:
 
@@ -466,8 +466,8 @@ In p256, `From<&SecretKey> for Scalar` is `unimplemented!()`.
 - **Short field inputs are accepted.** `Fq::from_slice` and `Fr::from_slice` accept 0 to 32 bytes and left-pad them;
   upstream requires exactly 32 (`arith.rs:202-220`). Every dilf4s call passes exactly 32 bytes:
   - `proofs/src/zk/mod.rs:85`: exact words;
-  - `proofs/src/zk/groth16.rs:158`: `[u8; 32]` inputs;
-  - `proofs/src/zk/groth16.rs:177-178`: the halves of a 64-byte `A`.
+  - `proofs/src/zk/groth16.rs:186`: `[u8; 32]` inputs;
+  - `proofs/src/zk/groth16.rs:205-206`: the halves of a 64-byte `A`.
 - **Unchanged:**
   - refusal of values `≥ p`;
   - the curve and G2-subgroup checks;

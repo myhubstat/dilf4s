@@ -87,10 +87,38 @@ impl VerifyingKey {
         })
     }
 
+    /// A key from its points as bytes of any width (zk.md section 2): every point's width first, in field order (`alpha`,
+    /// `beta`, `gamma`, `delta`, then each IC point), each refused as `Malformed` `Width` naming it; then the checks of
+    /// [`VerifyingKey::from_bytes`].
+    pub fn from_slices(
+        alpha: &[u8],
+        beta: &[u8],
+        gamma: &[u8],
+        delta: &[u8],
+        ic: &[&[u8]],
+    ) -> Result<Self, Groth16Error> {
+        let alpha = sized::<G1_BYTES>(alpha, Groth16Subject::Alpha, None)?;
+        let beta = sized::<G2_BYTES>(beta, Groth16Subject::Beta, None)?;
+        let gamma = sized::<G2_BYTES>(gamma, Groth16Subject::Gamma, None)?;
+        let delta = sized::<G2_BYTES>(delta, Groth16Subject::Delta, None)?;
+        let ic = (0u64..)
+            .zip(ic)
+            .map(|(i, p)| sized::<G1_BYTES>(p, Groth16Subject::Ic, Some(i)))
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::from_bytes(&alpha, &beta, &gamma, &delta, &ic)
+    }
+
     /// The number of public inputs a proof under this key takes.
     pub fn public_inputs(&self) -> usize {
         self.ic.len()
     }
+}
+
+/// A key's point `subject` (an IC point at `index`) of exactly `N` bytes.
+fn sized<const N: usize>(bytes: &[u8], subject: Groth16Subject, index: Option<u64>) -> Result<[u8; N], Groth16Error> {
+    <[u8; N]>::try_from(bytes).map_err(|_| {
+        malformed(Groth16MalformedReason::Width { subject, index, expected: width(N), actual: width(bytes.len()) })
+    })
 }
 
 /// A key's G1 point `point` (an IC point at `index`), valid and not the identity.

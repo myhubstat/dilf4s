@@ -119,7 +119,9 @@ impl c::Model for ZkFailure {
 /// `zk-groth16` (`shared/schemas/zk-vectors.cddl`).
 ///
 /// Groth16 verification under a key a caller builds from its points (zk.md section 2): the key is built first, then the
-/// proof is verified for the inputs, each 32 bytes big-endian. Every point and input is at its exact width.
+/// proof is verified for the inputs, each 32 bytes big-endian. A key point is as a caller may give it, of any width: a
+/// consumer passes each point's bytes to its key builder unchanged, and a row whose point is of the wrong width expects
+/// that point's Width refusal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZkGroth16 {
     /// The `name` entry.
@@ -183,7 +185,8 @@ impl c::Model for ZkGroth16Failure {
 
 /// `zk-groth16-key` (`shared/schemas/zk-vectors.cddl`).
 ///
-/// The key's points in the encodings of zk.md section 1: "ic" holds IC_0, then one point per public input.
+/// The key's points in the encodings of zk.md section 1 (64 bytes for alpha and each IC point, 128 for beta, gamma and
+/// delta), or of another width where the row expects a Width refusal: "ic" holds IC_0, then one point per public input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZkGroth16Key {
     /// The `alpha` entry.

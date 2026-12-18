@@ -39,7 +39,7 @@ const VECTOR_FILES: readonly string[] = [
   "zk_v2.json",
 ];
 const VECTOR_MODEL_ROWS = 11;
-const VECTOR_PARTS = 89557;
+const VECTOR_PARTS = 89639;
 const JLVM_VALUES = 9512;
 const JLVM_REFUSED: readonly (readonly [string, CanonicalError])[] = [
   ["metakit ParityWave2Suite: string coercion accepts |scale| == 10000 (both bound edges) #2: data json", { kind: "JsonSyntax", offset: 0, reason: "expectedValue" }],

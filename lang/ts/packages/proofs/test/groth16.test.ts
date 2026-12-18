@@ -95,7 +95,7 @@ describe("zk_v2.json sp1Groth16", { timeout: 120_000 }, () => {
 
 describe("zk_v2.json groth16", { timeout: 120_000 }, () => {
   it("every row: the key built from its points, then the proof verified for the row's inputs", () => {
-    expect(vectors.groth16).toHaveLength(14);
+    expect(vectors.groth16).toHaveLength(17);
     for (const c of vectors.groth16) {
       const key = groth16.VerifyingKey.of(bytes(c.key.alpha), bytes(c.key.beta), bytes(c.key.gamma), bytes(c.key.delta), c.key.ic.map((p) => bytes(p)));
       const got = key.ok ? groth16.verify(key.value, bytes(c.proof), c.inputs.map((x) => BigInt(`0x${x}`))) : key;

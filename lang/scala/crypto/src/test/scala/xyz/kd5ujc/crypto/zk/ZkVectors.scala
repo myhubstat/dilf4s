@@ -343,7 +343,8 @@ object ZkVectors {
 
   /**
    * What a row expects: the reference's own outcome, or the refusal of a key whose points the reference's typed key
-   * cannot hold (one is the identity, which no [[Bn254.G1]] or [[Bn254.G2]] is), by the spec's key order.
+   * cannot hold (one is of the wrong width, or the identity, which no [[Bn254.G1]] or [[Bn254.G2]] is), by the spec's
+   * key order.
    */
   private enum KeyedExpected {
     case ByReference(outcome: Either[Groth16Error, Unit])
@@ -359,17 +360,32 @@ object ZkVectors {
     decoded.leftMap(CryptoFixtureFailure(_)).toTry.get
   }
 
+  /** A key point's `Width` refusal, if it is not its width: 64 bytes for a G1 point (alpha, each IC point), 128 for G2. */
+  private def wrongWidth(place: (wire.Groth16KeyPoint, Option[Long], ByteVector)): Option[wire.Groth16Error] = {
+    val (point, index, b) = place
+    val (expected, subject) = point match {
+      case wire.Groth16KeyPoint.Alpha => (64L, wire.Groth16Subject.Alpha)
+      case wire.Groth16KeyPoint.Beta  => (128L, wire.Groth16Subject.Beta)
+      case wire.Groth16KeyPoint.Gamma => (128L, wire.Groth16Subject.Gamma)
+      case wire.Groth16KeyPoint.Delta => (128L, wire.Groth16Subject.Delta)
+      case wire.Groth16KeyPoint.Ic    => (64L, wire.Groth16Subject.Ic)
+    }
+    Option.when(b.size != expected)(wire.Groth16Error.Malformed(wire.Groth16MalformedReason.Width(subject, index, expected, b.size)))
+  }
+
   /**
-   * The spec's key order (zk.md section 2), for a key the reference cannot hold: an empty IC, then the first identity
-   * among the points in order.
+   * The spec's key order (zk.md section 2), for a key the reference cannot hold: every point's width in field order,
+   * then an empty IC, then the first identity among the points in order.
    */
   private def keyOrder(k: KeyBytes): Option[wire.Groth16Error] =
-    if (k.ic.isEmpty) Some(wire.Groth16Error.Malformed(wire.Groth16MalformedReason.EmptyIc))
-    else
-      k.points.collectFirst {
+    k.points.view
+      .flatMap(wrongWidth)
+      .headOption
+      .orElse(Option.when(k.ic.isEmpty)(wire.Groth16Error.Malformed(wire.Groth16MalformedReason.EmptyIc)))
+      .orElse(k.points.collectFirst {
         case (point, index, b) if isIdentity(point, b) =>
           wire.Groth16Error.Malformed(wire.Groth16MalformedReason.KeyIdentity(point, index))
-      }
+      })
 
   /** The reference's key: every point a typed point, so a row whose key holds the identity is not one it runs. */
   private def referenceKey(k: KeyBytes): Either[Groth16Error, Groth16VerifyingKey] = {
@@ -399,7 +415,10 @@ object ZkVectors {
         val actual = referenceKey(key).flatMap(Groth16.verify(engine)(_, proof, inputs.map(i => BigInt(1, i.toArray))))
         groth16Result(checked(outcome, actual, FixtureInvariant.Groth16(_, _)))
       case KeyedExpected.HeldByType(refusal) =>
-        FixtureViolation.ensure(key.points.exists { case (p, _, b) => isIdentity(p, b) }, FixtureInvariant.Groth16KeyOrder(refusal, None))
+        FixtureViolation.ensure(
+          key.points.exists(wrongWidth(_).isDefined) || key.points.exists(place => isIdentity(place._1, place._3)),
+          FixtureInvariant.Groth16KeyOrder(refusal, None)
+        )
         val actual = keyOrder(key)
         FixtureViolation.ensure(actual.contains(refusal), FixtureInvariant.Groth16KeyOrder(refusal, actual))
         WireJson.viewRefusal(refusal)
@@ -416,9 +435,9 @@ object ZkVectors {
   /**
    * Groth16 under a key a caller builds (zk.md section 2): SP1's key and its premium proof, with the inputs SP1's framing
    * would give, tampered where the framing cannot reach: the inputs' count, an input outside `[0, r)` at any position,
-   * and the key's own refusals. The reference's keys are typed points, which cannot hold the identity, so it runs every
-   * row but the `HeldByType` ones, whose refusal is the spec's key order: Rust's, TypeScript's and Python's key
-   * builders give it.
+   * and the key's own refusals. The reference's keys are typed points, which hold neither a wrong width nor the
+   * identity, so it runs every row but the `HeldByType` ones, whose refusal is the spec's key order: Rust's,
+   * TypeScript's and Python's key builders give it.
    */
   private def keyedRows: List[Keyed] = {
     import Groth16Error.{InvalidReason, MalformedReason}
@@ -435,6 +454,8 @@ object ZkVectors {
     def malformed(r: MalformedReason) = ByReference(Left(Groth16Error.Malformed(r)))
     def keyIdentity(point: wire.Groth16KeyPoint, index: Option[Long] = None) =
       HeldByType(wire.Groth16Error.Malformed(wire.Groth16MalformedReason.KeyIdentity(point, index)))
+    def wrongWidth(subject: wire.Groth16Subject, index: Option[Long], expected: Long, actual: Long) =
+      HeldByType(wire.Groth16Error.Malformed(wire.Groth16MalformedReason.Width(subject, index, expected, actual)))
     val count = malformed(MalformedReason.InputCount(5, 4))
     List(
       Keyed("SP1's key, the premium proof and its five inputs: verifies", key, proof, inputs, ByReference(Right(()))),
@@ -486,6 +507,27 @@ object ZkVectors {
         proof,
         inputs,
         keyIdentity(wire.Groth16KeyPoint.Beta)
+      ),
+      Keyed(
+        "an empty IC and alpha 63 bytes: alpha's width first",
+        key.copy(alpha = key.alpha.take(63), ic = Vector.empty),
+        proof,
+        inputs,
+        wrongWidth(wire.Groth16Subject.Alpha, None, 64, 63)
+      ),
+      Keyed(
+        "IC_2 65 bytes and alpha the identity: every width first",
+        key.copy(alpha = g1Identity, ic = key.ic.updated(2, key.ic(2) :+ 0.toByte)),
+        proof,
+        inputs,
+        wrongWidth(wire.Groth16Subject.Ic, Some(2L), 64, 65)
+      ),
+      Keyed(
+        "delta 127 bytes and IC_1 63 bytes: delta first",
+        key.copy(delta = key.delta.take(127), ic = key.ic.updated(1, key.ic(1).take(63))),
+        proof,
+        inputs,
+        wrongWidth(wire.Groth16Subject.Delta, None, 128, 127)
       )
     )
   }
@@ -493,8 +535,8 @@ object ZkVectors {
   def groth16Keyed: List[Json] = keyedRows.map(keyed)
 
   /**
-   * The `groth16` rows the reference does not run, each with the refusal the spec's key order gives: their keys hold
-   * the identity, which the reference's typed points cannot.
+   * The `groth16` rows the reference does not run, each with the refusal the spec's key order gives: their keys hold a
+   * point of the wrong width or the identity, which the reference's typed points cannot.
    */
   def heldByType: List[(String, wire.Groth16Error)] =
     keyedRows.collect { case Keyed(name, _, _, _, KeyedExpected.HeldByType(r)) => name -> r }
@@ -524,17 +566,20 @@ object ZkVectorGen extends IOApp {
 }
 
 object ZkVectorsSuite extends SimpleIOSuite {
-  pureTest("the reference runs exactly nine groth16 rows; the five whose key holds the identity follow the key order") {
-    import xyz.kd5ujc.models.crypto_errors.{Groth16Error => W, Groth16KeyPoint => P, Groth16MalformedReason => R}
+  pureTest("the reference runs exactly nine groth16 rows; the eight whose key it cannot hold follow the key order") {
+    import xyz.kd5ujc.models.crypto_errors.{Groth16Error => W, Groth16KeyPoint => P, Groth16MalformedReason => R, Groth16Subject => S}
     def identity(p: P, i: Option[Long] = scala.None): W = W.Malformed(R.KeyIdentity(p, i))
     expect
       .same(
         List(
-          "alpha the identity"                               -> identity(P.Alpha),
-          "delta the identity"                               -> identity(P.Delta),
-          "IC_3 the identity"                                -> identity(P.Ic, Some(3L)),
-          "an empty IC and alpha the identity: the IC first" -> W.Malformed(R.EmptyIc),
-          "beta and IC_0 the identity: beta first"           -> identity(P.Beta)
+          "alpha the identity"                                      -> identity(P.Alpha),
+          "delta the identity"                                      -> identity(P.Delta),
+          "IC_3 the identity"                                       -> identity(P.Ic, Some(3L)),
+          "an empty IC and alpha the identity: the IC first"        -> W.Malformed(R.EmptyIc),
+          "beta and IC_0 the identity: beta first"                  -> identity(P.Beta),
+          "an empty IC and alpha 63 bytes: alpha's width first"     -> W.Malformed(R.Width(S.Alpha, None, 64L, 63L)),
+          "IC_2 65 bytes and alpha the identity: every width first" -> W.Malformed(R.Width(S.Ic, Some(2L), 64L, 65L)),
+          "delta 127 bytes and IC_1 63 bytes: delta first"          -> W.Malformed(R.Width(S.Delta, None, 128L, 127L))
         ),
         ZkVectors.heldByType
       )

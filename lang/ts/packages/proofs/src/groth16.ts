@@ -107,7 +107,9 @@ export class VerifyingKey {
    * equation, so that some proof would verify for every input. A wrong width, a non-canonical coordinate or an identity
    * is `Malformed`; a point off the curve or twist, or outside the subgroup, is `InvalidProof`. Each argument is read
    * once, through core's byte boundary, and `ic` (an array) item by item, each copied before the next is read; then the
-   * points are checked in the reference's order: `ic` holds `IC_0`, then `alpha`, `beta`, `gamma`, `delta` and `ic`.
+   * points are checked in the spec's key order (zk.md section 2): every point's width, in field order (`alpha`,
+   * `beta`, `gamma`, `delta`, then each `ic` point), then that `ic` holds `IC_0`, then each point decoded and not the
+   * identity, in the same order.
    */
   static of(alpha: Uint8Array, beta: Uint8Array, gamma: Uint8Array, delta: Uint8Array, ic: readonly Uint8Array[]): Result<VerifyingKey, Groth16Error | TypeMismatch> {
     const points = readArray(ic, "array", 4, (x, i) => {
@@ -126,38 +128,55 @@ export class VerifyingKey {
 Object.freeze(VerifyingKey);
 Object.freeze(VerifyingKey.prototype);
 
-/** A key's point `point` (an IC point at `index`): `width` bytes, a valid point (`decode`), and not the identity. */
+/** A key's point `point` (an IC point at `index`) of `width` bytes. */
+function sized(b: Measured, width: number, point: Groth16KeyPoint, index?: number): Result<Uint8Array, Groth16Error> {
+  return typeof b === "number" || b.length !== width ? wrongWidth(point, width, lengthOf(b), index) : ok(b);
+}
+
+/** A key's point `point` (an IC point at `index`): a valid point (`decode`), and not the identity. */
 function finite<P extends G1Point | G2Point>(
-  b: Measured,
-  width: number,
+  b: Uint8Array,
   point: Groth16KeyPoint,
   index: number | undefined,
   decode: (bytes: Uint8Array) => Result<P, ZkError>,
 ): Result<P, Groth16Error> {
-  if (typeof b === "number" || b.length !== width) return wrongWidth(point, width, lengthOf(b), index);
   const p = decode(b);
   if (!p.ok) return groth16Of(p.error);
   if (!p.value.is0()) return p;
   return malformed(index === undefined ? { kind: "KeyIdentity", point } : { kind: "KeyIdentity", point, index });
 }
 
-/** The key of measured points, checked as `VerifyingKey::from_bytes` checks them, in its order. */
+/** The key of measured points, checked as `VerifyingKey::from_slices` checks them, in its order (zk.md section 2). */
 function keyOf(alpha: Measured, beta: Measured, gamma: Measured, delta: Measured, ic: readonly Measured[]): Result<VerifyingKey, Groth16Error> {
-  const [first, ...rest] = ic;
+  const sa = sized(alpha, G1_BYTES, "alpha");
+  if (!sa.ok) return sa;
+  const sb = sized(beta, G2_BYTES, "beta");
+  if (!sb.ok) return sb;
+  const sg = sized(gamma, G2_BYTES, "gamma");
+  if (!sg.ok) return sg;
+  const sd = sized(delta, G2_BYTES, "delta");
+  if (!sd.ok) return sd;
+  const sic: Uint8Array[] = [];
+  for (const [i, x] of ic.entries()) {
+    const p = sized(x, G1_BYTES, "ic", i);
+    if (!p.ok) return p;
+    sic.push(p.value);
+  }
+  const [first, ...rest] = sic;
   if (first === undefined) return malformed({ kind: "EmptyIc" });
-  const a = finite(alpha, G1_BYTES, "alpha", undefined, g1Of);
+  const a = finite(sa.value, "alpha", undefined, g1Of);
   if (!a.ok) return a;
-  const b = finite(beta, G2_BYTES, "beta", undefined, g2Of);
+  const b = finite(sb.value, "beta", undefined, g2Of);
   if (!b.ok) return b;
-  const g = finite(gamma, G2_BYTES, "gamma", undefined, g2Of);
+  const g = finite(sg.value, "gamma", undefined, g2Of);
   if (!g.ok) return g;
-  const d = finite(delta, G2_BYTES, "delta", undefined, g2Of);
+  const d = finite(sd.value, "delta", undefined, g2Of);
   if (!d.ok) return d;
-  const ic0 = finite(first, G1_BYTES, "ic", 0, g1Of);
+  const ic0 = finite(first, "ic", 0, g1Of);
   if (!ic0.ok) return ic0;
   const points: G1Point[] = [];
   for (const [i, x] of rest.entries()) {
-    const p = finite(x, G1_BYTES, "ic", i + 1, g1Of);
+    const p = finite(x, "ic", i + 1, g1Of);
     if (!p.ok) return p;
     points.push(p.value);
   }

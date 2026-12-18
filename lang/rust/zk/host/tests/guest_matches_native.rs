@@ -240,9 +240,12 @@ async fn bn254_and_groth16() {
     assert_eq!(count(|c| matches!(c, Case::Bn254Mul { .. })), 24, "bn254: multiplications");
     assert_eq!(count(|c| matches!(c, Case::Bn254Pairing { .. })), 22, "bn254: pairings");
     assert_eq!(count(|c| matches!(c, Case::Sp1Groth16 { .. })), 31, "bn254: SP1 Groth16 rows");
-    assert_eq!(cases.len(), 98, "bn254: every row of those sections is a case");
-    // the groth16 section builds keys from their points, which no guest case does: counted, and run natively alone
-    assert_eq!(vectors::keyed_groth16().unwrap().len(), 14, "bn254: groth16 rows under a key built from its points");
+    assert_eq!(
+        count(|c| matches!(c, Case::Groth16 { .. })),
+        17,
+        "bn254: groth16 rows under a key built from its points"
+    );
+    assert_eq!(cases.len(), 115, "bn254: every row of those sections is a case");
     check("bn254", cases, &[SyscallCode::BN254_FP_ADD, SyscallCode::BN254_FP_MUL, SyscallCode::BN254_FP2_MUL]).await;
 }
 
@@ -677,7 +680,7 @@ fn an_operation_the_guest_rows_miss_is_a_typed_miss() {
 #[test]
 fn the_jlvm_sample_is_exact() {
     let sample = vectors::jlvm(real_inputs).unwrap();
-    assert_eq!(sample.rows.len(), 770, "the JLVM rows the guest runs");
+    assert_eq!(sample.rows.len(), 773, "the JLVM rows the guest runs");
 }
 
 /// A value that does not encode crosses SP1's public values with its codec's refusal whole, as that refusal's own

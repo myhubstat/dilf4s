@@ -121,6 +121,8 @@ pub enum VectorError {
     Program(Box<dilf4s_jlvm::JlvmError>),
     /// A program's canonical form that is not the generated `jlvm-program`.
     ProgramForm(Box<DecodeFailure>),
+    /// A `groth16` row's public input that is not a 32-byte word: its width.
+    InputWidth(usize),
 }
 
 /// The failure a row expects: its family's refusal, through the codec it crosses the boundary in.
@@ -155,6 +157,7 @@ impl fmt::Display for VectorError {
             Self::Unencodable(e) => write!(f, "a row's expected outcome: {e}"),
             Self::Program(e) => write!(f, "a value row's program: {e}"),
             Self::ProgramForm(e) => write!(f, "a program's canonical form: {e}"),
+            Self::InputWidth(n) => write!(f, "zk_v2.json: a groth16 row's input of {n} bytes is no 32-byte word"),
         }
     }
 }
@@ -181,7 +184,8 @@ impl core::error::Error for VectorError {
             | Self::SigmaOutcomes { .. }
             | Self::UncoveredKind(_)
             | Self::UncoveredVar
-            | Self::NoRow(_) => None,
+            | Self::NoRow(_)
+            | Self::InputWidth(_) => None,
         }
     }
 }
@@ -600,9 +604,8 @@ fn zk_point(r: &ZkPointResult) -> Result<Expect, VectorError> {
     })
 }
 
-/// Every BN254 addition, multiplication and pairing case and every SP1 Groth16 case of `zk_v2.json`, refusals whole.
-/// Its `groth16` rows ([`keyed_groth16`]) are no case: each builds a key from its points, and the guest verifies Groth16
-/// as SP1's wrapper under SP1's key alone.
+/// Every BN254 addition, multiplication and pairing case, every SP1 Groth16 case and every Groth16 case under a key given
+/// as its points (the `groth16` rows) of `zk_v2.json`, refusals whole.
 pub fn bn254() -> Result<Vec<Named>, VectorError> {
     let v: ZkVectors = load("zk_v2.json")?;
     let mut out = Vec::new();
@@ -635,13 +638,27 @@ pub fn bn254() -> Result<Vec<Named>, VectorError> {
         };
         out.push(named(format!("sp1Groth16 {}", c.name), case, expect));
     }
+    for c in &v.groth16 {
+        let expect = match &c.result {
+            ZkGroth16Result::Verified => Expect::Output(Output::Unit),
+            ZkGroth16Result::ZkGroth16Failure(f) => refused(f.error.clone())?,
+        };
+        let word = |x: &String| {
+            let b = bytes(x)?;
+            <[u8; 32]>::try_from(b.as_slice()).map_err(|_| VectorError::InputWidth(b.len()))
+        };
+        let case = Case::Groth16 {
+            alpha: bytes(&c.key.alpha)?,
+            beta: bytes(&c.key.beta)?,
+            gamma: bytes(&c.key.gamma)?,
+            delta: bytes(&c.key.delta)?,
+            ic: c.key.ic.iter().map(|p| bytes(p)).collect::<Result<_, _>>()?,
+            proof: bytes(&c.proof)?,
+            inputs: c.inputs.iter().map(word).collect::<Result<_, _>>()?,
+        };
+        out.push(named(format!("groth16 {}", c.name), case, expect));
+    }
     Ok(out)
-}
-
-/// The names of `zk_v2.json`'s `groth16` rows, which [`bn254`] makes no case of.
-pub fn keyed_groth16() -> Result<Vec<String>, VectorError> {
-    let v: ZkVectors = load("zk_v2.json")?;
-    Ok(v.groth16.into_iter().map(|c| c.name).collect())
 }
 
 /// Every Poseidon hash of `poseidon_v1.json`, and the root each Merkle proof folds its position's leaf (0 when empty)
