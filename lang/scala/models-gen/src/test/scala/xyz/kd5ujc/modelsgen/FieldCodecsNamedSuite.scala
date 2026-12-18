@@ -25,7 +25,7 @@ object FieldCodecsNamedSuite extends SimpleIOSuite {
         val named = modules.flatMap((m, src) => fieldCodec.findAllMatchIn(src).map(x => m -> x.group(1).stripSuffix(".decoder")))
         val built = named.filterNot((_, c) => c.startsWith("field_") || held(c))
         expect
-          .same(3175, named.size)
+          .same(3176, named.size)
           .and(expect.same(Vector.empty[(String, String)], built.distinct))
       }
   }

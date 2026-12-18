@@ -3501,7 +3501,7 @@ object SigningScheme {
  *
  * A VRF refusal (vrf.md section 3). Malformed is a wrong length (the proof's is checked before the key's); KeyMismatch a
  * draft-03 signing key whose stored public key is not its seed's; HashToCurveFailed is hashing to the curve finding no
- * point (for TAI, probability about 2^-256).
+ * point (for TAI, probability about 2^-256); ZeroNonce a prover's nonce of zero (probability about 2^-252).
  *
  * The wire view of the reference's native `xyz.kd5ujc.crypto.vrf.VrfError`, which projects onto it through a
  * `xyz.kd5ujc.core.canonical.WireProjection[xyz.kd5ujc.crypto.vrf.VrfError, VrfError]` (conformance.md section 6).
@@ -3563,6 +3563,15 @@ object VrfError {
     def kind: VrfErrorKind = VrfErrorKind.HashToCurveFailed
   }
 
+  /**
+   * A proof whose nonce k reduces to zero mod L (vrf.md): its s would be c times the secret scalar, and c is in the
+   * proof, so the prover refuses it before anything is multiplied by k, as the signers refuse theirs
+   * (crypto-key-reason's ZeroNonce). No input is known to reach it.
+   */
+  case object ZeroNonce extends VrfError {
+    def kind: VrfErrorKind = VrfErrorKind.ZeroNonce
+  }
+
   private lazy val field_Malformed_subject: Codec[xyz.kd5ujc.models.crypto_errors.VrfSubject] = Codec.defer(xyz.kd5ujc.models.crypto_errors.VrfSubject.codec)
   private lazy val field_Malformed_expected: Codec[Long] = Codec.longIn(0L, 9007199254740991L)
   private lazy val field_Malformed_actual: Codec[Long] = Codec.longIn(0L, 9223372036854775807L)
@@ -3606,6 +3615,10 @@ object VrfError {
             Codec.field("kind", Codec.text, "HashToCurveFailed", inner),
             Codec.field("reason", field_HashToCurveFailed_reason, a.reason, inner)
           ))
+        case VrfError.ZeroNonce =>
+          Codec.record(level)(inner => List(
+            Codec.field("kind", Codec.text, "ZeroNonce", inner)
+          ))
       },
     xyz.kd5ujc.core.canonical.CanonicalDecoder.family[VrfError](
       "Malformed" -> xyz.kd5ujc.core.canonical.CanonicalDecoder.record[VrfError](Set("kind", "subject", "expected", "actual")) { fields$ =>
@@ -3625,7 +3638,8 @@ object VrfError {
           for {
             reason <- fields$.required("reason")(using field_HashToCurveFailed_reason.decoder)
           } yield VrfError.HashToCurveFailed(reason)
-        }
+        },
+      "ZeroNonce" -> xyz.kd5ujc.core.canonical.CanonicalDecoder.record[VrfError](Set("kind")) { _ => xyz.kd5ujc.core.canonical.CanonicalDecoder.decoded(VrfError.ZeroNonce) }
     )
   )
   given xyz.kd5ujc.core.canonical.Canonical[VrfError] = codec.canonical
@@ -3641,6 +3655,7 @@ enum VrfErrorKind(val wire: String) {
   case ChallengeMismatch extends VrfErrorKind("ChallengeMismatch")
   case KeyMismatch extends VrfErrorKind("KeyMismatch")
   case HashToCurveFailed extends VrfErrorKind("HashToCurveFailed")
+  case ZeroNonce extends VrfErrorKind("ZeroNonce")
 
   /** The member as the schema writes it: a rendering shows the wire text, never the case's name. */
   override def toString: String = wire
@@ -3655,7 +3670,7 @@ object VrfErrorKind {
 
   lazy val codec: Codec[VrfErrorKind] = Codec.leveled(
     (m, level) => Codec.text.encodeAt(m.wire, level),
-    Codec.choice[VrfErrorKind](List(), List(("Malformed", VrfErrorKind.Malformed), ("InvalidPublicKey", VrfErrorKind.InvalidPublicKey), ("SmallOrderPublicKey", VrfErrorKind.SmallOrderPublicKey), ("InvalidGamma", VrfErrorKind.InvalidGamma), ("NonCanonicalScalar", VrfErrorKind.NonCanonicalScalar), ("ChallengeMismatch", VrfErrorKind.ChallengeMismatch), ("KeyMismatch", VrfErrorKind.KeyMismatch), ("HashToCurveFailed", VrfErrorKind.HashToCurveFailed)))
+    Codec.choice[VrfErrorKind](List(), List(("Malformed", VrfErrorKind.Malformed), ("InvalidPublicKey", VrfErrorKind.InvalidPublicKey), ("SmallOrderPublicKey", VrfErrorKind.SmallOrderPublicKey), ("InvalidGamma", VrfErrorKind.InvalidGamma), ("NonCanonicalScalar", VrfErrorKind.NonCanonicalScalar), ("ChallengeMismatch", VrfErrorKind.ChallengeMismatch), ("KeyMismatch", VrfErrorKind.KeyMismatch), ("HashToCurveFailed", VrfErrorKind.HashToCurveFailed), ("ZeroNonce", VrfErrorKind.ZeroNonce)))
   )
 }
 

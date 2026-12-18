@@ -15,6 +15,7 @@ public sealed interface VrfError
     VrfError.ChallengeMismatch,
     VrfError.KeyMismatch,
     VrfError.HashToCurveFailed,
+    VrfError.ZeroNonce,
     VrfError.TypeMismatch {
 
   /**
@@ -99,6 +100,17 @@ public sealed interface VrfError
   }
 
   /**
+   * {@code ZeroNonce}: proving refused a nonce of zero, whose proof would give the secret scalar away. No input is
+   * known to reach it.
+   */
+  record ZeroNonce() implements VrfError {
+    @Override
+    public Kind kind() {
+      return Kind.ZERO_NONCE;
+    }
+  }
+
+  /**
    * {@code TypeMismatch}: a null argument, or a null element or component of one: the schema's {@code ArgumentType}
    * (its wire form is {@code canonical-error}'s {@code TypeMismatch} holding it, as each SDK refuses an argument not
    * of its host type).
@@ -175,6 +187,8 @@ public sealed interface VrfError
     KEY_MISMATCH("KeyMismatch"),
     /** {@code HashToCurveFailed}. */
     HASH_TO_CURVE_FAILED("HashToCurveFailed"),
+    /** {@code ZeroNonce}. */
+    ZERO_NONCE("ZeroNonce"),
     /** {@code TypeMismatch}: a null argument ({@link SchemaReason.ArgumentType}). */
     TYPE_MISMATCH("TypeMismatch");
 

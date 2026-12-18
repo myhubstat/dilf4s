@@ -171,8 +171,8 @@ fn a_seed_or_signing_key_of_the_wrong_length_names_its_subject_and_lengths() {
 }
 
 /// The coverage gate (conformance.md section 6) for `VrfError`: every kind of the schema has a `rejections` or a
-/// `keyDecoding` row, but the one exemption, `HashToCurveFailed`, which has none. The SDK's `VrfError` is generated
-/// with those kinds, so a kind added to the schema is a variant here, and needs a row.
+/// `keyDecoding` row, but the two exemptions, `HashToCurveFailed` and the prover's `ZeroNonce`, which have none. The
+/// SDK's `VrfError` is generated with those kinds, so a kind added to the schema is a variant here, and needs a row.
 #[test]
 fn every_vrf_error_kind_has_a_row() {
     let v: dilf4s_core::generated::vrf_vectors::VrfVectors = common::load("vrf_v2.json");
@@ -187,7 +187,7 @@ fn every_vrf_error_kind_has_a_row() {
     for kind in VrfErrorKind::ALL {
         let pinned = v.rejections.iter().any(|r| rejected(&r.result) == Some(kind))
             || v.key_decoding.iter().any(|c| refused(&c.result) == Some(kind));
-        if kind == VrfErrorKind::HashToCurveFailed {
+        if matches!(kind, VrfErrorKind::HashToCurveFailed | VrfErrorKind::ZeroNonce) {
             assert!(!pinned, "{kind:?} is exempt, but has a row");
         } else {
             assert!(pinned, "no rejections or keyDecoding row pins {kind:?}");

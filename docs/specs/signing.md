@@ -60,7 +60,7 @@ multiplied: the signature would be the identity as `R` and `k · s` as `S`, whic
 is known to reach it (SHA-512 of the nonce's input would have to be a multiple of `L`); each implementation tests the
 refusal through a nonce hash made to give zero. The same rule holds for Ed25519-BIP32 (§1.2), each KES leaf, an Ed25519 key
 signing under this section (`kes.md`), and ristretto255's hedged nonce (§1.5). BIP-340's own rule (fail if
-`k' = 0`) is the same refusal.
+`k' = 0`) is the same refusal. The ECVRF provers refuse a zero nonce too, as `VrfError`'s `ZeroNonce` (`vrf.md`).
 
 **Verification is ZIP-215**, the consensus rule:
 

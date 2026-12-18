@@ -172,6 +172,12 @@ A refusal costs no more than the spec says, whatever the input:
   copied (for a type, the form's decoding or weight, or, in a fixed-seed call, secrets that do not satisfy the
   proposition) copies neither the message nor the seed; a drawing call whose secrets do not satisfy the proposition is
   refused after its message is copied and its seed drawn.
+- The VRF provers (`vrf.md`) refuse in this order: their arguments' types, each in O(1) (TypeScript: the suite's
+  signing key, then `alpha` as bytes; Java: each argument for null; Python: `alpha` as bytes), then, where a binding
+  takes the signing key's bytes (Java), that key's width and draft-03's stored public key as its decoding refuses
+  them (`Malformed`, `KeyMismatch`); then hashing to the curve (`HashToCurveFailed`, the reference's `pointDecode`
+  included); then the nonce, reduced from `prefix ‖ H` and refused if zero (`ZeroNonce`) before `Gamma`, `k·B` or
+  `k·H` is computed. The nonce comes last because it is a hash of `H`.
 
 - **`let`.** Compiling a `let` checks its arguments' shape, `[bindings, body]`, in O(1) before it reads any binding
   (`jlvm.md` §4.2), so arguments other than those are refused as `BindingsShape` without reading the bindings.
@@ -382,6 +388,7 @@ Each kind of these families has a row, except the kinds below, which no input re
 | Poseidon tree | `Depth`, `DepthMismatch` | building a tree, or verifying at the verifier's depth (`zk.md` §4), not decoding a proof: `jlvm_v4.json`'s `pmt_verify` rows pin both, each whole as a `Crypto` refusal's `PoseidonMerkle` cause |
 | signatures | `BackendFailure` | a library's own failure on input it should accept (the reference's JVM providers, Rust's HKDF and ECDSA signing); no input is known to reach it |
 | VRF | `HashToCurveFailed` | no input is known that reaches it (TAI: all 256 counters fail, probability about 2^-256) |
+| VRF | `ZeroNonce` | a prover's refusal, not a verifier's, and no input is known that reaches it (the nonce `k` zero, probability about 2^-252; `vrf.md`) |
 
 Within the families whose rows record the whole error, some reasons have no row by design: zk's `Backend` and
 `BackendFailure` (the reference's gnark engine only; the vectors are the pure engines'), the KES inconsistency

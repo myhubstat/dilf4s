@@ -61,7 +61,8 @@ object VrfErrorSuite extends SimpleIOSuite {
       VrfError.NonCanonicalScalar,
       VrfError.ChallengeMismatch,
       VrfError.KeyMismatch,
-      VrfError.HashToCurveFailed(HashToCurveReason.PointDecode(cause))
+      VrfError.HashToCurveFailed(HashToCurveReason.PointDecode(cause)),
+      VrfError.ZeroNonce
     )
     expect
       .same(VrfErrorKind.values.toVector, cases.map(_.kind))
@@ -74,6 +75,7 @@ object VrfErrorSuite extends SimpleIOSuite {
       .and(expect.same("VRF seed: expected 32 bytes, got 0", cases.head.message))
       .and(expect.same("no counter in 0..255 gave a curve point", VrfError.HashToCurveFailed(HashToCurveReason.CountersExhausted).message))
       .and(expect.same("Elligator 2 produced no point", VrfError.HashToCurveFailed(HashToCurveReason.Elligator2NoPoint).message))
-      .and(expect.same("the point's encoding did not decode", cases.last.message))
+      .and(expect.same("the point's encoding did not decode", VrfError.HashToCurveFailed(HashToCurveReason.PointDecode(cause)).message))
+      .and(expect.same("the nonce is zero: its proof would give the secret key away", VrfError.ZeroNonce.message))
   }
 }

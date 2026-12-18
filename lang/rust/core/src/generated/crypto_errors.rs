@@ -4957,7 +4957,7 @@ impl c::Model for SigningScheme {
 ///
 /// A VRF refusal (vrf.md section 3). Malformed is a wrong length (the proof's is checked before the key's); KeyMismatch a
 /// draft-03 signing key whose stored public key is not its seed's; HashToCurveFailed is hashing to the curve finding no
-/// point (for TAI, probability about 2^-256).
+/// point (for TAI, probability about 2^-256); ZeroNonce a prover's nonce of zero (probability about 2^-252).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VrfError {
     /// A key, proof or seed of the wrong length: not one of the suite's at all.
@@ -4986,6 +4986,10 @@ pub enum VrfError {
         /// Which step found none.
         reason: VrfHashToCurveReason,
     },
+    /// A proof whose nonce k reduces to zero mod L (vrf.md): its s would be c times the secret scalar, and c is in the
+    /// proof, so the prover refuses it before anything is multiplied by k, as the signers refuse theirs
+    /// (crypto-key-reason's ZeroNonce). No input is known to reach it.
+    ZeroNonce,
 }
 
 impl VrfError {
@@ -5000,6 +5004,7 @@ impl VrfError {
             Self::ChallengeMismatch => VrfErrorKind::ChallengeMismatch,
             Self::KeyMismatch => VrfErrorKind::KeyMismatch,
             Self::HashToCurveFailed { .. } => VrfErrorKind::HashToCurveFailed,
+            Self::ZeroNonce => VrfErrorKind::ZeroNonce,
         }
     }
 }
@@ -5015,6 +5020,7 @@ impl core::fmt::Display for VrfError {
             Self::ChallengeMismatch => f.write_str("ChallengeMismatch"),
             Self::KeyMismatch => f.write_str("KeyMismatch"),
             Self::HashToCurveFailed { reason: a0 } => write!(f, "HashToCurveFailed (reason: {a0})"),
+            Self::ZeroNonce => f.write_str("ZeroNonce"),
         }
     }
 }
@@ -5053,11 +5059,14 @@ impl c::Model for VrfError {
                 c::field("kind", &c::LiteralText("HashToCurveFailed"), &(), inner)?,
                 c::field("reason", &c::ModelOf::<VrfHashToCurveReason>::NEW, a0, inner)?,
             ]),
+            Self::ZeroNonce => inner.record([
+                c::field("kind", &c::LiteralText("ZeroNonce"), &(), inner)?,
+            ]),
         }
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        match c::kind_of(value, &["Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed"])? {
+        match c::kind_of(value, &["Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed", "ZeroNonce"])? {
             0 => {
                 let fields = c::Fields::of(value, &["kind", "subject", "expected", "actual"])?;
                 let f0 = fields.required("subject", &c::ModelOf::<VrfSubject>::NEW)?;
@@ -5071,11 +5080,12 @@ impl c::Model for VrfError {
             4 => c::Fields::of(value, &["kind"]).map(|_| Self::NonCanonicalScalar),
             5 => c::Fields::of(value, &["kind"]).map(|_| Self::ChallengeMismatch),
             6 => c::Fields::of(value, &["kind"]).map(|_| Self::KeyMismatch),
-            _ => {
+            7 => {
                 let fields = c::Fields::of(value, &["kind", "reason"])?;
                 let f0 = fields.required("reason", &c::ModelOf::<VrfHashToCurveReason>::NEW)?;
                 Ok(Self::HashToCurveFailed { reason: f0 })
             },
+            _ => c::Fields::of(value, &["kind"]).map(|_| Self::ZeroNonce),
         }
     }
 }
@@ -5099,6 +5109,8 @@ pub enum VrfErrorKind {
     KeyMismatch,
     /// The text `HashToCurveFailed`.
     HashToCurveFailed,
+    /// The text `ZeroNonce`.
+    ZeroNonce,
 }
 
 impl c::Model for VrfErrorKind {
@@ -5112,11 +5124,12 @@ impl c::Model for VrfErrorKind {
             Self::ChallengeMismatch => at.leaf(c::Value::text("ChallengeMismatch")),
             Self::KeyMismatch => at.leaf(c::Value::text("KeyMismatch")),
             Self::HashToCurveFailed => at.leaf(c::Value::text("HashToCurveFailed")),
+            Self::ZeroNonce => at.leaf(c::Value::text("ZeroNonce")),
         }
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        match c::select_alternative(value, &[], &["Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed"])? {
+        match c::select_alternative(value, &[], &["Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed", "ZeroNonce"])? {
             0 => Ok(Self::Malformed),
             1 => Ok(Self::InvalidPublicKey),
             2 => Ok(Self::SmallOrderPublicKey),
@@ -5124,14 +5137,15 @@ impl c::Model for VrfErrorKind {
             4 => Ok(Self::NonCanonicalScalar),
             5 => Ok(Self::ChallengeMismatch),
             6 => Ok(Self::KeyMismatch),
-            _ => Ok(Self::HashToCurveFailed),
+            7 => Ok(Self::HashToCurveFailed),
+            _ => Ok(Self::ZeroNonce),
         }
     }
 }
 
 impl VrfErrorKind {
     /// Every alternative, in schema order.
-    pub const ALL: [Self; 8] = [Self::Malformed, Self::InvalidPublicKey, Self::SmallOrderPublicKey, Self::InvalidGamma, Self::NonCanonicalScalar, Self::ChallengeMismatch, Self::KeyMismatch, Self::HashToCurveFailed];
+    pub const ALL: [Self; 9] = [Self::Malformed, Self::InvalidPublicKey, Self::SmallOrderPublicKey, Self::InvalidGamma, Self::NonCanonicalScalar, Self::ChallengeMismatch, Self::KeyMismatch, Self::HashToCurveFailed, Self::ZeroNonce];
 
     /// This alternative's position in [`Self::ALL`].
     pub const fn index(self) -> usize {
@@ -5144,6 +5158,7 @@ impl VrfErrorKind {
             Self::ChallengeMismatch => 5,
             Self::KeyMismatch => 6,
             Self::HashToCurveFailed => 7,
+            Self::ZeroNonce => 8,
         }
     }
 }
@@ -5159,6 +5174,7 @@ impl core::fmt::Display for VrfErrorKind {
             Self::ChallengeMismatch => f.write_str("ChallengeMismatch"),
             Self::KeyMismatch => f.write_str("KeyMismatch"),
             Self::HashToCurveFailed => f.write_str("HashToCurveFailed"),
+            Self::ZeroNonce => f.write_str("ZeroNonce"),
         }
     }
 }

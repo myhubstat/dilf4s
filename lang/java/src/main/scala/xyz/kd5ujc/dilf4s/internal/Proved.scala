@@ -258,6 +258,7 @@ object Proved {
       case M.ChallengeMismatch   => E.VrfError.Kind.CHALLENGE_MISMATCH
       case M.KeyMismatch         => E.VrfError.Kind.KEY_MISMATCH
       case M.HashToCurveFailed   => E.VrfError.Kind.HASH_TO_CURVE_FAILED
+      case M.ZeroNonce           => E.VrfError.Kind.ZERO_NONCE
     }
   }
   private def hashKind(k: xyz.kd5ujc.models.hash_errors.HashErrorKind): E.HashError.Kind = {

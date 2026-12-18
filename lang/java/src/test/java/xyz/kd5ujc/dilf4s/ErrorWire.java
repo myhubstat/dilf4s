@@ -93,6 +93,7 @@ final class ErrorWire {
         case VrfError.HashToCurveReason.Elligator2NoPoint n -> "elligator2NoPoint";
         case VrfError.HashToCurveReason.PointDecode d -> "pointDecode";
       });
+      case VrfError.ZeroNonce x -> kind("ZeroNonce");
       case VrfError.TypeMismatch t -> plainMap(argumentMismatch(t.reason()));
     };
   }
