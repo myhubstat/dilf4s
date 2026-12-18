@@ -901,7 +901,8 @@ def analyse(d, admitted=()):
     results = defaultdict(dict)
     anchors, configs, protocols = {}, {}, set()
     for be in ('jvm', 'rust'):
-        paths = sorted(glob.glob(f'{d}/{be}-*.tsv'))
+        # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
+        paths = sorted(glob.glob(f'{glob.escape(d)}/{be}-*.tsv'))
         if not paths:
             continue
         for p in paths:
@@ -1332,6 +1333,13 @@ def selftest():
             raise AssertionError('expected an unadmitted protocol')
         results = analyse(f'{d}/legacy', (Protocol.GROSS_1,))[2]
         assert results['2']['jvm']['flags'] == [Flag.PROCESSES, Flag.GROSS_1], results['2']['jvm']['flags']
+        # a directory whose name a glob would read as a pattern is read as itself: `legacy[2]`, not `legacy2`
+        os.mkdir(f'{d}/legacy[2]')
+        os.mkdir(f'{d}/legacy2')
+        with open(path) as f, open(f'{d}/legacy[2]/jvm-1.tsv', 'w') as g:
+            g.write('# configuration selftest\n' + f.read())
+        assert analyse(f'{d}/legacy[2]', (Protocol.GROSS_1,))[2] == results
+        assert analyse(f'{d}/legacy2', (Protocol.GROSS_1,))[2] == {}
         # a collection outside the case's program batches rejects its round (here in the anchor's program)
         write(path, shaped([(180000, 2)] * 40, anchor_gc=lambda k: (1, 0, 0) if k % 10 == 0 else (0, 0, 0)))
         c = process(path)[1]['2']

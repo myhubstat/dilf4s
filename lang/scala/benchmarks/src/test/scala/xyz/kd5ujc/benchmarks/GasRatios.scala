@@ -49,8 +49,10 @@ import GasCases.{GasCase, Work}
  * leaves to its collector.
  *
  * `tools/sbt "benchmarks/Test/runMain xyz.kd5ujc.benchmarks.GasRatios export <file>"`;
- * `... GasRatios measure [rounds] [regex]`, in the reference configuration ([[Reference]]) and several processes:
- * `tools/gas/calibrate.sh` runs both harnesses as the schedule's prices are derived.
+ * `... GasRatios measure [rounds] [regex] [cases file]`, in the reference configuration ([[Reference]]) and several
+ * processes: `tools/gas/calibrate.sh` runs both harnesses as the schedule's prices are derived, a group of cases (a
+ * `tools/gas/shape.py` suite, or the cases no suite names) at a time, each from its own cases file, so a process holds
+ * that group's live set alone.
  */
 object GasRatios extends IOApp {
 

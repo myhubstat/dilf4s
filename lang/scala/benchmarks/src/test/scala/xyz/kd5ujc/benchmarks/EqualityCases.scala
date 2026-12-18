@@ -289,7 +289,7 @@ object EqualityCases {
   }
 
   /** A fixed permutation of `0 until n` (Fisher-Yates over a xorshift64 generator from `seed`). */
-  private def shuffled(n: Int, seed: Long): Vector[Int] = {
+  private[benchmarks] def shuffled(n: Int, seed: Long): Vector[Int] = {
     @tailrec def go(i: Int, state: Long, xs: Vector[Int]): Vector[Int] =
       if (i <= 0) xs
       else {

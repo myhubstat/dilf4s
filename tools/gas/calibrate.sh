@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # The gas calibration as the schedule's prices are derived (docs/specs/jlvm.md section 7): every case of GasCases,
-# timed by both node harnesses in separate processes, one at a time, each pinned to one CPU. The JVM runs in the
+# timed by both node harnesses in separate processes, one at a time, each pinned to one CPU. As the hosted campaign
+# does (tools/gas/job.sh), a process times one group of cases from its own cases file, so it holds that group's live
+# set alone: each `shape.py` suite, then `rest`, the export's cases no suite names (`shape.py --partition`). A case two
+# suites name is timed with each. Process i of every group runs before process i + 1 of any. The JVM runs in the
 # reference configuration (GasRatios.Reference), which GasRatios checks before it measures.
 #
-# usage: tools/gas/calibrate.sh <out dir> [jvm processes (10)] [rust processes (3)] [rounds (101)] [regex/substrings]
-#   CPU=<n> picks the CPU (default 0); run it from the repository root, on a quiet machine. Then:
-#   python3 tools/gas/ratios.py <out dir> > table.tsv
+# usage: tools/gas/calibrate.sh <out dir> [jvm processes (10)] [rust processes (3)] [rounds (101)] [substrings]
+#   CPU=<n> picks the CPU (default 0); run it on a quiet machine. The out dir must not exist, and one run claims it, so
+#   no other run's files are priced. A filter (`|`-separated substrings) times only the cases whose names contain one:
+#   each group's cases file holds only those, so both harnesses time the same cases, and a group with none is not run;
+#   a filter no case meets is refused (shape.py's NoMatchingCases) before the Rust build. Each group's cases
+#   file, raw rounds, GC logs and table (tools/gas/ratios.py's summary.tsv) are in <out dir>/<group>; <out dir>/groups
+#   lists the groups.
 set -euo pipefail
 
 out=${1:?usage: tools/gas/calibrate.sh <out dir> [jvm processes] [rust processes] [rounds] [filter]}
@@ -16,20 +23,35 @@ filter=${5:-}
 cpu=${CPU:-0}
 reference=(-Xms4g -Xmx4g -XX:+UseSerialGC -XX:+AlwaysPreTouch)
 
-mkdir -p "$out"
+# one mkdir claims the directory: of two runs given one path, only the first goes on
+mkdir -p -- "$(dirname -- "$out")"
+mkdir -- "$out" || { echo "calibrate.sh: a calibration writes a fresh directory it creates: $out" >&2; exit 2; }
+out=$(realpath -e -- "$out")
+cd "$(dirname "$0")/../.."
 tools/sbt -batch "export benchmarks/Test/fullClasspath" | tail -1 > "$out/classpath"
 java -Xmx4g -cp "$(cat "$out/classpath")" xyz.kd5ujc.benchmarks.GasRatios export "$out/cases.tsv"
+python3 tools/gas/shape.py --partition "$out/cases.tsv" "$out" "$filter" > "$out/groups"
+mapfile -t groups < "$out/groups"
 (cd lang/rust/native && cargo build --release -p dilf4s-jlvm --example gas_ratios)
 
 for ((i = 1; i <= (jvms > rusts ? jvms : rusts); i++)); do
-  if ((i <= jvms)); then
-    taskset -c "$cpu" java "${reference[@]}" "-Xlog:gc:file=$out/jvm-$i.gc" -cp "$(cat "$out/classpath")" \
-      xyz.kd5ujc.benchmarks.GasRatios measure "$rounds" "$filter" > "$out/jvm-$i.tsv"
-    sleep 20
-  fi
-  if ((i <= rusts)); then
-    taskset -c "$cpu" lang/rust/native/target/release/examples/gas_ratios "$out/cases.tsv" "$rounds" "$filter" > "$out/rust-$i.tsv"
-    sleep 20
-  fi
+  for g in "${groups[@]}"; do
+    if ((i <= jvms)); then
+      taskset -c "$cpu" java "${reference[@]}" "-Xlog:gc:file=$out/$g/jvm-$i.gc" -cp "$(cat "$out/classpath")" \
+        xyz.kd5ujc.benchmarks.GasRatios measure "$rounds" '' "$out/$g/cases.tsv" > "$out/$g/jvm-$i.tsv"
+      sleep 20
+    fi
+    if ((i <= rusts)); then
+      taskset -c "$cpu" lang/rust/native/target/release/examples/gas_ratios "$out/$g/cases.tsv" "$rounds" \
+        > "$out/$g/rust-$i.tsv"
+      sleep 20
+    fi
+  done
 done
-echo "calibration done: $out"
+# every group's table, then the status: a group ratios.py refuses (its reason on stderr) fails the run
+analysed=0
+for g in "${groups[@]}"; do
+  python3 tools/gas/ratios.py "$out/$g" > "$out/$g/summary.tsv" || analysed=1
+done
+echo "calibration done: $out (${#groups[@]} groups)"
+exit "$analysed"

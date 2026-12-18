@@ -35,7 +35,10 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       allowedCpus = Some(1)
     )
 
-  test("the export holds exactly 570 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)]") {
+  test(
+    "the export holds exactly 621 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
+    "the 32-segment path walks 31 levels of its data, against 1"
+  ) {
     // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads, 1 + 1024
     // x 251 nodes. A result case is charged its nodes and bytes past its baseline's, `null`'s one and one
     val chains = (ByteVector(0x99, 0x04, 0x00) +: Vector.fill(1024)(ByteVector.fill(250)(0x81) :+ 0.toByte)).reduce(_ ++ _)
@@ -48,8 +51,19 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       "encode result: a binary tree of depth 17 built a level at a time, children taken in a shuffled order" -> (tree, 262144L),
       "encode result: a binary tree of depth 17 built a level at a time, children taken in order"            -> (tree, 262144L)
     )
+    // `deep`'s levels: `levels` maps of the one key `d`, around 1
+    def deep(levels: Int): CanonicalValue =
+      (1 to levels).foldLeft[CanonicalValue](CInt(1))((v, _) => FixtureFailure.get(CanonicalValue.map(Vector("d" -> v))))
     GasRatios.load.map {
       case (jlvm, cases) =>
+        // the path control's program and baseline values, each reaching into its data's `deep`
+        val path = cases.filter(_.name == "node: a 32-segment path, against 2").map { c =>
+          GasRatios.prepare(jlvm)(c).map { p =>
+            List(p.program, p.baseline).collect {
+              case Task.Evaluation(e, data) => jlvm.evaluate(e, data, Map.empty, GasRatios.unlimited).result
+            }
+          }
+        }
         val encoded = nested.map { (n, _) =>
           n -> cases.find(_.name == n).map { c =>
             // the value the case encodes, as the measurement prepares it
@@ -58,7 +72,8 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           }
         }
         expect
-          .same(570, cases.size)
+          .same(621, cases.size)
+          .and(expect.same(List(Right(List(Right(deep(1)), Right(deep(31))))), path))
           .and(expect.same((257027L, 262144L), (chains.size, tree.size)))
           .and(
             expect.same(

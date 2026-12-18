@@ -126,7 +126,7 @@ object GasCases {
   private def bytes(n:   Int): CanonicalValue = CBytes(ByteVector.fill(n.toLong)(0x5a))
 
   /** `n` keys sharing a prefix of `prefix` characters, then a 6-digit index: every comparison scans the prefix. */
-  private def prefixed(prefix: Int, i: Int): String = "k" * prefix + f"$i%06d"
+  private[benchmarks] def prefixed(prefix: Int, i: Int): String = "k" * prefix + f"$i%06d"
   private[benchmarks] def prefixedMap(n: Int, prefix: Int): CanonicalValue =
     get(CanonicalValue.map(Vector.tabulate(n)(i => prefixed(prefix, i) -> CInt(i))))
   private def prefixedTexts(n: Int, prefix: Int): CanonicalValue = a(Vector.tabulate(n)(i => t(prefixed(prefix, n - 1 - i))))
@@ -491,8 +491,9 @@ object GasCases {
       pair(
         "node: a 32-segment path, against 2",
         "perPathSegment",
-        Json.obj("var" -> List.fill(32)("d").mkString(".").asJson).noSpaces,
-        Json.obj("var" -> "d.d".asJson).noSpaces,
+        // down the data's `deep`: 31 of its 32 levels, against 1
+        Json.obj("var" -> ("deep" :: List.fill(31)("d")).mkString(".").asJson).noSpaces,
+        Json.obj("var" -> "deep.d".asJson).noSpaces,
         data
       ),
       pair(
@@ -917,6 +918,6 @@ object GasCases {
         group = "reference"
       ) :: (nodes ++ logic ++ arithmetic ++ spreads ++ extrema ++ textOps ++ arrays ++ callbacks ++ mapBounds ++ maps ++
       lookups ++ frames ++ bytesOps ++ signatures(secp, bls) ++ vrf ++ sg ++ z ++ merkle ++ tries ++ listings ++ trieChains ++ io ++
-      EqualityCases.all)
+      EqualityCases.all ++ UncountedCases.all)
     }
 }

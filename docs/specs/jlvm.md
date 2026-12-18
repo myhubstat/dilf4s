@@ -821,11 +821,15 @@ by `GasRatios export`), through the evaluator on the direct driver:
   its baselines (the level-built trees of "Walks"), and its readings are indicative ("Changing a rate", rule 1). The
   serial collector runs every collection on the measuring core, inside the round of the allocation that caused it, so
   collection is paid by the work that allocated and no collector thread competes with a round. The heap is fixed and
-  touched in full at start, so it never resizes and no round meets a first-touch page fault. 4 GiB holds the
-  calibration's live set (about 1.4 GiB after each young collection: maps of 2^20 entries, texts of 64,000 units) in the
-  old generation with room, so no full collection runs while rounds are timed. Rust runs the release build, pinned to
-  one CPU. A node that runs the JVM otherwise (another collector, a smaller heap, collector threads sharing its cores)
-  is outside this guarantee: its costs can differ in either direction, and it must measure its own.
+  touched in full at start, so it never resizes and no round meets a first-touch page fault. A process times one group
+  of cases from its own cases file, so it holds that group's live set alone: a `tools/gas/shape.py` suite, as each
+  hosted campaign job does, or in `calibrate.sh` also the cases no suite names. 4 GiB holds each group's in the old
+  generation (2.67 GiB) with room. Measured with these flags, the most left after a young collection while rounds were
+  timed was about 1.6 GiB (the unnamed cases'; the lookups over maps of 2^20 entries about 1.1 GiB), and no full
+  collection ran inside any group's rounds. Every case in one process held about 4.0 GiB, which this old generation
+  cannot hold: such a process needs a larger heap. Rust runs the release build, pinned to one CPU. A node that runs the
+  JVM otherwise (another collector, a smaller heap, collector threads sharing its cores) is outside this guarantee: its
+  costs can differ in either direction, and it must measure its own.
 - **Statistics.** A case's ratio in a process is the median over its rounds, with a bootstrap 95% interval, cross-
   checked against `case/reference × reference/anchor`. The JVM runs ten processes and Rust three, more where a
   price-setting case's processes are more than 5% apart. A process's heap and code layout move an operation by up to

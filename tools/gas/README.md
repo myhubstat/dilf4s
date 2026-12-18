@@ -1,9 +1,19 @@
 # Gas measurements
 
-`calibrate.sh` measures the standard corpus on Scala and Rust. `dedup.sh` measures one large host-input shape per
-process so other maximum-size shapes do not occupy its heap. Run from any directory on a quiet Linux machine with
-Java 21, sbt, Cargo, Python and `taskset`. `CPU` selects one permitted CPU (default 0 for `calibrate.sh`, the last
-CPU for `job.sh`).
+`calibrate.sh` measures the standard corpus on Scala and Rust, a group of cases at a time as the hosted campaign does:
+it exports the cases, `shape.py --partition` writes each suite's cases file and one for `rest` (the cases no suite
+names), and every group runs in its own processes from its own file, so a JVM process holds one group's live set (the
+largest measured was about 1.6 GiB of the 4 GiB heap's 2.67 GiB old generation, `jlvm.md` section 7). Its output
+directory must not exist, and one run claims it, so no other run's files are priced. A filter (`|`-separated
+substrings, as the Rust harness reads them) keeps only the cases whose names contain one, in each group's file, so both
+harnesses time the same cases; a group with none is not run, and a filter no case meets is refused before the Rust
+build. `<out>/<group>` holds the group's cases file, raw rounds, GC logs and `ratios.py` table
+(`summary.tsv`), and `<out>/groups` lists the groups. One JVM process given every case (`GasRatios check` or `measure`
+without a cases file, or with the whole export) prepares them all at once, about 4.0 GiB live: at 4 GiB it collects
+continuously, so give it a capacity heap (8 GiB), or check one group's cases file as `job.sh` does. `dedup.sh` measures
+one large host-input shape per process so other maximum-size shapes do not occupy its heap. Run from any directory on a
+quiet Linux machine with Java 21, sbt, Cargo, Python and `taskset`. `CPU` selects one permitted CPU (default 0 for
+`calibrate.sh`, the last CPU for `job.sh`).
 
 ```sh
 tools/gas/dedup.sh .gas/short-max short 1864135 permuted 101 3
@@ -75,6 +85,21 @@ values read from the data twice: a text and a byte string of 65,535 bytes, one n
 the numbers' arrays also element by element), then `merkle_verify` and `trie_verify` committing that text (192 times).
 `keyed-maps` times the equality and dedup suites' flat maps of 16,384 short keys, then the four operations on maps of
 8192 keys of 1 to 3 characters, each holding `[[1, 1], [1, 1]]` (`==` and `in` 256 times, `unique` and `intersect` 128).
+`paths`, `lookups`, `map-expressions`, `rounding`, `products`, `trim` and `bindings` time `UncountedCases`: shapes
+whose work grows along a dimension their charge does not count (issues #291 to #295), each after the export's rows it
+is charged beside. `paths` reads one static or computed 241-segment path down a chain of 240 nested arrays or one-key
+maps 1024 times (computed by integer indexes, text indexes or text keys), a computed path whose first key is absent
+(241 and 10,000 segments: the conversion alone), 1024 computed paths into 8 or 1024 chains (cold), and static paths
+whose every segment searches a map of 1024 or 16,384 keys. `lookups` makes 65,536 `get`, `has` and computed `var`
+lookups of keys drawn at random from maps of 2^16 and 2^20 keys, and 65,536 `get`s of one key in the larger. `rounding`
+rounds `±n/5^882` for a 4096-bit `n` four ways; `products` multiplies 1024- to 4095-bit Jacobsthal and Fibonacci
+integers by the reciprocal of the one below (the binary gcd's and Euclid's worst cases), and a 4095-bit integer by
+`1/5^1763`; `trim` removes runs of spaces, tabs, U+00A0 and U+3000; `map-expressions` evaluates map expressions of 2
+to 1024 short keys and of keys sharing a 250- to 131,000-character prefix, written shuffled or reversed and, as
+controls (both backends sort the fields when they parse a program), in order; `bindings` reads `$x0` 16 times against
+once in a `map` body over 1024 elements under one `let` and under 125, the deepest nesting the depth bound admits. The
+`paths` suite's control `node: a 32-segment path, against 2` reads 31 levels down its data's `deep` (before 2026-12-17
+it read a key the data does not hold, so both its reads ended at the first segment).
 `shape.py --verify` checks that every suite's names are in an export, each once, that every line after the anchor and
 the reference is a case, and that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
 holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them). Each suite case names the outcome its check must

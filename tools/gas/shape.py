@@ -9,11 +9,17 @@ looks up `a2` (its exact first occurrences) instead. `suite:<name>` is a fixed l
 the export exactly once. Each case names the outcome its job's check must print for it (`--outcomes`, one line per line
 of the cases file): `ok`, or `false` for a case whose answer is false by design (a comparison with a near-copy).
 
+`--partition` writes the whole export a group at a time, for `calibrate.sh`: each suite's cases file, then `rest`'s,
+the export's cases no suite names, each in `<out dir>/<group>/cases.tsv`, and prints the groups, one a line. With a
+filter, `|`-separated substrings (the Rust harness's), each group's file holds only the cases whose names contain one,
+and a group with none is left out; a filter no case's name meets is refused (`NoMatchingCases`).
+
 usage: shape.py <all cases> <out cases> <shape> | shape.py --outcomes <shape> | shape.py --verify <all cases> |
-  shape.py --selftest
+  shape.py --partition <all cases> <out dir> [substrings] | shape.py --selftest
 """
 import enum
 import json
+import os
 import sys
 from dataclasses import dataclass
 
@@ -60,6 +66,13 @@ class Suite(enum.Enum):
     GATHERED = 'gathered'
     PAYLOAD = 'payload'
     KEYED_MAPS = 'keyed-maps'
+    PATHS = 'paths'
+    LOOKUPS = 'lookups'
+    MAP_EXPRESSIONS = 'map-expressions'
+    ROUNDING = 'rounding'
+    PRODUCTS = 'products'
+    TRIM = 'trim'
+    BINDINGS = 'bindings'
 
 
 class Proof(enum.Enum):
@@ -216,6 +229,40 @@ def over_data(what, walks, deduplications):
     return (('==', f'data {what}, unshared, {walks} times'), ('in', f'data x in [y], {what}, unshared, {walks} times'),
             ('unique', f'data [x, y], {what}, unshared, {deduplications} times'),
             ('intersect', f'data [x] in [y], {what}, unshared, {deduplications} times'))
+
+
+# `UncountedCases`' rows (issues #291 to #295): shapes whose work grows along a dimension their charge does not count.
+# Paths walk chains of PATH_DEPTH levels; a hot path is read PATH_READS times in a `map` body
+PATH_DEPTH = 240
+PATH_READS = 1024
+# static paths whose every segment after the first searches a map: (levels, keys of each map)
+SEARCHED_PATHS = ((64, 1024), (16, 16384))
+# the maps that 65,536 lookups of varying keys search, the largest also looked up by one key
+LOOKUP_MAPS = (65536, 1048576)
+# a map expression's keys (count, shared prefix, order) and evaluations
+MAP_EXPRESSIONS = ((2, 1, 'in reverse order', 4096), (64, 1, 'in a shuffled order', 4096),
+                   (1024, 1, 'in a shuffled order', 256), (1024, 1, 'in order', 256),
+                   (64, 250, 'in a shuffled order', 1024), (16, 2500, 'in a shuffled order', 1024),
+                   (60, 4096, 'in a shuffled order', 256), (60, 4096, 'in order', 256),
+                   (7, 32768, 'in reverse order', 256), (2, 131000, 'in reverse order', 256))
+ROUNDINGS = ('floor', 'ceil', 'round', 'round_half_up')
+# consecutive integers whose gcd takes a gcd's most steps: the binary gcd's (Jacobsthal) and Euclid's (Fibonacci)
+CONSECUTIVE = ('Jacobsthal', 'Fibonacci')
+CONSECUTIVE_BITS = (1024, 2048, 4095)
+WHITE_SPACE = ('64,000 spaces', '64,000 tabs', '32,000 no-break spaces (U+00A0)', '21,333 ideographic spaces (U+3000)',
+               '32,000 spaces, x, 32,000 spaces')
+# the deepest nesting of `let`s around a `map` body that the depth bound admits (`UncountedCases.DeepestLets`)
+DEEPEST_LETS = 125
+
+
+def map_expression(keys, prefix, order, runs):
+    shape = f'{keys} keys of 7 characters' if prefix == 1 else f'{keys} keys sharing a {prefix}-character prefix'
+    return f'map expression: {shape}, {order}, {runs} times'
+
+
+def nested_lets(k):
+    return (f'var: 16 reads of the outermost binding of {k} nested let{"" if k == 1 else "s"}, against 1, in a map body, '
+            f'{PATH_READS} times')
 
 
 SUITES = {
@@ -401,6 +448,49 @@ SUITES = {
         ('==', 'data maps of 16,384 short keys, unshared'),
         ('unique', 'data [x, y], maps of 16,384 keys of 1-3 characters, unshared'),
         *over_data(KEYED_MAP, KEYED_WALKS, KEYED_DEDUPLICATIONS)),
+    # data paths, after the read and path-segment rows they are charged at: one static or computed path down a chain of
+    # nested arrays or one-key maps, read hot; a computed path whose first key is absent (its conversion alone); paths
+    # into many chains, read cold; static paths whose every segment searches a large map, which `get` would pay for
+    Suite.PATHS: ok(Case(n, g, Work.EVALUATE) for n, g in (
+        ('node: 1000 var reads in an array, against 10', 'varAccess'),
+        ('node: a 32-segment path, against 2', 'perPathSegment'),
+        *((n, 'perPathSegment') for n in (
+            f'var: a static {PATH_DEPTH + 1}-segment path down a chain of {PATH_DEPTH} nested arrays, {PATH_READS} times',
+            f'var: a static {PATH_DEPTH + 1}-segment path down a chain of {PATH_DEPTH} nested one-key maps, {PATH_READS} times',
+            *(f'var: a computed {PATH_DEPTH + 1}-segment path of {what} down a chain of {PATH_DEPTH} nested {chain}, '
+              f'{PATH_READS} times' for what, chain in (('integer indexes', 'arrays'), ('text indexes', 'arrays'),
+                                                        ('text keys', 'one-key maps'))),
+            f'var: a computed {PATH_DEPTH + 1}-segment path whose first key is absent, {PATH_READS} times',
+            'var: a computed 10,000-segment path whose first key is absent, 64 times',
+            *(f'var: {PATH_READS} computed {PATH_DEPTH + 2}-segment paths into {chains} chains of {PATH_DEPTH} nested {what}'
+              for chains, what in ((8, 'arrays'), (PATH_READS, 'arrays'), (PATH_READS, 'one-key maps'))),
+            *(f'var: a static {levels + 1}-segment path down {levels} nested maps of {keys} keys, by the last key of each, '
+              f'{PATH_READS} times' for levels, keys in SEARCHED_PATHS))))),
+    # 65,536 lookups of varying keys by `get`, `has` and `var` of the computed path [m, key], and of one key repeated
+    Suite.LOOKUPS: ok(Case(f'{op}: 65,536 {what} in {n} keys, 1-character prefix', op, Work.EVALUATE)
+                      for n in LOOKUP_MAPS for op, what in (
+                          ('get', 'lookups of varying keys'), ('has', 'lookups of varying keys'),
+                          ('var', 'computed paths [m, key] of varying keys'),
+                          *((('get', 'lookups of one key'),) if n == LOOKUP_MAPS[-1] else ()))),
+    # map expressions, after the literal and element rows: short keys, many keys and keys sharing a long prefix (both
+    # backends sort a map expression's fields when they parse it: the rows in order are controls)
+    Suite.MAP_EXPRESSIONS: ok((Case('node: 1000 literals in an array, against 10', 'literal', Work.EVALUATE),
+                               Case('node: if with 100 untaken branches, against 1', 'element', Work.EVALUATE),
+                               *(Case(map_expression(*e), 'element', Work.EVALUATE) for e in MAP_EXPRESSIONS))),
+    # rounding a numerator twice as wide as its denominator, of either sign, after the balanced 2000-bit rows
+    Suite.ROUNDING: evaluated(*((o, 'a 2000-bit rational') for o in ROUNDINGS),
+                              *((o, f'{sign}4096-bit numerator over 5^882 (2048 bits)') for o in ROUNDINGS for sign in '+-')),
+    # `*` of a wide integer and a reciprocal, after the 2000-bit products
+    Suite.PRODUCTS: evaluated(('*', '2000-bit integers'), ('*', '2000-bit rationals'),
+                              *(('*', f'a {bits}-bit {kind} integer by 1 over the {kind} below it')
+                                for kind in CONSECUTIVE for bits in CONSECUTIVE_BITS),
+                              ('*', 'a 4095-bit integer by 1/5^1763')),
+    # `trim` of long white-space runs, after a text it removes nothing from
+    Suite.TRIM: evaluated(('trim', 'size 64000'), *(('trim', w) for w in WHITE_SPACE)),
+    # a binding read at every run of a callback body, under one `let` and under the deepest nesting of them
+    Suite.BINDINGS: ok((Case('node: 1000 var reads in an array, against 10', 'varAccess', Work.EVALUATE),
+                        Case('let: one binding', 'let', Work.EVALUATE),
+                        *(Case(nested_lets(k), 'varAccess', Work.EVALUATE) for k in (1, DEEPEST_LETS)))),
 }
 
 
@@ -461,6 +551,12 @@ class UncoveredCase(ShapeError):
 class MalformedLine(ShapeError):
     """An export line after the anchor and the reference that is not a case: not seven fields, or naming no work."""
     name: str
+
+
+@dataclass
+class NoMatchingCases(ShapeError):
+    """A filter (`partition`) that no timed case's name meets, so no group would be run."""
+    substrings: 'Substrings'
 
 
 @dataclass(frozen=True)
@@ -621,6 +717,44 @@ def verify(all_cases):
             raise UncoveredCase(proof, case.name[:64])
 
 
+class Rest(enum.Enum):
+    """The group of the export's cases no suite names (`partition`); its name is no suite's."""
+    REST = 'rest'
+
+
+@dataclass(frozen=True)
+class Substrings:
+    """A filter: the cases whose names contain one of these, as the Rust harness reads `|`-separated text (the empty
+    text, or an empty part, takes every case)."""
+    parts: tuple
+
+    @staticmethod
+    def parse(text):
+        return Substrings(tuple(text.split('|')))
+
+    def takes(self, name):
+        return any(part in name for part in self.parts)
+
+
+EVERY = Substrings(('',))
+
+
+def partition(all_cases, substrings=EVERY):
+    """The whole export a group at a time (a `Suite` or `Rest.REST`), each a cases file's lines: each suite's
+    ([lines]), then `rest`, the anchor, the reference and every case no suite names, in the export's order. A case that
+    two suites name is in both. Each group keeps only the cases `substrings` takes, and a group with none is left out;
+    when none is left, the filter is refused (`NoMatchingCases`)."""
+    verify(all_cases)
+    named = {e.case.name for s in Suite for e in SUITES[s]}
+    groups = [(s, lines(all_cases, Named(s))) for s in Suite] + \
+        [(Rest.REST, all_cases[:2] + [line for line in all_cases[2:] if line.split('\t', 1)[0] not in named])]
+    taken = [(g, ls[:2] + [line for line in ls[2:] if substrings.takes(line.split('\t', 1)[0])]) for g, ls in groups]
+    kept = [(g, ls) for g, ls in taken if len(ls) > 2]
+    if not kept:
+        raise NoMatchingCases(substrings)
+    return kept
+
+
 def selftest():
     """Exact parses, rows and refusals."""
     assert split_lines('a\tb\n\u2028c\rd\x85e\n') == ['a\tb', '\u2028c\rd\x85e'], split_lines('a\n\u2028c\rd\x85e\n')
@@ -656,6 +790,30 @@ def selftest():
     distinct = list({e.case.name: e.case for s in Suite for e in SUITES[s]}.values())
     export = [line(ANCHOR), line(REFERENCE)] + [line(c) for c in distinct]
     verify(export)
+    # the whole export a group at a time: every suite, then the cases no suite names, each after the units
+    unnamed = [line(Case(f'+: unnamed {i}', '+', Work.EVALUATE)) for i in range(2)]
+    whole = export[:2] + unnamed[:1] + export[2:] + unnamed[1:]
+    groups = partition(whole)
+    assert [g for g, _ in groups] == list(Suite) + [Rest.REST], [g for g, _ in groups]
+    assert groups[-1] == (Rest.REST, export[:2] + unnamed) and Rest.REST.value not in {s.value for s in Suite}
+    assert groups[:-1] == [(s, lines(whole, Named(s))) for s in Suite]
+    assert {x for _, ls in groups for x in ls[2:]} == set(whole[2:]) and all(ls[:2] == export[:2] for _, ls in groups)
+    # a filter keeps the cases whose names contain one of its parts, metacharacters literal, in each group holding one
+    pairs = 'map expression: 2 keys'
+    filtered = partition(whole, Substrings.parse(f'+: unnamed 1|{pairs}'))
+    assert filtered == [(Suite.MAP_EXPRESSIONS, export[:2] + [line(e.case) for e in SUITES[Suite.MAP_EXPRESSIONS]
+                                                               if pairs in e.case.name]),
+                        (Rest.REST, export[:2] + unnamed[1:])], filtered
+    assert len(filtered[0][1]) == 4 and len(lines(whole, Named(Suite.MAP_EXPRESSIONS))) > 4
+    assert partition(whole, Substrings.parse('')) == groups and partition(whole, Substrings.parse('x|')) == groups
+    for text, parts in (('no such case', ('no such case',)), ('^+: unnamed 1$|x y', ('^+: unnamed 1$', 'x y'))):
+        try:
+            partition(whole, Substrings.parse(text))
+        except ShapeError as error:
+            assert error == NoMatchingCases(Substrings(parts)), repr(error)
+        else:
+            raise AssertionError(f'{text}: expected NoMatchingCases')
+    assert Substrings.parse('a|b|') == Substrings(('a', 'b', ''))
     assert lines(export, Named(Suite.MAP_BOUND)) == export[:2] + [line(e.case) for e in SUITES[Suite.MAP_BOUND]]
     assert lines(export, parse('dedup:int:5:permuted:unique')) == export[:2] + [row(parse('dedup:int:5:permuted:unique'))]
     # a case expecting false resolves to its line as any other: the line holds no outcome, the check prints it
@@ -774,8 +932,74 @@ def selftest():
     # the units and every case print ok, but the level-built map trees' `in` against near-copies, false
     assert [o.value for s in (Suite.GATHERED, Suite.PAYLOAD, Suite.KEYED_MAPS) for o in outcomes(Named(s))] == \
         ['ok'] * 29 + ['false', 'ok', 'false'] + ['ok'] * 26 + ['ok'] * 10
+    # UncountedCases' suites: each exactly its rows, in order, after the export's rows they are charged beside
+    uncounted = {
+        Suite.PATHS: [
+            ('node: 1000 var reads in an array, against 10', 'varAccess'),
+            ('node: a 32-segment path, against 2', 'perPathSegment'),
+            *((n, 'perPathSegment') for n in (
+                'var: a static 241-segment path down a chain of 240 nested arrays, 1024 times',
+                'var: a static 241-segment path down a chain of 240 nested one-key maps, 1024 times',
+                'var: a computed 241-segment path of integer indexes down a chain of 240 nested arrays, 1024 times',
+                'var: a computed 241-segment path of text indexes down a chain of 240 nested arrays, 1024 times',
+                'var: a computed 241-segment path of text keys down a chain of 240 nested one-key maps, 1024 times',
+                'var: a computed 241-segment path whose first key is absent, 1024 times',
+                'var: a computed 10,000-segment path whose first key is absent, 64 times',
+                'var: 1024 computed 242-segment paths into 8 chains of 240 nested arrays',
+                'var: 1024 computed 242-segment paths into 1024 chains of 240 nested arrays',
+                'var: 1024 computed 242-segment paths into 1024 chains of 240 nested one-key maps',
+                'var: a static 65-segment path down 64 nested maps of 1024 keys, by the last key of each, 1024 times',
+                'var: a static 17-segment path down 16 nested maps of 16384 keys, by the last key of each, 1024 times'))],
+        Suite.LOOKUPS: [
+            ('get: 65,536 lookups of varying keys in 65536 keys, 1-character prefix', 'get'),
+            ('has: 65,536 lookups of varying keys in 65536 keys, 1-character prefix', 'has'),
+            ('var: 65,536 computed paths [m, key] of varying keys in 65536 keys, 1-character prefix', 'var'),
+            ('get: 65,536 lookups of varying keys in 1048576 keys, 1-character prefix', 'get'),
+            ('has: 65,536 lookups of varying keys in 1048576 keys, 1-character prefix', 'has'),
+            ('var: 65,536 computed paths [m, key] of varying keys in 1048576 keys, 1-character prefix', 'var'),
+            ('get: 65,536 lookups of one key in 1048576 keys, 1-character prefix', 'get')],
+        Suite.MAP_EXPRESSIONS: [
+            ('node: 1000 literals in an array, against 10', 'literal'),
+            ('node: if with 100 untaken branches, against 1', 'element'),
+            *((f'map expression: {n}', 'element') for n in (
+                '2 keys of 7 characters, in reverse order, 4096 times',
+                '64 keys of 7 characters, in a shuffled order, 4096 times',
+                '1024 keys of 7 characters, in a shuffled order, 256 times',
+                '1024 keys of 7 characters, in order, 256 times',
+                '64 keys sharing a 250-character prefix, in a shuffled order, 1024 times',
+                '16 keys sharing a 2500-character prefix, in a shuffled order, 1024 times',
+                '60 keys sharing a 4096-character prefix, in a shuffled order, 256 times',
+                '60 keys sharing a 4096-character prefix, in order, 256 times',
+                '7 keys sharing a 32768-character prefix, in reverse order, 256 times',
+                '2 keys sharing a 131000-character prefix, in reverse order, 256 times'))],
+        Suite.ROUNDING: [
+            *((f'{o}: a 2000-bit rational', o) for o in ('floor', 'ceil', 'round', 'round_half_up')),
+            *((f'{o}: {sign}4096-bit numerator over 5^882 (2048 bits)', o)
+              for o in ('floor', 'ceil', 'round', 'round_half_up') for sign in '+-')],
+        Suite.PRODUCTS: [
+            ('*: 2000-bit integers', '*'), ('*: 2000-bit rationals', '*'),
+            ('*: a 1024-bit Jacobsthal integer by 1 over the Jacobsthal below it', '*'),
+            ('*: a 2048-bit Jacobsthal integer by 1 over the Jacobsthal below it', '*'),
+            ('*: a 4095-bit Jacobsthal integer by 1 over the Jacobsthal below it', '*'),
+            ('*: a 1024-bit Fibonacci integer by 1 over the Fibonacci below it', '*'),
+            ('*: a 2048-bit Fibonacci integer by 1 over the Fibonacci below it', '*'),
+            ('*: a 4095-bit Fibonacci integer by 1 over the Fibonacci below it', '*'),
+            ('*: a 4095-bit integer by 1/5^1763', '*')],
+        Suite.TRIM: [
+            ('trim: size 64000', 'trim'), ('trim: 64,000 spaces', 'trim'), ('trim: 64,000 tabs', 'trim'),
+            ('trim: 32,000 no-break spaces (U+00A0)', 'trim'), ('trim: 21,333 ideographic spaces (U+3000)', 'trim'),
+            ('trim: 32,000 spaces, x, 32,000 spaces', 'trim')],
+        Suite.BINDINGS: [
+            ('node: 1000 var reads in an array, against 10', 'varAccess'), ('let: one binding', 'let'),
+            ('var: 16 reads of the outermost binding of 1 nested let, against 1, in a map body, 1024 times', 'varAccess'),
+            ('var: 16 reads of the outermost binding of 125 nested lets, against 1, in a map body, 1024 times',
+             'varAccess')],
+    }
+    for suite, cases in uncounted.items():
+        assert [(e.case.name, e.case.group, e.case.work) for e in SUITES[suite]] == \
+            [(n, g, Work.EVALUATE) for n, g in cases], suite
     last = distinct[-1]
-    assert last == Case(f'intersect: data [x] in [y], {KEYED_MAP}, unshared, 128 times', 'intersect', Work.EVALUATE), last
+    assert last == Case(nested_lets(DEEPEST_LETS), 'varAccess', Work.EVALUATE), last
     # a case of a Merkle or trie verification operation the suite does not name, whatever its place, refuses the
     # export; a case of another operation does not, though its group holds or extends a proof operation's name
     stray = Case('trie_range_verify: the middle 4096 of 8192 entries, 32-byte keys, from the data', 'trie_range_verify',
@@ -806,21 +1030,22 @@ def selftest():
                # the units are checked before any line's shape
                ([export[1], export[0]] + export[2:] + [line(stray).rsplit('\t', 1)[0]], MismatchedCase(ANCHOR.name))]
     for broken, expected in refused:
-        try:
-            verify(broken)
-        except ShapeError as error:
-            assert error == expected, f'{error!r} != {expected!r}'
-        else:
-            raise AssertionError(f'expected {expected!r}')
+        for checks in (verify, partition):
+            try:
+                checks(broken)
+            except ShapeError as error:
+                assert error == expected, f'{checks.__name__}: {error!r} != {expected!r}'
+            else:
+                raise AssertionError(f'{checks.__name__}: expected {expected!r}')
     # resolving one suite alone, a case it names that is not seven fields is a mismatch
     try:
-        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.KEYED_MAPS))
+        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.BINDINGS))
     except ShapeError as error:
         assert error == MismatchedCase(named), repr(error)
     else:
         raise AssertionError('expected MismatchedCase')
     assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27, 30, 24,
-                                               8], [
+                                               8, 14, 7, 12, 12, 9, 6, 4], [
         len(SUITES[s]) for s in Suite]
     assert all(len({e.case.name for e in SUITES[s]}) == len(SUITES[s]) for s in Suite)
     # the cases whose answer is false by design, each an evaluation (other work prints ok once it completes)
@@ -861,6 +1086,14 @@ def main(args):
         if len(args) == 2 and args[0] == '--verify':
             verify(read_lines(args[1]))
             print(f'every suite resolves: {", ".join(f"{s.value} {len(SUITES[s])}" for s in Suite)}')
+            return
+        if len(args) in (3, 4) and args[0] == '--partition':
+            groups = partition(read_lines(args[1]), Substrings.parse((args[3:] or [''])[0]))
+            for group, out in groups:
+                os.makedirs(os.path.join(args[2], group.value), exist_ok=True)
+                with open(os.path.join(args[2], group.value, 'cases.tsv'), 'w', encoding='utf-8', newline='') as f:
+                    f.write(''.join(line + '\n' for line in out))
+            print(''.join(group.value + '\n' for group, _ in groups), end='')
             return
         if len(args) != 3:
             sys.exit(__doc__.split('usage: ')[1])
