@@ -417,9 +417,14 @@ fn cat(op: Op, args: Vec<Value>) -> Result<Value> {
         return values::array(op, spread_all(args));
     }
     if !args.is_empty() && args.iter().all(|v| matches!(v, Value::Bytes(_))) {
-        // the size charge paid for every byte, so the concatenation is bounded by gas; its weight is checked once built,
-        // as the reference's bytesValue does
-        let mut out = Vec::new();
+        // the size charge paid for every byte; the result's weight, its length and one, is checked before the copy, as
+        // the text below and the reference's are, so the copy is bounded by the weight limit, not the gas limit
+        let weight = args.iter().fold(1u64, |n, v| match v {
+            Value::Bytes(b) => n.saturating_add(n_args(b.len())),
+            _ => n,
+        });
+        fits(op, weight)?;
+        let mut out = Vec::with_capacity(usize::try_from(weight.saturating_sub(1)).unwrap_or(0));
         for v in &args {
             if let Value::Bytes(b) = v {
                 out.extend_from_slice(b);
