@@ -370,11 +370,11 @@ derivation-reason-kind =
 
 vrf-error-kind =
   "Malformed" / "InvalidPublicKey" / "SmallOrderPublicKey" / "InvalidGamma" / "NonCanonicalScalar" /
-  "ChallengeMismatch" / "KeyMismatch" / "HashToCurveFailed"
+  "ChallengeMismatch" / "KeyMismatch" / "HashToCurveFailed" / "ZeroNonce"
 
 ; A VRF refusal (vrf.md section 3). Malformed is a wrong length (the proof's is checked before the key's); KeyMismatch a
 ; draft-03 signing key whose stored public key is not its seed's; HashToCurveFailed is hashing to the curve finding no
-; point (for TAI, probability about 2^-256).
+; point (for TAI, probability about 2^-256); ZeroNonce a prover's nonce of zero (probability about 2^-252).
 vrf-error = {
   ; A key, proof or seed of the wrong length: not one of the suite's at all.
   "kind": "Malformed",
@@ -399,7 +399,11 @@ vrf-error = {
   ; Hashing to the curve found no point.
   "kind": "HashToCurveFailed",
   ; Which step found none.
-  "reason": vrf-hash-to-curve-reason
+  "reason": vrf-hash-to-curve-reason //
+  ; A proof whose nonce k reduces to zero mod L (vrf.md): its s would be c times the secret scalar, and c is in the
+  ; proof, so the prover refuses it before anything is multiplied by k, as the signers refuse theirs
+  ; (crypto-key-reason's ZeroNonce). No input is known to reach it.
+  "kind": "ZeroNonce"
 }
 
 ; What a VRF Malformed refusal's length belongs to: a signing key (32 bytes, or draft-03's 64-byte `seed || pk`), a

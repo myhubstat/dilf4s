@@ -79,9 +79,10 @@ def test_vrf_signing_key_decoding() -> None:
 def test_every_vrf_error_kind_has_a_row() -> None:
     rejected = {row_kind(r["result"]) for r in VRF["rejections"]}
     decoded = {row_kind(c["result"]) for c in VRF["keyDecoding"]}
-    for k in get_args(vrf_errors.VrfErrorKind):
-        exempt = k == "HashToCurveFailed"
-        assert (k in rejected | decoded) != exempt, f"a row pins {k} exactly when it is not exempt"
+    # the exempt kinds by their generated classes, so a kind the schema drops cannot stay exempt here
+    exempt = {c.__dataclass_fields__["kind"].default for c in (vrf_errors.HashToCurveFailed, vrf_errors.ZeroNonce)}
+    unpinned = {k for k in get_args(vrf_errors.VrfErrorKind) if k not in rejected | decoded}
+    assert unpinned == exempt, "a row pins every kind but the exempt ones, and none of those"
     verification = {"Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar"}
     assert verification | {"ChallengeMismatch"} <= rejected, "verification refuses malformed input and rejects the rest"
     assert {"Malformed", "KeyMismatch"} <= decoded, "signing-key decoding refuses a wrong length and another key"

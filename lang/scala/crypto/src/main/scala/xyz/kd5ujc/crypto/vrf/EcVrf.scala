@@ -172,14 +172,24 @@ object Vrf {
   /** elisabeth's decoding of a point's encoding, which throws on bytes that are not one. */
   private[vrf] type Decoder = ByteVector => EdwardsPoint
 
+  /** The hash a prover reduces its nonce from, of `prefix || H`: SHA-512, or, in a test, one that gives zero. */
+  private[vrf] type NonceHash = ByteVector => Array[Byte]
+
+  private val sha512Nonce: NonceHash = in => hash(in).toArray
+
   private val elisabeth: Decoder = b => new CompressedEdwardsY(b.toArray).decompress()
 
   private def encoded(pt: EdwardsPoint): ByteVector = ByteVector.view(pt.compress().toByteArray)
 
   private def publicFromSeed(seed: ByteVector): ByteVector = encoded(Constants.ED25519_BASEPOINT_TABLE.multiply(expand(seed)._1))
 
-  private class Impl[S](profile: Profile, seedOf: SigningKey[S] => ByteVector, val signingKeyLength: Long, decoder: Decoder)
-      extends Vrf[S] {
+  private class Impl[S](
+    profile:              Profile,
+    seedOf:               SigningKey[S] => ByteVector,
+    val signingKeyLength: Long,
+    decoder:              Decoder,
+    nonceHash:            NonceHash
+  ) extends Vrf[S] {
     val name: String = profile.id.label
 
     /** The hashed point, carried to elisabeth through its encoding; a decoder failure is retained as the cause. */
@@ -226,7 +236,9 @@ object Vrf {
 
     /**
      * Secret scalars meet only elisabeth's constant-time multiplications; hash-to-curve sees public inputs only, and its
-     * point is carried to elisabeth through its encoding.
+     * point is carried to elisabeth through its encoding. A nonce `k` of zero is refused ([[VrfError.ZeroNonce]]) right
+     * after its reduction, before `Gamma`, `k B` or `k H` is computed: its proof's `s` would be `c x`, and `c` is in the
+     * proof, so it would give the secret scalar away. No input is known to reach it.
      */
     def prove(key: SigningKey[S], alpha: ByteVector): Either[VrfError, (VrfProof[S], VrfOutput[S])] = {
       val (x, prefix) = expand(seedOf(key))
@@ -235,10 +247,11 @@ object Vrf {
         point <- profile.hashToCurve(pk, alpha)
         hb = Curve25519Maps.bytes(point)
         h <- decompress(hb)
+        k = Scalar.fromBytesModOrderWide(nonceHash(prefix ++ hb))
+        _ <- Either.cond(!k.equals(Scalar.ZERO), (), VrfError.ZeroNonce)
       } yield {
         val gamma = h.multiply(x)
         val gb = encoded(gamma)
-        val k = Scalar.fromBytesModOrderWide(hash(prefix, hb).toArray)
         val c = profile.challenge(pk, hb, gb, encoded(Constants.ED25519_BASEPOINT_TABLE.multiply(k)), encoded(h.multiply(k)))
         val s = scalar16(c).multiplyAndAdd(x, k)
         (VrfProof[S](gb ++ c ++ ByteVector.view(s.toByteArray)), output(encoded(gamma.multiplyByCofactor())))
@@ -268,14 +281,20 @@ object Vrf {
       } yield output(gamma8)
   }
 
-  implicit val tai: Vrf[EcVrfTai] = new Impl[EcVrfTai](TaiProfile, _.bytes, 32, elisabeth)
-  implicit val ell2: Vrf[EcVrfEll2] = new Impl[EcVrfEll2](Ell2Profile, _.bytes, 32, elisabeth)
+  implicit val tai: Vrf[EcVrfTai] = taiNonce(sha512Nonce)
+  implicit val ell2: Vrf[EcVrfEll2] = ell2Nonce(sha512Nonce)
 
   /** TAI over another point decoder: the prover's handling of a decoder failure, under test. */
-  private[vrf] def taiWith(decoder: Decoder): Vrf[EcVrfTai] = new Impl[EcVrfTai](TaiProfile, _.bytes, 32, decoder)
+  private[vrf] def taiWith(decoder: Decoder): Vrf[EcVrfTai] = new Impl[EcVrfTai](TaiProfile, _.bytes, 32, decoder, sha512Nonce)
 
   /** Cardano keys: 64-byte `seed || pk` (the `vrf.skey` payload). */
-  implicit val draft03: Vrf[EcVrfDraft03] = new Impl[EcVrfDraft03](Draft03Profile, _.bytes.take(32), 64, elisabeth)
+  implicit val draft03: Vrf[EcVrfDraft03] = draft03Nonce(sha512Nonce)
+
+  /** Each suite with `nonceHash` in SHA-512's place for the nonce: SHA-512 in every prover, the seam a test makes give zero. */
+  private[vrf] def taiNonce(nonceHash:  NonceHash): Vrf[EcVrfTai] = new Impl[EcVrfTai](TaiProfile, _.bytes, 32, elisabeth, nonceHash)
+  private[vrf] def ell2Nonce(nonceHash: NonceHash): Vrf[EcVrfEll2] = new Impl[EcVrfEll2](Ell2Profile, _.bytes, 32, elisabeth, nonceHash)
+  private[vrf] def draft03Nonce(nonceHash: NonceHash): Vrf[EcVrfDraft03] =
+    new Impl[EcVrfDraft03](Draft03Profile, _.bytes.take(32), 64, elisabeth, nonceHash)
 
   implicit def publicKeyOf[S](implicit V: Vrf[S]): PublicKeyOf[S] = (key: SigningKey[S]) => V.publicKey(key)
 

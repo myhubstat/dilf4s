@@ -1207,7 +1207,8 @@ impl PyVrfSigningKey {
         }
     }
 
-    /// The proof `pi` (80 bytes) and output `beta` (64 bytes) for `alpha`.
+    /// The proof `pi` (80 bytes) and output `beta` (64 bytes) for `alpha`; a nonce of zero, whose proof would give the
+    /// secret scalar away, is the VRF error's `ZeroNonce` (no input is known to reach it).
     fn prove(&self, alpha: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = alpha.py();
         call(py, || {
