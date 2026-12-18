@@ -463,6 +463,14 @@ public class SigningVectorsTest {
     final Value.Map icarus = map(get(signing, "ed25519Bip32"));
     final Signing.ExtendedKey root = ok(Icarus.root(icarusSecret(hexAt(icarus, "entropy"), str(icarus, "passphrase"))), "icarus root");
     same(hexAt(map(get(icarus, "root")), "key"), root.key(), "Icarus root key");
+    final Signing.ExtendedKey fromEntropy = ok(Icarus.fromEntropy(hexAt(icarus, "entropy"), str(icarus, "passphrase")), "icarus from entropy");
+    same(hexAt(map(get(icarus, "root")), "key"), fromEntropy.key(), "Icarus root key from entropy");
+    same(hexAt(map(get(icarus, "root")), "chainCode"), fromEntropy.chainCode(), "Icarus root chain code from entropy");
+    assertEquals(
+      new KeyError.InvalidPassphrase(KeyError.PassphraseReason.LONE_SURROGATE),
+      err(Icarus.fromEntropy(hexAt(icarus, "entropy"), "a\ud800b"), "a lone surrogate"),
+      "Icarus from entropy refuses a passphrase holding a lone surrogate"
+    );
     final Signing.ExtendedKey account = ok(Icarus.derive(root, ok(Signing.path(str(icarus, "accountPath")), "path")), "account");
     same(hexAt(map(get(icarus, "account")), "key"), account.key(), "Icarus account key");
     same(hexAt(icarus, "accountVerifyingKey"), ok(Icarus.publicKey(account.key()), "pk"), "Icarus account verifying key");

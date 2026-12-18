@@ -143,11 +143,10 @@ final case class GasSchedule(
   }
 
   /**
-   * Rendering numbers as decimal text (`cat`, `join`): `rendering` per unit of `(4 + ⌊bits/64⌋)^2`, for the bits of each
-   * expansion ([[Values.renderedBits]]). The conversion is quadratic in the expansion, which can be far larger than the
-   * number's weight (`1/2^4095` weighs 66 and renders as 4,097 characters); [[GasSchedule.RenderLimbs]] are the fixed
-   * cost of a
-   * conversion, fitted with GasCalibration.
+   * Rendering numbers as decimal text (`cat`, `join`): `rendering` per unit of `(RenderLimbs + ⌊bits/64⌋)^2`, for the
+   * bits of each expansion ([[Values.renderedBits]]). The conversion is quadratic in the expansion, which can be far
+   * larger than the number's weight (`1/2^4095` weighs 66 and renders as 4,097 characters); [[GasSchedule.RenderLimbs]]
+   * (6) are the fixed cost of a conversion, fitted with GasCalibration.
    */
   def rendered(numbers: Vector[CanonicalValue]): Gas =
     numbers.foldLeft(Gas.Zero)((g, v) => g + rendering * GasSchedule.square(GasSchedule.RenderLimbs + Values.renderedBits(v) / 64))
@@ -261,8 +260,10 @@ object GasSchedule {
   import SizeUnit.{Arguments, Elements, Limbs2, Nodes, RationalLimbs2, RationalWeight, Weight}
 
   /**
-   * Version 3. Everything that reads content (comparison, arithmetic, text, bytes, hashing, signature messages) pays by
-   * weight, and everything that walks a collection pays per element.
+   * Version 3. Each rate follows its work: reading content pays by weight (ordering, arithmetic, text, bytes, hashing,
+   * signature messages), a callback over a collection pays per element (`map`, `filter`, `find`), a structural walk pays
+   * per node besides its weight (equality, `in`, the keys of `unique` and `intersect`), and `pow` is priced at its worst
+   * case.
    *
    * Priced against `secp256k1_verify`, the anchor (7,318 gas for an 18-byte message): each charge is at least the work's
    * time as a ratio to the anchor's, times the anchor's charge, at the higher of the two node backends' ratios (the

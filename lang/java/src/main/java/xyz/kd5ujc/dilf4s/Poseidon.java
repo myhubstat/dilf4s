@@ -161,7 +161,8 @@ public final class Poseidon {
   }
 
   /**
-   * The root of the tree of {@code depth} with {@code entries} (position and leaf) set; a repeated position is refused.
+   * The root of the tree of {@code depth} with {@code entries} (position and leaf) set, in order: a later entry at a
+   * position replaces an earlier one ({@code docs/specs/zk.md} §4).
    *
    * @param depth the depth
    * @param entries positions and leaves

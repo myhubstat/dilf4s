@@ -5,11 +5,11 @@
  * outcome: the gas is already right, refusals included. {@link CRYPTO}'s type is a record over every
  * {@link CryptoOp}, so a missing or extra handler does not compile.
  *
- * The JLVM checks what needs no cryptographic library: arity, kinds, fixed widths, canonical BN254 scalars, Merkle tree
- * heads, trie key modes and key lengths, the Merkle profile, and the claims' weight. The packages decode keys,
- * signatures and proofs, and verify. The checks interleave as the reference's do, so the first refusal is the same:
- * where the reference decodes something before checking a later argument's kind (`sigma_verify`'s proposition,
- * `merkle_verify`'s proof before its RFC 6962 leaf), so does this. A refusal that a family's library made is a `Crypto` error whose `cause` is that family's typed error
+ * The JLVM checks what needs no cryptographic library: arity, kinds, fixed widths, canonical Poseidon field elements,
+ * Merkle tree heads, trie key modes and key lengths, the Merkle profile, and the claims' weight. The packages decode
+ * keys, signatures and proofs, and verify. The checks interleave as the reference's do, so the first refusal is the
+ * same: where the reference decodes something before checking a later argument's kind (`sigma_verify`'s proposition),
+ * so does this. A refusal that a family's library made is a `Crypto` error whose `cause` is that family's typed error
  * (jlvm.md section 3); the operations' own shape checks carry no cause, as the reference's do.
  *
  * Arguments are values the machine owns, so no caller bytes cross here: a byte string is read through core's

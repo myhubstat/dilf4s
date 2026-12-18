@@ -92,9 +92,6 @@ the ones `Backends.load()` returns.
   only in an effect (`Bn254Engine.gnark[F]`). The JLVM's BN254 operations run on gnark, inside the loaded evaluator.
 - **BIP-39 word lists**: the reference reads its bundled lists in `WordList.load[F]`. Pass the 2048 words to
   `Bip39.wordList`.
-- **Icarus's root from entropy**: `Icarus.root` takes the 96-byte PBKDF2 output instead, and its documentation gives
-  the recipe. The derivation was left out while the reference's PBKDF2 recursed as deep as its rounds, which it no
-  longer does ("Thread stacks" below). BIP-39's seed is here: `Bip39.seed`.
 
 ## Thread stacks
 

@@ -385,12 +385,13 @@ Each kind of these families has a row, except the kinds below, which no input re
 
 Within the families whose rows record the whole error, some reasons have no row by design: zk's `Backend` and
 `BackendFailure` (the reference's gnark engine only; the vectors are the pure engines'), the KES inconsistency
-`Truncated` (the Rust SDK's decoder reports it rather than assume the key's layout; no input reaches it, the key's
-width being checked first), the VRF hash-to-curve reason `pointDecode` (the reference's prover only), every
-`sigma-prover-error` (no vector records a refusal to prove: the proofs the reference, the Rust SDK and the TypeScript
-SDK make are pinned byte for byte instead), and the JLVM reasons no program's text or canonical form reaches
-(`jlvm.md` §3: the evaluator's own faults, a literal's rendering past the rendering bound, programs built through an
-API, a malformed text result and a negative gas limit).
+`Truncated` (the Rust SDK's decoder reports it rather than assume the key's layout; no input reaches it, the key's width
+being checked first), the VRF hash-to-curve reason `pointDecode` (the reference's prover only), the sigma group-decode
+reason `NonCanonicalEncoding` (checked after `NotOnCurve`, which no input passes without re-encoding to itself:
+`sigma.md` §1), every `sigma-prover-error` (no vector records a refusal to prove: the proofs the reference, the Rust SDK
+and the TypeScript SDK make are pinned byte for byte instead), and the JLVM reasons no program's text or canonical form
+reaches (`jlvm.md` §3: the evaluator's own faults, a literal's rendering past the rendering bound, programs built
+through an API, a malformed text result and a negative gas limit).
 
 **The gate, in every language.** The reference's `RefusalCoverageSuite` (the verifier families) and
 `CryptoRefusalCoverageSuite` (the others) list each error type's cases through the compiler (`Mirror.SumOf`; the path

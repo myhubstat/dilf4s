@@ -135,11 +135,12 @@ object Signatures {
 
   private def path(is: Vector[Signing.ChildIndex]): Either[KeyError, List[ChildIndex]] = is.toList.traverse(index)
 
-  /**
-   * The root from its 96-byte secret (`Ed25519Bip32.root`), clamped. Not `Ed25519Bip32.icarus`: its PBKDF2 builds a
-   * lazy xor chain 4096 deep (`Hmac.pbkdf2Sha512`), whose first read overflows an ordinary thread's stack.
-   */
+  /** The root from its 96-byte secret (`Ed25519Bip32.root`), clamped. */
   def icarusRoot(secret: Array[Byte]): Result[Signing.ExtendedKey, JKeyError] = keys(Ed25519Bip32.root(Secret(bv(secret))).map(extended))
+
+  /** The root from BIP-39 entropy and a passphrase (`Ed25519Bip32.icarus`): the 96-byte secret by PBKDF2, then the root. */
+  def icarusFromEntropy(entropy: Array[Byte], passphrase: String): Result[Signing.ExtendedKey, JKeyError] =
+    keys(Ed25519Bip32.icarus(Secret(bv(entropy)), passphrase).map(extended))
 
   /** The path, the list at argument 1, read once ([[indices]]); then the root's key, then each index, then the derivation. */
   def icarusDerive(root: Signing.ExtendedKey, p: java.util.List[Signing.ChildIndex]): Result[Signing.ExtendedKey, JKeyError] =

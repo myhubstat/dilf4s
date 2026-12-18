@@ -667,8 +667,8 @@ fixed key included: the program refuses such keys, or requires that whatever adm
 program that stands in a small-order encoding, such as all zeros, for an unset owner key is authorised by anyone.
 
 The BN254 family follows metakit's byte formats. G1 points are 64 bytes `x‖y`, and `(0,0)` is the point at infinity.
-G2 points are 128 bytes, imaginary part first (EVM order). Scalars and field elements are 32 bytes and must be
-canonical (less than the modulus).
+G2 points are 128 bytes, imaginary part first (EVM order). Field elements, coordinates included, are 32 bytes and
+must be canonical (less than their modulus). A `bn254_mul` scalar is any 32 bytes, taken mod r.
 
 | Operation | Arguments | Result |
 |---|---|---|
@@ -750,8 +750,9 @@ A versioned trie (`versioned-trie.md`) is verified with these same trie ops. Its
   exactly the trie's entries under the prefix, or in `[from, until)`.
 - **"Not covered" is an error.** A proof that does not reach the queried key, or reaches a stub inside the queried
   prefix or range, is a `Crypto` error, never `false`: it establishes neither presence nor absence.
-- **Gas** is priced by weight. As measured: about 8 per unit of weight for a Merkle proof (inclusion or
-  consistency), and 15 for a trie proof, whose records are larger and hashed through CBOR. A listing check
+- **Gas** is priced by weight: 13 per unit of weight for an inclusion proof and its head (the claimed leaf at 5 per
+  node and 8 per unit of weight), 8 for a consistency proof, and 15 for a trie proof, whose records are larger and
+  hashed through CBOR (§7 has the rates and their measurements). A listing check
   (`trie_prefix_verify`, `trie_range_verify`) is linear in its proof's weight and its bounds: 17 per unit of weight
   over a base of 20,000.
 - **Claims heavier than `MaxProofWeight`** together (a leaf, a value, a listing's values; `conformance.md` §5) are a

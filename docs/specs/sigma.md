@@ -30,7 +30,8 @@ a valid coordinate below the field modulus, or the 33-zero identity. Programs co
 compares `c1` and `c2`), so a second encoding of one point is never accepted. The checks run in this order, each with
 its reason (`group-decode-reason`): the width (`Width`); then, unless the bytes are the identity's, the prefix
 (`InvalidPrefix`), `x` below the field modulus (`CoordinateRange`, checked before `x` is decompressed), and `x` a
-point's coordinate (`NotOnCurve`).
+point's coordinate (`NotOnCurve`). A fifth reason, `NonCanonicalEncoding` (the decoded point re-encodes to other
+bytes), is checked last; bytes that pass the four checks above re-encode to themselves, so no input reaches it.
 
 **A challenge has two readings of the same 24 bytes.**
 - **As a scalar** at the leaves: big-endian unsigned. It is below 2^192, so below `q`.
