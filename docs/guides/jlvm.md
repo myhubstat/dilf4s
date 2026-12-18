@@ -65,7 +65,7 @@ the JLVM's 4096-bit number bound too.
 ## 3. How it runs
 
 The evaluator is a small-step machine with an explicit continuation stack (`Machine.direct`,
-`lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Machine.scala:556`):
+`lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Machine.scala:572`):
 
 - **control**: the checked node being evaluated;
 - **environment**: the `Scope`, holding the input data, the `$` bindings (host bindings, `let` names, `$current`,

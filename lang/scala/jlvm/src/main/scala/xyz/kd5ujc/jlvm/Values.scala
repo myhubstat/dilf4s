@@ -107,32 +107,46 @@ object Values {
     CanonicalValue.textKeyed(entries).leftMap(e => JlvmError.Limit(LimitReason.Canonical(where, e))).flatMap(bounded(where, _))
 
   /**
-   * The value at `path`: an object segment is a key; an array segment is a decimal index without leading zeros. Anything
-   * absent is null.
+   * The value at `path` from its segment `from` ([[PathSegment]]); anything absent is null. Segments are read by
+   * position, so a step builds no shorter path.
    */
   @tailrec
-  def at(v: CanonicalValue, path: Vector[String]): CanonicalValue =
-    (v, path) match {
-      case (_, seg +: rest) =>
-        v match {
-          case CMap(m) =>
-            m.get(seg) match {
-              case Some(x) => at(x, rest)
-              case None    => CNull
-            }
-          case CArray(vs) =>
-            index(seg).filter(_ < vs.size) match {
-              case Some(i) => at(vs(i), rest)
-              case None    => CNull
-            }
-          case _ => CNull
-        }
-      case _ => v
+  def at[S: PathSegment](v: CanonicalValue, path: Vector[S], from: Int = 0): CanonicalValue =
+    if (from >= path.length) v
+    else
+      step(v, path(from)) match {
+        case CNull => CNull
+        case next  => at(next, path, from + 1)
+      }
+
+  /** The value `s` names in `v`: in an object its key, in an array its element; null if there is none. */
+  def step[S](v: CanonicalValue, s: S)(using segment: PathSegment[S]): CanonicalValue =
+    v match {
+      case CMap(m)    => m.getOrElse(segment.key(s), CNull)
+      case CArray(vs) => segment.element(vs, s)
+      case _          => CNull
     }
 
-  private val Decimal = "0|[1-9][0-9]{0,8}".r
+  /** An index has at most nine digits, so it fits an `Int`. */
+  private val IndexDigits = 9
 
-  private def index(seg: String): Option[Int] = Option.when(Decimal.matches(seg))(seg.toInt)
+  /** The largest index, written or computed: nine digits. */
+  private val MaxIndex = 999999999
+
+  /** Whether an integer path segment can index an array: from 0 to [[MaxIndex]], as a written index can. */
+  private[jlvm] def indexable(i: BigInt): Boolean = i.isValidInt && i.signum >= 0 && i.toInt <= MaxIndex
+
+  /** The element at `seg` read as a decimal index without leading zeros, digit by digit; anything else is null. */
+  private[jlvm] def element(vs: Vector[CanonicalValue], seg: String): CanonicalValue = {
+    @tailrec
+    def go(i: Int, index: Int): CanonicalValue =
+      if (i < seg.length) {
+        val digit = seg.charAt(i) - '0'
+        if (digit < 0 || digit > 9) CNull else go(i + 1, index * 10 + digit)
+      } else if (index < vs.size) vs(index)
+      else CNull
+    if (seg.isEmpty || seg.length > IndexDigits || (seg.length > 1 && seg.charAt(0) == '0')) CNull else go(0, 0)
+  }
 
   /** A byte string an operation made: flat ([[FlatBytes]]), so what reads it later never depends on how it was built. */
   def bytes(b: FlatBytes): CanonicalValue = CBytes(b)
@@ -331,4 +345,39 @@ object Values {
     val (h, n) = (haystack.toArray, needle.toArray)
     kmp(h(_).toInt, h.length, n(_).toInt, n.length, 0).toLong
   }
+}
+
+/**
+ * A data path's segment as a walk reads it ([[Values.at]]): the key it names in an object and the element it names in
+ * an array. A written path's segments are text, an index being a decimal without leading zeros. A computed path's are
+ * its own values, read as they are: text as written, and an integer naming the element at it in an array directly. An
+ * integer is rendered as its decimal form only where text is compared or shown: an object's key, a callback frame's
+ * name, a warning.
+ */
+trait PathSegment[S] {
+  def key(s:      S): String
+  def element(vs: Vector[CanonicalValue], s: S): CanonicalValue
+}
+
+object PathSegment {
+
+  given PathSegment[String] = new PathSegment[String] {
+    def key(s:      String): String = s
+    def element(vs: Vector[CanonicalValue], s: String): CanonicalValue = Values.element(vs, s)
+  }
+
+  given PathSegment[CText | CInt] = new PathSegment[CText | CInt] {
+    def key(s: CText | CInt): String = s match {
+      case CText(t) => t
+      case CInt(i)  => i.toString
+    }
+    def element(vs: Vector[CanonicalValue], s: CText | CInt): CanonicalValue = s match {
+      case CText(t)                                            => Values.element(vs, t)
+      case CInt(i) if Values.indexable(i) && i.toInt < vs.size => vs(i.toInt)
+      case CInt(_)                                             => CNull
+    }
+  }
+
+  /** The path as `var` writes it: its segments' keys joined by `.`. */
+  def render[S](path: Vector[S])(using segment: PathSegment[S]): String = path.iterator.map(segment.key).mkString(".")
 }

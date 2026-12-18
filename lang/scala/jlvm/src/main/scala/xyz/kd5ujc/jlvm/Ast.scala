@@ -62,7 +62,7 @@ enum VarRef {
   case Bound(name: String, path: Vector[String])
 
   def render: String = this match {
-    case Data(p)     => p.mkString(".")
+    case Data(p)     => PathSegment.render(p)
     case Bound(n, p) => (("$" + n) +: p).mkString(".")
   }
 }
