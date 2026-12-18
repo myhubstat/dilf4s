@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { codec, describeFailure, digestFromHex, DomainTag, json, MapValue, MAX_PREVIEW_CODE_POINTS, models, parseHashAlgorithm, Preview, Value } from "../src/index.js";
 import { decodeFailure, at, indexSegment, keySegment } from "../src/error.js";
@@ -41,9 +41,9 @@ describe("a preview keeps the first 32 code points and the UTF-8 length, the sam
 describe("bounded refusals", () => {
   it("a preview is built only by truncating: an object of its shape is not one", () => {
     const shaped = { head: "x".repeat(HUGE), length: HUGE, truncated: false, short: () => "", toString: () => "" };
-    // @ts-expect-error the type is nominal: only Preview.of builds one
-    const forged: Preview = shaped;
-    expect(forged instanceof Preview).toBe(false);
+    // the type is nominal: only Preview.of builds one
+    expectTypeOf(shaped).not.toExtend<Preview>();
+    expect(shaped instanceof Preview).toBe(false);
   });
 
   it("a preview renders the head escaped, a mark when truncated, and the length", () => {

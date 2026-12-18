@@ -377,7 +377,7 @@ describe("nothing is minted from what a caller built", () => {
     expect(treeStats(forged)).toEqual({ height: 0, listed: false, listedByCodePoint: false });
     expect(unsharedNodes(MapValue.empty, forged)).toBe(0);
     // and on something that is not a map at all, the methods answer as for a forged one, never throwing
-    const notAMap = {} as MapValue;
+    const notAMap = {};
     expect(MapValue.prototype.set.call(notAMap, "a", one)).toStrictEqual(mismatch({ kind: "ReceiverType", expected: "value" }));
     expect(MapValue.prototype.delete.call(notAMap, "a")).toBe(notAMap);
     expect(MapValue.prototype.get.call(notAMap, "a")).toBeUndefined();
