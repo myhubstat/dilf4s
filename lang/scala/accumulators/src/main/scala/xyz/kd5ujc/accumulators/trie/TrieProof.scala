@@ -490,43 +490,56 @@ object TrieProofs {
       Either.cond(computed == root, new VerifiedProof[H](proof.top), TrieError.rootMismatch(root.bytes, computed.bytes))
     )
 
-  /** The root the partial trie hashes to, after the structural checks of `verify`: what a trusted root must equal. */
+  /**
+   * The root the partial trie hashes to, after the structural checks of `verify`: what a trusted root must equal. The
+   * whole structure is checked ([[structure]]) before any node is hashed ([[hashed]]), as Rust checks it.
+   */
   def computedRoot[H](mode: KeyMode, proof: TrieProof[H])(implicit T: TrieHashing[H]): Either[TrieError, Digest[H]] =
     proof.top.fold(T.empty.asRight[TrieError])(top =>
       // one heavier than any decoder accepts (a shared subtree, a lazy segment), refused as decoding would refuse it
-      if (withinProofWeight(top)) hash(mode, top, 0L).value
+      if (withinProofWeight(top)) structure(mode, List(top -> 0L)).map(_ => hashed(top).value)
       else TrieError.Encoding(TrieError.EncodingReason.ProofWeight(ProofInput.MaxProofWeight)).asLeft
     )
 
   /** Where a segment of `bits` bits starting at `depth` ends, saturated at `Long.MaxValue`. */
   private def endOf(depth: Long, bits: Long): Long = if (bits > Long.MaxValue - depth) Long.MaxValue else depth + bits
 
-  private def hash[H](mode: KeyMode, node: ProofNode[H], depth: Long)(implicit T: TrieHashing[H]): Eval[Either[TrieError, Digest[H]]] =
-    node match {
-      case Stub(h) => Eval.now(h.asRight)
+  /**
+   * What the mode decides (trie.md section 4 step 2), over the whole partial trie: each node in pre-order, `todo` holding
+   * the nodes still to check, each with the bit it starts at, so the first node refused is the first in pre-order.
+   */
+  @tailrec
+  private def structure[H](mode: KeyMode, todo: List[(ProofNode[H], Long)]): Either[TrieError, Unit] =
+    todo match {
+      case Nil                  => ().asRight
+      case (Stub(_), _) :: rest => structure(mode, rest)
       // where a segment ends, saturated: a host's lazy BitVector can be Long.MaxValue long, and the sum would wrap past
       // every bound; depth is at most mode.maxBits, and a saturated end passes every mode's longest key
-      case PLeaf(segment, v) =>
+      case (PLeaf(segment, _), depth) :: rest =>
         val bits = endOf(depth, segment.size)
         val lengthOk = mode match {
-          case f: KeyMode.Fixed => bits == f.maxBits
-          case _                => bits <= mode.maxBits && bits % 8 == 0
+          case f: KeyMode.Fixed    => bits == f.maxBits
+          case v: KeyMode.Variable => bits <= v.maxBits && bits % 8 == 0
         }
-        Eval.now(Either.cond(lengthOk, T.leaf(segment, v), TrieError.InvalidProof(TrieError.ProofReason.LeafEnd(bits, mode))))
-      // a branch's children, then its value, then its depth (trie.md section 4 step 2), as every SDK checks them
-      case PBranch(segment, value, left, right) =>
+        if (lengthOk) structure(mode, rest) else TrieError.InvalidProof(TrieError.ProofReason.LeafEnd(bits, mode)).asLeft
+      // a branch's children, then its value, then its depth, as every SDK checks them; then its left subtree, then its right
+      case (PBranch(segment, value, left, right), depth) :: rest =>
         val here = endOf(depth, segment.size)
         val children = left.fold(0)(_ => 1) + right.fold(0)(_ => 1)
-        if (!Node.validBranch(value, children))
-          Eval.now(TrieError.InvalidProof(TrieError.ProofReason.BranchChildren).asLeft)
+        if (!Node.validBranch(value, children)) TrieError.InvalidProof(TrieError.ProofReason.BranchChildren).asLeft
         else if (value.isDefined && (!mode.allowsBranchValues || here % 8 != 0 || here > mode.maxBits))
-          Eval.now(TrieError.InvalidProof(TrieError.ProofReason.BranchValue(here, mode)).asLeft)
-        else if (here >= mode.maxBits) Eval.now(TrieError.InvalidProof(TrieError.ProofReason.BranchDepth(here, mode)).asLeft)
-        else
-          (
-            left.traverse(c => Eval.defer(hash(mode, c, here + 1))).map(_.sequence),
-            right.traverse(c => Eval.defer(hash(mode, c, here + 1))).map(_.sequence)
-          ).mapN((l, r) => (l, r).mapN(T.branch(segment, value, _, _)))
+          TrieError.InvalidProof(TrieError.ProofReason.BranchValue(here, mode)).asLeft
+        else if (here >= mode.maxBits) TrieError.InvalidProof(TrieError.ProofReason.BranchDepth(here, mode)).asLeft
+        else structure(mode, left.map(_ -> (here + 1)).toList ++ right.map(_ -> (here + 1)).toList ++ rest)
+    }
+
+  /** The hash of a partial trie [[structure]] has passed (trie.md section 3): post-order, on heap continuations. */
+  private def hashed[H](node: ProofNode[H])(implicit T: TrieHashing[H]): Eval[Digest[H]] =
+    node match {
+      case Stub(h)           => Eval.now(h)
+      case PLeaf(segment, v) => Eval.later(T.leaf(segment, v))
+      case PBranch(segment, value, left, right) =>
+        (left.traverse(c => Eval.defer(hashed(c))), right.traverse(c => Eval.defer(hashed(c)))).mapN(T.branch(segment, value, _, _))
     }
 
   // ------------------------------------------------------------------ flat encoding (docs/specs/trie.md §5)

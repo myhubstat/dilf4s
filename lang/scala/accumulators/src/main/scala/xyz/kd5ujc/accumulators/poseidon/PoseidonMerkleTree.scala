@@ -3,6 +3,7 @@ package xyz.kd5ujc.accumulators.poseidon
 import cats.syntax.all._
 
 import scala.annotation.tailrec
+import scala.collection.immutable.LazyList.#::
 import scala.collection.immutable.TreeMap
 
 import xyz.kd5ujc.accumulators.ProofInput
@@ -69,12 +70,15 @@ object PoseidonMerkleProof {
  *
  * Positions are the caller's, and a `BigInt`'s hash code is trivially collidable (every `(x << 32) | x` hashes to 0), so
  * they are only ever compared: `nodes(level)` holds that level's non-empty nodes by index, and every map is a `TreeMap`.
+ * A node, an empty subtree's included, is hashed with `compress`: production's is `Poseidon.compress`, and a test counts
+ * its calls.
  */
 final class PoseidonMerkleTree private (
-  val depth:          Int,
-  val zeroHashes:     Vector[Fr],
-  private val nodes:  Vector[TreeMap[BigInt, Fr]],
-  private val leaves: TreeMap[BigInt, Fr]
+  val depth:            Int,
+  val zeroHashes:       Vector[Fr],
+  private val nodes:    Vector[TreeMap[BigInt, Fr]],
+  private val leaves:   TreeMap[BigInt, Fr],
+  private val compress: (Fr, Fr) => Fr
 ) {
 
   def capacity: BigInt = BigInt(1) << depth
@@ -83,32 +87,43 @@ final class PoseidonMerkleTree private (
   private def node(level: Int, idx: BigInt): Fr = nodes.lift(level).flatMap(_.get(idx)).getOrElse(zeroHashes(level))
 
   private def checkPosition(position: BigInt): Either[PoseidonMerkleError, BigInt] =
-    Either.cond(position >= 0 && position < capacity, position, PoseidonMerkleError.position(position, depth.toLong))
+    PoseidonMerkleTree.placeable(depth, capacity)(position)
 
   def leafAt(position: BigInt): Either[PoseidonMerkleError, Fr] = checkPosition(position).map(leaves.getOrElse(_, Fr.Zero))
 
   def insert(position: BigInt, leaf: Fr): Either[PoseidonMerkleError, PoseidonMerkleTree] =
-    checkPosition(position).map { _ =>
-      @tailrec def climb(level: Int, idx: BigInt, digest: Fr, acc: Vector[TreeMap[BigInt, Fr]]): Vector[TreeMap[BigInt, Fr]] = {
-        val here = acc.lift(level).map(m => if (digest == zeroHashes(level)) m - idx else m.updated(idx, digest))
-        val acc1 = here.fold(acc)(acc.updated(level, _))
-        if (level == depth) acc1
-        else {
-          val right = position.testBit(level)
-          val sibling = here.flatMap(_.get(if (right) idx - 1 else idx + 1)).getOrElse(zeroHashes(level))
-          climb(level + 1, idx >> 1, if (right) Poseidon.compress(sibling, digest) else Poseidon.compress(digest, sibling), acc1)
-        }
-      }
-      new PoseidonMerkleTree(
-        depth,
-        zeroHashes,
-        climb(0, position, leaf, nodes),
-        if (leaf == Fr.Zero) leaves - position else leaves.updated(position, leaf)
-      )
-    }
+    checkPosition(position).map(placed(_, leaf))
 
+  /**
+   * The entries inserted in order (zk.md section 4, "Building"): every position is checked against the capacity first,
+   * in order as it is read, the first outside it refused (`Position`) before a later entry is read or any is hashed;
+   * then each is inserted.
+   */
   def insertAll(entries: Iterable[(BigInt, Fr)]): Either[PoseidonMerkleError, PoseidonMerkleTree] =
-    entries.toList.foldM(this) { case (t, (p, l)) => t.insert(p, l) }
+    PoseidonMerkleTree.placeableAll(depth, entries).map(placedAll)
+
+  private def placedAll(entries: List[(BigInt, Fr)]): PoseidonMerkleTree = entries.foldLeft(this) { case (t, (p, l)) => t.placed(p, l) }
+
+  /** The tree with `leaf` at `position`, which [[checkPosition]] has passed: `depth` compressions up its path. */
+  private def placed(position: BigInt, leaf: Fr): PoseidonMerkleTree = {
+    @tailrec def climb(level: Int, idx: BigInt, digest: Fr, acc: Vector[TreeMap[BigInt, Fr]]): Vector[TreeMap[BigInt, Fr]] = {
+      val here = acc.lift(level).map(m => if (digest == zeroHashes(level)) m - idx else m.updated(idx, digest))
+      val acc1 = here.fold(acc)(acc.updated(level, _))
+      if (level == depth) acc1
+      else {
+        val right = position.testBit(level)
+        val sibling = here.flatMap(_.get(if (right) idx - 1 else idx + 1)).getOrElse(zeroHashes(level))
+        climb(level + 1, idx >> 1, if (right) compress(sibling, digest) else compress(digest, sibling), acc1)
+      }
+    }
+    new PoseidonMerkleTree(
+      depth,
+      zeroHashes,
+      climb(0, position, leaf, nodes),
+      if (leaf == Fr.Zero) leaves - position else leaves.updated(position, leaf),
+      compress
+    )
+  }
 
   def proof(position: BigInt): Either[PoseidonMerkleError, PoseidonMerkleProof] =
     checkPosition(position).flatMap { _ =>
@@ -134,23 +149,77 @@ object PoseidonMerkleTree {
   val DefaultDepth: Int = 32
   val MaxDepth: Int = xyz.kd5ujc.models.limits.PoseidonMaxDepth
 
-  def zeroHashes(depth: Int): Vector[Fr] =
-    (1 to depth).scanLeft(Fr.Zero)((prev, _) => Poseidon.compress(prev, prev)).toVector
+  def zeroHashes(depth: Int): Vector[Fr] = zeroHashes(depth, Poseidon.compress)
 
-  def empty(depth: Int = DefaultDepth): Either[PoseidonMerkleError, PoseidonMerkleTree] = empty(depth, Ordering.BigInt)
+  private def zeroHashes(depth: Int, compress: (Fr, Fr) => Fr): Vector[Fr] =
+    (1 to depth).scanLeft(Fr.Zero)((prev, _) => compress(prev, prev)).toVector
 
-  /** [[empty]], comparing positions in `positions`: production passes `Ordering.BigInt`, and a test counts its calls. */
-  private[poseidon] def empty(depth: Int, positions: Ordering[BigInt]): Either[PoseidonMerkleError, PoseidonMerkleTree] =
-    Either.cond(
-      depth >= 1 && depth <= MaxDepth,
+  def empty(depth: Int = DefaultDepth): Either[PoseidonMerkleError, PoseidonMerkleTree] =
+    empty(depth, Ordering.BigInt, Poseidon.compress)
+
+  /**
+   * [[empty]], comparing positions in `positions` and hashing with `compress`: production passes `Ordering.BigInt` and
+   * `Poseidon.compress`, and a test counts their calls.
+   */
+  private[poseidon] def empty(
+    depth:     Int,
+    positions: Ordering[BigInt],
+    compress:  (Fr, Fr) => Fr
+  ): Either[PoseidonMerkleError, PoseidonMerkleTree] =
+    checkDepth(depth).map(_ =>
       new PoseidonMerkleTree(
         depth,
-        zeroHashes(depth),
+        zeroHashes(depth, compress),
         Vector.fill(depth + 1)(TreeMap.empty[BigInt, Fr](using positions)),
-        TreeMap.empty(using positions)
-      ),
-      PoseidonMerkleError.depth(BigInt(depth))
+        TreeMap.empty(using positions),
+        compress
+      )
     )
+
+  /**
+   * The tree of `depth` with `entries` inserted in order (zk.md section 4, "Building"), as [[empty]] then
+   * [[PoseidonMerkleTree.insertAll]] build it, but nothing hashed before every check has passed: the depth (`Depth`),
+   * then each position in order (`Position`), the first refused before a later entry is read; then the empty
+   * subtrees' hashes and each entry's path.
+   */
+  def fromEntries(depth: Int, entries: Iterable[(BigInt, Fr)]): Either[PoseidonMerkleError, PoseidonMerkleTree] =
+    fromEntries(depth, entries, Poseidon.compress)
+
+  /** [[fromEntries]], hashing with `compress`: production passes `Poseidon.compress`, and a test counts its calls. */
+  private[poseidon] def fromEntries(
+    depth:    Int,
+    entries:  Iterable[(BigInt, Fr)],
+    compress: (Fr, Fr) => Fr
+  ): Either[PoseidonMerkleError, PoseidonMerkleTree] =
+    checkDepth(depth)
+      .flatMap(_ => placeableAll(depth, entries))
+      .flatMap(placed => empty(depth, Ordering.BigInt, compress).map(_.placedAll(placed)))
+
+  private def checkDepth(depth: Int): Either[PoseidonMerkleError, Int] =
+    Either.cond(depth >= 1 && depth <= MaxDepth, depth, PoseidonMerkleError.depth(BigInt(depth)))
+
+  /** `position` if it is below `capacity`, `2^depth`, else its refusal (`Position`). */
+  private def placeable(depth: Int, capacity: BigInt)(position: BigInt): Either[PoseidonMerkleError, BigInt] =
+    Either.cond(position >= 0 && position < capacity, position, PoseidonMerkleError.position(position, depth.toLong))
+
+  /**
+   * The entries, in order, once each position is below `2^depth`: read one at a time, each checked as it is read, the
+   * first outside refused before a later entry is read.
+   */
+  private def placeableAll(depth: Int, entries: Iterable[(BigInt, Fr)]): Either[PoseidonMerkleError, List[(BigInt, Fr)]] = {
+    val fits = placeable(depth, BigInt(1) << depth)
+    @tailrec def read(rest: LazyList[(BigInt, Fr)], acc: List[(BigInt, Fr)]): Either[PoseidonMerkleError, List[(BigInt, Fr)]] =
+      rest match {
+        case entry #:: more =>
+          fits(entry._1) match {
+            case Left(refused) => Left(refused)
+            case Right(_)      => read(more, entry :: acc)
+          }
+        // the entries' end: any entry, a null one included, matches the case above
+        case _ => Right(acc.reverse)
+      }
+    read(LazyList.from(entries), Nil)
+  }
 
   /** Total: the proof's position fits its depth and every value is a field element, by construction. */
   def computeRoot(leaf: Fr, proof: PoseidonMerkleProof): Fr =

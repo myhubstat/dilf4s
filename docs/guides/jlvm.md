@@ -43,7 +43,7 @@ checks, never a translation into another language:
    never changes the identity.
 3. `Program.from`, the only way to make a program in every implementation, checks the size and depth bounds, the
    shapes no surface text writes, the rendered depth and the canonical form, and last that every literal and default
-   has a surface form (`lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Ast.scala:158`,
+   has a surface form (`lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Ast.scala:229`,
    `lang/rust/jlvm/src/ast.rs:168`, `lang/ts/packages/jlvm/src/ast.ts:457`).
 4. Compilation checks each special form's shape and the bindings in scope, giving an evaluation tree of the same shape
    (`Node.compile`, `lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Node.scala:88`). It does no constant folding, no

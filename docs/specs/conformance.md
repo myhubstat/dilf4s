@@ -114,8 +114,8 @@ A refusal costs no more than the spec says, whatever the input:
   checked and copied as it stands once they are.
   `Poseidon.treeRoot` checks its entries list for null, then the depth (`Depth`), then each entry, its position and
   its leaf for null (`TypeMismatch`, `positionedLeaf`), then every leaf as a field element (`Encoding`, `Element`
-  naming the entry, retaining Poseidon's `NonCanonical`), then each position against `2^depth` (`Position`) as it
-  inserts its entry, each in order.
+  naming the entry, retaining Poseidon's `NonCanonical`), then every position against `2^depth` (`Position`), each in
+  order and before any entry is inserted or hashed.
   `Trie.verify` checks the key and its claim's weight, then the proof's weight, before copying the key.
   `verifyPrefix` and `verifyRange` read the claims once, in order: each entry, its value, then its key, each claim
   checked as it is read, on a view of its key (its value, then its key against the mode), and its key copied only if

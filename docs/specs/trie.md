@@ -77,6 +77,10 @@ heavier than `MaxProofWeight`: proving or encoding one is `TooLarge`.
 2. Check what the mode decides, and refuse a violation as `InvalidProof`: a fixed-mode leaf ends exactly at the key length; a variable-mode leaf or branch value ends on a byte boundary within it; fixed mode has no branch values; and no path is longer than the key length. Nodes are checked in pre-order, each by where its segment ends (saturated at 2^63 - 1): a leaf by that end (`LeafEnd`); a branch by its children first (`BranchChildren`), then its value (`BranchValue`), then whether it leaves a bit for a child (`BranchDepth`). The reason (`trie-proof-reason`, `proofs-errors.cddl`) names the end and the mode.
 3. Compare the partial trie's hash with `root`: a stub contributes its hash, and other nodes hash per §3. A different hash is `RootMismatch`, a well-formed proof of another trie. So a decoded proof that breaks the mode is `InvalidProof` against any root of the right width (in the JLVM, an error rather than `false`).
 
+Once the caller's arguments and the proof's weight have passed, step 2 is checked over the whole partial trie before
+step 1 hashes any node: a proof that breaks the mode anywhere is `InvalidProof`, whatever root it is checked against,
+and is refused before any node is hashed (`conformance.md` §5, "its structure before its root").
+
 A partial trie built in memory rather than decoded has not met the decoder, so verification also checks the branch
 invariant, as `InvalidProof`. For a decoded proof that check cannot fail. The `malformed` vectors record the kind for
 each rule.

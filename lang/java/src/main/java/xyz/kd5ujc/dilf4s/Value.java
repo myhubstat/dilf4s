@@ -25,9 +25,11 @@ import xyz.kd5ujc.dilf4s.internal.Values;
  * <p>A value is the reference's own, held: building one, reading a part, or passing it to an encoder never copies or
  * walks it, so a value with shared parts (an array holding one value many times) costs what it occupies, and the
  * weight-based refusals stay O(1). The kinds are final classes, not records, for that reason: a record exposes every
- * field. Switch over them with type patterns. {@code equals} and {@code hashCode} are the reference's value equality and
- * hash, which walk the value as written out: O(its weight), so a heavy value with shared parts is slow to compare or
- * hash (bound its {@link #weight} first); {@code toString} is bounded.
+ * field. Switch over them with type patterns. {@code equals} is the reference's value equality: it answers from identity
+ * and from the weight, depth and size each array and map caches, in O(1) when they differ, and otherwise walks both
+ * values to their first difference, reading at most the smaller one's weight (a part both hold as one object is not
+ * walked). {@code hashCode} is the hash that equality matches, and walks the value as written out: O(its weight), so a
+ * heavy value with shared parts is slow to hash (bound its {@link #weight} first); {@code toString} is bounded.
  */
 public sealed interface Value permits Value.Null, Value.Bool, Value.Int, Value.Rational, Value.Text, Value.Bytes, Value.Array, Value.Map {
 

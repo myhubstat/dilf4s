@@ -629,10 +629,9 @@ function record(hashing: TrieHashing, r: MeasuredRecord, index: number): Result<
 
 // ------------------------------------------------------------------ verification
 
-/** A branch whose children are being hashed: where its segment ends, and its left child's hash once that is known. */
+/** A branch whose children are being hashed, and its left child's hash once that is known. */
 interface Frame {
   readonly branch: Branch;
-  readonly here: number;
   readonly left: Uint8Array | undefined;
   /** Whether the child being hashed is the right one. */
   readonly inRight: boolean;
@@ -642,43 +641,62 @@ interface Frame {
 const modeOf = (mode: KeyMode): models.proofsErrors.TrieKeyMode => (mode.kind === "fixed" ? { kind: "Fixed", bytes: mode.bytes } : { kind: "Variable", maxBytes: mode.bytes });
 
 /**
- * The partial trie's hash, enforcing the branch invariant, the mode, and the key-length bound (section 4, check 2): each
- * node checked in pre-order (a branch's children, then its value, then its depth), hashed in post-order with an explicit
- * stack of the branches whose children are being hashed. The top's hash is the one known when that stack is empty.
+ * What the mode decides over the whole partial trie (section 4, check 2), before any node is hashed, as Rust checks it:
+ * each node in pre-order, by where its segment ends (a branch's children, then its value, then its depth), with an
+ * explicit stack of the nodes still to check, each with the bit it starts at. The first node refused is the first in
+ * pre-order.
  */
-function hashProof(hashing: TrieHashing, mode: KeyMode, top: ProofNode): Result<Uint8Array, TrieError> {
-  const open: Frame[] = [];
-  let node = top;
-  let depth = 0;
-  for (;;) {
-    let hash: Uint8Array;
-    if (node.kind === "branch") {
-      const here = depth + node.segment.length;
-      const children = (node.left === undefined ? 0 : 1) + (node.right === undefined ? 0 : 1);
-      const child = node.left ?? node.right;
-      if (child === undefined || !validBranch(node.value, children)) return invalidProof({ kind: "BranchChildren" });
-      if (node.value !== undefined && (!mode.allowsBranchValues || here % 8 !== 0 || here > mode.maxBits)) return invalidProof({ kind: "BranchValue", bit: BigInt(here), mode: modeOf(mode) });
-      if (here + 1 > mode.maxBits) return invalidProof({ kind: "BranchDepth", bit: BigInt(here), mode: modeOf(mode) });
-      open.push({ branch: node, here, left: undefined, inRight: node.left === undefined });
-      node = child;
-      depth = here + 1;
-      continue;
-    }
+function checkStructure(mode: KeyMode, top: ProofNode): Result<undefined, TrieError> {
+  const todo: (readonly [node: ProofNode, depth: number])[] = [[top, 0]];
+  for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+    const [node, depth] = next;
+    if (node.kind === "stub") continue;
+    const end = depth + node.segment.length;
     if (node.kind === "leaf") {
-      const end = depth + node.segment.length;
       const keyLength = mode.kind === "fixed" ? end === mode.maxBits : end <= mode.maxBits && end % 8 === 0;
       if (!keyLength) return invalidProof({ kind: "LeafEnd", bit: BigInt(end), mode: modeOf(mode) });
-      hash = internals.leafBits(hashing, node.segment, node.value);
-    } else hash = node.hash;
+      continue;
+    }
+    const children = (node.left === undefined ? 0 : 1) + (node.right === undefined ? 0 : 1);
+    if (!validBranch(node.value, children)) return invalidProof({ kind: "BranchChildren" });
+    if (node.value !== undefined && (!mode.allowsBranchValues || end % 8 !== 0 || end > mode.maxBits)) return invalidProof({ kind: "BranchValue", bit: BigInt(end), mode: modeOf(mode) });
+    if (end + 1 > mode.maxBits) return invalidProof({ kind: "BranchDepth", bit: BigInt(end), mode: modeOf(mode) });
+    // the right child below the left, so the left subtree is checked first
+    if (node.right !== undefined) todo.push([node.right, end + 1]);
+    if (node.left !== undefined) todo.push([node.left, end + 1]);
+  }
+  return ok(undefined);
+}
+
+/**
+ * The hash of a partial trie {@link checkStructure} has passed (section 3): post-order, with an explicit stack of the
+ * branches whose children are being hashed. The top's hash is the one known when that stack is empty.
+ */
+function hashProof(hashing: TrieHashing, top: ProofNode): Uint8Array {
+  const open: Frame[] = [];
+  let node = top;
+  for (;;) {
+    // a branch has a child once its structure has passed: it is descended into
+    const child = node.kind === "branch" ? (node.left ?? node.right) : undefined;
+    if (node.kind === "branch" && child !== undefined) {
+      open.push({ branch: node, left: undefined, inRight: node.left === undefined });
+      node = child;
+      continue;
+    }
+    let hash =
+      node.kind === "stub"
+        ? node.hash
+        : node.kind === "leaf"
+          ? internals.leafBits(hashing, node.segment, node.value)
+          : internals.branchBits(hashing, node.segment, node.value, undefined, undefined);
     // up to the next branch whose right child is still to be hashed, combining each finished branch on the way
     for (;;) {
       const f = open.pop();
-      if (f === undefined) return ok(hash);
+      if (f === undefined) return hash;
       const right = f.branch.right;
       if (!f.inRight && right !== undefined) {
-        open.push({ branch: f.branch, here: f.here, left: hash, inRight: true });
+        open.push({ branch: f.branch, left: hash, inRight: true });
         node = right;
-        depth = f.here + 1;
         break;
       }
       hash = internals.branchBits(hashing, f.branch.segment, f.branch.value, f.inRight ? f.left : hash, f.inRight ? hash : undefined);
@@ -716,9 +734,11 @@ export function check(hashing: TrieHashing, mode: KeyMode, root: Uint8Array, pro
 function checkOf(hashing: TrieHashing, mode: KeyMode, root: Uint8Array, proof: TrieProof): Result<VerifiedTrieProof, TrieError> {
   if (root.length !== hashing.size) return rootWidth(hashing, root.length);
   const top = topOf(proof);
-  const computed = top === undefined ? ok(hashing.empty) : hashProof(hashing, mode, top);
-  if (!computed.ok) return computed;
-  return bytesEqual(computed.value, root) ? ok(createVerified(mode, top)) : err({ kind: "RootMismatch", expected: toHexOf(root), computed: toHexOf(computed.value) });
+  // the whole structure first, then the hash: no node is hashed before a later one is refused
+  const structure = top === undefined ? ok(undefined) : checkStructure(mode, top);
+  if (!structure.ok) return structure;
+  const computed = top === undefined ? hashing.empty : hashProof(hashing, top);
+  return bytesEqual(computed, root) ? ok(createVerified(mode, top)) : err({ kind: "RootMismatch", expected: toHexOf(root), computed: toHexOf(computed) });
 }
 
 /**

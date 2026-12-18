@@ -64,7 +64,10 @@ object Programs {
         .map(r => new xyz.kd5ujc.dilf4s.Jlvm.Refused(Errors.jlvmError(r.error), r.gasUsed.value))
     )
 
-  def same(a: Program, b: Program): Boolean = a == b
+  /** The reference's program equality, its literals and defaults compared as `CanonicalValue.same` compares values. */
+  def same(a: Program, b: Program): Boolean = Program.same(a, b)
+
+  /** The structural hash, which [[same]] matches. */
   def hash(p: Program): Int = p.hashCode
   def show(p: Program): String = p.toString
 

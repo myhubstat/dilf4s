@@ -67,8 +67,12 @@ object Values {
   def nodes(v:   CanonicalValue): Long = v.nodes
   def depth(v:   CanonicalValue): Int = v.depth
   def inspect(v: CanonicalValue): String = CanonicalValue.inspect(v)
-  def same(a:    CanonicalValue, b: CanonicalValue): Boolean = a == b
-  def hash(v:    CanonicalValue): Int = v.hashCode
+
+  /** The reference's value equality: identity, then the cached weight, depth and size, then the walk to a difference. */
+  def same(a: CanonicalValue, b: CanonicalValue): Boolean = CanonicalValue.same(a, b)
+
+  /** The structural hash, which [[same]] matches: values it finds the same hash alike. */
+  def hash(v: CanonicalValue): Int = v.hashCode
 
   // ---- constructors
 

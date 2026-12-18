@@ -148,10 +148,10 @@ shielded-transfer circuit.
   depth and takes none. The hash profile is unchanged: a leaf is placed in the tree as given, so existing roots, proofs
   and the SP1 shielded-transfer circuit's depth-8 paths keep their meaning.
 - **Building.** A tree is built from `(position, leaf)` entries in order, each as an insertion: a later entry for a
-  position replaces an earlier one, and a later 0 empties it. Every position is checked against `2^d` first. Positions
-  are the caller's choice and some runtimes hash large integers by their low bits only, so implementations order
-  positions and never hash them: building from `n` entries costs O(n log n) comparisons and O(n · d) compressions.
-  `shared/vectors/poseidon_v1.json` pins it (`builds`).
+  position replaces an earlier one, and a later 0 empties it. Every position is checked against `2^d` first, before
+  anything is hashed (the empty subtrees included). Positions are the caller's choice and some runtimes hash large
+  integers by their low bits only, so implementations order positions and never hash them: building from `n` entries
+  costs O(n log n) comparisons and O(n · d) compressions. `shared/vectors/poseidon_v1.json` pins it (`builds`).
 
 ### Proof encoding
 

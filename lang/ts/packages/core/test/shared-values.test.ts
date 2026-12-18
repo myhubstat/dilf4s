@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { inspect as nodeInspect } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { cbor, DEBUG_BUDGET, DEBUG_DEPTH, DomainTag, equals, fromHex, hashCommitment, inspect, json, MAX_DEPTH, MAX_INTEGER_BITS, MAX_WEIGHT, models, TaggedHash, Value, valueCommitment, valueCommitmentWithin } from "../src/index.js";
+import { cbor, type NotJson, type RenderError, DEBUG_BUDGET, DEBUG_DEPTH, DomainTag, equals, fromHex, hashCommitment, inspect, json, MAX_DEPTH, MAX_INTEGER_BITS, MAX_WEIGHT, models, TaggedHash, Value, valueCommitment, valueCommitmentWithin } from "../src/index.js";
 import { boolValue, bytesValue, expectOk, int, loadVectors, readVectors, hexOf } from "./vectors.js";
 
 const bytes = (hex: string): Uint8Array => expectOk(fromHex(hex), "hex");
@@ -51,6 +52,9 @@ function walk(v: Value): Value[] {
   return [v, ...parts.flatMap(walk)];
 }
 
+/** How many values {@link vectorValues} gives: exact, so a vector change that adds or drops values updates it. */
+const VECTOR_VALUES = 3236;
+
 /** Every value in the canonical-encoding vectors (accepted JSON, model CBOR, the file itself), and every part of each. */
 function vectorValues(): Value[] {
   const vectors = loadVectors("canonical_encoding_v3.json", models.canonicalVectors.CanonicalVectors);
@@ -76,7 +80,7 @@ describe("weight", { timeout: 60_000 }, () => {
   it("is cached as Scala defines it, on every value in the vectors", () => {
     const values = vectorValues();
     for (const v of values) expect(v.weight, inspect(v)).toBe(saturate(recount(v)));
-    expect(values.length).toBeGreaterThan(1000);
+    expect(values.length, "the values checked").toBe(VECTOR_VALUES);
   });
 
   it("counts whole limbs of Java's bitLength, and UTF-8 bytes", () => {
@@ -280,10 +284,14 @@ describe("budgeted encoding", { timeout: 60_000 }, () => {
 describe("rendering and commitments", { timeout: 60_000 }, () => {
   it("renderWithin agrees with render on every vector value, and no JSON is shorter (in UTF-8) than its weight", () => {
     let rendered = 0;
+    // each value with no JSON form: its bounded preview, the SHA-256 of its canonical encoding (its exact identity) and
+    // its refusal
+    const unrendered: [string, string, RenderError][] = [];
     for (const v of vectorValues()) {
       const r = json.renderWithin(v, json.MAX_RENDER_BYTES);
       if (!r.ok) {
         expect(json.renderWithin(v, Number.MAX_SAFE_INTEGER)).toEqual(r);
+        unrendered.push([inspect(v), createHash("sha256").update(expectOk(cbor.encode(v), "encodes")).digest("hex"), r.error]);
         continue;
       }
       const n = utf8Bytes(r.value);
@@ -293,7 +301,22 @@ describe("rendering and commitments", { timeout: 60_000 }, () => {
       expect(over, r.value).toEqual({ ok: false, error: { kind: "TooLarge", limit: n - 1 } });
       rendered++;
     }
-    expect(rendered).toBeGreaterThan(500);
+    // every other value renders; these, in the order read (one value twice: two cases of the file hold it)
+    const unrenderable = (what: NotJson): RenderError => ({ kind: "Canonical", cause: { kind: "NotJsonRepresentable", what } });
+    expect(unrendered, "the values with no JSON form").toStrictEqual([
+      ["h''", "c3641f8544d7c02f3580b07c0f9887f0c6a27ff5ab1d4a3e29caf197cfc299ae", unrenderable("bytes")],
+      ["h'01020304'", "6e13c579b2d74a80a017dc7ec52c23fa8be41b88b7d4322c4cdcaa65658acac1", unrenderable("bytes")],
+      ["1/3", "60d29de8575b065c025652de31cb1b86797011fdefe311ef8acf1dbe7f31c3a8", unrenderable("non-terminating rational")],
+      ["-1180591620717411303424/3", "747f4c8b3ea62fcaf9e21ea96c506921d1b6b988012f143b35e0f48dee9f68fd", unrenderable("non-terminating rational")],
+      ["<rational of 33219/2 bits>", "40cdc0b8aac4f65b8b3d26ffcf3ffcbec930725ba45d057efaad461a557f6382", unrenderable("over-long number")],
+      ["<rational of 33219/2 bits>", "5e976f25871c8a7fa2d70e3ef5db1a939855f606751c8db96bcf70dff8734d3e", unrenderable("non-terminating rational")],
+      ["<rational of 2/33219 bits>", "9eb0db55b20f4bf7470fb4b515288375d1897b789364d400ae471ceead00375e", unrenderable("non-terminating rational")],
+      ["<rational of 33219/33218 bits>", "2618e04d41cd97354bbb18f9e0d84ec31c521adac7c3451e1d5c9dd878be1408", unrenderable("non-terminating rational")],
+      ["<rational of 1/10002 bits>", "a5473fdfb0c92f1281ffcccc7c89fbb4edea5b1ab4c5494f47d1563879202458", unrenderable("over-long number")],
+      ["<rational of 33219/2 bits>", "40cdc0b8aac4f65b8b3d26ffcf3ffcbec930725ba45d057efaad461a557f6382", unrenderable("over-long number")],
+      ["<rational of 1/33218 bits>", "1f452343f6980962e21a5c2178580c0ced91954c9cb91ffa7bd016e5186de212", unrenderable("over-long number")],
+    ]);
+    expect(rendered, "the values rendered").toBe(VECTOR_VALUES - unrendered.length);
   });
 
   it("refuses to render, commit to or hash a shared expansion without expanding it", () => {

@@ -2,10 +2,12 @@ package xyz.kd5ujc.accumulators.poseidon
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, Paths}
+import java.util.concurrent.atomic.AtomicLong
 
 import cats.effect.{ExitCode, IO, IOApp}
 import cats.syntax.all._
 
+import xyz.kd5ujc.accumulators.ProofFixture
 import xyz.kd5ujc.core.hash.{Fr, Poseidon, PoseidonError}
 
 import io.circe.Json
@@ -128,6 +130,102 @@ object PoseidonMerkleTreeSuite extends SimpleIOSuite with Checkers {
         expect
           .same(Left("1 siblings, where the depth is 2"), PoseidonMerkleTree.verifyInclusion(inner, short, t.root, 2).left.map(_.message))
       )
+  }
+
+  /** A compression that counts its calls in `n`; nothing here measures time. */
+  private def countingInto(n: AtomicLong): (Fr, Fr) => Fr = (l, r) => { n.incrementAndGet(); Poseidon.compress(l, r) }
+
+  /**
+   * A tree of `depth`, and the compressions made since it was built: building it hashed its `depth` empty subtrees,
+   * which the count leaves out.
+   */
+  private def counting(depth: Int): (() => Long, PoseidonMerkleTree) = {
+    val n = new AtomicLong
+    val t = PoseidonMerkleTree
+      .empty(depth, Ordering.BigInt, countingInto(n))
+      .fold(e => throw ProofFixture.Failure(e), identity)
+    val built = n.get
+    (() => n.get - built, t)
+  }
+
+  test("insertAll checks every position before it hashes an entry, and hashes each entry's path once they pass") {
+    IO {
+      val in = (0 until 64).toList.map(i => BigInt(i * 3) -> fr(BigInt(i + 1)))
+      val refused = List(
+        // the last position outside the tree, above it and below it, then two outside: the first is named
+        (in :+ (BigInt(256)         -> fr(1)), PoseidonMerkleError.Position(false, 9L, 8L)),
+        (in :+ (BigInt(-1)          -> fr(1)), PoseidonMerkleError.Position(true, 1L, 8L)),
+        (in :+ ((BigInt(1) << 4096) -> Fr.Zero), PoseidonMerkleError.Position(false, 4097L, 8L)),
+        (((BigInt(300) -> fr(1)) :: in) :+ (BigInt(-7) -> fr(1)), PoseidonMerkleError.Position(false, 9L, 8L))
+      )
+      val (made, accepted) = counting(depth)
+      val root = accepted.insertAll(in).map(_.root)
+      refused.foldMap {
+        case (es, refusal) =>
+          val (n, t) = counting(depth)
+          expect
+            .same(Left(refusal), t.insertAll(es).map(_.root))
+            .and(expect.same(0L, n()))
+      }
+        // each entry climbs the whole path, a compression per level, and the root is the default tree's
+        .and(expect.same(in.size.toLong * depth, made()))
+        .and(expect.same(tree0.insertAll(in).map(_.root), root))
+    }
+  }
+
+  test("fromEntries checks the depth, then every position, before it hashes anything, the empty subtrees included") {
+    IO {
+      val in = (0 until 64).toList.map(i => BigInt(i * 3) -> fr(BigInt(i + 1)))
+      val n = new AtomicLong
+      def built(d: Int, es: Iterable[(BigInt, Fr)]): (Either[PoseidonMerkleError, Fr], Long) = {
+        val before = n.get
+        val root = PoseidonMerkleTree.fromEntries(d, es, countingInto(n)).map(_.root)
+        (root, n.get - before)
+      }
+      // a position refused after 2^20 lazy entries are left unread: none of them is read
+      val reads = new AtomicLong
+      val unread = (0 until (1 << 20)).view.map { i =>
+        reads.incrementAndGet(); BigInt(i) -> fr(1)
+      }
+      expect
+        .same((Left(PoseidonMerkleError.Position(false, 9L, 8L)), 0L), built(depth, in :+ (BigInt(256) -> fr(1))))
+        .and(expect.same((Left(PoseidonMerkleError.Depth(false, 9L)), 0L), built(PoseidonMerkleTree.MaxDepth + 1, in)))
+        .and(expect.same((Left(PoseidonMerkleError.Position(true, 1L, 8L)), 0L), built(depth, (BigInt(-1) -> fr(1)) +: unread)))
+        .and(expect.same(Left(PoseidonMerkleError.Position(true, 1L, 8L)), tree0.insertAll((BigInt(-1) -> fr(1)) +: unread).map(_.root)))
+        .and(expect.same(0L, reads.get))
+        // the empty subtrees, then each entry's path
+        .and(expect.same((tree0.insertAll(in).map(_.root), depth.toLong * (1 + in.size)), built(depth, in)))
+        .and(expect.same(PoseidonMerkleTree.empty(depth).map(_.root), built(depth, Nil)._1))
+    }
+  }
+
+  test("insertAll and fromEntries never answer for part of a list: a null entry, outside the type, is not its end") {
+    // as the fold over insert did, a null entry fails rather than ending the list (the Java binding refuses one first)
+    val withNull: List[(BigInt, Fr)] = List(BigInt(0) -> fr(1), null, BigInt(2) -> fr(1))
+    def failed(answer: Either[Throwable, Either[PoseidonMerkleError, PoseidonMerkleTree]]): Boolean =
+      answer.left.exists(_.isInstanceOf[NullPointerException])
+    (IO(tree0.insertAll(withNull)).attempt, IO(PoseidonMerkleTree.fromEntries(depth, withNull)).attempt).mapN { (inserted, built) =>
+      expect(failed(inserted), s"insertAll: $inserted").and(expect(failed(built), s"fromEntries: $built"))
+    }
+  }
+
+  test("insertAll and fromEntries answer as inserting each entry in turn did, refusals included") {
+    // positions mostly inside the tree, some outside on either side, and leaves of 0 among them
+    val position = Gen.frequency(
+      8 -> Gen.choose(0, 255).map(BigInt(_)),
+      1 -> Gen.choose(256, 1 << 20).map(BigInt(_)),
+      1 -> Gen.choose(-(1 << 20), -1).map(BigInt(_))
+    )
+    val leaf = Gen.frequency(4 -> Gen.choose(1L, Long.MaxValue).map(l => fr(BigInt(l))), 1 -> Gen.const(Fr.Zero))
+    val lists = Gen.choose(0, 24).flatMap(Gen.listOfN(_, Gen.zip(position, leaf)))
+    forall(lists) { es =>
+      val inTurn = es.foldM(tree0) { case (t, (p, l)) => t.insert(p, l) }
+      val all = tree0.insertAll(es)
+      expect
+        .same(inTurn.map(_.root), all.map(_.root))
+        .and(expect.same(inTurn.map(t => es.map(e => t.leafAt(e._1))), all.map(t => es.map(e => t.leafAt(e._1)))))
+        .and(expect.same(inTurn.map(_.root), PoseidonMerkleTree.fromEntries(depth, es).map(_.root)))
+    }
   }
 
   pureTest("a build applies entries in order: a later entry replaces an earlier one, and a later 0 empties it") {

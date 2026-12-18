@@ -362,11 +362,12 @@ const byPosition = (a: Placed, b: Placed): number => (a[0] < b[0] ? -1 : a[0] > 
  * comparisons and O(n · depth) compressions. A `Map` is an iterable of entries, so it may be passed as before.
  * `leaves` is read once, as `for...of` reads it (its iterator closed on a refusal); an entry that is not a
  * `[bigint, Fr]` array (read by index) is a `TypeMismatch`, as is a depth that is not an integer within 64 bits; an
- * integer depth outside `1..MAX_DEPTH` is `Depth`.
+ * integer depth outside `1..MAX_DEPTH` is `Depth`. The depth, then each entry and its position as it is read, are
+ * checked before anything is hashed, the empty subtrees included, as Rust checks them.
  */
 export function treeRoot(depth: number, leaves: Iterable<Placed>): Result<Fr, PoseidonMerkleError | TypeMismatch> {
-  const zeros = zeroHashes(depth);
-  if (!zeros.ok) return zeros;
+  const fits = depthArg(depth, 0);
+  if (!fits.ok) return fits;
   const capacity = 1n << BigInt(depth);
   // each entry is copied as it is read: an iterable may yield one tuple again with new contents
   const read = readIterable<Placed, PoseidonMerkleError | TypeMismatch>(leaves, 1, (e, i) => {
@@ -378,6 +379,8 @@ export function treeRoot(depth: number, leaves: Iterable<Placed>): Result<Fr, Po
     return p < 0n || p >= capacity ? err({ kind: "Position", negative: p < 0n, positionBits: bitsOf(p), depth }) : ok([p, leaf] as const);
   });
   if (!read.ok) return read;
+  const zeros = zeroHashes(depth);
+  if (!zeros.ok) return zeros;
   const entries = read.value;
   // the sort is stable, so the last of a position's run of entries is its latest
   entries.sort(byPosition);

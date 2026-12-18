@@ -126,15 +126,86 @@ final class Program private (val expr: Expr) {
   def version: Int = Program.Version
 
   override def equals(that: Any): Boolean = that match {
-    case p: Program => p.expr == expr
+    case p: Program => Program.same(this, p)
     case _          => false
   }
+
+  /** The trees' structural hash, which [[Program.same]] matches. */
   override def hashCode: Int = expr.hashCode
   override def toString: String = s"Program($expr)"
 }
 
 object Program {
   val Version: Int = 1
+
+  /**
+   * Whether `a` and `b` are the same program: their trees are equal, each literal and default compared as
+   * [[CanonicalValue.same]] compares values (identity, then the cached weight, depth and size, then the walk to the
+   * first difference). The answer is the trees' structural equality; it recurses on the trees, which are at most
+   * [[MaxDepth]] deep.
+   */
+  def same(a: Program, b: Program): Boolean = (a eq b) || sameExpr(a.expr, b.expr)
+
+  private def sameExpr(a: Expr, b: Expr): Boolean =
+    (a eq b) || (a match {
+      case Expr.Lit(x) =>
+        b match {
+          case Expr.Lit(y) => CanonicalValue.same(x, y)
+          case _           => false
+        }
+      case Expr.Var(r, d) =>
+        b match {
+          case Expr.Var(s, e) => r == s && sameDefault(d, e)
+          case _              => false
+        }
+      case Expr.VarAt(p, d) =>
+        b match {
+          case Expr.VarAt(q, e) => sameExpr(p, q) && sameDefault(d, e)
+          case _                => false
+        }
+      case Expr.Apply(o, xs) =>
+        b match {
+          case Expr.Apply(p, ys) => o == p && xs.size == ys.size && sameFrom(xs, ys, 0)
+          case _                 => false
+        }
+      case Expr.Spread(o, x) =>
+        b match {
+          case Expr.Spread(p, y) => o == p && sameExpr(x, y)
+          case _                 => false
+        }
+      case Expr.Arr(xs) =>
+        b match {
+          case Expr.Arr(ys) => xs.size == ys.size && sameFrom(xs, ys, 0)
+          case _            => false
+        }
+      // the same keys, exactly as text, each with the same field: in step when both maps keep one order, else each in
+      // code-point order, so neither map's ordering decides which keys are one
+      case Expr.Obj(f) =>
+        b match {
+          case Expr.Obj(g) =>
+            f.size == g.size && (
+              if (f.ordering == g.ordering) sameFields(f, g)
+              else sameFields(CodePointOrder.sorted(f.toVector), CodePointOrder.sorted(g.toVector))
+            )
+          case _ => false
+        }
+    })
+
+  /** Whether two field lists of one size, each in one order, hold the same keys as text with the same fields, in turn. */
+  private def sameFields(xs: Iterable[(String, Expr)], ys: Iterable[(String, Expr)]): Boolean =
+    xs.lazyZip(ys).forall { case ((k, x), (l, y)) => k == l && sameExpr(x, y) }
+
+  private def sameDefault(d: Option[CanonicalValue], e: Option[CanonicalValue]): Boolean =
+    (d, e) match {
+      case (Some(x), Some(y)) => CanonicalValue.same(x, y)
+      case (None, None)       => true
+      case _                  => false
+    }
+
+  /** Whether two expression lists of one size are the same from position `i` on. */
+  @tailrec
+  private def sameFrom(xs: Vector[Expr], ys: Vector[Expr], i: Int): Boolean =
+    i >= xs.size || (sameExpr(xs(i), ys(i)) && sameFrom(xs, ys, i + 1))
 
   /** Expression nesting: an operation's arguments, an array's items and a map's fields are one level deeper. */
   val MaxDepth: Int = xyz.kd5ujc.models.limits.JlvmMaxProgramDepth

@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use common::{bytes, load, read_vectors, vectors_dir};
 use dilf4s_core::generated::canonical_vectors::{CanonicalJsonCase, CanonicalVectors};
+use dilf4s_core::generated::codec_errors::NotJson;
 use dilf4s_core::{BigInt, CanonicalError, MAX_DEPTH, MAX_WEIGHT, Map, Text, Value, cbor, json};
 
 /// Java's `BigInteger.bitLength`, computed differently from core: a negative `n` has the bit length of `-n - 1`.
@@ -42,6 +43,12 @@ fn recount(v: &Value) -> BigInt {
 fn saturated(w: &BigInt) -> u64 {
     u64::try_from(w).unwrap_or(MAX_WEIGHT).min(MAX_WEIGHT)
 }
+
+/// How many roots [`vector_values`] gives: every file in `shared/vectors`, and every accepted canonical JSON case.
+const VECTOR_ROOTS: usize = 99;
+/// How many values those roots hold, each part of each counted. Both counts are exact: a vector change that adds or
+/// drops values updates them.
+const VECTOR_VALUES: usize = 88_521;
 
 /// Every value in the shared vectors: each file as one JSON value, and every accepted canonical case decoded.
 fn vector_values() -> Vec<(String, Value)> {
@@ -89,8 +96,7 @@ fn cached_weight_matches_a_recount_on_every_vector() {
             checked += 1;
         }
     }
-    eprintln!("checked the weight of {checked} values from {} roots", values.len());
-    assert!(checked > 1000, "too few values checked: {checked}");
+    assert_eq!((values.len(), checked), (VECTOR_ROOTS, VECTOR_VALUES), "the roots and the values checked");
 }
 
 #[test]
@@ -261,7 +267,7 @@ fn every_encoding_is_at_least_its_weight_and_the_budgeted_forms_agree() {
             checked += 1;
         }
     }
-    assert!(checked > 1000, "too few values checked: {checked}");
+    assert_eq!(checked, VECTOR_VALUES, "the values checked");
 }
 
 #[test]
@@ -283,8 +289,15 @@ fn budgeted_encoding_refuses_a_shared_expansion_without_expanding_it() {
 #[test]
 fn render_within_agrees_with_an_unlimited_render_and_refuses_with_the_limit_alone() {
     let mut rendered = 0usize;
+    let mut unrendered = Vec::new();
     for (name, root) in &vector_values() {
-        let Ok(full) = json::render_within(root, usize::MAX) else { continue };
+        let full = match json::render_within(root, usize::MAX) {
+            Ok(full) => full,
+            Err(e) => {
+                unrendered.push((name.clone(), e));
+                continue;
+            }
+        };
         let n = full.len();
         assert!(u64::try_from(n).unwrap() >= root.weight(), "{name}: {n} bytes under weight {}", root.weight());
         assert_eq!(json::render_within(root, n).as_deref(), Ok(full.as_str()), "{name}: at the exact length");
@@ -292,7 +305,23 @@ fn render_within_agrees_with_an_unlimited_render_and_refuses_with_the_limit_alon
         assert_eq!(json::render_within(root, n - 1), refused, "{name}: one byte short");
         rendered += 1;
     }
-    assert!(rendered > 50, "too few values rendered: {rendered}");
+    // the roots with no JSON form, each named with its refusal; every other root renders
+    let unrenderable = |what| json::RenderError::Canonical { cause: CanonicalError::NotJsonRepresentable { what } };
+    let expected: Vec<(String, json::RenderError)> = [
+        ("bytes(empty)", NotJson::Bytes),
+        ("bytes(01020304)", NotJson::Bytes),
+        ("rational(1/3)", NotJson::NonTerminatingRational),
+        ("rational(-2^70/3)", NotJson::NonTerminatingRational),
+        ("rational((2^33219-1)/2)", NotJson::OverLongNumber),
+        ("rational(-2^33219/3)", NotJson::NonTerminatingRational),
+        ("rational(2/(2^33219-1))", NotJson::NonTerminatingRational),
+        ("rational(F(47850)/F(47849))", NotJson::NonTerminatingRational),
+    ]
+    .into_iter()
+    .map(|(name, what)| (name.to_owned(), unrenderable(what)))
+    .collect();
+    assert_eq!(unrendered, expected, "the roots with no JSON form");
+    assert_eq!(rendered, VECTOR_ROOTS - expected.len(), "the roots rendered");
     // 2^60 leaves: refused by weight alone, at once
     let start = Instant::now();
     let dag = doubled(Value::text("a"), 60);

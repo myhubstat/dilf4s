@@ -1087,7 +1087,8 @@ object Proofs {
 
   /**
    * The tree of `depth` with the caller's entries, the list at argument 1, read once ([[CallerRead.captured]]: each
-   * entry, then its position, then its leaf); then each leaf in the field, in order, and the tree.
+   * entry, then its position, then its leaf); then each leaf in the field, in order, then each position against
+   * `2^depth`, in order, before anything is hashed ([[PoseidonMerkleTree.fromEntries]]), and the tree.
    */
   private def tree(
     depth:   Int,
@@ -1101,7 +1102,7 @@ object Proofs {
             case ((p, leaf), i) =>
               fr(leaf).bimap(PoseidonMerkleProof.element(PoseidonMerkleError.ElementSubject.Entry(i)), BigInt(p) -> _)
           }
-            .flatMap(ls => PoseidonMerkleTree.empty(depth).flatMap(_.insertAll(ls)))
+            .flatMap(ls => PoseidonMerkleTree.fromEntries(depth, ls))
         )
       )
 
@@ -1119,7 +1120,7 @@ object Proofs {
     treeRead(tree(depth, entries).flatMap(t => CallerRead.refused(t.proof(BigInt(position)))).map(proofOf))
 
   def poseidonZeroHashes(depth: Int): Result[java.util.List[java.math.BigInteger], JPoseidonMerkleError] =
-    poseidonTree(PoseidonMerkleTree.empty(depth).map(_ => PoseidonMerkleTree.zeroHashes(depth).map(out).asJava))
+    poseidonTree(PoseidonMerkleTree.empty(depth).map(_.zeroHashes.map(out).asJava))
 
   // ---- BN254 (EIP-196/197) on the reference engine, and SP1's Groth16 wrapper (docs/specs/zk.md sections 1 and 2)
 

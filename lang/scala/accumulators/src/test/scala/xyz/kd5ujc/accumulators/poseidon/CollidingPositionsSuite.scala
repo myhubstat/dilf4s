@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicLong
 import cats.effect.IO
 
 import xyz.kd5ujc.accumulators.ProofFixture
-import xyz.kd5ujc.core.hash.Fr
+import xyz.kd5ujc.core.hash.{Fr, Poseidon}
 
 import weaver.{Expectations, SimpleIOSuite}
 
@@ -38,7 +38,7 @@ object CollidingPositionsSuite extends SimpleIOSuite {
 
   private def build(order: Counting): PoseidonMerkleTree =
     PoseidonMerkleTree
-      .empty(Depth, order)
+      .empty(Depth, order, Poseidon.compress)
       .flatMap(_.insertAll(positions.zipWithIndex.map { case (p, i) => p -> fr(i + 1) }))
       .fold(e => throw ProofFixture.Failure(e), identity)
 

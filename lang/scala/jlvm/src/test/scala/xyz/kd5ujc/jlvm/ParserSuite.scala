@@ -354,6 +354,44 @@ object ParserSuite extends SimpleIOSuite with Checkers {
     })
   }
 
+  private given Show[(Expr, Expr)] = Show.fromToString
+
+  test("Program.same is the trees' equality, a program read back from its surface included, and equal programs hash alike") {
+    forall(Gen.zip(exprs, exprs)) {
+      case (a, b) =>
+        accepted(a) { p =>
+          accepted(b) { q =>
+            val copy = Parser.render(p).flatMap(Parser.parse(_)).fixtureAt("a rendered program reads back")
+            // p's tree and its copy's, each last in an array after a literal: the walk reaches the literals last
+            val tail = (e: Expr, n: Long) => Program.from(Expr.Arr(Vector(e, Expr.Lit(CInt(n))))).fixtureAt("a tree with a tail")
+            expect
+              .same(p.expr == q.expr, Program.same(p, q))
+              .and(expect.same(p.expr == q.expr, p == q))
+              .and(expect(!(copy.expr eq p.expr), "the copy is another tree"))
+              .and(expect(Program.same(p, copy) && Program.same(copy, p), "a program is the same as its copy"))
+              .and(expect.same(p.hashCode, copy.hashCode))
+              .and(expect(Program.same(tail(p.expr, 1L), tail(copy.expr, 1L)), "the same tail"))
+              .and(expect(!Program.same(tail(p.expr, 1L), tail(copy.expr, 2L)), "a tail one literal apart"))
+          }
+        }
+    }
+  }
+
+  pureTest("Program.same takes an object's keys as text, whatever ordering either map keeps, both ways, as its hash does") {
+    def obj(order: Ordering[String], fields: (String, Long)*): Program =
+      Program.from(Expr.Obj(TreeMap.from(fields.map { case (k, n) => k -> (Expr.Lit(CInt(n)): Expr) })(using order))).fixtureAt("an object")
+    // an ordering a caller may give, under which "a" and "A" are one key
+    val caseless: Ordering[String] = Ordering.fromLessThan((a, b) => a.compareToIgnoreCase(b) < 0)
+    val (lower, upper) = (obj(Ordering.String, "a" -> 1L), obj(caseless, "A" -> 1L))
+    val (natural, reversed) = (obj(Ordering.String, "a" -> 1L, "b" -> 2L), obj(Ordering.String.reverse, "a" -> 1L, "b" -> 2L))
+    expect(!Program.same(lower, upper) && !Program.same(upper, lower), "the keys a and A are two keys, both ways")
+      .and(expect(lower != upper && upper != lower, "and two programs"))
+      .and(expect(Program.same(natural, reversed) && Program.same(reversed, natural), "one object, kept in two orders"))
+      .and(expect.same(natural.hashCode, reversed.hashCode))
+      .and(expect(!Program.same(natural, obj(Ordering.String, "a" -> 1L, "c" -> 2L)), "a key apart"))
+      .and(expect(!Program.same(natural, obj(Ordering.String.reverse, "a" -> 1L, "b" -> 3L)), "a field apart, in another order"))
+  }
+
   pureTest("a var default is a literal; object and array defaults are quoted") {
     val m = CanonicalValue.map(List("var" -> CanonicalValue.text("y").fixture)).fixture
     expect

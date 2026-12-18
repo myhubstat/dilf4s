@@ -162,7 +162,8 @@ public final class Poseidon {
 
   /**
    * The root of the tree of {@code depth} with {@code entries} (position and leaf) set, in order: a later entry at a
-   * position replaces an earlier one ({@code docs/specs/zk.md} §4).
+   * position replaces an earlier one, and a later 0 empties it ({@code docs/specs/zk.md} §4). Every position is checked
+   * against {@code 2^depth} before any entry is hashed.
    *
    * @param depth the depth
    * @param entries positions and leaves
