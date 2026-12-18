@@ -24,8 +24,8 @@ mod versioned;
 
 use pyo3::prelude::*;
 
-/// The module.
-#[pymodule]
+/// The module. It needs the GIL: its readers assume no other thread changes a caller's object while they read it.
+#[pymodule(gil_used = true)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     value::register(m)?;
     core_api::register(m)?;

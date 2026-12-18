@@ -42,6 +42,14 @@ uv pip install --no-deps dist/*.whl
 uv run --no-sync pytest
 ```
 
+The module needs the GIL. A free-threaded CPython (3.14t and later) cannot load the abi3 wheel; built from source for
+one, the module declares that it uses the GIL, so by default importing it turns the GIL back on (CPython warns that it
+did). Forcing the GIL off (`PYTHON_GIL=0` or `-X gil=0`) is unsupported: the module reads a caller's arguments
+assuming no other thread changes them meanwhile. It counts a caller's list or measures a caller's buffer before it
+reads it, and `Value.of` remembers objects by address while it walks them, so another thread could change or free them
+in between. Work on what has already been read (hashing, verification, evaluation) may still release the GIL, so calls
+can overlap there.
+
 ## Known limitations
 
 The package is a client SDK; it never runs as a node. A crafted argument that names one large buffer many times is,
