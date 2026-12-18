@@ -205,6 +205,41 @@ object CollidingKeysSuite extends SimpleIOSuite {
     }
   }
 
+  test("mapShape compares its keys once, as inserting them; each map built from it compares and measures none") {
+    // keys sharing a prefix of 4096 units, so every comparison reads the prefix
+    val prefixed = Vector.tabulate(64)(i => "k" * 4096 + f"$i%03d")
+    def shaping(keys: Vector[String]) = counting { o =>
+      val shape = get(CanonicalValue.mapShape(keys.map(t), o))
+      val (comparisons, _, measures) = o.counts
+      // every third value null, then none: the nulls are dropped from the tree without a comparison too
+      val fills = Vector(
+        keys.indices.toVector.map(i => if (i % 3 == 0) CNull else CInt(i)),
+        keys.indices.toVector.map(i => CInt(i)),
+        keys.indices.toVector.map(_ => CNull)
+      )
+      (fills.map(vs => (keys.zip(vs), get(CanonicalValue.shapedMap(shape, vs)))), comparisons, measures, o)
+    }
+    Vector(colliding(K), prefixed).traverse { keys =>
+      shaping(keys).map {
+        case ((maps, shaped, measured, o), comparisons, _, measures) =>
+          maps.foldLeft(
+            expect
+              .same(inserting(keys), shaped)
+              .and(expect.same(0L, measured))
+              .and(expect.same(shaped, comparisons))
+              .and(expect.same(0L, measures))
+          ) {
+            case (acc, (entries, m)) =>
+              acc
+                .and(expect.same(CanonicalValue.map(entries), Right(m)))
+                .and(expect.same(entries.count(_._2 != CNull), keysOf(m).size))
+                .and(ordered("shapedMap", m, o))
+          }
+      }
+    }
+      .map(_.reduce(_ and _))
+  }
+
   test("updated and removed: O(log n) comparisons, each reading O(the key), the key never measured again") {
     val keys = colliding(K)
     IO(new Counting).flatMap { o =>

@@ -477,8 +477,8 @@ object MeteringSuite extends IOSuite {
     val data = obj("xs" -> arr(Vector.fill(1000)(CInt(1))))
     val long = eval(jlvm, p(key), data)
     val literal = get(Compiled(p(key))).root match {
-      case Node.Each(_, _, Node.ObjectOf(Vector((k, _)))) => scala.Some(k)
-      case _                                              => scala.None
+      case Node.Each(_, _, Node.ObjectOf(shape, Vector(_))) => shape.keys.headOption
+      case _                                                => scala.None
     }
     IO(
       expect

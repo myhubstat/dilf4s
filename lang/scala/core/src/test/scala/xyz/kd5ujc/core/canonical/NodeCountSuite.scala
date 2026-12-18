@@ -5,6 +5,8 @@ import java.nio.file.Files
 
 import cats.effect.IO
 
+import scala.collection.immutable.TreeMap
+
 import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.core.vectors.CanonicalVectors
 import xyz.kd5ujc.test.{fixture, fixtureAt, unexpected}
@@ -92,6 +94,7 @@ object NodeCountSuite extends SimpleIOSuite with Checkers {
       .and(expect.same((two.pow(61) + 1, two.pow(62) + 2), (BigInt(one.nodes), BigInt(one.weight))))
       .and(expect.same((BigInt(both.nodes), BigInt(both.weight)), (BigInt(again.nodes), BigInt(again.weight))))
       .and(expect.same((two.pow(61) + 3, two.pow(62) + 5), (BigInt(replaced.nodes), BigInt(replaced.weight))))
+      .and(expect.same(TreeMap(0 -> 1, 60 -> 1), replaced.childDepths))
   }
 
   test("updated, removed, merged, textKeyed and mapScalars build the node count the definition gives") {

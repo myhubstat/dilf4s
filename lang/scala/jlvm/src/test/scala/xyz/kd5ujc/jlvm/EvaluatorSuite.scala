@@ -3,8 +3,10 @@ package xyz.kd5ujc.jlvm
 import cats.Show
 import cats.effect.{IO, Resource}
 
+import scala.collection.immutable.TreeMap
+
 import xyz.kd5ujc.core.canonical.CanonicalValue._
-import xyz.kd5ujc.core.canonical.{CanonicalValue, Preview}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalGens, CanonicalValue, Preview}
 import xyz.kd5ujc.test.{fixture, fixtureAt}
 
 import org.scalacheck.Gen
@@ -87,6 +89,137 @@ object EvaluatorSuite extends IOSuite with Checkers {
       .and(expect.same(ok("3"), result("""{"let": [{"a": 1, "b": {"+": [{"var": "$a"}, 1]}}, {"+": [{"var": "$a"}, {"var": "$b"}]}]}""")))
       .and(expect(Parser.parse("""{"let": [[["x.y", 1]], 0]}""").flatMap(Compiled(_)).isLeft, "dotted names"))
       .and(expect(Parser.parse("""{"let": [[["x", 1], ["x", 2]], 0]}""").flatMap(Compiled(_)).isLeft, "duplicates"))
+  }
+
+  // ---- map expressions
+
+  /** The order a generated map expression's fields are written in. */
+  private enum Written(val order: Ordering[String]) {
+    case Utf16 extends Written(Ordering.String)
+    case Reversed extends Written(Ordering.String.reverse)
+    case CodePoints extends Written(Kernels.CodePoints)
+  }
+
+  /** A generated map expression's field: a literal, or a map expression of literals. */
+  private enum Field {
+    case Literal(value: CanonicalValue)
+    case Nested(fields: Vector[(String, CanonicalValue)], written: Written)
+
+    def expr: Expr = this match {
+      case Literal(v)    => Expr.Lit(v)
+      case Nested(fs, w) => Expr.Obj(TreeMap.from(fs.map { case (k, v) => k -> Expr.Lit(v) })(using w.order))
+    }
+
+    /** Its value, and its operation gas: a literal's, or `literal + element × n` and each field's. */
+    def expected: (CanonicalValue, Gas) = this match {
+      case Literal(v)    => (v, OpsOnly.literal)
+      case Nested(fs, _) => (CanonicalValue.map(fs).fixture, OpsOnly.literal + (OpsOnly.element + OpsOnly.literal) * fs.size.toLong)
+    }
+  }
+
+  test("a map expression is the map of its fields, whatever their keys and the order they are written in") { jlvm =>
+    val scalar: Gen[CanonicalValue] = Gen.oneOf(
+      Gen.const(CNull),
+      Gen.oneOf(True, False),
+      Gen.choose(-1000L, 1000L).map(CInt(_)),
+      Gen.alphaStr.map(s => CanonicalValue.text(s).fixture)
+    )
+    // keys from core's generator (U+FFFF and U+10000 among them: code-point and UTF-16 order apart), some sharing a prefix
+    def fields[A](of: Gen[A]): Gen[Vector[(String, A)]] = for {
+      prefix <- Gen.oneOf("", "k" * 300)
+      n      <- Gen.choose(0, 8)
+      kvs    <- Gen.listOfN(n, Gen.zip(CanonicalGens.text.map(prefix + _), of))
+    } yield kvs.toMap.toVector
+    given Show[Field] = Show.fromToString
+    given Show[Written] = Show.fromToString
+    val written = Gen.oneOf(Written.values.toSeq)
+    val field: Gen[Field] = Gen.frequency(4 -> scalar.map(Field.Literal(_)), 1 -> Gen.zip(fields(scalar), written).map(Field.Nested(_, _)))
+    forall(Gen.zip(fields(field), written)) {
+      case (kvs, w) =>
+        val e = Expr.Obj(TreeMap.from(kvs.map { case (k, f) => k -> f.expr })(using w.order))
+        val v = CanonicalValue.map(kvs.map { case (k, f) => k -> f.expected._1 }).fixture
+        val gas = kvs.foldLeft(OpsOnly.literal + OpsOnly.element * kvs.size.toLong) { case (g, (_, f)) => g + f.expected._2 }
+        val outcomes = Config.Driver.values.toVector.map { d =>
+          jlvm.evaluate(Program.from(e).fixture, EmptyMap, Map.empty, Config(schedule = OpsOnly, driver = d))
+        }
+        outcomes.foldLeft(success) { (acc, o) =>
+          acc
+            .and(expect.same(Right(v), o.result))
+            .and(expect.same(Right((v.weight, v.nodes, v.depth)), o.result.map(r => (r.weight, r.nodes, r.depth))))
+            .and(expect.same(gas, o.gasUsed))
+        }
+    }
+  }
+
+  check("a map expression drops null fields, nests, and evaluates its fields in code-point order of their keys") {
+    // U+FFFF is before U+10000 by code point, after it by UTF-16 unit: the map lists them the other way round
+    val surrogates = result("""{"\uFFFF": 1, "\uD800\uDC00": 2, "a": null}""")
+    expect
+      .same(Right(CanonicalValue.map(Vector("\uFFFF" -> CInt(1), "\uD800\uDC00" -> CInt(2))).fixture), surrogates)
+      .and(expect.same(Right(Vector("\uD800\uDC00", "\uFFFF")), surrogates.map { case CMap(m) => m.keys; case _ => Vector.empty }))
+      .and(expect.same(ok("""{"c": 1}"""), result("""{"a": null, "b": {"var": "missing"}, "c": 1}""")))
+      .and(expect.same(ok("{}"), result("""{"a": null, "b": {"var": "missing"}}""")))
+      .and(
+        expect.same(
+          ok("""{"a": {"c": {"d": 1}}, "e": [1, {"f": 2}]}"""),
+          result("""{"a": {"b": null, "c": {"object": {"d": 1}}}, "e": [1, {"f": 2, "g": null}]}""")
+        )
+      )
+      // the first failing field by code point fails the expression, U+FFFF's before U+10000's
+      .and(
+        expect.same(
+          Left(JlvmError.Arithmetic(Op.Div, JlvmError.ArithmeticReason.DivisionByZero)),
+          result("""{"\uD800\uDC00": {"var": {"literal": "a..b"}}, "\uFFFF": {"/": [1, 0]}}""")
+        )
+      )
+  }
+
+  check("a map expression written in UTF-16 order still evaluates its fields by code point, paying up to the first failure") {
+    // in UTF-16 order U+10000 (a surrogate pair) comes first; by code point U+FFFF does
+    def run(e: Expr) = summon[Jlvm].evaluate(Program.from(e).fixture, EmptyMap, Map.empty, Config(schedule = OpsOnly))
+    val divide = Expr.Apply(Op.Div, Vector(Expr.Lit(CInt(1)), Expr.Lit(CInt(0))))
+    val path = Expr.VarAt(Expr.Lit(CanonicalValue.text("a..b").fixture), None)
+    val alone = run(divide)
+    val both = run(Expr.Obj(TreeMap("\uD800\uDC00" -> path, "\uFFFF" -> divide)(using Ordering.String)))
+    expect
+      .same(Left(JlvmError.Arithmetic(Op.Div, JlvmError.ArithmeticReason.DivisionByZero)), both.result)
+      .and(expect.same(alone.result, both.result))
+      .and(expect.same(OpsOnly.literal + OpsOnly.element * 2L + alone.gasUsed, both.gasUsed))
+  }
+
+  check("a host-built map expression holding a key twice is refused when it compiles, as Rust and TypeScript refuse it") {
+    // an ordering that tells apart two strings of the same text, the first before the second, so a map holds both
+    val (first, second) = (String.valueOf(Array('a')), String.valueOf(Array('a')))
+    val byIdentity: Ordering[String] = (a, b) =>
+      (a.compareTo(b), a eq b, a eq first) match {
+        case (0, true, _)   => 0
+        case (0, false, f)  => if (f) -1 else 1
+        case (byText, _, _) => byText
+      }
+    def twice(x: CanonicalValue, y: CanonicalValue) =
+      Program.from(Expr.Obj(TreeMap(first -> Expr.Lit(x), second -> Expr.Lit(y))(using byIdentity))).fixture
+    val refusal = Left(JlvmError.Malformed(JlvmError.MalformedReason.ObjectKey(CanonicalError.DuplicateKey(Preview.of("a")))))
+    Vector(twice(CNull, CInt(1)), twice(CInt(1), CInt(2))).foldLeft(success) { (acc, p) =>
+      acc
+        .and(expect.same(refusal, Compiled(p).map(_ => ())))
+        .and(expect.same(Outcome(Gas.Zero, refusal), summon[Jlvm].evaluate(p, EmptyMap, Map.empty, Config(schedule = OpsOnly))))
+    }
+  }
+
+  check("a map expression past the depth or weight bound is refused at the map expression, depth first") {
+    val deep = (1 until MaxDepth).foldLeft[CanonicalValue](CNull)((v, _) => CanonicalValue.array(Vector(v)).fixture)
+    val heavy = CanonicalValue.text("t" * 8500000).fixture
+    val data = CanonicalValue.map(Vector("deep" -> deep, "t" -> heavy)).fixture
+    def run(json:     String) = summon[Jlvm].evaluate(program(json), data, Map.empty, Config(schedule = OpsOnly)).result
+    def limit(reason: JlvmError.LimitReason) = Left(JlvmError.Limit(reason))
+    val depth = limit(JlvmError.LimitReason.Canonical(JlvmError.Construct.ObjectLiteral, CanonicalError.DepthExceeded(MaxDepth.toLong)))
+    val weight = limit(JlvmError.LimitReason.ValueWeight(JlvmError.Construct.ObjectLiteral, Values.MaxWeight))
+    expect
+      .same(MaxDepth - 1, deep.depth)
+      .and(expect.same(Right(MaxDepth), run("""{"a": {"var": "deep"}, "b": null}""").map(_.depth)))
+      .and(expect.same(depth, run("""{"a": {"object": {"b": {"var": "deep"}}}, "c": null}""")))
+      .and(expect.same(weight, run("""{"a": {"var": "t"}, "b": {"var": "t"}}""")))
+      .and(expect.same(depth, run("""{"a": {"var": "t"}, "b": {"var": "t"}, "c": {"object": {"d": {"var": "deep"}}}}""")))
   }
 
   // ---- laziness

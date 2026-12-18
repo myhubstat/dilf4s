@@ -102,9 +102,9 @@ object Values {
   def map(where: Construct, entries: Iterable[(String, CanonicalValue)]): Either[JlvmError, CanonicalValue] =
     CanonicalValue.map(entries).leftMap(e => JlvmError.Limit(LimitReason.Canonical(where, e))).flatMap(bounded(where, _))
 
-  /** A map from keys checked once (a program's literal keys), distinct: no key is rescanned. */
-  def textKeyed(where: Construct, entries: Vector[(CText, CanonicalValue)]): Either[JlvmError, CanonicalValue] =
-    CanonicalValue.textKeyed(entries).leftMap(e => JlvmError.Limit(LimitReason.Canonical(where, e))).flatMap(bounded(where, _))
+  /** A map of keys checked and ordered once (a program's literal keys) to `values`: no key is compared or rescanned. */
+  def shaped(where: Construct, shape: MapShape, values: Vector[CanonicalValue]): Either[JlvmError, CanonicalValue] =
+    CanonicalValue.shapedMap(shape, values).leftMap(e => JlvmError.Limit(LimitReason.Canonical(where, e))).flatMap(bounded(where, _))
 
   /**
    * The value at `path` from its segment `from` ([[PathSegment]]); anything absent is null. Segments are read by

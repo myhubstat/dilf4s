@@ -180,10 +180,10 @@ final class Semantics private[jlvm] (schedule: GasSchedule, crypto: CryptoOps, k
           () => all(items, scope)(vs => result(Values.array(Construct.ArrayLiteral, vs)))
         )
 
-      case ObjectOf(fields) =>
+      case ObjectOf(shape, values) =>
         Charge(
-          schedule.literal + schedule.element * fields.size.toLong,
-          () => all(fields.map(_._2), scope)(vs => result(Values.textKeyed(Construct.ObjectLiteral, fields.map(_._1).zip(vs))))
+          schedule.literal + schedule.element * values.size.toLong,
+          () => all(values, scope)(vs => result(Values.shaped(Construct.ObjectLiteral, shape, vs)))
         )
 
       case Strict(op, args) =>

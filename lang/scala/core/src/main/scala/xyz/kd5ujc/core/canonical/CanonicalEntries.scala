@@ -19,7 +19,11 @@ object CanonicalEntries {
   def empty[A]: CanonicalEntries[A] = TreeMap.empty(using KeyOrder.Default)
 
   /** The entries of `pairs`, inserted in order; a repeated key is refused, the first repeat in input order. */
-  def from[A](pairs: Iterable[(String, A)]): Either[CanonicalError, CanonicalEntries[A]] = unique(pairs.toList, empty)
+  def from[A](pairs: Iterable[(String, A)]): Either[CanonicalError, CanonicalEntries[A]] = from(pairs, KeyOrder.Default)
+
+  /** [[from]] in `keys`'s order: production passes [[KeyOrder.Default]]. */
+  private[canonical] def from[A](pairs: Iterable[(String, A)], keys: KeyOrder): Either[CanonicalError, CanonicalEntries[A]] =
+    unique(pairs.toList, emptyIn(keys))
 
   /** No entries, in `keys`'s order: for the package's own seams. */
   private[canonical] def emptyIn[A](keys: KeyOrder): CanonicalEntries[A] = TreeMap.empty(using keys)
@@ -97,8 +101,11 @@ object CanonicalEntries {
     /** These entries, then `that`'s, later keys winning, in these entries' order. */
     def concat[B >: A](that: CanonicalEntries[B]): CanonicalEntries[B] = e ++ that
 
-    /** The entries `p` keeps, in their own order. */
+    /** The entries `p` keeps, in their own order: the same tree, joined where an entry is dropped, no key compared. */
     def filter(p: ((String, A)) => Boolean): CanonicalEntries[A] = e.filter(p)
+
+    /** Each entry's value replaced by `f` of it: the same tree, in its own order, no key compared. */
+    private[canonical] def mapped[B](f: A => B): CanonicalEntries[B] = e.transform((_, a) => f(a))
   }
 }
 

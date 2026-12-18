@@ -4,8 +4,8 @@ import cats.syntax.all._
 
 import scala.collection.immutable.TreeSet
 
-import xyz.kd5ujc.core.canonical.CanonicalValue.{CArray, CText}
-import xyz.kd5ujc.core.canonical.{CanonicalValue, Preview, ValueKind}
+import xyz.kd5ujc.core.canonical.CanonicalValue.{CArray, CText, MapShape}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Preview, ValueKind}
 import xyz.kd5ujc.jlvm.JlvmError._
 
 /**
@@ -20,8 +20,11 @@ enum Node {
   case ReadAt(path: Node, default: Option[CanonicalValue])
   case ArrayOf(items: Vector[Node])
 
-  /** Keys are checked text, once, at compilation: evaluation never rescans them. */
-  case ObjectOf(fields: Vector[(CText, Node)])
+  /**
+   * Keys are checked text, distinct and ordered once, at compilation: evaluation never rescans or compares them. The
+   * values are evaluated in the order of `shape.keys`, code-point order.
+   */
+  case ObjectOf(shape: MapShape, values: Vector[Node])
 
   /** An operation on evaluated arguments ([[PureOps]]). */
   case Strict(op: Op, args: Vector[Node])
@@ -79,7 +82,8 @@ object Node {
 
   /**
    * Program depth and size are bounded ([[Program.MaxDepth]], [[Program.MaxSize]]), so this recursion is bounded too, and
-   * its work is linear in the program's size.
+   * its work is linear in the program's size, besides ordering each map expression's n keys and each `let`'s names:
+   * O(n log n) comparisons, once here, so that an evaluation compares none of a map expression's keys.
    */
   private[jlvm] def compile(program: Program, kernels: Kernels): Either[JlvmError, Node] =
     node(program.expr, TreeSet.empty(using kernels.names))(using kernels)
@@ -107,16 +111,16 @@ object Node {
         node(a, lets).flatMap {
           case n @ Const(CArray(_)) => Spread(op, n).asRight
           case Const(v)             => notArray(ValueKind.of(v))
-          case ObjectOf(_)          => notArray(ValueKind.Map)
+          case ObjectOf(_, _)       => notArray(ValueKind.Map)
           case n                    => Spread(op, n).asRight
         }
       case Expr.Arr(items) => items.traverse(node(_, lets)).map(ArrayOf(_))
       case Expr.Obj(fields) =>
-        fields.toVector.traverse {
-          case (k, x) =>
-            (CanonicalValue.text(k).leftMap(e => JlvmError.Malformed(MalformedReason.ObjectKey(e))), node(x, lets)).tupled
+        def objectKey(e: CanonicalError) = JlvmError.Malformed(MalformedReason.ObjectKey(e))
+        fields.toVector.traverse { case (k, x) => (CanonicalValue.text(k).leftMap(objectKey), node(x, lets)).tupled }.flatMap { fs =>
+          val sorted = fs.sortBy(_._1.value)(using kernels.keys)
+          CanonicalValue.mapShape(sorted.map(_._1)).bimap(objectKey, ObjectOf(_, sorted.map(_._2)))
         }
-          .map(fs => ObjectOf(fs.sortBy(_._1.value)(using kernels.keys)))
       case Expr.Apply(op, args) => apply(op, args, lets)
     }
   }

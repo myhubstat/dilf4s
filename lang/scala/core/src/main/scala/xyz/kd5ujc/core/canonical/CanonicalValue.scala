@@ -245,53 +245,67 @@ object CanonicalValue {
     if (n <= 0) h - depth else h.updated(depth, n)
   }
 
-  /** A map's weight and node count. */
-  final private case class Sizes(weight: Long, nodes: Long)
+  /** A map's weight, node count, and how many of its values have each depth. */
+  final private case class Sizes(weight: Long, nodes: Long, depths: TreeMap[Int, Int])
 
   /**
-   * The weight and node count of a map of `entries`, in one pass: a key `k` weighs `key(k)` (1 and its UTF-8 length)
-   * and is one node, and each value adds its own.
+   * The weight, node count and depth counts of a map of `entries`, in one pass: a key `k` weighs `key(k)` (1 and its
+   * UTF-8 length) and is one node, and each value adds its own.
    */
   private def sized[K](entries: Iterator[(K, CanonicalValue)], key: K => Long): Sizes = {
     @tailrec
-    def go(weight: Long, nodes: Long): Sizes =
-      if (!entries.hasNext) Sizes(weight, nodes)
+    def go(weight: Long, nodes: Long, depths: TreeMap[Int, Int]): Sizes =
+      if (!entries.hasNext) Sizes(weight, nodes, depths)
       else {
         val (k, v) = entries.next()
-        go(Weight.add(weight, Weight.add(key(k), v.weight)), Weight.add(nodes, Weight.add(1L, v.nodes)))
+        go(Weight.add(weight, Weight.add(key(k), v.weight)), Weight.add(nodes, Weight.add(1L, v.nodes)), counted(depths, v.depth, 1))
       }
-    go(1L, 1L)
+    go(1L, 1L, TreeMap.empty)
   }
 
-  /** The weight and node count of `entries`, measuring each key once: for keys known to be well-formed. */
+  /** The sizes of `entries`, measuring each key once: for keys known to be well-formed. */
   private def recounted(entries: CanonicalEntries[CanonicalValue], keys: KeyOrder): Sizes =
     sized[String](entries.iterator, k => 1L + keys.measure(k))
 
-  /** A map from entries in `keys`'s order with well-formed keys: one pass for the depth counts, one for the sizes. */
+  /** A map from entries in `keys`'s order with well-formed keys: one pass for its sizes and depth counts. */
   private def mapOf(entries: CanonicalEntries[CanonicalValue], keys: KeyOrder): CMap = {
     val sizes = recounted(entries, keys)
-    new MapNode(
-      entries,
-      keys,
-      entries.valuesIterator.foldLeft(TreeMap.empty[Int, Int])((h, v) => counted(h, v.depth, 1)),
-      sizes.weight,
-      sizes.nodes
-    )
+    new MapNode(entries, keys, sizes.depths, sizes.weight, sizes.nodes)
   }
 
   /**
    * A map of unique text keys and non-null values: each key's weight is the one its [[CText]] cached, so no key is
    * rescanned; the keys are only compared, O(n log n) times.
    */
-  private def ofText(entries: Vector[(CText, CanonicalValue)], keys: KeyOrder): CMap = {
-    val sizes = sized[CText](entries.iterator, _.weight)
-    new MapNode(
-      CanonicalEntries.inserted(entries.iterator.map { case (k, v) => k.value -> v }, keys),
-      keys,
-      entries.foldLeft(TreeMap.empty[Int, Int]) { case (h, (_, v)) => counted(h, v.depth, 1) },
-      sizes.weight,
-      sizes.nodes
-    )
+  private def ofText(entries: Vector[(CText, CanonicalValue)], keys: KeyOrder): CMap =
+    textMap(CanonicalEntries.inserted(entries.iterator.map { case (k, v) => k.value -> v }, keys), entries.iterator, keys)
+
+  /**
+   * A map of `entries`, in `keys`'s order, whose keys and values `texts` gives again in any order: each key's weight is
+   * the one its [[CText]] cached, so no key is rescanned.
+   */
+  private def textMap(entries: CanonicalEntries[CanonicalValue], texts: Iterator[(CText, CanonicalValue)], keys: KeyOrder): CMap = {
+    val sizes = sized[CText](texts, _.weight)
+    new MapNode(entries, keys, sizes.depths, sizes.weight, sizes.nodes)
+  }
+
+  /**
+   * The keys of a map, checked once: text, distinct, and put in the map's order once. A map with exactly these keys is
+   * then built from their values ([[shapedMap]]) without comparing or measuring a key: a program's map expression, which
+   * is built again at every evaluation. `keys` are in the order their values are given; `slots` holds each one's
+   * position among them, in `order`. Not a case class, so [[mapShape]] is the only way in; equality is on the keys.
+   */
+  final class MapShape private[CanonicalValue] (
+    val keys:                          Vector[CText],
+    private[CanonicalValue] val slots: CanonicalEntries[Int],
+    private[CanonicalValue] val order: KeyOrder
+  ) {
+    override def equals(that: Any): Boolean = that match {
+      case s: MapShape => s.keys == keys
+      case _           => false
+    }
+    override def hashCode: Int = keys.hashCode
+    override def toString: String = s"MapShape(${keys.map(_.value).map(Preview.of).mkString(", ")})"
   }
 
   /**
@@ -301,8 +315,7 @@ object CanonicalValue {
    */
   private def changed(m: CMap, key: CText, before: Option[CanonicalValue], after: Option[CanonicalValue]): CMap = {
     val entries = after.fold(m.entries.removed(key.value))(m.entries.updated(key.value, _))
-    val without = before.fold(m.childDepths)(v => counted(m.childDepths, v.depth, -1))
-    val depths = after.fold(without)(v => counted(without, v.depth, 1))
+    def without = before.fold(m.childDepths)(v => counted(m.childDepths, v.depth, -1))
     def entry(v:      CanonicalValue): Long = Weight.add(key.weight, v.weight)
     def entryNodes(v: CanonicalValue): Long = Weight.add(1L, v.nodes)
     val sizes =
@@ -310,9 +323,10 @@ object CanonicalValue {
       else
         Sizes(
           Weight.add(m.weight - before.fold(0L)(entry), after.fold(0L)(entry)),
-          Weight.add(m.nodes - before.fold(0L)(entryNodes), after.fold(0L)(entryNodes))
+          Weight.add(m.nodes - before.fold(0L)(entryNodes), after.fold(0L)(entryNodes)),
+          after.fold(without)(v => counted(without, v.depth, 1))
         )
-    new MapNode(entries, m.keys, depths, sizes.weight, sizes.nodes)
+    new MapNode(entries, m.keys, sizes.depths, sizes.weight, sizes.nodes)
   }
 
   val True: CanonicalValue = CBool(true)
@@ -357,30 +371,42 @@ object CanonicalValue {
     collect(entries.toList, keys, CanonicalEntries.emptyIn(keys), TreeMap.empty, 1L, 1L).flatMap(withinDepth)
 
   /**
-   * A map whose keys are text values already, each once: for keys checked once and reused, such as a program's
-   * literal keys. Each key's weight is the one its [[CText]] cached, so no key is rescanned. Null values are dropped;
-   * depth is checked.
+   * The shape of `keys`, given in the order their values will be: each key inserted once, O(n log n) comparisons, and
+   * none measured. A repeated key, which would otherwise be counted twice in the weight, is refused, the first repeat
+   * in that order.
    */
-  private[kd5ujc] def textKeyed(entries: Vector[(CText, CanonicalValue)]): Either[CanonicalError, CMap] =
-    textKeyed(entries, KeyOrder.Default)
+  private[kd5ujc] def mapShape(keys: Vector[CText]): Either[CanonicalError, MapShape] = mapShape(keys, KeyOrder.Default)
+
+  /** [[mapShape]] in `order`: production passes [[KeyOrder.Default]]. */
+  private[canonical] def mapShape(keys: Vector[CText], order: KeyOrder): Either[CanonicalError, MapShape] =
+    CanonicalEntries.from(keys.map(_.value).zipWithIndex, order).map(new MapShape(keys, _, order))
 
   /**
-   * [[textKeyed]] in `keys`'s order: production passes [[KeyOrder.Default]]. A repeated key, which would otherwise be
-   * counted twice in the weight, is refused: the map then has fewer entries than it was given.
+   * The map of `shape`'s keys to `values`, given in the order of [[MapShape.keys]]: null values are dropped and depth is
+   * checked; as many values as keys are expected (`ArrayLength`). Its tree is the shape's, the slots of null values
+   * dropped and each other slot replaced by its value, so no key is compared or measured: O(n), each key's weight the
+   * one its [[CText]] cached.
    */
-  private[canonical] def textKeyed(entries: Vector[(CText, CanonicalValue)], keys: KeyOrder): Either[CanonicalError, CMap] = {
-    val present = entries.filter { case (_, v) => v != CNull }
-    val m = ofText(present, keys)
-    if (m.entries.size == present.size) withinDepth(m)
+  private[kd5ujc] def shapedMap(shape: MapShape, values: Vector[CanonicalValue]): Either[CanonicalError, CMap] = {
+    val n = shape.keys.size
+    if (values.size != n) CanonicalError.TypeMismatch(SchemaReason.ArrayLength(values.size.toLong, n, Some(n))).asLeft
     else {
-      val sorted = present.map(_._1.value).sorted(using keys)
-      sorted
-        .zip(sorted.drop(1))
-        .collectFirst { case (a, b) if keys.equiv(a, b) => CanonicalError.DuplicateKey(Preview.of(a)) }
-        .toLeft(m)
-        .flatMap(withinDepth)
+      def present(v: CanonicalValue) = v != CNull
+      val entries = shape.slots.filter { case (_, i) => present(values(i)) }.mapped(values(_))
+      withinDepth(textMap(entries, shape.keys.iterator.zip(values.iterator).filter { case (_, v) => present(v) }, shape.order))
     }
   }
+
+  /**
+   * A map whose keys are text values already, each once: [[mapShape]], then [[shapedMap]], in one call. Each key's
+   * weight is the one its [[CText]] cached, so no key is rescanned. Null values are dropped; depth is checked.
+   */
+  private[canonical] def textKeyed(entries: Vector[(CText, CanonicalValue)]): Either[CanonicalError, CMap] =
+    textKeyed(entries, KeyOrder.Default)
+
+  /** [[textKeyed]] in `keys`'s order: production passes [[KeyOrder.Default]]. */
+  private[canonical] def textKeyed(entries: Vector[(CText, CanonicalValue)], keys: KeyOrder): Either[CanonicalError, CMap] =
+    mapShape(entries.map(_._1), keys).flatMap(shapedMap(_, entries.map(_._2)))
 
   /**
    * `m` with `key` set to `value`, or removed when `value` is null, in O(log n). The key is already well-formed text, so

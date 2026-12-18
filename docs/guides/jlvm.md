@@ -46,7 +46,7 @@ checks, never a translation into another language:
    has a surface form (`lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Ast.scala:158`,
    `lang/rust/jlvm/src/ast.rs:168`, `lang/ts/packages/jlvm/src/ast.ts:457`).
 4. Compilation checks each special form's shape and the bindings in scope, giving an evaluation tree of the same shape
-   (`Node.compile`, `lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Node.scala:84`). It does no constant folding, no
+   (`Node.compile`, `lang/scala/jlvm/src/main/scala/xyz/kd5ujc/jlvm/Node.scala:88`). It does no constant folding, no
    inlining and no lowering into another instruction set, and its result is never stored, hashed or shipped.
 
 Names survive into the hashed form: `var` paths, `let` names, map keys and operation names are fields of the
