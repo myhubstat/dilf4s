@@ -159,9 +159,9 @@ thread stack, so no suite is warmed by another; `DeepInputTest` runs the deepest
 text-keyed map's rows, which no entry point here takes (each is left out by exact name, its whole outcome asserted);
 all of `jlvm_v4.json`
 (every case evaluated, with its exact outcome, gas and warnings; the aliases; the decodings); and the signing, VRF,
-KES, Merkle, trie, versioned trie, Poseidon and BN254/SP1 files. Of the sigma files they run `sigma_v1.json`'s 120
-cases and `sigma_refusals_v3.json`'s 21 `cases`, but not `sigma_dilf4s_v2.json` or the 240 `ergoCases` and
-`dilf4sCases` rows: no suite here reads them, though `Sigma.verify` is all they need (`docs/guides/parity.md`, the
-sigma files' section). Three more suites scan the public API by
-reflection (no foreign type, every family sealed), call every method and record constructor with nulls (no throw),
+KES, Merkle, trie, versioned trie, Poseidon and BN254/SP1 files. Of the sigma files they run every row:
+`sigma_v1.json`'s and `sigma_dilf4s_v2.json`'s 120 cases each, against the outcome each case's kind implies and against
+the 240 `ergoCases` and `dilf4sCases` rows, and `sigma_refusals_v3.json`'s 21 `cases`; the binding has no prover, so
+`sigma_dilf4s_v2.json`'s valid proofs are not re-proved (`docs/guides/parity.md`, the sigma files' section). Three
+more suites scan the public API by reflection (no foreign type, every family sealed), call every method and record constructor with nulls (no throw),
 and check every returned array is a fresh copy.

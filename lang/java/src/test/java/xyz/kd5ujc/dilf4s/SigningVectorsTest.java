@@ -24,11 +24,10 @@ import org.junit.jupiter.api.function.Executable;
 import xyz.kd5ujc.dilf4s.error.CryptoError;
 import xyz.kd5ujc.dilf4s.error.KesError;
 import xyz.kd5ujc.dilf4s.error.KeyError;
-import xyz.kd5ujc.dilf4s.error.SigmaError;
 import xyz.kd5ujc.dilf4s.error.VrfError;
 
 /**
- * The signing, VRF, KES and sigma vectors through the Java API: every row of every scheme this layer has. The
+ * The signing, VRF and KES vectors through the Java API: every row of every scheme this layer has. The
  * secp256k1 and BLS12-381 rows are counted and left out (their backends load only in an effect, see {@link Signing}).
  */
 public class SigningVectorsTest {
@@ -608,20 +607,5 @@ public class SigningVectorsTest {
       case PRODUCT -> new Kes.Construction.Product(ok(Hashing.algorithm(str(p, "hash")), "hash"), (int) num(p, "superHeight"), (int) num(p, "subHeight"));
       case CARDANO_SUM -> new Kes.Construction.CardanoSum((int) num(p, "depth"));
     };
-  }
-
-  @Test
-  void sigma() throws IOException {
-    final Value.Map refusals = file("sigma_refusals_v3.json");
-    final List<Value.Map> rows = rows(refusals, "cases");
-    assertEquals(21, rows.size());
-    assertAll(rows.stream().map(r -> () -> {
-      final Result<Boolean, SigmaError> got = Sigma.verify(cbor(str(r, "proposition")), hexAt(r, "proof"), hexAt(r, "message"));
-      final Object actual = switch (got) {
-        case Result.Ok<Boolean, SigmaError> o -> o.value() ? "accepted" : "rejected";
-        case Result.Err<Boolean, SigmaError> e -> Map.of("error", ErrorWire.sigma(e.error()));
-      };
-      assertEquals(ErrorWire.row(r, "outcome"), actual, str(r, "name"));
-    }));
   }
 }

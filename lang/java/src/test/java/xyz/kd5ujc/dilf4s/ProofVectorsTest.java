@@ -24,7 +24,6 @@ import xyz.kd5ujc.dilf4s.error.EncodeError;
 import xyz.kd5ujc.dilf4s.error.Groth16Error;
 import xyz.kd5ujc.dilf4s.error.MerkleError;
 import xyz.kd5ujc.dilf4s.error.PoseidonMerkleError;
-import xyz.kd5ujc.dilf4s.error.SigmaError;
 import xyz.kd5ujc.dilf4s.error.StateKeyError;
 import xyz.kd5ujc.dilf4s.error.TrieError;
 import xyz.kd5ujc.dilf4s.error.VersionedTrieError;
@@ -686,40 +685,5 @@ public class ProofVectorsTest {
       case Result.Err<byte[], xyz.kd5ujc.dilf4s.error.ZkError> e -> Map.of("error", ErrorWire.zk(e.error()));
     };
     assertEquals(ErrorWire.row(r, "result"), actual, str(r, "name"));
-  }
-
-  @Test
-  void sigma() throws IOException {
-    final Value.Map s = file("sigma_v1.json");
-    final List<Value.Map> cases = rows(s, "cases");
-    assertEquals(120, cases.size());
-    final List<Map.Entry<Value.Map, Result<Boolean, SigmaError>>> outcomes =
-      cases.stream().map(c -> Map.entry(c, Sigma.verify(proposition(c), hexAt(c, "proof"), hexAt(c, "message")))).toList();
-    assertEquals(
-      Map.of(Labels.SigmaCase.VALID, 20L, Labels.SigmaCase.OTHER_MESSAGE, 20L, Labels.SigmaCase.FLIPPED_RESPONSE, 20L,
-        Labels.SigmaCase.FLIPPED_CHALLENGE, 20L, Labels.SigmaCase.TRAILING_BYTE, 20L, Labels.SigmaCase.TRUNCATED, 20L),
-      cases.stream().collect(Collectors.groupingBy(ProofVectorsTest::sigmaCase, Collectors.counting())),
-      "the cases of each kind"
-    );
-    assertAll(outcomes.stream().map(o -> () -> {
-      final Value.Map c = o.getKey();
-      final long length = ok(Sigma.proofLength(proposition(c)), "the proof length");
-      // every flipped response here stays a scalar of the group, so none is ResponseOutOfRange
-      final Result<Boolean, SigmaError> expected = switch (sigmaCase(c)) {
-        case VALID -> Result.ok(true);
-        case OTHER_MESSAGE, FLIPPED_RESPONSE, FLIPPED_CHALLENGE -> Result.ok(false);
-        case TRAILING_BYTE -> Result.err(new SigmaError.ProofLength(length, length + 1));
-        case TRUNCATED -> Result.err(new SigmaError.ProofLength(length, length - 1));
-      };
-      assertEquals(expected, o.getValue(), str(c, "name") + " " + str(c, "kind"));
-    }));
-  }
-
-  private static Labels.SigmaCase sigmaCase(Value.Map c) {
-    return label(Labels.SigmaCase.values(), str(c, "kind"));
-  }
-
-  private static Value proposition(Value.Map c) {
-    return ok(Jlvm.parseValue(ok(Json.render(get(c, "proposition")), "the proposition's JSON")), "proposition");
   }
 }
