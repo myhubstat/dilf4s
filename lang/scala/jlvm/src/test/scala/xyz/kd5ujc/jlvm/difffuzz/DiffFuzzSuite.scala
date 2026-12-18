@@ -228,8 +228,8 @@ object DiffFuzzSuite extends IOSuite {
     val cases = res.corpus.all
     cases.traverse(c => IO.defer(res.attempt(c).leftMap(Fault.Failure(_)).liftTo[IO]).tupleLeft(c)).map { records =>
       val coverage = expect
-        .same(3563, cases.size)
-        .and(expect.same(3563, res.rows.size))
+        .same(3573, cases.size)
+        .and(expect.same(3573, res.rows.size))
         .and(expect.same(res.rows.keySet, cases.map(_.name).toSet))
       records.foldLeft(coverage) {
         case (acc, (c, record)) =>
@@ -394,15 +394,15 @@ object DiffFuzzSuite extends IOSuite {
         (CaseSource.Grammar, JlvmErrorKind.Malformed)      -> 74,
         (CaseSource.Grammar, JlvmErrorKind.Limit)          -> 5,
         (CaseSource.Crypto, JlvmErrorKind.Malformed)       -> 7,
-        (CaseSource.FromCorpus, JlvmErrorKind.Malformed)   -> 141,
-        (CaseSource.FromCorpus, JlvmErrorKind.Limit)       -> 9,
-        (CaseSource.SharedVector, JlvmErrorKind.Malformed) -> 1,
+        (CaseSource.FromCorpus, JlvmErrorKind.Malformed)   -> 159,
+        (CaseSource.FromCorpus, JlvmErrorKind.Limit)       -> 4,
+        (CaseSource.SharedVector, JlvmErrorKind.Malformed) -> 5,
         (CaseSource.Deep, JlvmErrorKind.Limit)             -> 21,
-        (CaseSource.Text, JlvmErrorKind.Malformed)         -> 202,
+        (CaseSource.Text, JlvmErrorKind.Malformed)         -> 198,
         (CaseSource.Text, JlvmErrorKind.Limit)             -> 1,
         // 39 of them hold a literal with no JSON surface form (jlvm.md section 1), each named below
-        (CaseSource.Form, JlvmErrorKind.Malformed) -> 364,
-        (CaseSource.Form, JlvmErrorKind.Limit)     -> 24
+        (CaseSource.Form, JlvmErrorKind.Malformed) -> 361,
+        (CaseSource.Form, JlvmErrorKind.Limit)     -> 25
       )
       // each refusal for a literal with no surface form, by the index of its case and its whole reason: the generator
       // places rationals at the digit and scale bounds and with no terminating decimal, and hex text, in literals,
@@ -450,8 +450,8 @@ object DiffFuzzSuite extends IOSuite {
               2343 -> overLong,
               2519 -> overLong,
               2534 -> overLong,
-              2617 -> nonTerminating,
               2648 -> overLong,
+              2915 -> hexText,
               3191 -> overLong,
               3406 -> hexText,
               3493 -> overLong,

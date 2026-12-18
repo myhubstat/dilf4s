@@ -39,8 +39,8 @@ const VECTOR_FILES: readonly string[] = [
   "zk_v2.json",
 ];
 const VECTOR_MODEL_ROWS = 11;
-const VECTOR_PARTS = 88746;
-const JLVM_VALUES = 9480;
+const VECTOR_PARTS = 88706;
+const JLVM_VALUES = 9500;
 const JLVM_REFUSED: readonly (readonly [string, CanonicalError])[] = [
   ["metakit ParityWave2Suite: string coercion accepts |scale| == 10000 (both bound edges) #2: data json", { kind: "JsonSyntax", offset: 0, reason: "expectedValue" }],
   ["metakit ParityWave2Suite: string coercion rejects |scale| == 10001 (one past the bound) #2: data json", { kind: "JsonSyntax", offset: 0, reason: "expectedValue" }],
@@ -84,7 +84,7 @@ const JLVM_REFUSED: readonly (readonly [string, CanonicalError])[] = [
   ["dilf4s gas limit: 2^53 is Limit before the program is read: an encoding cut short: program cbor", { kind: "UnexpectedEnd", offset: 35n }],
   ["dilf4s JSON exponent budget: a program past it is refused: program json", { bound: { exponents: 16778322, kind: "Exponents", limit: 16777216 }, kind: "InvalidNumber", length: 6, offset: 11740 }],
 ];
-const JLVM_PARTS = 58450;
+const JLVM_PARTS = 58531;
 const JLVM_RENDERED = 72;
 
 const text = (s: string): V => expectOk(Value.text(s), "text");
@@ -354,7 +354,7 @@ describe("nodes", { timeout: 120_000 }, () => {
     expect(
       [cases.length, cases.filter((c) => c.programCbor !== undefined).length, roots.length, rendered],
       "cases, programs given as encodings, values read, JSON and CBOR of other values",
-    ).toEqual([3563, 8, JLVM_VALUES, JLVM_RENDERED]);
+    ).toEqual([3573, 8, JLVM_VALUES, JLVM_RENDERED]);
     expect(c.parts, "distinct parts checked").toBe(JLVM_PARTS);
   });
 

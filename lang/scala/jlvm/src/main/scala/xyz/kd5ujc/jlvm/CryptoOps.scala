@@ -96,13 +96,20 @@ final class CryptoOps private (secp: Secp256k1, bls: Bls12381, zk: ZkOps) {
       case _ => JlvmError.Arity(op, ArgumentCount.Exactly(2), args.size).asLeft
     }
 
-  /** `[proposition, proof, message]` (docs/specs/sigma.md): the proposition is the tagged-map form. */
+  /**
+   * `[proposition, proof, message]` (docs/specs/sigma.md): the proposition is the tagged-map form. Cheap checks first
+   * (conformance.md section 5): the proof's and the message's kinds, each O(1), and only once both are bytes is the
+   * proposition decoded.
+   */
   private def sigma(op: Op, args: Vector[CanonicalValue]): Result =
     args match {
       case Vector(p, proof, message) =>
-        (SigmaProp.decode(p).leftMap(sigmaRefusal(op)), bytes(op, proof), bytes(op, message)).tupled.flatMap {
-          case (prop, pf, m) => Sigma.check(prop, pf, m).bimap(sigmaRefusal(op), Values.bool)
-        }
+        for {
+          pf   <- bytes(op, proof)
+          m    <- bytes(op, message)
+          prop <- SigmaProp.decode(p).leftMap(sigmaRefusal(op))
+          ok   <- Sigma.check(prop, pf, m).bimap(sigmaRefusal(op), Values.bool)
+        } yield ok
       case _ => JlvmError.Arity(op, ArgumentCount.Exactly(3), args.size).asLeft
     }
 

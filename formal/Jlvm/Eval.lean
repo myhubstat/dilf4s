@@ -394,11 +394,24 @@ def compareValues (op : Op) (a b : Value) : Except Err Ordering :=
     pure (if x < y then .lt else if x = y then .eq else .gt)
   | _, _ => .error (.type (.op op))
 
+/-- What `compareValues` checks before it compares: both text, or both numbers within the bound, first then second. -/
+def comparable (op : Op) (a b : Value) : Except Err Unit :=
+  match a, b with
+  | .text _, .text _ => .ok ()
+  | .num _, .num _ => do
+    let _ ← numeric op a
+    let _ ← numeric op b
+    pure ()
+  | _, _ => .error (.type (.op op))
+
 def ordering (op : Op) (vs : List Value) (holds : Ordering → Bool) (between : Bool) : Except Err Value :=
   match vs with
   | [a, b] => do pure (.bool (holds (← compareValues op a b)))
   | [a, b, c] =>
     if between then do
+      -- cheap checks first: both pairs' kinds and widths before either comparison (conformance.md section 5)
+      comparable op a b
+      comparable op b c
       let x ← compareValues op a b
       let y ← compareValues op b c
       pure (.bool (holds x && holds y))
@@ -427,7 +440,17 @@ def decimal (q : Rat) : Option String :=
       let frac := padded.drop (padded.length - s)
       some ((if q.num < 0 then "-" else "") ++ String.ofList intPart ++ "." ++ String.ofList frac)
 
-/-- A piece of `cat`, with its UTF-8 length: text, a number (exact decimal) or a boolean; null is empty. -/
+/-- A piece's kind and, when it is a number, its bound: checked for every piece of `cat` before any is rendered (cheap
+checks first, conformance.md section 5), so a later piece's kind or width is refused before an earlier number's
+decimal is written (jlvm.md section 3, "Which refusal comes first"). -/
+def renderable (op : Op) : Value → Except Err Unit
+  | .text _ | .null | .bool _ => .ok ()
+  | .num q => do
+    let _ ← numeric op (.num q)
+    pure ()
+  | _ => .error (.type (.op op))
+
+/-- A piece of `cat`: text, a number (exact decimal) or a boolean; null is empty. Every piece is `renderable` first. -/
 def piece (op : Op) : Value → Except Err String
   | .text s => .ok s
   | .null => .ok ""
@@ -470,10 +493,22 @@ def cat (vs : List Value) : Except Err Value :=
     let bs := vs.flatMap (fun | .bytes b => b | _ => [])
     if 1 + bs.length > maxWeight then .error .limit else bounded (.bytes bs)
   else do
+    let _ ← vs.mapM (renderable .cat)
     let ps ← vs.mapM (piece .cat)
     let s := String.join ps
     if 1 + s.utf8ByteSize > maxWeight then throw .limit
     bounded (.text s)
+
+/-- The refusal an evaluation ends with, for the examples below. -/
+private def refusalOf : Except Err Value → Option Err
+  | .error e => some e
+  | .ok _ => none
+
+/- Every piece's kind and width before any is rendered: 1/3 beside a map is `Type`, and beside a number past the bound
+`Limit`, not `Arithmetic` (1/3 has no terminating decimal); 1/3 alone is `Arithmetic`. -/
+example : refusalOf (cat [.num (1 / 3), .map []]) = some (.type (.op .cat)) := by decide +kernel
+example : refusalOf (cat [.num (1 / 3), .num (2 ^ 4096)]) = some .limit := by decide +kernel
+example : refusalOf (cat [.num (1 / 3)]) = some (.arithmetic (.op .cat)) := by decide +kernel
 
 /-- `merge`: maps left to right, the last key winning; otherwise arrays concatenated and other values appended. -/
 def merge (vs : List Value) : Except Err Value :=

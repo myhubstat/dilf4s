@@ -132,7 +132,7 @@ object ZkJlvmVectorsSuite extends IOSuite {
     "contract vesting: release at 1333",
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
-    "metakit gas vector 203"
+    "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes"
   )
   private val provedNames = Vector("contract multisig_wallet: 2 of 3 owners sign")
 
@@ -144,7 +144,7 @@ object ZkJlvmVectorsSuite extends IOSuite {
     JlvmError.Type(Op.HexToInt, TypeReason.Expected(Vector(ValueKind.Bytes, ValueKind.Text), ValueKind.Int)),
     "metakit JsonLogicSpec: division by zero should throw error for integer division" ->
     JlvmError.Arithmetic(Op.Div, ArithmeticReason.DivisionByZero),
-    "metakit gas vector 203" -> JlvmError.Crypto(
+    "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes" -> JlvmError.Crypto(
       Op.SigmaVerify,
       CryptoReason.Refused(
         CryptoCause.Sigma(SigmaError.InvalidPoint(SigmaError.PointRole.PublicKey, Secp256k1Group.DecodeError.Width(33, 64L)))

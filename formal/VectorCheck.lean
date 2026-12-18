@@ -259,8 +259,8 @@ def checkJlvm (path : String) : IO Bool := do
       | _, _ => failures := failures.push s!"{name}: unreadable case, outcome, gas or warnings"
   IO.println s!"jlvm_v4.json: {cases.length} cases, {cborNames.size} given as canonical CBOR, {inScopeCount} in scope ({inScopeCount - errors} values, {errors} errors, {outOfGas} of them OutOfGas), {passed} pass, {failures.size} fail"
   for f in failures.toList.take 40 do IO.println s!"  FAIL {f}"
-  let counts := [("corpus", cases.length, 3563), ("given as canonical CBOR", cborNames.size, 22),
-    ("in scope", inScopeCount, 914), ("excluded by the operation/binding filter", cases.length - cborNames.size - inScopeCount, 2627),
+  let counts := [("corpus", cases.length, 3573), ("given as canonical CBOR", cborNames.size, 22),
+    ("in scope", inScopeCount, 914), ("excluded by the operation/binding filter", cases.length - cborNames.size - inScopeCount, 2637),
     ("values", inScopeCount - errors, 485), ("errors", errors, 429), ("OutOfGas", outOfGas, 18)]
   for (label, got, want) in counts do
     if got != want then IO.println s!"  FAIL {label}: got {got}, want {want}"

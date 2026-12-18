@@ -14,7 +14,7 @@ follows §7, as Scala's and Rust's do, and makes their proofs byte for byte from
 
 | Export | What it does |
 |---|---|
-| `sigma.Proposition.fromValue(value)` | Decodes a proposition from its canonical form, a core `Value` (§3), in the reference's order; the JLVM's `sigma_verify` does this before it checks the proof's and message's kinds. |
+| `sigma.Proposition.fromValue(value)` | Decodes a proposition from its canonical form, a core `Value` (§3), in the reference's order; the JLVM's `sigma_verify` does this once it has checked that the proof and the message are bytes. |
 | `proposition.depth`, `.leaves`, `.proofLength` | The nesting depth, the leaf count and the exact length of every proof (§5). |
 | `sigma.verify(proposition, proof, message)` | Checks a proof of a decoded proposition (§6): the JLVM's `sigma_verify`. |
 | `sigma.verifyValue(value, proof, message)` | `fromValue`, then `verify`. |

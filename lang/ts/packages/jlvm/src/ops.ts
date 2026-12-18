@@ -23,6 +23,7 @@ import {
   codePointOffset,
   compareNumbers,
   codePoints,
+  comparable,
   compare,
   containsBytes,
   containsText,
@@ -161,6 +162,9 @@ function ordering(op: StrictOp, args: readonly Value[], holds: (c: number) => bo
     return x.ok ? good(bool(holds(x.value))) : x;
   }
   if (between && args.length === 3 && a !== undefined && b !== undefined && c !== undefined) {
+    // cheap checks first: both pairs' kinds and widths before either comparison
+    const refused = comparable(op, a, b) ?? comparable(op, b, c);
+    if (refused !== undefined) return bad(refused);
     const x = compare(op, a, b);
     if (!x.ok) return x;
     const y = compare(op, b, c);
@@ -236,6 +240,47 @@ function power(op: StrictOp, base: Num, exponent: Num): Out<Num> {
 
 // ---- text
 
+/**
+ * A piece's kind and, when it is a number, its bound: checked for every piece of `cat` or `join` before any is rendered
+ * (cheap checks first, conformance.md section 5), so a later piece's kind or size is refused before an earlier number's
+ * decimal is written.
+ */
+function renderable(op: "cat" | "join", v: Value): JlvmError | undefined {
+  switch (v.kind) {
+    case "text":
+    case "null":
+    case "bool":
+      return undefined;
+    case "int": {
+      const i = integer(op, v);
+      return i.ok ? undefined : i.error;
+    }
+    case "rational": {
+      const r = numeric(op, v);
+      return r.ok ? undefined : r.error;
+    }
+    case "bytes":
+    case "array":
+    case "map":
+      return typeError(op, { kind: "TextRendering", actual: v.kind });
+  }
+}
+
+/** Every piece of `cat` or `join` {@link renderable}, then each rendered. */
+function pieces(op: "cat" | "join", vs: readonly Value[]): Out<string[]> {
+  for (const v of vs) {
+    const refused = renderable(op, v);
+    if (refused !== undefined) return bad(refused);
+  }
+  const out: string[] = [];
+  for (const v of vs) {
+    const p = piece(op, v);
+    if (!p.ok) return p;
+    out.push(p.value);
+  }
+  return good(out);
+}
+
 /** A piece of `cat` or `join`: a string, a number (exact decimal, paid for by the rendering charge) or a boolean; null is empty. */
 function piece(op: "cat" | "join", v: Value): Out<string> {
   switch (v.kind) {
@@ -308,14 +353,10 @@ export function cat(args: readonly Value[]): Out {
     }
     return bytes(op, out);
   }
-  const pieces: string[] = [];
-  for (const v of args) {
-    const p = piece(op, v);
-    if (!p.ok) return p;
-    pieces.push(p.value);
-  }
-  const over = fitting(op, projected(pieces, 0));
-  return over === undefined ? text(op, pieces.join("")) : bad(over);
+  const ps = pieces(op, args);
+  if (!ps.ok) return ps;
+  const over = fitting(op, projected(ps.value, 0));
+  return over === undefined ? text(op, ps.value.join("")) : bad(over);
 }
 
 /** `[text, start]` or `[text, start, length]`, counted in code points; a negative length drops from the end. */
@@ -370,14 +411,10 @@ export function joining(args: readonly Value[]): Out<Joining> {
   if (!vs.ok) return vs;
   const separator = str(op, sep);
   if (!separator.ok) return separator;
-  const pieces: string[] = [];
-  for (const v of vs.value) {
-    const p = piece(op, v);
-    if (!p.ok) return p;
-    pieces.push(p.value);
-  }
-  const j = { pieces, separator: separator.value };
-  const over = fitting(op, projected(pieces, separatorBytes(j)));
+  const ps = pieces(op, vs.value);
+  if (!ps.ok) return ps;
+  const j = { pieces: ps.value, separator: separator.value };
+  const over = fitting(op, projected(ps.value, separatorBytes(j)));
   return over === undefined ? good(j) : bad(over);
 }
 
@@ -584,26 +621,32 @@ function unsignedInt(op: StrictOp, b: Uint8Array): Out {
 /** Big-endian and unsigned: minimal (`0` is empty), or left-padded to a fixed width. */
 function intToBytes(args: readonly Value[]): Out {
   const op = "int_to_bytes";
-  const unsigned = (v: Value): Out<Uint8Array> => {
-    const i = integer(op, v);
-    if (!i.ok) return i;
-    // core's minimal big-endian bytes (empty for 0), which refuse only a negative integer
-    const m = cbor.magnitudeBytes(i.value.value);
+  // core's minimal big-endian bytes (empty for 0), which refuse only a negative integer, reading its sign first
+  const magnitude = (n: bigint): Out<Uint8Array> => {
+    const m = cbor.magnitudeBytes(n);
     return m.ok ? good(m.value) : bad(domain(op, { kind: "NegativeInteger", cause: m.error }));
   };
   const [i, w] = args;
   if (args.length === 1 && i !== undefined) {
-    const raw = unsigned(i);
+    const x = integer(op, i);
+    if (!x.ok) return x;
+    const raw = magnitude(x.value.value);
     return raw.ok ? bytes(op, raw.value) : raw;
   }
   if (args.length !== 2 || i === undefined || w === undefined) return bad(arity(op, range(1, 2), args.length));
-  const raw = unsigned(i);
-  if (!raw.ok) return raw;
+  // cheap checks first: the integer's kind and sign, the width's kind and range, and the fit (from the bit length)
+  // before the integer is converted
+  const x = integer(op, i);
+  if (!x.ok) return x;
+  const negative = x.value.value < 0n ? magnitude(x.value.value) : undefined;
+  if (negative !== undefined && !negative.ok) return negative;
   const n = integer(op, w);
   if (!n.ok) return n;
   if (n.value.value < 0n || n.value.value > BigInt(MAX_INT_BYTES)) return bad(domain(op, { kind: "IntegerWidth", max: MAX_INT_BYTES }));
   const width = Number(n.value.value);
-  if (raw.value.length > width) return bad(domain(op, { kind: "IntegerDoesNotFit", width }));
+  if (Math.ceil(x.value.bitLength / 8) > width) return bad(domain(op, { kind: "IntegerDoesNotFit", width }));
+  const raw = magnitude(x.value.value);
+  if (!raw.ok) return raw;
   const out = new Uint8Array(width);
   out.set(raw.value, width - raw.value.length);
   return bytes(op, out);

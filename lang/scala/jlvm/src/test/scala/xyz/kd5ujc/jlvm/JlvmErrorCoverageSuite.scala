@@ -62,7 +62,7 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
     case _                               => None
   }
 
-  test("exactly 116 Crypto refusals record the expected cause families") {
+  test("exactly 80 Crypto refusals record the expected cause families") {
     errors.map { es =>
       val caused = es.filter(cause(_).isDefined)
       val expected = Set(
@@ -77,7 +77,7 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
       )
       expect
         .same(Set(JlvmErrorKind.Crypto), caused.map(_.kind).toSet)
-        .and(expect.same(116, caused.size))
+        .and(expect.same(80, caused.size))
         .and(expect.same(expected, caused.flatMap(cause).map(_.kind).toSet))
     }
   }
@@ -91,7 +91,7 @@ object JlvmErrorCoverageSuite extends SimpleIOSuite {
       val crypto = es.collect { case e: views.JlvmError.Crypto => e }
       expect
         .same(Vector.empty, crypto.filter(e => refusal(e.reason) != e.cause.isDefined))
-        .and(expect.same(116, crypto.count(e => refusal(e.reason))))
+        .and(expect.same(80, crypto.count(e => refusal(e.reason))))
     }
   }
 

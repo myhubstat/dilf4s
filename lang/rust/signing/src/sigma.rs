@@ -7,7 +7,8 @@
 //! walk and the transcript are loops: nothing recurses on the shape of the input.
 //!
 //! - [`verify`] checks a proof of a proposition for a message.
-//! - [`verify_value`] decodes the proposition from its canonical form first, as the JLVM's `sigma_verify` does.
+//! - [`verify_value`] decodes the proposition from its canonical form, then verifies: the JLVM's `sigma_verify`, once
+//!   it has checked that the proof and the message are bytes.
 //! - [`verify_dlog_bytes`] checks a single-key proof (Ergo's P2PK signature), as the JLVM's `schnorr_verify` does.
 //!
 //! Malformed input is a [`SigmaError`]; a well-formed proof that fails is `Ok(false)`.
