@@ -258,12 +258,43 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
     }
   }
 
+  /** The Unicode `White_Space` property, as PropList.txt lists it. */
+  private val whiteSpace: Set[Int] =
+    Set(0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000) ++ (0x2000 to 0x200a)
+
+  pureTest("the White_Space test holds for exactly the listed code points, over every code point") {
+    val mismatches = (0 to Character.MAX_CODE_POINT).filter(c => Values.isWhiteSpace(c) != whiteSpace(c)).toList
+    expect.same(List.empty[Int], mismatches).and(expect.same(25, (0 to Character.MAX_CODE_POINT).count(Values.isWhiteSpace)))
+  }
+
   test("trim, scanning from both ends, agrees with dropping White_Space code points") {
-    val piece = Gen.oneOf(" ", "\t", "\u00a0", "\u2003", "\u3000", "a", "😀", "\uffff", "é")
+    val piece = Gen.oneOf(
+      Gen.oneOf(whiteSpace.toList).map(c => new String(Character.toChars(c))),
+      Gen.oneOf("a", "😀", "\uffff", "é", "\ufeff", "\u180e", "\u200b", "\ud83d", "\ude00", "\u0000")
+    )
     forall(Gen.choose(0, 8).flatMap(n => Gen.listOfN(n, piece).map(_.mkString))) { s =>
-      val reference = Values.fromCodePoints(Values.codePoints(s).dropWhile(Values.WhiteSpace).reverse.dropWhile(Values.WhiteSpace).reverse)
+      val reference = Values.fromCodePoints(Values.codePoints(s).dropWhile(whiteSpace).reverse.dropWhile(whiteSpace).reverse)
       expect.same(reference, Values.trim(s))
     }
+  }
+
+  pureTest("trim strips every White_Space code point at either end, and nothing else") {
+    val each = whiteSpace.toList.sorted.map { c =>
+      val w = new String(Character.toChars(c))
+      expect.same("x", Values.trim(w + "x" + w)).and(expect.same(s"a${w}😀${w}b", Values.trim(w * 3 + s"a${w}😀${w}b" + w * 2)))
+    }
+    val all = whiteSpace.toList.sorted.map(c => new String(Character.toChars(c))).mkString
+    each
+      .reduce(_ and _)
+      .and(expect.same("", Values.trim(all)))
+      .and(expect.same("", Values.trim(all.reverse * 1000)))
+      .and(expect.same("", Values.trim("")))
+      .and(expect.same("😀", Values.trim(" 😀\u3000")))
+      .and(expect.same("😀 😀", Values.trim("\u2000😀 😀\u2000")))
+      .and(expect.same("\ud83d", Values.trim(" \ud83d ")))
+      .and(expect.same("\ude00", Values.trim("\u00a0\ude00\u0085")))
+      .and(expect.same("\ufeff\u180e\u200b", Values.trim(" \ufeff\u180e\u200b ")))
+      .and(expect.same("x", Values.trim(" " * 64000 + "x" + "\t" * 64000)))
   }
 
   test("substring search is linear-time KMP and agrees with String.indexOf") {

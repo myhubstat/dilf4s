@@ -14,6 +14,8 @@ package xyz.kd5ujc.numerics
 import cats.syntax.either._
 import cats.{Order, Show}
 
+import scala.annotation.tailrec
+
 /** Exact rational `numerator / denominator`, always gcd-reduced with `denominator > 0`. */
 sealed abstract case class Ratio(numerator: BigInt, denominator: BigInt) {
 
@@ -33,7 +35,19 @@ sealed abstract case class Ratio(numerator: BigInt, denominator: BigInt) {
 
   def -(that: Ratio): Ratio = this + -that
 
-  def *(that: Ratio): Ratio = Ratio.reduced(numerator * that.numerator, denominator * that.denominator)
+  /**
+   * Reduced crosswise before multiplying (Knuth, TAOCP 4.5.1): with `g1 = gcd(a, d)` and `g2 = gcd(c, b)`,
+   * `(a/b)(c/d) = ((a/g1)(c/g2)) / ((b/g2)(d/g1))` is already in lowest terms, so the gcds run on the operands rather
+   * than on their products, and an integer operand's gcd with 1 costs nothing.
+   */
+  def *(that: Ratio): Ratio = {
+    val g1 = Ratio.gcd(numerator, that.denominator)
+    val g2 = Ratio.gcd(that.numerator, denominator)
+    new Ratio(
+      Ratio.divideExactly(numerator, g1) * Ratio.divideExactly(that.numerator, g2),
+      Ratio.divideExactly(denominator, g2) * Ratio.divideExactly(that.denominator, g1)
+    ) {}
+  }
 
   def /(that: Ratio): Either[ArithmeticError, Ratio] = that.inverse.map(this * _)
 
@@ -67,23 +81,36 @@ sealed abstract case class Ratio(numerator: BigInt, denominator: BigInt) {
   /** Round toward zero. */
   def truncate: BigInt = numerator / denominator
 
+  // Each rounding below takes one division: the truncated quotient q and remainder r (r has the numerator's sign).
+
   /** Largest integer <= this. */
-  def floor: BigInt = if (numerator.signum < 0 && numerator % denominator != BigInt(0)) truncate - 1 else truncate
+  def floor: BigInt = {
+    val (q, r) = numerator /% denominator
+    if (r.signum < 0) q - 1 else q
+  }
 
   /** Smallest integer >= this. */
-  def ceil: BigInt = if (numerator.signum > 0 && numerator % denominator != BigInt(0)) truncate + 1 else truncate
+  def ceil: BigInt = {
+    val (q, r) = numerator /% denominator
+    if (r.signum > 0) q + 1 else q
+  }
 
   /** Round half away from zero. */
-  def roundHalfUp: BigInt = (numerator.abs * 2 + denominator) / (denominator * 2) * numerator.signum
+  def roundHalfUp: BigInt = {
+    val (q, r) = numerator /% denominator
+    if ((r.abs << 1) < denominator) q else q + numerator.signum
+  }
 
   /** Round half to even (banker's rounding): ties go to the even neighbour, so rounding has no bias. */
   def roundHalfEven: BigInt = {
-    val lo = floor
-    val twiceFraction = (numerator - lo * denominator) * 2
+    val (q, r) = numerator /% denominator
+    // the floor, and the fraction above it (numerator - floor * denominator, in [0, denominator))
+    val (lo, above) = if (r.signum < 0) (q - 1, r + denominator) else (q, r)
+    val twiceFraction = above << 1
     if (twiceFraction < denominator) lo
     else if (twiceFraction > denominator) lo + 1
-    else if (lo % 2 == BigInt(0)) lo
-    else lo + 1
+    else if (lo.testBit(0)) lo + 1
+    else lo
   }
 
   /** Truncated remainder `a - b * truncate(a / b)`, the sign follows the dividend. */
@@ -161,10 +188,65 @@ object Ratio {
 
   /** Callers guarantee `denominator != 0`. */
   private[numerics] def reduced(numerator: BigInt, denominator: BigInt): Ratio = {
-    val g = numerator.gcd(denominator)
+    val g = gcd(numerator, denominator)
     val sign = if (denominator.signum < 0) BigInt(-1) else BigInt(1)
     new Ratio(sign * numerator / g, sign * denominator / g) {}
   }
+
+  private val BigOne: BigInt = BigInt(1)
+
+  /** `n / g` for a divisor `g` of `n`, with no division when `g` is 1. */
+  private def divideExactly(n: BigInt, g: BigInt): BigInt = if (g == BigOne) n else n / g
+
+  /**
+   * `gcd(|a|, |b|)` by Lehmer's algorithm (Knuth, TAOCP 4.5.2, Algorithm L): Euclid's steps run on the leading
+   * [[LeadingBits]] bits and are applied to the full numbers as one 2x2 matrix, typically about 30 bits a step.
+   * Java's `BigInteger.gcd` runs a binary gcd once the operands' lengths are within a word, which removes as little as
+   * one bit a pass (consecutive Jacobsthal numbers).
+   */
+  private[numerics] def gcd(a: BigInt, b: BigInt): BigInt = {
+    val (x, y) = (a.abs, b.abs)
+    if (x < y) lehmer(y, x) else lehmer(x, y)
+  }
+
+  private val LeadingBits: Int = 60
+
+  /** The widest `u` a matrix step takes: its products are at most 62 bits wider, within `BigInteger`'s range. */
+  private val MaxLehmerBits: Int = Int.MaxValue - 128
+
+  /**
+   * `gcd(u, v)` for `u >= v >= 0`. Once `v` fits a `Long`, BigInt's gcd finishes in one division and `Long`s; it also
+   * takes a `u` too wide for a matrix step.
+   */
+  @tailrec private def lehmer(u: BigInt, v: BigInt): BigInt =
+    if (v.bitLength <= 1) if (v.signum == 0) u else v
+    else if (v.bitLength < 64 || u.bitLength > MaxLehmerBits) u.gcd(v)
+    else {
+      val shift = u.bitLength - LeadingBits
+      cosequence((u >> shift).toLong, (v >> shift).toLong) match {
+        case (_, 0L, _, _) => lehmer(v, u % v)
+        case (a, b, c, d)  => lehmer(u * a + v * b, u * c + v * d)
+      }
+    }
+
+  /**
+   * Euclid's steps on the leading parts `x >= y` for as long as both ends of the interval that holds the full numbers'
+   * ratio give the same quotient (Knuth's test), and the matrix `(a b; c d)` they compose to. The parts are under
+   * 2^60 and every intermediate stays within 2^62, so no step overflows a `Long`.
+   */
+  private def cosequence(x: Long, y: Long): (Long, Long, Long, Long) = {
+    @tailrec def step(x: Long, y: Long, a: Long, b: Long, c: Long, d: Long): (Long, Long, Long, Long) =
+      if (y + c == 0 || y + d == 0) (a, b, c, d)
+      else {
+        val q = quotient(x + a, y + c)
+        if (q != quotient(x + b, y + d)) (a, b, c, d)
+        else step(y, x - q * y, c, d, a - q * c, b - q * d)
+      }
+    step(x, y, 1L, 0L, 0L, 1L)
+  }
+
+  /** `n / m` for `n >= 0`, `m > 0`, with no division for the quotients 0 and 1 (most of Euclid's). */
+  private def quotient(n: Long, m: Long): Long = if (n < m) 0L else if (n - m < m) 1L else n / m
 
   private val Five: BigInt = BigInt(5)
 

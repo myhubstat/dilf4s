@@ -194,17 +194,23 @@ object Values {
 
   /**
    * The Unicode `White_Space` property (PropList.txt), listed explicitly: Java's `strip` omits no-break spaces, and
-   * JavaScript's `trim` adds U+FEFF and omits U+0085, so neither is a portable definition.
+   * JavaScript's `trim` adds U+FEFF and omits U+0085, so neither is a portable definition. U+0009–U+000D, U+0020,
+   * U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
    */
-  val WhiteSpace: Set[Int] =
-    Set(0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000) ++ (0x2000 to 0x200a)
+  def isWhiteSpace(c: Int): Boolean =
+    if (c <= 0x20) c == 0x20 || (c >= 0x09 && c <= 0x0d)
+    else if (c < 0x1680) c == 0x85 || c == 0xa0
+    else c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
 
-  /** Trims Unicode `White_Space` from both ends. */
+  /**
+   * Trims Unicode `White_Space` from both ends. Every `White_Space` code point is a single UTF-16 unit and no surrogate
+   * is one, so testing units stops where testing code points would.
+   */
   def trim(s: String): String = {
     @tailrec def start(i: Int): Int =
-      if (i < s.length && WhiteSpace(s.codePointAt(i))) start(i + Character.charCount(s.codePointAt(i))) else i
+      if (i < s.length && isWhiteSpace(s.charAt(i))) start(i + 1) else i
     @tailrec def end(j: Int, floor: Int): Int =
-      if (j > floor && WhiteSpace(s.codePointBefore(j))) end(j - Character.charCount(s.codePointBefore(j)), floor) else j
+      if (j > floor && isWhiteSpace(s.charAt(j - 1))) end(j - 1, floor) else j
     val from = start(0)
     s.substring(from, end(s.length, from))
   }
