@@ -306,7 +306,10 @@ a fixed order, the same in every implementation, in three stages:
    parent's scalar (`signing.md` §1.6). BN254's operations check every argument's width (addition's two
    points, multiplication's point then scalar, each pair's G1 then G2 point) before any point is decoded, and Groth16
    makes the proof's own checks (its width, an identity among `A`, `B` and `C`, `A`'s coordinates) before the inputs'
-   number, each input's width and its field membership (`zk.md` §1 and §2 Order).
+   number, each input's width and its field membership (`zk.md` §1 and §2 Order). The JLVM's `sigma_verify` checks
+   that its proof, then its message, is bytes before it decodes the proposition (`sigma.md` §3), so a proposition that
+   does not decode is refused only once both are (`jlvm.md` §3; `jlvm_v4.json`'s `dilf4s refusal order` rows pin each
+   pair).
 2. **The untrusted input's shape.** The record (a proof, head, delta or chunk) is checked whole, as its schema in
    `shared/schemas` states it: any shape fault, the weight cap on a proof included, is the family's malformed kind,
    `Encoding` or `Malformed`, before any field's meaning is read. A Poseidon proof's siblings not below `r` are such a

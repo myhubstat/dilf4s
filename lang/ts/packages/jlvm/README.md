@@ -80,9 +80,9 @@ shape checks carry none. Gas is charged before a handler runs, so a refusal's ga
 Every operation runs: a handler's only outcomes are a value and a `JlvmError`, so a stub does not compile, and the
 conformance test runs every case, skipping none.
 
-- `sigma_verify` decodes the proposition first (`sigma.Proposition.fromValue`), then checks the proof's and the
-  message's kinds, then verifies (`sigma.verify`); `schnorr_verify` is `sigma.verifyDlogBytes` on its three byte
-  strings.
+- `sigma_verify` checks that its proof, then its message, is bytes, then decodes the proposition
+  (`sigma.Proposition.fromValue`), then verifies (`sigma.verify`): cheap checks first (`conformance.md` section 5);
+  `schnorr_verify` is `sigma.verifyDlogBytes` on its three byte strings.
 - `groth16_verify` checks the key's width and the arguments' kinds, then verifies under SP1's verifying key (circuit
   v6.1.0), decoded and checked once when the module loads, as the Rust backend holds it. A `Malformed` refusal is a
   `Crypto` error caused by `Groth16`; a proof that SP1's framing rejects, that is invalid, or that fails the pairing

@@ -348,7 +348,10 @@ examples are normative, and `jlvm_v4.json`'s `dilf4s refusal order` rows pin eac
 - `unique` checks its arity, then that its argument is an array, then the array's length (§2); `intersect` checks its
   arity, gives `true` for a null first argument and `false` for an array and a null (§5), and otherwise checks that
   both are arrays, first then second, before either length, first then second: `intersect` of an array past 2^22
-  elements and `"x"` is `Type`, and of that array and null is `false`.
+  elements and `"x"` is `Type`, and of that array and null is `false`;
+- `sigma_verify` checks that its proof, then its message, is bytes before it decodes the proposition (§6):
+  `{"sigma_verify": [{"type": "xor", "children": []}, 1, "0x00"]}` is `Type` (the proof), not `Crypto` (the
+  proposition), and a proposition that does not decode is refused only once both are bytes.
 
 `OutOfGas` is pinned by its kind, its `available` and the gas used, which is the whole limit (§7). The gas the
 evaluation would have needed is informative and not in the schema: it is more than `available`, but an implementation
@@ -712,6 +715,8 @@ which branches the prover knew. This is what ring signatures, hidden-signer k-of
   `{"type": "dhtuple", "g", "h", "u", "v"}`, `{"type": "and" | "or", "children": [...]}`, and
   `{"type": "threshold", "k": k, "children": [...]}`. Programs build it like any other value, so they choose the
   statement at run time, e.g. with `if` over a deadline.
+- A proof or a message that is not bytes is `Type`, checked in that order before the proposition is decoded (cheap
+  checks first, `conformance.md` §5); a proposition that does not decode is then `Crypto`, cause `Sigma`.
 - The message must bind what the proof authorises (the update, with a nonce or ordinal), or the proof replays.
 - Combining single-key checks with `or` or `some` proves that a particular key signed. Only one `sigma_verify` over
   an `or` or `threshold` hides which.

@@ -323,6 +323,18 @@ describe("each failure carries its typed reason and retained cause, and its wire
     expect(wire(e)).toStrictEqual(e);
   });
 
+  it("sigma_verify checks the proof's and the message's kinds before it decodes the proposition (#298)", () => {
+    const bad = '{"type": "xor", "children": []}';
+    const notBytes = (actual: string) => ({ kind: "Type", op: "sigma_verify", reason: { kind: "Expected", expected: ["bytes"], actual, role: { kind: "Argument" } } });
+    expect(failure(`{"sigma_verify": [${bad}, 1, "0x00"]}`)).toStrictEqual(notBytes("int"));
+    expect(failure(`{"sigma_verify": [${bad}, "0x00", "m"]}`)).toStrictEqual(notBytes("text"));
+    expect(failure(`{"sigma_verify": [${bad}, null, true]}`)).toStrictEqual(notBytes("null"));
+    const cause = { kind: "Sigma", error: { kind: "InvalidProposition", reason: { kind: "UnknownType" } } } as const;
+    const e = failure(`{"sigma_verify": [${bad}, "0x00", "0x00"]}`);
+    expect(e).toStrictEqual({ kind: "Crypto", op: "sigma_verify", reason: { kind: "Refused", role: { kind: "Argument" } }, cause });
+    expect(wire(e)).toStrictEqual(e);
+  });
+
   it("a tree head's shape and size are Crypto with no cause, naming the head", () => {
     expect(failure('{"merkle_verify": [1, 1, "0x"]}')).toStrictEqual({ kind: "Crypto", op: "merkle_verify", reason: { kind: "TreeHead", head: "head" } });
     const root = "0x" + "00".repeat(32);

@@ -55,8 +55,9 @@ conformance vectors are run and then encoded.
 - **Why canonical form.** The guest does less work, and links less code, than when it read surface text and parsed it
   (measured in execute mode, SP1 v6.10.0, 2026-11-08, on the calls of `zk_jlvm_v4.json`):
   - the proved call `contract multisig_wallet: 2 of 3 owners sign` runs in 4,087,928 cycles, not 4,357,118 (6.2%
-    fewer); the other contracts' calls, 5.0% to 6.0% fewer; `metakit gas vector 203`, 2.2% fewer; the two calls of
-    one operation on a literal, 0.4% more (about 6,500 cycles over 1.77 million);
+    fewer); the other contracts' calls, 5.0% to 6.0% fewer; `metakit gas vector 203` (then the file's `Crypto` error
+    with a cause), 2.2% fewer; the two calls of one operation on a literal, 0.4% more (about 6,500 cycles over 1.77
+    million);
   - the ELF is 2,210,192 bytes, not 2,233,880, without the JSON parser;
   - the statements, and so the public values, are the same.
 

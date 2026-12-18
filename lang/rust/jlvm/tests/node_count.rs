@@ -70,10 +70,10 @@ fn every_vector_value_counts_as_its_definition() {
         }
     }
     let read = |checked, refused| Read { checked, refused };
-    assert_eq!(vectors.cases.len(), 3563, "cases");
+    assert_eq!(vectors.cases.len(), 3569, "cases");
     assert_eq!(
         (text, encoded, bound, shared, results),
-        (read(3537, 10), read(11, 5), read(47, 4), read(32, 0), read(1194, 0)),
+        (read(3543, 10), read(11, 5), read(47, 4), read(32, 0), read(1194, 0)),
         "data as text, data as CBOR, text bindings, built bindings and value results"
     );
 }

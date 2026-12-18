@@ -7404,22 +7404,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -7436,22 +7428,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "g"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -7468,22 +7452,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -7500,22 +7476,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -7532,22 +7500,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -7564,22 +7524,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9775,22 +9727,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9807,22 +9751,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "g"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9839,22 +9775,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9871,22 +9799,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9903,22 +9823,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9935,22 +9847,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9967,22 +9871,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -9999,22 +9895,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10031,22 +9919,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10063,22 +9943,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10095,22 +9967,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10127,22 +9991,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10159,22 +10015,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10191,22 +10039,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10223,22 +10063,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10255,22 +10087,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10287,19 +10111,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "UnknownType"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10316,22 +10135,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10348,22 +10159,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10380,22 +10183,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10412,22 +10207,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10444,22 +10231,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10476,21 +10255,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "count" : 3,
-                "kind" : "Fields",
-                "proposition" : "dlog"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10507,22 +10279,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10539,21 +10303,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "count" : 3,
-                "kind" : "Fields",
-                "proposition" : "dlog"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -10570,22 +10327,14 @@
       "data" : "{}",
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -11411,22 +11160,14 @@
       "gasLimit" : 166438,
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidPoint",
-              "reason" : {
-                "actual" : 64,
-                "expected" : 33,
-                "kind" : "Width"
-              },
-              "role" : "pk"
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64540,19 +64281,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "ExpectedObject"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "null",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64573,19 +64309,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "ExpectedObject"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "bool",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64606,19 +64337,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "ExpectedObject"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "int",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64639,19 +64365,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "ExpectedObject"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "rational",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64672,19 +64393,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "ExpectedObject"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "text",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64738,19 +64454,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "ExpectedObject"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "array",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -64771,19 +64482,14 @@
       },
       "outcome" : {
         "error" : {
-          "cause" : {
-            "error" : {
-              "kind" : "InvalidProposition",
-              "reason" : {
-                "kind" : "UnknownType"
-              }
-            },
-            "kind" : "Sigma"
-          },
-          "kind" : "Crypto",
+          "kind" : "Type",
           "op" : "sigma_verify",
           "reason" : {
-            "kind" : "Refused",
+            "actual" : "map",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
             "role" : {
               "kind" : "Argument"
             }
@@ -74023,6 +73729,54 @@
       ]
     },
     {
+      "name" : "dilf4s refusal order: sigma_verify of a proposition that does not decode and a proof that is not bytes is Type: the proof's kind first",
+      "program" : "{\"sigma_verify\": [{\"type\": \"xor\", \"children\": []}, 1, \"0x00\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "kind" : "Type",
+          "op" : "sigma_verify",
+          "reason" : {
+            "actual" : "int",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
+            "role" : {
+              "kind" : "Argument"
+            }
+          }
+        }
+      },
+      "gasUsed" : 27616,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s refusal order: sigma_verify of a proposition that does not decode and a message that is not bytes is Type: the message's kind first",
+      "program" : "{\"sigma_verify\": [{\"type\": \"xor\", \"children\": []}, \"0x00\", 1]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "kind" : "Type",
+          "op" : "sigma_verify",
+          "reason" : {
+            "actual" : "int",
+            "expected" : [
+              "bytes"
+            ],
+            "kind" : "Expected",
+            "role" : {
+              "kind" : "Argument"
+            }
+          }
+        }
+      },
+      "gasUsed" : 28065,
+      "warnings" : [
+      ]
+    },
+    {
       "name" : "dilf4s refusal order: unique of an array past 2^22 elements and a second argument is Arity, before the length",
       "program" : "{\"unique\": [{\"var\": \"$xs\"}, 1]}",
       "data" : "null",
@@ -74156,6 +73910,130 @@
         }
       },
       "gasUsed" : 4076874678,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+      "program" : "{\"sigma_verify\": [{\"type\": \"dlog\", \"pk\": \"0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31\"}, \"0xc96165908da06f904b1a9daac294f7da4130bf3ed75e21a94b6baaf90a6d9e00f5311178e486968e899fc065809d9d77c44b1377ec18be8bd25be121546888\", \"0x617574686f72697a65207369676d61\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "cause" : {
+            "error" : {
+              "kind" : "InvalidPoint",
+              "reason" : {
+                "actual" : 64,
+                "expected" : 33,
+                "kind" : "Width"
+              },
+              "role" : "pk"
+            },
+            "kind" : "Sigma"
+          },
+          "kind" : "Crypto",
+          "op" : "sigma_verify",
+          "reason" : {
+            "kind" : "Refused",
+            "role" : {
+              "kind" : "Argument"
+            }
+          }
+        }
+      },
+      "gasUsed" : 141186,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s sigma_verify: a dhtuple's 64-byte g (metakit's encoding) is InvalidPoint, its proof and message bytes",
+      "program" : "{\"sigma_verify\": [{\"u\": \"0x2eba7a08251112136606485e9ef2e55c89618b022ba2026780f015eb009781e320142996aa0765cc8c5ecbc54fe1d745894e84e61a65a8be30e940299d267428\", \"v\": \"0x1bc98a3a15f93ae006e031b63507c00fd6f754a3d6f3412f8aada736ee976c0218fc62bcab6e3d356c9dd7946c656177f41c17ef2cd02a3955df2c75ab227d70\", \"g\": \"0x0769bf9ac56bea3ff40232bcb1b6bd159315d84715b8e679f2d355961915abf02ab799bee0489429554fdb7c8d086475319e63b40b9c5b57cdf1ff3dd9fe2261\", \"h\": \"0x17c139df0efee0f766bc0204762b774362e4ded88953a39ce849a8a7fa163fa901e0559bacb160664764a357af8a9fe70baa9258e0b959273ffc5718c6d4cc7c\", \"type\": \"dhtuple\"}, \"0x3fe0d0b1df6a0bf4002ee511d375e9061b7d624dcae191541fbbf063e424160bfa271d61751a25e3bb37de9a120cb1651c2d90b6c8e15855c86cadd49f223c\", \"0x617574686f72697a65207369676d61\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "cause" : {
+            "error" : {
+              "kind" : "InvalidPoint",
+              "reason" : {
+                "actual" : 64,
+                "expected" : 33,
+                "kind" : "Width"
+              },
+              "role" : "g"
+            },
+            "kind" : "Sigma"
+          },
+          "kind" : "Crypto",
+          "op" : "sigma_verify",
+          "reason" : {
+            "kind" : "Refused",
+            "role" : {
+              "kind" : "Argument"
+            }
+          }
+        }
+      },
+      "gasUsed" : 319751,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s sigma_verify: an unknown connective (metakit's xor) is InvalidProposition, its proof and message bytes",
+      "program" : "{\"sigma_verify\": [{\"type\": \"xor\", \"children\": [{\"type\": \"dlog\", \"pk\": \"0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002\"}]}, \"0x00000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001\", \"0x617574686f72697a65207369676d61\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "cause" : {
+            "error" : {
+              "kind" : "InvalidProposition",
+              "reason" : {
+                "kind" : "UnknownType"
+              }
+            },
+            "kind" : "Sigma"
+          },
+          "kind" : "Crypto",
+          "op" : "sigma_verify",
+          "reason" : {
+            "kind" : "Refused",
+            "role" : {
+              "kind" : "Argument"
+            }
+          }
+        }
+      },
+      "gasUsed" : 183543,
+      "warnings" : [
+      ]
+    },
+    {
+      "name" : "dilf4s sigma_verify: a dlog with a third field (metakit's) is InvalidProposition, its proof and message bytes",
+      "program" : "{\"sigma_verify\": [{\"type\": \"dlog\", \"pk\": \"0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31\", \"bogus\": \"0x01\"}, \"0x5b1ab763a390cd43666d48136d50088e6800a73c84a98aa5caa2ba2b3d38da11431bb1abb4b2bfe32d68f5bd25326bdbeab9dbc9718e371b83d26b78d30b7a\", \"0x617574686f72697a65207369676d61\"]}",
+      "data" : "null",
+      "outcome" : {
+        "error" : {
+          "cause" : {
+            "error" : {
+              "kind" : "InvalidProposition",
+              "reason" : {
+                "count" : 3,
+                "kind" : "Fields",
+                "proposition" : "dlog"
+              }
+            },
+            "kind" : "Sigma"
+          },
+          "kind" : "Crypto",
+          "op" : "sigma_verify",
+          "reason" : {
+            "kind" : "Refused",
+            "role" : {
+              "kind" : "Argument"
+            }
+          }
+        }
+      },
+      "gasUsed" : 148343,
       "warnings" : [
       ]
     },

@@ -93,6 +93,6 @@ never its expected outcome. A program whose text is not JSON is in scope, since 
 
 Current shared-corpus checks:
 - encoding: 289 of 289 checks pass;
-- `jlvm_v4.json`: 3563 cases, 914 in scope; 22 given as canonical CBOR, exactly the set `givenAsCborCases` names, and
-  2627 excluded by the operation/binding scope filter. Of those in scope, 485 expect a value and 429 an error, 18 of
+- `jlvm_v4.json`: 3569 cases, 914 in scope; 22 given as canonical CBOR, exactly the set `givenAsCborCases` names, and
+  2633 excluded by the operation/binding scope filter. Of those in scope, 485 expect a value and 429 an error, 18 of
   them `OutOfGas`. All 914 pass.

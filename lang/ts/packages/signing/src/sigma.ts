@@ -9,8 +9,8 @@
  * the shape of the input. The prover also keeps it as a tree, built by the decoder, and recurses on that, at most 64
  * calls deep.
  *
- * - {@link verify} checks a proof of a decoded proposition for a message: the JLVM's `sigma_verify`, once its
- *   proposition is decoded (Rust's `sigma_proposition`, then `sigma_verify`).
+ * - {@link verify} checks a proof of a decoded proposition for a message: the JLVM's `sigma_verify`, once the proof
+ *   and the message are bytes and the proposition is decoded.
  * - {@link verifyValue} decodes the proposition from its canonical form first.
  * - {@link verifyDlogBytes} checks a single-key proof (Ergo's P2PK signature): the JLVM's `schnorr_verify`.
  * - {@link prove} proves a decoded proposition from secrets for a message (section 7), under a seed drawn from the

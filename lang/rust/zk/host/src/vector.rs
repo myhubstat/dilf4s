@@ -411,7 +411,7 @@ pub const CALLS: [Covered; 8] = [
     optional("contract vesting: release at 1333"),
     optional("metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)"),
     optional("metakit JsonLogicSpec: division by zero should throw error for integer division"),
-    optional("metakit gas vector 203"),
+    optional("dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes"),
 ];
 
 /// The call whose Groth16 proof the file pins: the one row of [`CALLS`] with [`Proof::Required`], named here for the

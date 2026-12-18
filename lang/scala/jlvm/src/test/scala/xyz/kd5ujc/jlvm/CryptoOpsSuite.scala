@@ -495,6 +495,25 @@ object CryptoOpsSuite extends IOSuite with Checkers {
     }
   }
 
+  test("sigma_verify: the proof's and the message's kinds come before the proposition is decoded (#298)") { b =>
+    IO {
+      // cheap checks first (conformance.md section 5): each kind is O(1), the proposition's decoding is not
+      val bad = """{"type": "xor", "children": []}"""
+      val p = (proof: String, msg: String) => run(b.jlvm, s"""{"sigma_verify": [$bad, $proof, $msg]}""", "{}").result
+      def notBytes(actual: ValueKind) = Left(JlvmError.Type(Op.SigmaVerify, JlvmError.TypeReason.Expected(Vector(ValueKind.Bytes), actual)))
+      expect
+        .same(notBytes(ValueKind.Int), p("1", "\"0x00\""))
+        .and(expect.same(notBytes(ValueKind.Text), p("\"0x00\"", "\"m\"")))
+        .and(expect.same(notBytes(ValueKind.Null), p("null", "true")))
+        .and(
+          expect.same(
+            sigmaRefusal(Op.SigmaVerify)(SigmaError.InvalidProposition(SigmaError.PropositionReason.UnknownType)),
+            p("\"0x00\"", "\"0x00\"")
+          )
+        )
+    }
+  }
+
   /** The generator, compressed: a well-formed key, so the malformed cases above fail for the reason they name. */
   private val G = "0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
 
