@@ -394,11 +394,24 @@ def compareValues (op : Op) (a b : Value) : Except Err Ordering :=
     pure (if x < y then .lt else if x = y then .eq else .gt)
   | _, _ => .error (.type (.op op))
 
+/-- What `compareValues` checks before it compares: both text, or both numbers within the bound, first then second. -/
+def comparable (op : Op) (a b : Value) : Except Err Unit :=
+  match a, b with
+  | .text _, .text _ => .ok ()
+  | .num _, .num _ => do
+    let _ ← numeric op a
+    let _ ← numeric op b
+    pure ()
+  | _, _ => .error (.type (.op op))
+
 def ordering (op : Op) (vs : List Value) (holds : Ordering → Bool) (between : Bool) : Except Err Value :=
   match vs with
   | [a, b] => do pure (.bool (holds (← compareValues op a b)))
   | [a, b, c] =>
     if between then do
+      -- cheap checks first: both pairs' kinds and widths before either comparison (conformance.md section 5)
+      comparable op a b
+      comparable op b c
       let x ← compareValues op a b
       let y ← compareValues op b c
       pure (.bool (holds x && holds y))

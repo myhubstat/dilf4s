@@ -179,6 +179,14 @@ object Values {
       case _ => JlvmError.Type(op, TypeReason.Ordering(ValueKind.of(a), ValueKind.of(b))).asLeft
     }
 
+  /** What [[compare]] checks before it compares: both text, or both numbers within the bound, first then second. */
+  def comparable(op: Op, a: CanonicalValue, b: CanonicalValue): Either[JlvmError, Unit] =
+    (a, b) match {
+      case (CText(_), CText(_))                            => ().asRight
+      case _ if number(a).isDefined && number(b).isDefined => numeric(op, a).flatMap(_ => numeric(op, b)).void
+      case _ => JlvmError.Type(op, TypeReason.Ordering(ValueKind.of(a), ValueKind.of(b))).asLeft
+    }
+
   /** Code-point order, read as UTF-16 units ranked at the first difference (`CodePointOrder.rank`). */
   def compareCodePoints(x: String, y: String): Int = CodePointOrder.compare(x, y)
 

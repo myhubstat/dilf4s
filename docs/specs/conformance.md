@@ -310,7 +310,10 @@ a fixed order, the same in every implementation, in three stages:
    that its proof, then its message, is bytes before it decodes the proposition (`sigma.md` §3), so a proposition that
    does not decode is refused only once both are (`jlvm.md` §3; `jlvm_v4.json`'s `dilf4s refusal order` rows pin each
    pair). `cat` of text and `join` check every piece's kind and, for a number, its width before they render any piece,
-   so a rational with no terminating decimal is refused only once every piece is (`jlvm.md` §3; the same rows).
+   so a rational with no terminating decimal is refused only once every piece is (`jlvm.md` §3; the same rows). In
+   general a JLVM operation checks every argument's kind and bounds before any comparison or conversion: a
+   three-argument `<` or `<=` checks both pairs before it compares either, and `int_to_bytes` checks its width's kind
+   and range, and then the fit from the integer's bit length, before it converts the integer.
 2. **The untrusted input's shape.** The record (a proof, head, delta or chunk) is checked whole, as its schema in
    `shared/schemas` states it: any shape fault, the weight cap on a proof included, is the family's malformed kind,
    `Encoding` or `Malformed`, before any field's meaning is read. A Poseidon proof's siblings not below `r` are such a

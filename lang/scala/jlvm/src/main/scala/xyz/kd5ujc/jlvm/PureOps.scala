@@ -212,8 +212,12 @@ object PureOps {
   private def ordering(op: Op, args: Vector[CanonicalValue], holds: Int => Boolean, between: Boolean): Result =
     args match {
       case Vector(a, b)               => compare(op, a, b).map(c => bool(holds(c)))
-      case Vector(a, b, c) if between => (compare(op, a, b), compare(op, b, c)).mapN((x, y) => bool(holds(x) && holds(y)))
-      case _                          => arity(op, if (between) ArgumentCount.Between(2, 3) else ArgumentCount.Exactly(2), args.size)
+      case Vector(a, b, c) if between =>
+        // cheap checks first: both pairs' kinds and widths before either comparison
+        comparable(op, a, b)
+          .flatMap(_ => comparable(op, b, c))
+          .flatMap(_ => (compare(op, a, b), compare(op, b, c)).mapN((x, y) => bool(holds(x) && holds(y))))
+      case _ => arity(op, if (between) ArgumentCount.Between(2, 3) else ArgumentCount.Exactly(2), args.size)
     }
 
   private def fold(op: Op, args: Vector[CanonicalValue])(f: (Ratio, Ratio) => Ratio): Result =
@@ -565,24 +569,27 @@ object PureOps {
 
   /** Big-endian and unsigned: minimal (`0` is empty), or left-padded to a fixed width. */
   private def intToBytes(op: Op, args: Vector[CanonicalValue]): Result = {
-    def unsigned(v: CanonicalValue): Either[JlvmError, ByteVector] =
-      integer(op, v).flatMap(i =>
-        Either.cond(i.signum >= 0, ByteVector(i.toByteArray).dropWhile(_ == 0), JlvmError.Domain(op, DomainReason.NegativeInteger))
-      )
+    def unsigned(v: CanonicalValue): Either[JlvmError, BigInt] =
+      integer(op, v).flatMap(i => Either.cond(i.signum >= 0, i, JlvmError.Domain(op, DomainReason.NegativeInteger)))
+    def magnitude(i: BigInt): ByteVector = ByteVector(i.toByteArray).dropWhile(_ == 0)
     def width(v: CanonicalValue): Either[JlvmError, Long] =
       integer(op, v).flatMap(n =>
         Either.cond(n >= 0 && n <= MaxIntBytes, n.toLong, JlvmError.Domain(op, DomainReason.IntegerWidth(MaxIntBytes)))
       )
     args match {
-      case Vector(i) => unsigned(i).map(b => bytes(FlatBytes(b)))
+      case Vector(i)    => unsigned(i).map(x => bytes(FlatBytes(magnitude(x))))
       case Vector(i, n) =>
-        (unsigned(i), width(n)).tupled.flatMap {
-          case (raw, w) =>
+        // cheap checks first: the integer's kind and sign, the width's kind and range, and the fit (from the bit
+        // length) before the integer is converted
+        unsigned(i).flatMap { x =>
+          width(n).flatMap { w =>
+            val size = (x.bitLength + 7L) / 8L
             Either.cond(
-              raw.size <= w,
-              bytes(FlatBytes.concat(Vector(ByteVector.low(w - raw.size), raw))),
+              size <= w,
+              bytes(FlatBytes.concat(Vector(ByteVector.low(w - size), magnitude(x)))),
               JlvmError.Domain(op, DomainReason.IntegerDoesNotFit(w))
             )
+          }
         }
       case _ => arity(op, ArgumentCount.Between(1, 2), args.size)
     }

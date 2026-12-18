@@ -23,6 +23,7 @@ import {
   codePointOffset,
   compareNumbers,
   codePoints,
+  comparable,
   compare,
   containsBytes,
   containsText,
@@ -161,6 +162,9 @@ function ordering(op: StrictOp, args: readonly Value[], holds: (c: number) => bo
     return x.ok ? good(bool(holds(x.value))) : x;
   }
   if (between && args.length === 3 && a !== undefined && b !== undefined && c !== undefined) {
+    // cheap checks first: both pairs' kinds and widths before either comparison
+    const refused = comparable(op, a, b) ?? comparable(op, b, c);
+    if (refused !== undefined) return bad(refused);
     const x = compare(op, a, b);
     if (!x.ok) return x;
     const y = compare(op, b, c);
@@ -617,26 +621,32 @@ function unsignedInt(op: StrictOp, b: Uint8Array): Out {
 /** Big-endian and unsigned: minimal (`0` is empty), or left-padded to a fixed width. */
 function intToBytes(args: readonly Value[]): Out {
   const op = "int_to_bytes";
-  const unsigned = (v: Value): Out<Uint8Array> => {
-    const i = integer(op, v);
-    if (!i.ok) return i;
-    // core's minimal big-endian bytes (empty for 0), which refuse only a negative integer
-    const m = cbor.magnitudeBytes(i.value.value);
+  // core's minimal big-endian bytes (empty for 0), which refuse only a negative integer, reading its sign first
+  const magnitude = (n: bigint): Out<Uint8Array> => {
+    const m = cbor.magnitudeBytes(n);
     return m.ok ? good(m.value) : bad(domain(op, { kind: "NegativeInteger", cause: m.error }));
   };
   const [i, w] = args;
   if (args.length === 1 && i !== undefined) {
-    const raw = unsigned(i);
+    const x = integer(op, i);
+    if (!x.ok) return x;
+    const raw = magnitude(x.value.value);
     return raw.ok ? bytes(op, raw.value) : raw;
   }
   if (args.length !== 2 || i === undefined || w === undefined) return bad(arity(op, range(1, 2), args.length));
-  const raw = unsigned(i);
-  if (!raw.ok) return raw;
+  // cheap checks first: the integer's kind and sign, the width's kind and range, and the fit (from the bit length)
+  // before the integer is converted
+  const x = integer(op, i);
+  if (!x.ok) return x;
+  const negative = x.value.value < 0n ? magnitude(x.value.value) : undefined;
+  if (negative !== undefined && !negative.ok) return negative;
   const n = integer(op, w);
   if (!n.ok) return n;
   if (n.value.value < 0n || n.value.value > BigInt(MAX_INT_BYTES)) return bad(domain(op, { kind: "IntegerWidth", max: MAX_INT_BYTES }));
   const width = Number(n.value.value);
-  if (raw.value.length > width) return bad(domain(op, { kind: "IntegerDoesNotFit", width }));
+  if (Math.ceil(x.value.bitLength / 8) > width) return bad(domain(op, { kind: "IntegerDoesNotFit", width }));
+  const raw = magnitude(x.value.value);
+  if (!raw.ok) return raw;
   const out = new Uint8Array(width);
   out.set(raw.value, width - raw.value.length);
   return bytes(op, out);
