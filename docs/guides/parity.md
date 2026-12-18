@@ -582,7 +582,7 @@ Reconciled on 2026-12-03 (lane L3b):
 | Capability | Scala | Rust | TS |
 |---|---|---|---|
 | §1 The guest, reading the call as canonical CBOR | n/a | `rs/zk/guest/src/bin/jlvm_call.rs`, `rs/zk/cases/src/call.rs` | n/a |
-| §2 Computing a call's statement | `ProvedCall.statement`, `lang/scala/jlvm/m/ProvedCall.scala:236` | `proved::statement`, `rs/jlvm/src/proved.rs:450`; the guest's `cases` crate and the SP1 host call it (`rs/zk/cases/src/call.rs:212`) | `statement`, `ts/jlvm/src/proved.ts:278` |
+| §2 Computing a call's statement | `ProvedCall.statement`, `lang/scala/jlvm/m/ProvedCall.scala:236` | `proved::statement`, `rs/jlvm/src/proved.rs:450`; the guest's `cases` crate and the SP1 host call it (`rs/zk/cases/src/call.rs:203`) | `statement`, `ts/jlvm/src/proved.ts:278` |
 | §3 Checking a proof's public values against a call | `ProvedCall.checkStatement`, `lang/scala/jlvm/m/ProvedCall.scala:287` | `proved::check_statement`, `rs/jlvm/src/proved.rs:513` | `checkStatement`, `ts/jlvm/src/proved.ts:378` |
 | Gate on `zk_jlvm_v4.json`: each statement the file's; each call's public values accepted; each of 8 fields changed in each of 8 calls refused with its exact mismatch (64); the check's order; the refusals | `lang/scala/jlvm/t/ZkJlvmVectorsSuite.scala:155`, `:208`, `:251`, `:311`, `:335` | `rs/jlvm/tests/zk_jlvm.rs:85`, `:141`, `:228`, `:270` | `ts/jlvm/test/zk-jlvm.test.ts:92`, `:102`, `:129`, `:163` |
 

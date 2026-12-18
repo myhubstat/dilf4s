@@ -18,15 +18,6 @@ use serde::{Deserialize, Serialize};
 /// The statement's canonical CBOR, which the guest commits as its public values.
 pub use dilf4s_jlvm::proved::public_values;
 
-/// The tag of the input data's digest.
-pub const INPUT_TAG: &str = "dilf4s/zk/jlvm/input/v1";
-/// The tag of one host binding's digest.
-pub const BINDING_TAG: &str = "dilf4s/zk/jlvm/binding/v1";
-/// The tag of the host bindings' digest.
-pub const BINDINGS_TAG: &str = "dilf4s/zk/jlvm/bindings/v1";
-/// The tag of a result value's digest.
-pub const RESULT_TAG: &str = "dilf4s/zk/jlvm/result/v1";
-
 /// One JLVM call, as the guest reads it (`docs/specs/zk-jlvm.md` section 1): the program's canonical form and the
 /// input data and each host binding's value, each as its canonical CBOR, and the gas limit. It runs under the latest
 /// gas schedule. [`Call::of_surface`] makes one from JSON surface texts, as `jlvm_v4.json` holds them.
