@@ -182,7 +182,7 @@ mod signing {
     use curve25519_dalek::edwards::EdwardsPoint;
     use curve25519_dalek::scalar::Scalar;
     use subtle::ConstantTimeEq;
-    use zeroize::{Zeroize, ZeroizeOnDrop};
+    use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
     use super::{Signature, VerifyingKey};
     use crate::error::{CryptoError, CryptoKeyReason, CryptoSubject, SigningScheme};
@@ -246,26 +246,27 @@ mod signing {
         Ok((sk, vk))
     }
 
-    /// The clamped secret scalar (reduced mod L, which `[s]B` cannot tell apart) and the nonce prefix.
-    pub(crate) fn expand(seed: &[u8; 32]) -> (Scalar, zeroize::Zeroizing<[u8; 32]>) {
-        let h = zeroize::Zeroizing::new(sha512(&[seed]));
-        let mut lo = zeroize::Zeroizing::new([0u8; 32]);
-        let mut prefix = zeroize::Zeroizing::new([0u8; 32]);
+    /// The clamped secret scalar (reduced mod L, which `[s]B` cannot tell apart) and the nonce prefix, each wiped when
+    /// it drops, as the hash they are cut from is.
+    pub(crate) fn expand(seed: &[u8; 32]) -> (Zeroizing<Scalar>, Zeroizing<[u8; 32]>) {
+        let h = Zeroizing::new(sha512(&[seed]));
+        let mut lo = Zeroizing::new([0u8; 32]);
+        let mut prefix = Zeroizing::new([0u8; 32]);
         let (a, b) = h.split_at(32);
         lo.copy_from_slice(a);
         prefix.copy_from_slice(b);
-        (Scalar::from_bytes_mod_order(clamp(*lo)), prefix)
+        clamp(&mut lo);
+        (Zeroizing::new(Scalar::from_bytes_mod_order(*lo)), prefix)
     }
 
-    /// RFC 8032 clamping.
-    pub(crate) fn clamp(mut bytes: [u8; 32]) -> [u8; 32] {
+    /// RFC 8032 clamping, in place: the secret half is never copied out to be clamped.
+    pub(crate) fn clamp(bytes: &mut [u8; 32]) {
         if let Some(first) = bytes.first_mut() {
             *first &= 0xf8;
         }
         if let Some(last) = bytes.last_mut() {
             *last = (*last & 0x7f) | 0x40;
         }
-        bytes
     }
 
     /// The hash a signer reduces its nonce from: SHA-512, or, in a test, one that gives zero.
@@ -275,21 +276,24 @@ mod signing {
     /// (section 5.1.6) by a secret scalar `s`, for Ed25519, Ed25519-BIP32 and the KES leaves, with `H` = `nonce_hash`
     /// (SHA-512 but in a test). A nonce of zero is refused (`InvalidKey` of reason `ZeroNonce`) before anything is
     /// multiplied: its signature, the identity as `R` and `k s` as `S`, would give the key away. No input is known to
-    /// reach it.
+    /// reach it. The nonce, and the hash it is reduced from, are wiped when signing ends.
     pub(crate) fn sign_expanded(
         nonce_hash: NonceHash,
         s: &Scalar,
         prefix: &[u8; 32],
         message: &[u8],
     ) -> Result<[u8; 64], CryptoError> {
-        let r = Scalar::from_bytes_mod_order_wide(&nonce_hash(&[prefix, message]));
-        if r == Scalar::ZERO {
+        let wide = Zeroizing::new(nonce_hash(&[prefix, message]));
+        let r = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&wide));
+        if *r == Scalar::ZERO {
             return Err(invalid_key(CryptoKeyReason::ZeroNonce));
         }
         let a = EdwardsPoint::mul_base(s).compress().to_bytes();
         let r_point = EdwardsPoint::mul_base(&r).compress().to_bytes();
         let k = Scalar::from_bytes_mod_order_wide(&sha512(&[&r_point, &a, message]));
-        Ok(join(&r_point, &(r + k * s).to_bytes()))
+        // k s is as secret as s: held, as r is, until S = r + k s is formed
+        let ks = Zeroizing::new(k * s);
+        Ok(join(&r_point, &(*r + *ks).to_bytes()))
     }
 }
 

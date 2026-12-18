@@ -43,8 +43,7 @@ use pyo3::pyclass::CompareOp;
 
 use crate::boundary::{
     Answer, At, Fail, Held, Module, Reads, at, bigint, bytes, bytes_len, call, count, each_item, i64_saturating_arg,
-    instance, is_int, items_within, py_bool, py_bytes, py_int, py_none, py_tuple, py_u64, tuple_of, u64_arg, usize_arg,
-    value,
+    instance, is_int, items_within, py_bool, py_bytes, py_int, py_none, py_tuple, py_u64, tuple_of, u64_arg, value,
 };
 use crate::core_api::as_algorithm;
 use crate::errors::Refusal;
@@ -1712,10 +1711,14 @@ fn negative<'py>(obj: &Bound<'py, PyAny>) -> Result<bool, Fail<'py>> {
 /// A BN254 scalar field element: an `int` in `[0, r)`, else `NonCanonical` with its bit length; anything but an `int`
 /// is a `TypeMismatch` (`fr`).
 fn fr<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<Fr, Fail<'py>> {
-    if !is_int(obj) {
-        return Err(place.refused(HostType::Fr));
-    }
+    fr_kind(obj, place)?;
     fr_of_int(obj, place)?.map_err(poseidon_err(obj.py()))
+}
+
+/// Whether a field element argument is of its host type (an `int`, else a `TypeMismatch`, `fr`), without reading it:
+/// for a call that checks every argument's type before it reads any as a field element.
+fn fr_kind<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<(), Fail<'py>> {
+    if is_int(obj) { Ok(()) } else { Err(place.refused(HostType::Fr)) }
 }
 
 /// An `int` (the caller has checked it is one) as a field element, or Poseidon's refusal of it: `NonCanonical`, by its
@@ -1735,7 +1738,13 @@ fn py_fr(py: Python<'_>, x: Fr) -> PyResult<Bound<'_, PyAny>> {
 /// `frsArg`): Rust refuses more by their count alone.
 fn frs_within<'py>(obj: &Bound<'py, PyAny>, place: At, max: usize) -> Result<Result<Vec<Fr>, u64>, Fail<'py>> {
     match items_within(obj, place, max)? {
-        Ok(xs) => xs.iter().enumerate().map(|(i, x)| fr(x, place.element(i))).collect::<Result<Vec<_>, _>>().map(Ok),
+        Ok(xs) => {
+            // every element's type before any is read as a field element
+            for (i, x) in xs.iter().enumerate() {
+                fr_kind(x, place.element(i))?;
+            }
+            xs.iter().enumerate().map(|(i, x)| fr(x, place.element(i))).collect::<Result<Vec<_>, _>>().map(Ok)
+        }
         Err(n) => Ok(Err(u64::try_from(n).unwrap_or(u64::MAX))),
     }
 }
@@ -1757,7 +1766,12 @@ fn poseidon_hash(inputs: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
 #[pyfunction]
 fn poseidon_compress(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = left.py();
-    call(py, || Ok(py_fr(py, poseidon::compress(fr(left, at(0))?, fr(right, at(1))?))?))
+    call(py, || {
+        // both arguments' types before either is read as a field element
+        fr_kind(left, at(0))?;
+        fr_kind(right, at(1))?;
+        Ok(py_fr(py, poseidon::compress(fr(left, at(0))?, fr(right, at(1))?))?)
+    })
 }
 
 /// A field element from 32 big-endian bytes, which must be below `r`.
@@ -1863,11 +1877,17 @@ impl PyPoseidonProof {
 #[pyfunction]
 fn poseidon_merkle_root(leaf: &Bound<'_, PyAny>, proof: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = leaf.py();
-    call(py, || Ok(py_fr(py, dilf4s_proofs::poseidon::merkle::compute_root(fr(leaf, at(0))?, pmt_of(proof, at(1))?))?))
+    call(py, || {
+        // the proof's type before the leaf is read as a field element
+        fr_kind(leaf, at(0))?;
+        let p = pmt_of(proof, at(1))?;
+        Ok(py_fr(py, dilf4s_proofs::poseidon::merkle::compute_root(fr(leaf, at(0))?, p))?)
+    })
 }
 
-/// The verifier's depth (the argument at `place`), read before the leaf, proof and root: an int (else a
-/// `TypeMismatch`, `integer`) in `1..=MAX_DEPTH`, else `Depth`, naming the int by its sign and bit length.
+/// A tree's depth (the argument at `place`): an int (else a `TypeMismatch`, `integer`) in `1..=MAX_DEPTH`, else
+/// `Depth`, naming the int by its sign and bit length. A verifier reads it once every argument's host type is checked,
+/// before the leaf, the proof's path and the root.
 fn pmt_depth<'py>(depth: &Bound<'py, PyAny>, place: At) -> Result<usize, Fail<'py>> {
     let py = depth.py();
     let d = i64_saturating_arg(depth, place)?;
@@ -1890,8 +1910,12 @@ fn poseidon_verify_inclusion(
 ) -> PyResult<Py<PyAny>> {
     let py = leaf.py();
     call(py, || {
-        // the depth, then the path's length, before the leaf or the root is read
-        let (d, p) = (pmt_depth(depth, at(3))?, pmt_of(proof, at(1))?);
+        // every argument's host type, in argument order (conformance.md section 5); then the depth, then the path's
+        // length (zk.md section 4), before the leaf or the root is read as a field element
+        fr_kind(leaf, at(0))?;
+        let p = pmt_of(proof, at(1))?;
+        fr_kind(root, at(2))?;
+        let d = pmt_depth(depth, at(3))?;
         dilf4s_proofs::poseidon::merkle::check_depth(p.depth(), d).map_err(pmt_err(py))?;
         let (l, r) = (fr(leaf, at(0))?, fr(root, at(2))?);
         Ok(py_bool(py, dilf4s_proofs::poseidon::merkle::verify_inclusion(l, p, r, d).map_err(pmt_err(py))?))
@@ -1908,25 +1932,25 @@ fn poseidon_verify_absence(
 ) -> PyResult<Py<PyAny>> {
     let py = proof.py();
     call(py, || {
-        // the depth, then the path's length, before the root is read
-        let (d, p) = (pmt_depth(depth, at(2))?, pmt_of(proof, at(0))?);
+        // every argument's host type, in argument order; then the depth, then the path's length, before the root is
+        // read as a field element
+        let p = pmt_of(proof, at(0))?;
+        fr_kind(root, at(1))?;
+        let d = pmt_depth(depth, at(2))?;
         dilf4s_proofs::poseidon::merkle::check_depth(p.depth(), d).map_err(pmt_err(py))?;
         let r = fr(root, at(1))?;
         Ok(py_bool(py, dilf4s_proofs::poseidon::merkle::verify_absence(p, r, d).map_err(pmt_err(py))?))
     })
 }
 
-/// The empty subtrees' roots, from the leaf (0) up to `depth`, at most `MAX_DEPTH`.
+/// The empty subtrees' roots, from the leaf (0) up to `depth`, a depth read as the verifiers read theirs: an int (else
+/// a `TypeMismatch`, `integer`) in `1..=MAX_DEPTH`, else `Depth`, as the TypeScript and Java SDKs refuse it. Rust's
+/// `zero_hashes` checks nothing, so the depth is checked here, before it is called.
 #[pyfunction]
 fn poseidon_zero_hashes(depth: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = depth.py();
     call(py, || {
-        let d = usize_arg(depth, at(0))?;
-        let max = dilf4s_proofs::poseidon::merkle::MAX_DEPTH;
-        if d > max {
-            let depth_bits = u64::from(usize::BITS.saturating_sub(d.leading_zeros()));
-            return Err(PoseidonMerkleError::Depth { negative: false, depth_bits }.refuse(py));
-        }
+        let d = pmt_depth(depth, at(0))?;
         let zs = dilf4s_proofs::poseidon::merkle::zero_hashes(d);
         Ok(py_tuple(py, zs.into_iter().map(|z| py_fr(py, z)).collect::<PyResult<Vec<_>>>()?)?)
     })

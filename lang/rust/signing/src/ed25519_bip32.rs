@@ -12,7 +12,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::ed25519::{NonceHash, Signature, VerifyingKey, sign_expanded};
 use crate::error::{CryptoError, CryptoKeyReason, CryptoSubject, SigningScheme};
-use crate::util::{exact, halves, invalid_key, sha512};
+use crate::util::{invalid_key, sha512, width};
 
 /// Signing key length (`kL || kR`).
 pub const SIGNING_KEY_LENGTH: usize = 64;
@@ -30,11 +30,16 @@ pub(crate) fn valid_kl(kl: &[u8; 32]) -> bool {
 }
 
 impl SigningKey {
-    /// Decodes `kL || kR`: a wrong length is `InvalidEncoding`, an unclamped `kL` is `InvalidKey`.
+    /// Decodes `kL || kR`: a wrong length is `InvalidEncoding`, an unclamped `kL` is `InvalidKey`. The halves are
+    /// copied into the key alone, which is wiped when it drops, refused or not.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        let bytes: [u8; 64] = exact(CryptoSubject::SigningKey { scheme: SigningScheme::Ed25519Bip32 }, bytes)?;
-        let (kl, kr) = halves(&bytes);
-        if valid_kl(&kl) { Ok(Self { kl, kr }) } else { Err(invalid_key(CryptoKeyReason::Ed25519Bip32Scalar)) }
+        let subject = CryptoSubject::SigningKey { scheme: SigningScheme::Ed25519Bip32 };
+        let bytes: &[u8; 64] = bytes.try_into().map_err(|_| width(subject, SIGNING_KEY_LENGTH, bytes.len()))?;
+        let mut key = Self { kl: [0; 32], kr: [0; 32] };
+        let (kl, kr) = bytes.split_at(32);
+        key.kl.copy_from_slice(kl);
+        key.kr.copy_from_slice(kr);
+        if valid_kl(&key.kl) { Ok(key) } else { Err(invalid_key(CryptoKeyReason::Ed25519Bip32Scalar)) }
     }
 
     /// A key with any `kL`, clamped or not. Only for interoperating with legacy test data whose keys are
@@ -57,8 +62,9 @@ impl SigningKey {
         &self.kr
     }
 
-    fn scalar(&self) -> Scalar {
-        Scalar::from_bytes_mod_order(self.kl)
+    /// `kL mod L`, wiped when it drops.
+    fn scalar(&self) -> zeroize::Zeroizing<Scalar> {
+        zeroize::Zeroizing::new(Scalar::from_bytes_mod_order(self.kl))
     }
 
     /// `A = [kL mod L]B`.

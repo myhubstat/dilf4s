@@ -445,6 +445,13 @@ pub(crate) fn text<'a, 'py>(
     }
 }
 
+/// Whether an argument is a `str` (else a `TypeMismatch`, `expected`, at `at`), unread: a call checks a text's type
+/// with its other arguments' and reads it ([`text`], [`name`]) once every type is checked, so a later argument of
+/// another type is refused before the text is converted.
+pub(crate) fn text_kind<'py>(obj: &Bound<'py, PyAny>, expected: HostType, at: At) -> Result<(), Fail<'py>> {
+    if obj.is_instance_of::<PyString>() { Ok(()) } else { Err(at.refused(expected)) }
+}
+
 /// A name, tag, key or path: its text with each surrogate code point replaced by U+FFFD. Every grammar these are read
 /// against refuses U+FFFD, so the refusal (and its preview: the replacement is 3 UTF-8 bytes, as Rust's preview counts
 /// an unpaired surrogate) is the one the text itself would get. Anything but a `str` is a `TypeMismatch` (`expected`:

@@ -8,9 +8,11 @@ from typing import Final
 
 import pytest
 
-from dilf4s import Err, Ok, Value, core, jlvm, proofs, signing
+from dilf4s import Err, Ok, Preview, Value, core, jlvm, proofs, signing
 from dilf4s.errors import build, canonical, decode_refusal, encode, number, render, schema_reason
+from dilf4s.errors import hash as hash_errors
 from tests.support import argument, load, mismatch, ok, untyped
+from tests.test_proofs_vectors import SMALL, Traced, in_own_tracer
 
 G: Final = bytes.fromhex("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
 """secp256k1's generator, compressed: a key and a point that decode."""
@@ -110,8 +112,8 @@ CASES: Final[list[tuple[str, Call, object]]] = [
         Err(encode.TypeMismatch(reason=argument("value", 2))),
     ),
     (
-        "content_hash_within limit before the tag",
-        lambda: core.content_hash_within("SHA-256", untyped(1), NULL, untyped("1")),
+        "content_hash_within limit",
+        lambda: core.content_hash_within("SHA-256", "a/v1", NULL, untyped("1")),
         Err(encode.TypeMismatch(reason=argument("integer", 3))),
     ),
     ("expand_message_xmd part", lambda: core.expand_message_xmd("SHA-256", untyped([1]), b"", 1), arg("bytes", 1, 0)),
@@ -237,6 +239,8 @@ CASES: Final[list[tuple[str, Call, object]]] = [
     ("jlvm.decode", lambda: jlvm.decode(untyped(1)), arg("bytes", 0)),
     ("jlvm.render", lambda: jlvm.render(untyped(1)), arg("program", 0)),
     ("jlvm.compile", lambda: jlvm.compile(untyped(1)), arg("programSource", 0)),
+    ("jlvm.compile released view", lambda: jlvm.compile(RELEASED), arg("bytes", 0)),
+    ("jlvm.evaluate released data view", lambda: jlvm.evaluate(PROGRAM, RELEASED), arg("bytes", 1)),
     ("jlvm.evaluate program", lambda: jlvm.evaluate(untyped(1), NULL), arg("givenProgram", 0)),
     ("jlvm.evaluate data", lambda: jlvm.evaluate(PROGRAM, untyped(1)), arg("givenData", 1)),
     ("jlvm.evaluate bindings", lambda: jlvm.evaluate(PROGRAM, NULL, untyped([])), arg("bindings", 2)),
@@ -535,7 +539,7 @@ CASES: Final[list[tuple[str, Call, object]]] = [
         lambda: proofs.poseidon_verify_absence(untyped(1), 0, 1),
         arg("poseidonMerkleProof", 0),
     ),
-    ("poseidon_zero_hashes", lambda: proofs.poseidon_zero_hashes(-1), arg("uint64", 0)),
+    ("poseidon_zero_hashes", lambda: proofs.poseidon_zero_hashes(untyped("1")), arg("integer", 0)),
     ("poseidon_tree_root depth", lambda: proofs.poseidon_tree_root(untyped(1.0), []), arg("integer", 0)),
     ("poseidon_tree_root entries", lambda: proofs.poseidon_tree_root(1, untyped(1)), arg("array", 1)),
     (
@@ -674,7 +678,244 @@ def test_an_argument_not_of_its_type_is_refused_by_its_type_and_place(name: str,
 
 def test_the_cases_are_exactly_these() -> None:
     assert len(CASES) == len({c[0] for c in CASES}), "each case named once"
-    assert len(CASES) == 300
+    assert len(CASES) == 302
+
+
+TAI: Final = "ECVRF-EDWARDS25519-SHA512-TAI"
+
+ORDERED: Final[list[tuple[str, Call, object]]] = [
+    # several arguments not of their types: the first, in argument order, is refused, and each argument's type is
+    # checked before any later argument is read, measured or copied
+    ("digest", lambda: core.digest(untyped(1), untyped(1)), arg("hashAlgorithm", 0)),
+    # a name that names no algorithm, or text that is no domain tag, is of its host type (`str`): resolved only once
+    # every argument's type is checked (conformance.md section 5, stage 1)
+    ("digest the data's type before the algorithm's name", lambda: core.digest("SHA-0", untyped(1)), arg("bytes", 1)),
+    (
+        "digest an unknown algorithm",
+        lambda: core.digest("SHA-0", b""),
+        Err(hash_errors.UnknownAlgorithm(name=Preview(head="SHA-0", length=5, truncated=False))),
+    ),
+    (
+        "hash_parts a part's type before the name",
+        lambda: core.hash_parts("SHA-0", [b"", untyped(1)]),
+        arg("bytes", 1, 1),
+    ),
+    (
+        "tagged_hash the message's type before the tag",
+        lambda: core.tagged_hash("SHA-256", "!", untyped(1)),
+        arg("bytes", 2),
+    ),
+    (
+        "tagged_hash the algorithm's name before the tag",
+        lambda: core.tagged_hash("SHA-0", "!", b""),
+        Err(hash_errors.UnknownAlgorithm(name=Preview(head="SHA-0", length=5, truncated=False))),
+    ),
+    (
+        "tagged_hash an invalid tag",
+        lambda: core.tagged_hash("SHA-256", "!", b""),
+        Err(hash_errors.InvalidDomainTag(tag=Preview(head="!", length=1, truncated=False))),
+    ),
+    (
+        "content_hash_within the limit's type before the tag",
+        lambda: core.content_hash_within("SHA-256", "!", NULL, untyped("1")),
+        Err(encode.TypeMismatch(reason=argument("integer", 3))),
+    ),
+    (
+        "expand_message_xmd the length's type before the name",
+        lambda: core.expand_message_xmd("SHA-0", [b""], b"dst", untyped("1")),
+        arg("uint64", 3),
+    ),
+    (
+        "digest_from_hex the text's type before the name",
+        lambda: core.digest_from_hex("SHA-0", untyped(1)),
+        arg("text", 1),
+    ),
+    ("Kes.sum the height's type before the name", lambda: signing.Kes.sum("SHA-0", untyped("1")), arg("uint32", 1)),
+    (
+        "Kes.product a height's type before the name",
+        lambda: signing.Kes.product("SHA-0", 1, untyped("1")),
+        arg("uint32", 2),
+    ),
+    ("hash_parts", lambda: core.hash_parts(untyped(1), untyped(1)), arg("hashAlgorithm", 0)),
+    ("tagged_hash", lambda: core.tagged_hash(untyped(1), untyped(1), untyped(1)), arg("hashAlgorithm", 0)),
+    (
+        "tagged_hash tag before message",
+        lambda: core.tagged_hash("SHA-256", untyped(1), untyped(1)),
+        arg("domainTag", 1),
+    ),
+    ("content_hash", lambda: core.content_hash(untyped(1), untyped(1), untyped(1)), arg("hashAlgorithm", 0)),
+    (
+        "content_hash tag before value",
+        lambda: core.content_hash("SHA-256", untyped(1), untyped(1)),
+        arg("domainTag", 1),
+    ),
+    (
+        "content_hash_within",
+        lambda: core.content_hash_within(untyped(1), untyped(1), untyped(1), untyped("1")),
+        arg("hashAlgorithm", 0),
+    ),
+    (
+        "content_hash_within tag before value and limit",
+        lambda: core.content_hash_within("SHA-256", untyped(1), untyped(1), untyped("1")),
+        arg("domainTag", 1),
+    ),
+    (
+        "content_hash_within value before limit",
+        lambda: core.content_hash_within("SHA-256", "a/v1", untyped(1), untyped("1")),
+        Err(encode.TypeMismatch(reason=argument("value", 2))),
+    ),
+    (
+        "expand_message_xmd",
+        lambda: core.expand_message_xmd(untyped(1), untyped(1), untyped(1), untyped("1")),
+        arg("hashAlgorithm", 0),
+    ),
+    (
+        "expand_message_xmd message before dst and length",
+        lambda: core.expand_message_xmd("SHA-256", untyped(1), untyped(1), untyped("1")),
+        arg("array", 1),
+    ),
+    ("digest_from_hex", lambda: core.digest_from_hex(untyped(1), untyped(1)), arg("hashAlgorithm", 0)),
+    ("SigningKey.from_seed", lambda: signing.SigningKey.from_seed(untyped(1), untyped(1)), arg("signingScheme", 0)),
+    (
+        "SigningKey.from_seed an unknown scheme before the seed",
+        lambda: signing.SigningKey.from_seed(untyped("Ed25519x"), untyped(1)),
+        arg("signingScheme", 0),
+    ),
+    ("SigningKey.from_bytes", lambda: signing.SigningKey.from_bytes(untyped(1), untyped(1)), arg("signingScheme", 0)),
+    (
+        "SigningKey.from_bytes scheme before a released view",
+        lambda: signing.SigningKey.from_bytes(untyped(1), RELEASED),
+        arg("signingScheme", 0),
+    ),
+    ("VrfSigningKey.from_seed", lambda: signing.VrfSigningKey.from_seed(untyped(1), untyped(1)), arg("vrfSuite", 0)),
+    ("VrfSigningKey.from_bytes", lambda: signing.VrfSigningKey.from_bytes(untyped(1), untyped(1)), arg("vrfSuite", 0)),
+    ("vrf_verify", lambda: signing.vrf_verify(untyped(1), untyped(1), untyped(1), untyped(1)), arg("vrfSuite", 0)),
+    (
+        "vrf_verify key before alpha and proof",
+        lambda: signing.vrf_verify(TAI, untyped(1), untyped(1), untyped(1)),
+        arg("bytes", 1),
+    ),
+    (
+        "vrf_verify every type before a width",
+        lambda: signing.vrf_verify(TAI, bytearray(31), untyped(1), bytearray(79)),
+        arg("bytes", 2),
+    ),
+    ("sigma_verify", lambda: signing.sigma_verify(untyped(1), untyped(1), untyped(1)), arg("sigmaProposition", 0)),
+    ("sigma_verify proof before message", lambda: signing.sigma_verify(LEAF, untyped(1), untyped(1)), arg("bytes", 1)),
+    (
+        "poseidon_verify_inclusion",
+        lambda: proofs.poseidon_verify_inclusion(untyped("0"), untyped(1), untyped("0"), untyped("1")),
+        arg("fr", 0),
+    ),
+    (
+        "poseidon_verify_inclusion proof before root and depth",
+        lambda: proofs.poseidon_verify_inclusion(0, untyped(1), untyped("0"), untyped("1")),
+        arg("poseidonMerkleProof", 1),
+    ),
+    (
+        "poseidon_verify_inclusion root before the depth's range",
+        lambda: proofs.poseidon_verify_inclusion(0, PMT, untyped("0"), 0),
+        arg("fr", 2),
+    ),
+    (
+        "poseidon_verify_absence",
+        lambda: proofs.poseidon_verify_absence(untyped(1), untyped("0"), untyped("1")),
+        arg("poseidonMerkleProof", 0),
+    ),
+    (
+        "poseidon_verify_absence root before the depth's range",
+        lambda: proofs.poseidon_verify_absence(PMT, untyped("0"), 0),
+        arg("fr", 1),
+    ),
+    (
+        "Replica.restore",
+        lambda: proofs.Replica.restore(untyped(1), untyped(1), untyped(1), untyped("1"), untyped("1")),
+        arg("versionedTrie", 0),
+    ),
+    (
+        "Replica.restore trusted before chunks and budget",
+        lambda: proofs.Replica.restore(VT, untyped(1), untyped(1), 2**53, -1),
+        arg("versionedHead", 1),
+    ),
+    (
+        "Replica.restore chunks before the budget",
+        lambda: proofs.Replica.restore(VT, HEAD, untyped(1), 2**53, -1),
+        arg("iterable", 2),
+    ),
+    (
+        "jlvm.evaluate a released program view before the data's type",
+        lambda: jlvm.evaluate(RELEASED, untyped(1)),
+        arg("bytes", 0),
+    ),
+    ("jlvm.compile a program's limit of its type", lambda: jlvm.compile(PROGRAM, untyped("1")), arg("integer", 1)),
+    ("jlvm.compile the source's type first", lambda: jlvm.compile(untyped(1), untyped("1")), arg("programSource", 0)),
+    ("poseidon_compress both types first", lambda: proofs.poseidon_compress(-1, untyped("0")), arg("fr", 1)),
+    ("poseidon_hash every input's type first", lambda: proofs.poseidon_hash([-1, untyped("0")]), arg("fr", 0, 1)),
+    (
+        "poseidon_merkle_root the proof's type first",
+        lambda: proofs.poseidon_merkle_root(-1, untyped(1)),
+        arg("poseidonMerkleProof", 1),
+    ),
+    (
+        "mnemonic_to_entropy the list's type before the phrase's text",
+        lambda: signing.mnemonic_to_entropy("\ud800", untyped(1)),
+        arg("wordList", 1),
+    ),
+    (
+        "mnemonic_to_seed the passphrase's type before the phrase's text",
+        lambda: signing.mnemonic_to_seed("\ud800", untyped(1)),
+        arg("text", 1),
+    ),
+    (
+        "mnemonic_to_seed the list's type before the phrase's text",
+        lambda: signing.mnemonic_to_seed("\ud800", None, untyped(1)),
+        arg("wordList", 2),
+    ),
+    (
+        "Replica.restore the chunks' type before the head's version",
+        lambda: proofs.Replica.restore(VT, proofs.VersionedHead(-1, R32, R32), untyped(1), 1, 1),
+        arg("iterable", 2),
+    ),
+    (
+        "Replica.restore the items' limit before the bytes'",
+        lambda: proofs.Replica.restore(VT, HEAD, [], 2**53, -1),
+        arg("safeSize", 3),
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "call", "expected"), ORDERED, ids=[c[0] for c in ORDERED])
+def test_arguments_not_of_their_types_are_refused_in_argument_order(name: str, call: Call, expected: object) -> None:
+    assert call() == expected, name
+
+
+def test_the_ordered_cases_are_exactly_these() -> None:
+    assert len(ORDERED) == len({c[0] for c in ORDERED}), "each case named once"
+    assert len(ORDERED) == 53
+
+
+def test_a_text_is_read_only_past_every_argument_type() -> None:
+    in_own_tracer(a_text_is_read_only_past_every_argument_type)
+
+
+def a_text_is_read_only_past_every_argument_type() -> None:
+    """An algorithm's name, a domain tag, a mnemonic and a passphrase are checked as a `str` with the other arguments,
+    and read (their UTF-8 made) only once every argument's type is checked: a later argument of another type is refused
+    with nothing read. Each call is given a text of its own, which nothing has read before."""
+    name, tag, parts, phrase, passphrase, first = ("\u00e9" * (1 << 18) + c for c in "abcdef")
+    with Traced() as traced:
+        assert core.digest(name, untyped(None)) == arg("bytes", 1), "digest"
+        assert traced.step() < SMALL, "digest: the name unread"
+        assert core.tagged_hash("SHA-256", tag, untyped(None)) == arg("bytes", 2), "tagged_hash"
+        assert traced.step() < SMALL, "tagged_hash: the tag unread"
+        assert core.hash_parts(parts, [untyped(None)]) == arg("bytes", 1, 0), "hash_parts"
+        assert traced.step() < SMALL, "hash_parts: the name unread"
+        assert signing.mnemonic_to_entropy(phrase, untyped(1)) == arg("wordList", 1), "mnemonic_to_entropy"
+        assert traced.step() < SMALL, "mnemonic_to_entropy: the phrase unread"
+        assert signing.mnemonic_to_seed(PHRASE, passphrase, untyped(1)) == arg("wordList", 2), "mnemonic_to_seed"
+        assert traced.step() < SMALL, "mnemonic_to_seed: the passphrase unread"
+        assert signing.mnemonic_to_seed(first, untyped(1)) == arg("text", 1), "mnemonic_to_seed, the passphrase's type"
+        assert traced.step() < SMALL, "mnemonic_to_seed: the phrase unread"
 
 
 def test_any_int_is_a_byte_limit() -> None:

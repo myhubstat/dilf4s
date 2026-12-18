@@ -1049,20 +1049,31 @@ def test_poseidon_verifier_depth_binds_the_proof() -> None:
     assert err(poseidon_verify_absence(full, root, -1), "negative") == pmt_errors.Depth(negative=True, depth_bits=1)
     assert err(poseidon_verify_absence(full, root, -256), "-2**8") == pmt_errors.Depth(negative=True, depth_bits=9)
     assert err(poseidon_verify_absence(full, root, 2**100), "wide") == pmt_errors.Depth(negative=False, depth_bits=101)
-    # the zero hashes' depth, a uint64, by its bit length too, never saturated at 2**63 - 1
+    # the zero hashes' depth, read as the verifiers read theirs (as TypeScript and Java read it): 0 and a negative
+    # depth are refused too, and a wide one by its bit length, never saturated at 2**63 - 1
+    assert err(poseidon_zero_hashes(0), "zeros 0") == pmt_errors.Depth(negative=False, depth_bits=0)
+    assert err(poseidon_zero_hashes(-1), "zeros -1") == pmt_errors.Depth(negative=True, depth_bits=1)
+    assert err(poseidon_zero_hashes(-(2**100)), "zeros -2**100") == pmt_errors.Depth(negative=True, depth_bits=101)
     assert err(poseidon_zero_hashes(257), "zeros 257") == pmt_errors.Depth(negative=False, depth_bits=9)
     assert err(poseidon_zero_hashes(2**63), "zeros 2**63") == pmt_errors.Depth(negative=False, depth_bits=64)
+    assert poseidon_zero_hashes(untyped(1.0)) == mismatch(argument("integer", 0)), "the zero hashes' depth: an int"
+    assert ok(poseidon_zero_hashes(1), "zeros 1") == (0, ok(poseidon_compress(0, 0), "zero_1")), "the least depth"
     assert err(poseidon_verify_absence(full, root, -(2**100)), "wide") == pmt_errors.Depth(
         negative=True, depth_bits=101
     )
     assert poseidon_verify_absence(full, root, untyped("2")) == mismatch(argument("integer", 2)), "the depth: an int"
     assert poseidon_verify_inclusion(0, full, root, untyped(2.0)) == mismatch(argument("integer", 3)), "nor a float"
-    # the depth is checked before the leaf, the proof or the root is read
+    # every argument's host type first, in argument order (conformance.md section 5), then the depth's range, before
+    # the path's length, and before the leaf or the root is read as a field element
     not_a_proof = untyped("a proof")
-    assert err(poseidon_verify_inclusion(FR_MODULUS, not_a_proof, FR_MODULUS, 0), "first") == pmt_errors.Depth(
+    assert poseidon_verify_inclusion(FR_MODULUS, not_a_proof, FR_MODULUS, 0) == mismatch(
+        argument("poseidonMerkleProof", 1)
+    ), "the proof's type before the depth's range"
+    assert poseidon_verify_absence(not_a_proof, FR_MODULUS, 257) == mismatch(argument("poseidonMerkleProof", 0))
+    assert err(poseidon_verify_inclusion(FR_MODULUS, short, FR_MODULUS, 0), "the depth") == pmt_errors.Depth(
         negative=False, depth_bits=0
     )
-    assert err(poseidon_verify_absence(not_a_proof, FR_MODULUS, 257), "first") == pmt_errors.Depth(
+    assert err(poseidon_verify_absence(short, FR_MODULUS, 257), "the depth") == pmt_errors.Depth(
         negative=False, depth_bits=9
     )
     # the path's length comes before the leaf and the root are read
@@ -1479,10 +1490,10 @@ def in_own_tracer(check: Callable[[], None]) -> None:
 
 
 def in_fresh_interpreter(check: Callable[[], None]) -> None:
-    """Runs `check`, a function of this module, in a fresh interpreter that does not trace (`PYTHONTRACEMALLOC` unset):
+    """Runs `check`, a module-level function of a test module, in a fresh interpreter that does not trace (`PYTHONTRACEMALLOC` unset):
     it must pass there, and this process's tracer, if any, and its peak stay as they were."""
     env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
-    code = f"from tests.test_proofs_vectors import {check.__name__}; {check.__name__}()"
+    code = f"from {check.__module__} import {check.__name__}; {check.__name__}()"
     run = subprocess.run([sys.executable, "-c", code], cwd=PACKAGE, env=env, capture_output=True, check=False)  # noqa: S603
     assert run.returncode == 0, f"{check.__name__} in its own interpreter ({run.returncode}): {run.stderr[-800:]!r}"
 

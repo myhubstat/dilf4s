@@ -12,7 +12,7 @@ use pyo3::prelude::*;
 
 use crate::boundary::{
     Answer, At, Fail, Reads, at, byte_limit_arg, bytes, bytes_len, call, items, items_within, json_text, name,
-    py_bytes, py_str, py_tuple, py_u64, text, u32_arg, u64_arg, usize_arg, value as as_value,
+    py_bytes, py_str, py_tuple, py_u64, text, text_kind, u32_arg, u64_arg, usize_arg, value as as_value,
 };
 use crate::errors::{Refusal, preview};
 use crate::value::py_value;
@@ -172,16 +172,32 @@ fn algorithm_as<'py>(obj: &Bound<'py, PyAny>, expected: HostType, place: At) -> 
     HashAlgorithm::from_name(&n).map_err(|e| e.refuse(py))
 }
 
-/// A hash algorithm argument at `place`, as [`algorithm_as`] reads one.
+/// A hash algorithm argument at `place`, as [`algorithm_as`] reads one: for a call whose only argument it is, or whose
+/// last; a call with arguments after it reads it as an [`AlgorithmName`].
 pub(crate) fn as_algorithm<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<HashAlgorithm, Fail<'py>> {
     algorithm_as(obj, HostType::HashAlgorithm, place)
 }
 
-/// A domain tag read as `expected`, as [`algorithm_as`] reads an algorithm.
+/// A hash algorithm argument checked by its host type alone (`hashAlgorithm`, a `str`), unread: its name is read and
+/// resolved only once the call has checked every argument's type (`conformance.md` section 5: an SDK's host types
+/// before stage 1, where a mode such as an algorithm is read), `UnknownAlgorithm` for a name that names none.
+pub(crate) struct AlgorithmName<'a, 'py>(&'a Bound<'py, PyAny>, At);
+
+impl<'a, 'py> AlgorithmName<'a, 'py> {
+    pub(crate) fn read(obj: &'a Bound<'py, PyAny>, place: At) -> Result<Self, Fail<'py>> {
+        text_kind(obj, HostType::HashAlgorithm, place).map(|()| Self(obj, place))
+    }
+
+    pub(crate) fn resolve(&self) -> Result<HashAlgorithm, Fail<'py>> {
+        as_algorithm(self.0, self.1)
+    }
+}
+
+/// A domain tag read as `expected`, as [`algorithm_as`] reads an algorithm: a call with arguments after it checks its
+/// type ([`text_kind`]) with theirs, and reads it once every argument's type is checked.
 fn tag_as<'py>(obj: &Bound<'py, PyAny>, expected: HostType, place: At) -> Result<DomainTag, Fail<'py>> {
     let py = obj.py();
-    let n = name(obj, expected, place)?;
-    DomainTag::new(&n).map_err(|e| e.refuse(py))
+    DomainTag::new(&name(obj, expected, place)?).map_err(|e| e.refuse(py))
 }
 
 /// The algorithm's name, if it names one.
@@ -216,8 +232,11 @@ fn hash_sizes(name: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
 fn digest(algorithm: &Bound<'_, PyAny>, data: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = data.py();
     call(py, || {
+        // every argument's type before the algorithm's name is resolved, and measured before it is copied
+        let n = AlgorithmName::read(algorithm, at(0))?;
+        bytes_len(data, at(1))?;
+        let a = n.resolve()?;
         let d = bytes(data, at(1))?;
-        let a = as_algorithm(algorithm, at(0))?;
         Ok(py_bytes(py, &a.digest(&d)))
     })
 }
@@ -227,12 +246,16 @@ fn digest(algorithm: &Bound<'_, PyAny>, data: &Bound<'_, PyAny>) -> PyResult<Py<
 fn hash_parts(algorithm: &Bound<'_, PyAny>, parts: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = parts.py();
     call(py, || {
+        let n = AlgorithmName::read(algorithm, at(0))?;
         let objs = items(parts, at(1))?;
+        for (i, o) in objs.iter().enumerate() {
+            bytes_len(o, at(1).element(i))?;
+        }
+        let a = n.resolve()?;
         // read once each: a shared buffer once in all
         let mut reads = Reads::default();
         let held =
             objs.iter().enumerate().map(|(i, o)| reads.read(o, at(1).element(i))).collect::<Result<Vec<_>, _>>()?;
-        let a = as_algorithm(algorithm, at(0))?;
         let slices: Vec<&[u8]> = held.iter().map(|h| reads.get(h)).collect();
         Ok(py_bytes(py, &a.hash_parts(&slices)))
     })
@@ -247,9 +270,11 @@ fn tagged_hash(
 ) -> PyResult<Py<PyAny>> {
     let py = message.py();
     call(py, || {
+        let n = AlgorithmName::read(algorithm, at(0))?;
+        text_kind(tag, HostType::DomainTag, at(1))?;
+        bytes_len(message, at(2))?;
+        let (a, t) = (n.resolve()?, tag_as(tag, HostType::DomainTag, at(1))?);
         let m = bytes(message, at(2))?;
-        let a = as_algorithm(algorithm, at(0))?;
-        let t = tag_as(tag, HostType::DomainTag, at(1))?;
         Ok(py_bytes(py, &a.tagged_hash(&t, &m)))
     })
 }
@@ -259,9 +284,10 @@ fn tagged_hash(
 fn content_hash(algorithm: &Bound<'_, PyAny>, tag: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = value.py();
     call(py, || {
+        let n = AlgorithmName::read(algorithm, at(0))?;
+        text_kind(tag, HostType::DomainTag, at(1))?;
         let v = encoded_value(value, at(2))?;
-        let a = as_algorithm(algorithm, at(0))?;
-        let t = tag_as(tag, HostType::DomainTag, at(1))?;
+        let (a, t) = (n.resolve()?, tag_as(tag, HostType::DomainTag, at(1))?);
         let h = if v.weight() > DETACH_WEIGHT { py.detach(|| a.content_hash(&t, &v)) } else { a.content_hash(&t, &v) };
         Ok(py_bytes(py, &h.map_err(|e| EncodeError::from(e).refuse(py))?))
     })
@@ -278,13 +304,15 @@ fn content_hash_within(
 ) -> PyResult<Py<PyAny>> {
     let py = value.py();
     call(py, || {
-        // the value as content_hash reads it, then the limit, then the algorithm and the tag: the value or the limit not
-        // of its type is the `encode` family's `TypeMismatch`, as for an encoding within a limit
+        // every argument's type in argument order, then the algorithm's name and the tag, as content_hash reads them;
+        // the value or the limit not of its type is the `encode` family's `TypeMismatch`, as for an encoding within a
+        // limit
+        let n = AlgorithmName::read(algorithm, at(0))?;
+        text_kind(tag, HostType::DomainTag, at(1))?;
         let v = encoded_value(value, at(2))?;
         let max =
             limit(max_bytes, at(3)).map_err(|f| f.mismatch_as(py, |reason| EncodeError::TypeMismatch { reason }))?;
-        let a = as_algorithm(algorithm, at(0))?;
-        let t = tag_as(tag, HostType::DomainTag, at(1))?;
+        let (a, t) = (n.resolve()?, tag_as(tag, HostType::DomainTag, at(1))?);
         let h = py.detach(|| a.content_hash_within(&t, &v, max));
         Ok(py_bytes(py, &h.map_err(|e| EncodeError::from(e).refuse(py))?))
     })
@@ -300,14 +328,19 @@ fn expand_message_xmd(
 ) -> PyResult<Py<PyAny>> {
     let py = dst.py();
     call(py, || {
+        let named = AlgorithmName::read(algorithm, at(0))?;
         let objs = items(message, at(1))?;
+        for (i, o) in objs.iter().enumerate() {
+            bytes_len(o, at(1).element(i))?;
+        }
+        bytes_len(dst, at(2))?;
+        // a length past usize is past every limit, so it is refused as such
+        let n = usize::try_from(u64_arg(length, at(3))?).unwrap_or(usize::MAX);
+        let a = named.resolve()?;
         let mut reads = Reads::default();
         let held =
             objs.iter().enumerate().map(|(i, o)| reads.read(o, at(1).element(i))).collect::<Result<Vec<_>, _>>()?;
         let d = bytes(dst, at(2))?;
-        // a length past usize is past every limit, so it is refused as such
-        let n = usize::try_from(u64_arg(length, at(3))?).unwrap_or(usize::MAX);
-        let a = as_algorithm(algorithm, at(0))?;
         let slices: Vec<&[u8]> = held.iter().map(|h| reads.get(h)).collect();
         Ok(py_bytes(py, &a.expand_message_xmd(&slices, &d, n).map_err(|e: HashError| e.refuse(py))?))
     })
@@ -318,9 +351,9 @@ fn expand_message_xmd(
 fn digest_from_hex(algorithm: &Bound<'_, PyAny>, text: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let py = text.py();
     call(py, || {
+        let n = AlgorithmName::read(algorithm, at(0))?;
         let t = name(text, HostType::Text, at(1))?;
-        let a = as_algorithm(algorithm, at(0))?;
-        Ok(py_bytes(py, &a.digest_from_hex(&t).map_err(|e| e.refuse(py))?))
+        Ok(py_bytes(py, &n.resolve()?.digest_from_hex(&t).map_err(|e| e.refuse(py))?))
     })
 }
 

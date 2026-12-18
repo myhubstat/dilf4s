@@ -1,7 +1,9 @@
 """Reading shared/vectors, and unwrapping results with a message that says what was expected."""
 
 import dataclasses
+import importlib
 import json
+import os
 import re
 import types
 import typing
@@ -10,6 +12,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final, Literal, TypeGuard, assert_never, final
+
+import pytest
 
 from dilf4s import Err, Ok, Preview, Result
 from dilf4s.core import Buffer, Value, build_value
@@ -101,6 +105,41 @@ def mismatch(reason: schema_reason.SchemaReason) -> Err[canonical.TypeMismatch]:
 def untyped(x: object) -> Any:
     """`x`, typed as anything: an argument of the wrong type, passed on purpose."""
     return x
+
+
+def buffers(b: bytes) -> tuple[tuple[str, Buffer], ...]:
+    """`b` as every mutable buffer the SDK reads alike: a `bytearray`, a `memoryview` of one, a view at an offset, a
+    strided view, a view of rows every other one of which it skips, and, for a length that is a multiple of 4, a view
+    of 32-bit words, contiguous, strided and in rows."""
+    spread = bytearray(len(b) * 2)
+    spread[::2] = b
+    views: list[tuple[str, Buffer]] = [
+        ("a bytearray", bytearray(b)),
+        ("a memoryview of a bytearray", memoryview(bytearray(b))),
+        ("a memoryview at an offset", memoryview(b"x" + b)[1:]),
+        ("a strided memoryview", memoryview(spread)[::2]),
+    ]
+    if b:
+        width = 4 if len(b) % 4 == 0 else 1
+        rows = bytearray().join(b[i : i + width] + b"\xff" * width for i in range(0, len(b), width))
+        views.append(("a memoryview of every other row", memoryview(rows).cast("B", (2 * len(b) // width, width))[::2]))
+    if len(b) % 4 == 0:
+        words = bytearray(len(b) * 2)
+        for i in range(0, len(b), 4):
+            words[2 * i : 2 * i + 4] = b[i : i + 4]
+        views.append(("a memoryview of 32-bit words", memoryview(bytearray(b)).cast("I")))
+        views.append(("a strided memoryview of 32-bit words", memoryview(words).cast("I")[::2]))
+        views.append(("every other row of 32-bit words", memoryview(words).cast("I", (len(b) // 2, 1))[::2]))
+    return tuple(views)
+
+
+def cpython_test_buffer() -> types.ModuleType:
+    """CPython's `_testbuffer`, whose `ndarray` exports layouts no Python object can (indirect items, indirect rows, any
+    strides). Required in CI, where both interpreters ship it; an interpreter whose distribution packages CPython's test
+    modules apart (Fedora's `python3-test`, say) skips, by name, the tests that use it, and only there."""
+    if os.environ.get("CI") != "true":
+        pytest.importorskip("_testbuffer", reason="CPython's test modules are not installed")
+    return importlib.import_module("_testbuffer")
 
 
 def is_scheme(name: str) -> TypeGuard[Scheme]:

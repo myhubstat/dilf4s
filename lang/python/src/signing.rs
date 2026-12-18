@@ -12,7 +12,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use dilf4s_core::error::HostType;
-use dilf4s_core::hash::HashAlgorithm;
 use dilf4s_signing::error::SigmaPropositionReason;
 use dilf4s_signing::kes::{CardanoKey, CardanoSumKes, KesProduct, KesRefusal, KesSum, ProductKey, SumKey};
 use dilf4s_signing::keys::path::{ChildIndex, HARDENED_OFFSET};
@@ -26,18 +25,19 @@ use dilf4s_signing::{
     MnemonicReason, PassphraseReason, SchemeId, SigmaError, SigningScheme, VrfError, WordListReason, bls, ecdsa,
     ecrecover, ed25519, ed25519_bip32, ristretto255, schnorr,
 };
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::{Element, PyBuffer, PyUntypedBuffer};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
-use pyo3::types::{PyByteArray, PyBytes, PyList, PyString, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyList, PyMemoryView, PySlice, PyString, PyTuple};
 use unicode_normalization::UnicodeNormalization as _;
 use zeroize::Zeroizing;
 
 use crate::boundary::{
     Answer, At, Fail, Held, Reads, at, bytes, bytes_len, call, count, i64_arg, is_int, items, name, py_bool, py_bytes,
-    py_none, py_str, py_tuple, py_u64, receiver, text, tuple_of, u32_arg, usize_arg, value,
+    py_none, py_str, py_tuple, py_u64, receiver, text, text_kind, tuple_of, u32_arg, usize_arg, value,
 };
-use crate::core_api::as_algorithm;
+use crate::core_api::AlgorithmName;
 use crate::errors::Refusal;
 use crate::value::PyValue;
 
@@ -401,8 +401,9 @@ impl Secret {
         })
     }
 
-    fn to_bytes(&self) -> Vec<u8> {
-        match self {
+    /// The secret key's encoding, in storage wiped when it drops (each scheme's own encoding is wiped too).
+    fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(match self {
             Self::Ed25519(k) => k.as_bytes().to_vec(),
             Self::Ed25519Bip32(k) => k.to_bytes().to_vec(),
             Self::P256(k) => k.to_bytes().to_vec(),
@@ -411,7 +412,7 @@ impl Secret {
             Self::Tagged(k) => k.as_bytes().to_vec(),
             Self::Ristretto(k) => k.to_bytes().to_vec(),
             Self::Bls(k) => k.as_bytes().to_vec(),
-        }
+        })
     }
 
     const fn randomised(&self) -> bool {
@@ -429,10 +430,11 @@ fn signer<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<SigningScheme, Fail
         .ok_or_else(|| place.refused(HostType::SigningScheme))
 }
 
-fn secret_of<'py>(scheme_name: &Bound<'py, PyAny>, key: &[u8], from_seed: bool) -> Result<Secret, Fail<'py>> {
-    let py = scheme_name.py();
+/// The key of a seed (`from_seed`) or of its encoding, for a scheme already read: the caller checks the scheme's
+/// argument before the secret's, in argument order.
+fn secret_of<'py>(py: Python<'py>, scheme: SigningScheme, key: &[u8], from_seed: bool) -> Result<Secret, Fail<'py>> {
     let e = crypto(py);
-    Ok(match (signer(scheme_name, at(0))?, from_seed) {
+    Ok(match (scheme, from_seed) {
         (SigningScheme::Ed25519, true) => Secret::Ed25519(ed25519::from_seed(key).map_err(e)?.0),
         (SigningScheme::Ed25519, false) => Secret::Ed25519(ed25519::SigningKey::from_bytes(key).map_err(e)?),
         (SigningScheme::Ed25519Bip32, _) => {
@@ -507,33 +509,36 @@ fn bip340_message(m: &[u8]) -> Result<[u8; 32], CryptoError> {
 #[pymethods]
 impl PySigningKey {
     /// The key a scheme derives from a seed (`signing.md` section 1.7): Ed25519's and the Schnorr schemes' 32-byte
-    /// seed, ECDSA's scalar, BLS's `KeyGen`.
+    /// seed, ECDSA's scalar, BLS's `KeyGen`. The scheme is checked first, then the seed; a seed given as a mutable
+    /// buffer is copied into storage wiped when the call ends.
     #[staticmethod]
     fn from_seed(scheme_name: &Bound<'_, PyAny>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = seed.py();
         call(py, || {
-            let s = bytes(seed, at(1))?;
-            Ok(py_signing_key(py, secret_of(scheme_name, &s, true)?)?)
+            let scheme = signer(scheme_name, at(0))?;
+            let s = SecretArg::read(seed, at(1))?;
+            Ok(py_signing_key(py, secret_of(py, scheme, &s, true)?)?)
         })
     }
 
     /// The key of its encoding: a wrong length is `InvalidEncoding`, an out-of-range scalar (or an unclamped Ed25519-BIP32
-    /// `kL`) `InvalidKey`.
+    /// `kL`) `InvalidKey`. The scheme is checked first, then the key, read as [`Self::from_seed`] reads its seed.
     #[staticmethod]
     fn from_bytes(scheme_name: &Bound<'_, PyAny>, key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = key.py();
         call(py, || {
-            let k = bytes(key, at(1))?;
-            Ok(py_signing_key(py, secret_of(scheme_name, &k, false)?)?)
+            let scheme = signer(scheme_name, at(0))?;
+            let k = SecretArg::read(key, at(1))?;
+            Ok(py_signing_key(py, secret_of(py, scheme, &k, false)?)?)
         })
     }
 
-    /// BLS `derive_master_SK` (EIP-2333) of a seed of at least 32 bytes.
+    /// BLS `derive_master_SK` (EIP-2333) of a seed of at least 32 bytes, read as [`Self::from_seed`] reads its seed.
     #[staticmethod]
     fn bls_derive_master(seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = seed.py();
         call(py, || {
-            let s = bytes(seed, at(0))?;
+            let s = SecretArg::read(seed, at(0))?;
             Ok(py_signing_key(py, Secret::Bls(bls::derive_master_sk(&s).map_err(crypto(py))?))?)
         })
     }
@@ -549,7 +554,7 @@ impl PySigningKey {
         call(py, || Ok(py_bytes(py, &self.0.verifying_key().map_err(crypto(py))?)))
     }
 
-    /// The secret key's bytes: a copy Python holds, which it cannot zeroize.
+    /// The secret key's bytes: a copy Python holds, which it cannot zeroize (the binding's own copy is wiped).
     fn to_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
         py_bytes(py, &self.0.to_bytes())
     }
@@ -585,13 +590,14 @@ impl PySigningKey {
                 width(randomness_subject(&self.0), n).map_err(crypto(py))?;
             }
             let m = bytes(message, at(0))?;
-            let a: [u8; 32] = match given {
+            // the randomness, as secret as the nonce it seeds: a mutable buffer's copy, and the 32 bytes, are wiped
+            let a: Zeroizing<[u8; 32]> = Zeroizing::new(match given {
                 Some((r, _)) => {
-                    randomness_of(&self.0, &bytes(r, at(1)).map_err(|f| f.refused_as(at(1), HostType::Randomness))?)
-                        .map_err(crypto(py))?
+                    let r = SecretArg::read(r, at(1)).map_err(|f| f.refused_as(at(1), HostType::Randomness))?;
+                    randomness_of(&self.0, &r).map_err(crypto(py))?
                 }
                 None => [0; 32],
-            };
+            });
             let e = crypto(py);
             let sig: Vec<u8> = match &self.0 {
                 Secret::Ed25519(k) => k.sign(&m).map_err(e)?.as_bytes().to_vec(),
@@ -841,19 +847,20 @@ fn word_list<'py>(obj: Option<&Bound<'py, PyAny>>, place: At) -> Result<Option<b
 fn mnemonic_from_entropy(entropy: &Bound<'_, PyAny>, words: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
     let py = entropy.py();
     call(py, || {
-        let e = bytes(entropy, at(0))?;
+        let e = SecretArg::read(entropy, at(0))?;
         let list = word_list(words, at(1))?.unwrap_or_else(bip39::WordList::english);
         Ok(py_str(py, &bip39::to_mnemonic(&e, &list).map_err(key_error(py))?.phrase()))
     })
 }
 
-/// A mnemonic's text, exactly as given: one holding a surrogate code point is no phrase of any word list (whose words
-/// are Rust text), refused as `InvalidMnemonic`, never repaired into another phrase.
-fn phrase<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<String, Fail<'py>> {
-    let py = obj.py();
+/// A mnemonic's text, exactly as given (read by [`text`] once every argument's type is checked, `None` for one holding
+/// a surrogate code point), copied into storage wiped when it drops: one holding a surrogate is no phrase of any word list
+/// (whose words are Rust text), refused as `InvalidMnemonic` once every argument's type is checked, never repaired into
+/// another phrase.
+fn phrase<'py>(py: Python<'py>, given: Option<&str>) -> Result<Zeroizing<String>, Fail<'py>> {
     // a lone surrogate is a code point Unicode 15.0 does not assign (signing.md section 2.1)
     let refused = || KeyError::InvalidMnemonic { reason: MnemonicReason::UnassignedCodePoint }.refuse(py);
-    text(obj, HostType::Text, place)?.map(String::from).ok_or_else(refused)
+    given.map(|t| Zeroizing::new(String::from(t))).ok_or_else(refused)
 }
 
 /// The entropy a BIP-39 mnemonic encodes, its checksum checked.
@@ -862,8 +869,10 @@ fn phrase<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<String, Fail<'py>> 
 fn mnemonic_to_entropy(mnemonic: &Bound<'_, PyAny>, words: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
     let py = mnemonic.py();
     call(py, || {
-        let p = phrase(mnemonic, at(0))?;
+        // both types first; the phrase's text read only then
+        text_kind(mnemonic, HostType::Text, at(0))?;
         let list = word_list(words, at(1))?.unwrap_or_else(bip39::WordList::english);
+        let p = phrase(py, text(mnemonic, HostType::Text, at(0))?)?;
         let (_, entropy) = bip39::to_entropy(&p, &list).map_err(key_error(py))?;
         Ok(py_bytes(py, entropy.expose()))
     })
@@ -880,15 +889,18 @@ fn mnemonic_to_seed(
 ) -> PyResult<Py<PyAny>> {
     let py = mnemonic.py();
     call(py, || {
-        let p = phrase(mnemonic, at(0))?;
-        // the passphrase's type is checked with the other arguments', its text once the phrase is accepted, as in
-        // every SDK: a lone surrogate is a code point Unicode 15.0 does not assign, so InvalidPassphrase
-        let pass = passphrase.filter(|o| !o.is_none()).map(|o| text(o, HostType::Text, at(1))).transpose()?;
+        // every argument's type first, in argument order, no text read; the phrase's text then, and the passphrase's
+        // once the phrase is accepted, as in every SDK: a lone surrogate is a code point Unicode 15.0 does not assign,
+        // so InvalidMnemonic, then InvalidPassphrase
+        text_kind(mnemonic, HostType::Text, at(0))?;
+        let passphrase = passphrase.filter(|o| !o.is_none());
+        passphrase.map(|o| text_kind(o, HostType::Text, at(1))).transpose()?;
         let list = word_list(words, at(2))?.unwrap_or_else(bip39::WordList::english);
+        let p = phrase(py, text(mnemonic, HostType::Text, at(0))?)?;
         let (m, _) = bip39::to_entropy(&p, &list).map_err(key_error(py))?;
-        let pass = match pass {
-            None => String::new(),
-            Some(Some(t)) => String::from(t),
+        let pass = match passphrase.map(|o| text(o, HostType::Text, at(1))).transpose()? {
+            None => Zeroizing::new(String::new()),
+            Some(Some(t)) => Zeroizing::new(String::from(t)),
             Some(None) => {
                 return Err(KeyError::InvalidPassphrase { reason: PassphraseReason::UnassignedCodePoint }.refuse(py));
             }
@@ -931,7 +943,8 @@ impl PyExtendedKey {
     fn slip10_master(seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = seed.py();
         call(py, || {
-            Ok(py_extended(py, Extended::Slip10(slip10::master(&bytes(seed, at(0))?).map_err(key_error(py))?))?)
+            let s = SecretArg::read(seed, at(0))?;
+            Ok(py_extended(py, Extended::Slip10(slip10::master(&s).map_err(key_error(py))?))?)
         })
     }
 
@@ -939,7 +952,10 @@ impl PyExtendedKey {
     #[staticmethod]
     fn bip32_master(seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = seed.py();
-        call(py, || Ok(py_extended(py, Extended::Bip32(bip32::master(&bytes(seed, at(0))?).map_err(key_error(py))?))?))
+        call(py, || {
+            let s = SecretArg::read(seed, at(0))?;
+            Ok(py_extended(py, Extended::Bip32(bip32::master(&s).map_err(key_error(py))?))?)
+        })
     }
 
     /// The Icarus (BIP32-Ed25519) root key: PBKDF2-HMAC-SHA512 of the passphrase's UTF-8 and the entropy, clamped.
@@ -948,14 +964,14 @@ impl PyExtendedKey {
     fn icarus_from_entropy(entropy: &Bound<'_, PyAny>, passphrase: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
         let py = entropy.py();
         call(py, || {
-            let e = bytes(entropy, at(0))?;
-            let pass = match passphrase.filter(|o| !o.is_none()) {
+            let e = SecretArg::read(entropy, at(0))?;
+            let pass = Zeroizing::new(match passphrase.filter(|o| !o.is_none()) {
                 None => String::new(),
                 // the passphrase is hashed as its UTF-8, which a lone surrogate has none of (signing.md section 2.4)
                 Some(o) => String::from(text(o, HostType::Text, at(1))?.ok_or_else(|| {
                     KeyError::InvalidPassphrase { reason: PassphraseReason::LoneSurrogate }.refuse(py)
                 })?),
-            };
+            });
             let root = py.detach(|| icarus::from_entropy(&e, &pass)).map_err(key_error(py))?;
             Ok(py_extended(py, Extended::Icarus(root))?)
         })
@@ -966,7 +982,8 @@ impl PyExtendedKey {
     fn icarus_root(secret: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = secret.py();
         call(py, || {
-            Ok(py_extended(py, Extended::Icarus(icarus::root(&bytes(secret, at(0))?).map_err(key_error(py))?))?)
+            let s = SecretArg::read(secret, at(0))?;
+            Ok(py_extended(py, Extended::Icarus(icarus::root(&s).map_err(key_error(py))?))?)
         })
     }
 
@@ -1002,12 +1019,12 @@ impl PyExtendedKey {
     /// The chain code.
     #[getter]
     fn chain_code<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
-        let cc = match &self.0 {
+        let cc = Zeroizing::new(match &self.0 {
             Extended::Slip10(k) => k.chain_code,
             Extended::Bip32(k) => k.chain_code,
             Extended::Icarus(k) => k.chain_code,
-        };
-        py_bytes(py, &cc)
+        });
+        py_bytes(py, &*cc)
     }
 
     fn __repr__(&self) -> &'static str {
@@ -1127,6 +1144,11 @@ fn vrf_verify(
     let py = key.py();
     call(py, || {
         let id = suite(suite_name, at(0))?;
+        // every argument's type, then the widths the suite refuses first, measured before a buffer is copied: a
+        // malformed call copies nothing
+        let (key_len, _, proof_len) = (bytes_len(key, at(1))?, bytes_len(alpha, at(2))?, bytes_len(proof, at(3))?);
+        id.measure(key_len, proof_len).map_err(|e: VrfError| e.refuse(py))?;
+        // one buffer passed as more than one argument is copied once
         let mut reads = Reads::default();
         let (k, a, p) = (reads.read(key, at(1))?, reads.read(alpha, at(2))?, reads.read(proof, at(3))?);
         let (k, a, p) = (reads.get(&k), reads.get(&a), reads.get(&p));
@@ -1144,10 +1166,11 @@ enum VrfSecret {
 #[pyclass(frozen, module = "dilf4s._native", name = "VrfSigningKey")]
 pub(crate) struct PyVrfSigningKey(VrfSecret);
 
-fn vrf_secret<'py>(suite_name: &Bound<'py, PyAny>, key: &[u8], from_seed: bool) -> Result<VrfSecret, Fail<'py>> {
-    let py = suite_name.py();
+/// The key of a seed (`from_seed`) or of its encoding, for a suite already read: the caller checks the suite's argument
+/// before the secret's, in argument order.
+fn vrf_secret<'py>(py: Python<'py>, id: SuiteId, key: &[u8], from_seed: bool) -> Result<VrfSecret, Fail<'py>> {
     let e = |e: VrfError| e.refuse(py);
-    Ok(match (suite(suite_name, at(0))?, from_seed) {
+    Ok(match (id, from_seed) {
         (SuiteId::Tai, true) => VrfSecret::Tai(vrf::from_seed::<vrf::Tai>(key).map_err(e)?.0),
         (SuiteId::Tai, false) => VrfSecret::Tai(vrf::SigningKey::from_bytes(key).map_err(e)?),
         (SuiteId::Ell2, true) => VrfSecret::Ell2(vrf::from_seed::<vrf::Ell2>(key).map_err(e)?.0),
@@ -1159,23 +1182,27 @@ fn vrf_secret<'py>(suite_name: &Bound<'py, PyAny>, key: &[u8], from_seed: bool) 
 
 #[pymethods]
 impl PyVrfSigningKey {
-    /// The key of a 32-byte seed.
+    /// The key of a 32-byte seed. The suite is checked first, then the seed; a seed given as a mutable buffer is copied
+    /// into storage wiped when the call ends.
     #[staticmethod]
     fn from_seed(suite_name: &Bound<'_, PyAny>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = seed.py();
         call(py, || {
-            let s = bytes(seed, at(1))?;
-            Ok(Bound::new(py, Self(vrf_secret(suite_name, &s, true)?))?.into_any())
+            let id = suite(suite_name, at(0))?;
+            let s = SecretArg::read(seed, at(1))?;
+            Ok(Bound::new(py, Self(vrf_secret(py, id, &s, true)?))?.into_any())
         })
     }
 
-    /// The suite's secret key encoding: 32 bytes for RFC 9381, `seed || pk` (64) for draft-03.
+    /// The suite's secret key encoding: 32 bytes for RFC 9381, `seed || pk` (64) for draft-03. The suite is checked
+    /// first, then the key, read as [`Self::from_seed`] reads its seed.
     #[staticmethod]
     fn from_bytes(suite_name: &Bound<'_, PyAny>, key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = key.py();
         call(py, || {
-            let k = bytes(key, at(1))?;
-            Ok(Bound::new(py, Self(vrf_secret(suite_name, &k, false)?))?.into_any())
+            let id = suite(suite_name, at(0))?;
+            let k = SecretArg::read(key, at(1))?;
+            Ok(Bound::new(py, Self(vrf_secret(py, id, &k, false)?))?.into_any())
         })
     }
 
@@ -1267,10 +1294,6 @@ fn kes_refusal<'py>(py: Python<'py>) -> impl Fn(KesRefusal) -> Fail<'py> {
     move |e| e.refuse(py)
 }
 
-fn hash_algorithm_arg<'py>(obj: &Bound<'py, PyAny>, place: At) -> Result<HashAlgorithm, Fail<'py>> {
-    as_algorithm(obj, place)
-}
-
 fn py_kes_key(py: Python<'_>, key: KesSecret) -> PyResult<Bound<'_, PyAny>> {
     Bound::new(py, PyKesKey(key)).map(Bound::into_any)
 }
@@ -1282,8 +1305,8 @@ impl PyKes {
     fn sum(algorithm: &Bound<'_, PyAny>, height: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = algorithm.py();
         call(py, || {
-            let a = hash_algorithm_arg(algorithm, at(0))?;
-            let h = u32_arg(height, at(1))?;
+            let (n, h) = (AlgorithmName::read(algorithm, at(0))?, u32_arg(height, at(1))?);
+            let a = n.resolve()?;
             Ok(Bound::new(py, Self(Construction::Sum(KesSum::new(a, h).map_err(kes_error(py))?)))?.into_any())
         })
     }
@@ -1297,8 +1320,9 @@ impl PyKes {
     ) -> PyResult<Py<PyAny>> {
         let py = algorithm.py();
         call(py, || {
-            let a = hash_algorithm_arg(algorithm, at(0))?;
+            let n = AlgorithmName::read(algorithm, at(0))?;
             let (sup, sub) = (u32_arg(super_height, at(1))?, u32_arg(sub_height, at(2))?);
+            let a = n.resolve()?;
             Ok(Bound::new(py, Self(Construction::Product(KesProduct::new(a, sup, sub).map_err(kes_error(py))?)))?
                 .into_any())
         })
@@ -1373,7 +1397,7 @@ impl PyKes {
     fn generate(&self, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = seed.py();
         call(py, || {
-            let s = bytes(seed, at(0))?;
+            let s = SecretArg::read(seed, at(0))?;
             let e = kes_error(py);
             let key = match &self.0 {
                 Construction::Sum(x) => KesSecret::Sum(*x, py.detach(|| x.generate(&s)).map_err(e)?),
@@ -1391,7 +1415,7 @@ impl PyKes {
     fn load(&self, raw: &Bound<'_, PyAny>, period: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = raw.py();
         call(py, || {
-            let (r, t) = (bytes(raw, at(0))?, i64_arg(period, at(1))?);
+            let (r, t) = (SecretArg::read(raw, at(0))?, i64_arg(period, at(1))?);
             let e = kes_error(py);
             let key = match &self.0 {
                 Construction::Sum(x) => KesSecret::Sum(*x, x.load(&r, t).map_err(e)?),
@@ -1425,12 +1449,12 @@ impl PyKesKey {
         py_bytes(py, &vk)
     }
 
-    /// The key's canonical encoding: a copy Python holds, which it cannot zeroize.
+    /// The key's canonical encoding: a copy Python holds, which it cannot zeroize (the binding's own copy is wiped).
     fn to_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
         let raw = match &self.0 {
-            KesSecret::Sum(s, k) => s.key_bytes(k).to_vec(),
-            KesSecret::Product(s, k) => s.key_bytes(k).to_vec(),
-            KesSecret::Cardano(_, k) => k.to_bytes().to_vec(),
+            KesSecret::Sum(s, k) => s.key_bytes(k),
+            KesSecret::Product(s, k) => s.key_bytes(k),
+            KesSecret::Cardano(_, k) => k.to_bytes(),
         };
         py_bytes(py, &raw)
     }
@@ -1680,15 +1704,22 @@ fn sigma_verify(
 ) -> PyResult<Py<PyAny>> {
     let py = proof.py();
     call(py, || {
-        let (p, m) = (bytes(proof, at(1))?, bytes(message, at(2))?);
-        let verdict = if let Ok(prop) = proposition.cast::<PyProposition>() {
-            let prop = &prop.get().0;
-            py.detach(|| sigma::verify(prop, &p, &m))
-        } else if let Ok(v) = proposition.cast::<PyValue>() {
-            let v = &v.get().0;
-            py.detach(|| sigma::verify_value(v, &p, &m))
-        } else {
-            return Err(at(0).refused(HostType::SigmaProposition));
+        // every argument's host type, in argument order, before a buffer is copied; then each read once
+        let given = SigmaArgument::of(proposition, at(0))?;
+        bytes_len(proof, at(1))?;
+        bytes_len(message, at(2))?;
+        let mut reads = Reads::default();
+        let (p, m) = (reads.read(proof, at(1))?, reads.read(message, at(2))?);
+        let (p, m) = (reads.get(&p), reads.get(&m));
+        let verdict = match given {
+            SigmaArgument::Built(prop) => {
+                let prop = &prop.get().0;
+                py.detach(|| sigma::verify(prop, p, m))
+            }
+            SigmaArgument::Form(v) => {
+                let v = &v.get().0;
+                py.detach(|| sigma::verify_value(v, p, m))
+            }
         };
         Ok(py_bool(py, verdict.map_err(sigma_error(py))?))
     })
@@ -1738,10 +1769,273 @@ fn sigma_prove(
     })
 }
 
+/// A copy of a mutable buffer holding a secret (a `bytearray` or a `memoryview`), in storage wiped when it drops, refused
+/// as [`bytes`] refuses what is not bytes. A live `memoryview` (which cannot be subclassed, so reading its attributes,
+/// taking its buffer, iterating, indexing, slicing or casting it runs no caller code) is copied in C order, as
+/// `tobytes()` reads it, into the wiped storage as its layout allows ([`ViewRead`]), never through a temporary of
+/// Python's. [`bytes`] reads the rest by `tobytes()`, an intermediate `bytes` Python frees unwiped: a released view
+/// (which it refuses), the one Python hands a `__release_buffer__` method (whose buffer cannot be taken again), and
+/// [`ViewRead::Unread`]. Any other error is raised as it is.
+fn secret_copy<'py>(obj: &Bound<'py, PyAny>, at: At) -> Result<Zeroizing<Vec<u8>>, Fail<'py>> {
+    if let Ok(b) = obj.cast::<PyByteArray>() {
+        return Ok(Zeroizing::new(b.to_vec()));
+    }
+    if obj.is_instance_of::<PyMemoryView>()
+        && let Some(copy) = live_view_copy(obj)?
+    {
+        return Ok(copy);
+    }
+    // `bytes` gives a fresh vector of its own for anything it accepts here, moved, not copied, into the wiped storage
+    Ok(Zeroizing::new(bytes(obj, at)?.into_owned()))
+}
+
+/// A `memoryview`'s bytes in C order, in storage wiped when it drops; `None` for one [`bytes`] reads: a released or
+/// restricted view, whose attributes, buffer or cast raise `ValueError` (a live view exports a buffer of all it holds,
+/// `PyBUF_FULL_RO`), and [`ViewRead::Unread`]. A scalar view (no dimensions), whose buffer pyo3 does not take, is read
+/// as its cast to bytes, the same memory.
+fn live_view_copy(view: &Bound<'_, PyAny>) -> PyResult<Option<Zeroizing<Vec<u8>>>> {
+    let py = view.py();
+    // each name made fallibly: pyo3's `&str` conversion panics, losing Python's `MemoryError`, if it cannot allocate
+    let ndim = PyString::from_bytes(py, b"ndim")?;
+    let Some(dimensions) = exported(py, view.getattr(ndim).and_then(|n| n.extract::<usize>()))? else {
+        return Ok(None);
+    };
+    let view = if dimensions == 0 {
+        let Some(cast) = exported(py, cast_to_bytes(view))? else { return Ok(None) };
+        cast
+    } else {
+        view.clone()
+    };
+    let Some(buffer) = exported(py, PyUntypedBuffer::get(&view))? else { return Ok(None) };
+    view_copy(&view, &buffer)
+}
+
+/// What a live view gives, or `None` for `ValueError`: the error of a released view or a restricted one.
+fn exported<T>(py: Python<'_>, given: PyResult<T>) -> PyResult<Option<T>> {
+    match given {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.is_instance_of::<PyValueError>(py) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// How a live `memoryview`'s items reach wiped storage as bytes in C order, from typed facts of its buffer: its item
+/// format ([`ItemFormat`]) and its layout. Python copies a buffer whose last dimension is direct (no suboffset) and
+/// unit-strided straight into place, row by row, and gathers any other through a temporary of its own
+/// (`copy_buffer`, `Objects/memoryobject.c`), which only [`ViewRead::Unread`] is left to. A cast to bytes is the same
+/// memory, and `cast` takes any format to bytes from a C-contiguous view.
+#[derive(Clone, Copy)]
+enum ViewRead {
+    /// Items pyo3 reads as `u8` (`B` and `c`), C-contiguous or with their last dimension direct and unit-strided, in
+    /// any outer layout: copied whole.
+    Rows,
+    /// Items of any other format, C-contiguous: cast to bytes and copied whole.
+    Cast,
+    /// `B` or `c` items of one dimension in any other layout (strided, or indirect): the view's own iterator, each item
+    /// one of Python's cached small ints or one-byte `bytes`, so no object is made to hold it.
+    Iterated(ByteItem),
+    /// `B` or `c` items of several dimensions, the last strided or indirect: read one at a time by index in C order.
+    Indexed(ByteItem),
+    /// Items of any format, direct, C-contiguous past their first dimension: one slice of the first at a time, each
+    /// C-contiguous, cast to bytes and copied.
+    Slices,
+    /// Any other view whose last dimension is direct and unit-strided (indirect rows of a format other than `B` and
+    /// `c`, say): copied by `bytearray`'s constructor, straight into place, into a private `bytearray`, copied out and
+    /// wiped in place.
+    Staged,
+    /// Any other: a view of items neither `B` nor `c`, its last dimension indirect or strided, that is indirect or
+    /// strided past its first dimension. Only another exporter's buffer (`NumPy`'s, say) gives one.
+    Unread,
+}
+
+/// How an item of bytes is read: `B` as an int, `c` as a one-byte `bytes`.
+#[derive(Clone, Copy)]
+enum ByteItem {
+    Int,
+    Char,
+}
+
+impl ByteItem {
+    /// The native single-character format code (with an optional `@`) of bytes a `memoryview` reads item by item.
+    fn of(format: &core::ffi::CStr) -> Option<Self> {
+        match format.to_bytes() {
+            [b'B'] | [b'@', b'B'] => Some(Self::Int),
+            [b'c'] | [b'@', b'c'] => Some(Self::Char),
+            _ => None,
+        }
+    }
+
+    fn read(self, item: &Bound<'_, PyAny>) -> PyResult<u8> {
+        match self {
+            Self::Int => item.extract::<u8>(),
+            Self::Char => item.extract::<[u8; 1]>().map(|[b]| b),
+        }
+    }
+}
+
+impl ViewRead {
+    fn of(buffer: &PyUntypedBuffer) -> Self {
+        let item_size = buffer.item_size();
+        // what pyo3 copies as `u8`: `B` and `c`, native or of the byte orders pyo3 0.30.1 takes for native
+        let bytes = item_size == 1 && <u8 as Element>::is_compatible_format(buffer.format());
+        let (shape, strides, suboffsets) = (buffer.shape(), buffer.strides(), buffer.suboffsets());
+        let contiguous = buffer.is_c_contiguous();
+        // the layouts Python copies with no temporary: the last dimension direct, its items adjacent
+        let rows = contiguous
+            || (suboffsets.and_then(<[isize]>::last).is_none_or(|&s| s < 0)
+                && strides.last().and_then(|&s| usize::try_from(s).ok()) == Some(item_size));
+        // each slice of the first dimension C-contiguous
+        let sliced = suboffsets.is_none() && inner_c_contiguous(shape, strides, item_size);
+        match ByteItem::of(buffer.format()) {
+            _ if bytes && rows => Self::Rows,
+            _ if contiguous => Self::Cast,
+            Some(item) if shape.len() == 1 => Self::Iterated(item),
+            Some(item) => Self::Indexed(item),
+            None if sliced => Self::Slices,
+            None if rows => Self::Staged,
+            None => Self::Unread,
+        }
+    }
+}
+
+/// Whether a direct buffer is C-contiguous past its first dimension, by Python's own test (`_IsCContiguous`, which
+/// passes over a dimension of one item or none): so each slice of its first dimension is C-contiguous.
+fn inner_c_contiguous(shape: &[usize], strides: &[isize], item_size: usize) -> bool {
+    let mut step = item_size;
+    for (&n, &stride) in shape.iter().zip(strides).skip(1).rev() {
+        if n > 1 && usize::try_from(stride).ok() != Some(step) {
+            return false;
+        }
+        step = step.saturating_mul(n);
+    }
+    true
+}
+
+/// A live `memoryview`'s bytes in C order, copied into storage wiped when it drops as [`ViewRead`] reads its layout;
+/// `None` for [`ViewRead::Unread`]. An empty view is empty storage (`cast` refuses one of several dimensions). An error
+/// raised on the way (Python out of memory, say) is raised as it is.
+fn view_copy(view: &Bound<'_, PyAny>, buffer: &PyUntypedBuffer) -> PyResult<Option<Zeroizing<Vec<u8>>>> {
+    let py = view.py();
+    let len = buffer.len_bytes();
+    if len == 0 {
+        return Ok(Some(Zeroizing::new(Vec::new())));
+    }
+    let mut copy = zeroed(len)?;
+    match ViewRead::of(buffer) {
+        ViewRead::Rows => buffer.as_typed::<u8>()?.copy_to_slice(py, &mut copy)?,
+        ViewRead::Cast => cast_into(view, &mut copy)?,
+        ViewRead::Iterated(item) => {
+            for (byte, got) in copy.iter_mut().zip(view.try_iter()?) {
+                *byte = item.read(&got?)?;
+            }
+        }
+        ViewRead::Indexed(item) => indexed(view, buffer.shape(), item, &mut copy)?,
+        ViewRead::Slices => slices(view, buffer.shape(), &mut copy)?,
+        ViewRead::Staged => staged(view, &mut copy)?,
+        ViewRead::Unread => return Ok(None),
+    }
+    Ok(Some(copy))
+}
+
+/// Zeroed storage of `len` bytes, wiped when it drops; Python's `MemoryError` if it cannot be had (a view's logical size
+/// can be any, its strides zero).
+fn zeroed(len: usize) -> PyResult<Zeroizing<Vec<u8>>> {
+    let mut copy = Zeroizing::new(Vec::new());
+    copy.try_reserve_exact(len).map_err(|_| pyo3::exceptions::PyMemoryError::new_err(()))?;
+    copy.resize(len, 0);
+    Ok(copy)
+}
+
+/// A C-contiguous view cast to bytes by the type's own method (any format to bytes), copied into `into`.
+fn cast_into(view: &Bound<'_, PyAny>, into: &mut [u8]) -> PyResult<()> {
+    let cast = cast_to_bytes(view)?;
+    PyUntypedBuffer::get(&cast)?.as_typed::<u8>()?.copy_to_slice(view.py(), into)
+}
+
+/// A view cast to bytes by the type's own method.
+fn cast_to_bytes<'py>(view: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = view.py();
+    let (cast, bytes) = (PyString::from_bytes(py, b"cast")?, PyString::from_bytes(py, b"B")?);
+    py.get_type::<PyMemoryView>().getattr(cast)?.call1((view, bytes))
+}
+
+/// Bytes of several dimensions read one at a time by index in C order ([`ViewRead::Indexed`]).
+fn indexed(view: &Bound<'_, PyAny>, shape: &[usize], item: ByteItem, into: &mut [u8]) -> PyResult<()> {
+    let py = view.py();
+    let mut position = alloc::vec![0_usize; shape.len()];
+    for byte in into.iter_mut() {
+        *byte = item.read(&view.get_item(PyTuple::new(py, &position)?)?)?;
+        // the next position in C order: the last index fastest
+        for (i, &n) in position.iter_mut().zip(shape).rev() {
+            *i = i.saturating_add(1);
+            if *i < n {
+                break;
+            }
+            *i = 0;
+        }
+    }
+    Ok(())
+}
+
+/// One slice of the first dimension at a time ([`ViewRead::Slices`]), each cast and copied into its place.
+fn slices(view: &Bound<'_, PyAny>, shape: &[usize], into: &mut [u8]) -> PyResult<()> {
+    let py = view.py();
+    let Some(&count) = shape.first() else { return Ok(()) };
+    let size = into.len().checked_div(count).unwrap_or(0).max(1);
+    // a `slice` built by calling its type: `PySlice::new` (pyo3 0.30.1) never releases the ints it passes `PySlice_New`
+    let slice = py.get_type::<PySlice>();
+    for (i, part) in into.chunks_mut(size).enumerate() {
+        cast_into(&view.get_item(slice.call1((i, i.saturating_add(1)))?)?, part)?;
+    }
+    Ok(())
+}
+
+/// A view staged in a private `bytearray` ([`ViewRead::Staged`]) by its constructor, copied into `into` and the
+/// `bytearray` wiped in place, copied or not. The zeros it is wiped with are reserved before it is made, so Python
+/// allocates nothing between the staging and the wipe; pyo3 boxes the buffer's descriptor on Rust's heap, whose
+/// exhaustion aborts the process before the wipe (pyo3 0.30.1 gives no sound safe access to a buffer's cells).
+fn staged(view: &Bound<'_, PyAny>, into: &mut [u8]) -> PyResult<()> {
+    let py = view.py();
+    let zeros = zeroed(into.len())?;
+    let staging = PyByteArray::from(view)?;
+    let buffer = PyBuffer::<u8>::get(staging.as_any())?;
+    // the constructor copies all the view's bytes, as many as `into` holds: both copies are of that length
+    let copied = buffer.copy_to_slice(py, into);
+    let wiped = buffer.copy_from_slice(py, &zeros);
+    copied.and(wiped)
+}
+
+/// One secret argument (a key's encoding, a seed, entropy, randomness), read once its type is checked: a `bytes`
+/// object's own bytes borrowed (they are immutable, and Python's to free), a `bytearray` or `memoryview` copied
+/// ([`secret_copy`]) into storage wiped when the call ends.
+enum SecretArg<'a> {
+    Borrowed(&'a [u8]),
+    Copied(Zeroizing<Vec<u8>>),
+}
+
+impl<'a> SecretArg<'a> {
+    fn read<'py>(obj: &'a Bound<'py, PyAny>, at: At) -> Result<Self, Fail<'py>> {
+        if let Ok(b) = obj.cast::<PyBytes>() {
+            return Ok(Self::Borrowed(b.as_bytes()));
+        }
+        secret_copy(obj, at).map(Self::Copied)
+    }
+}
+
+impl core::ops::Deref for SecretArg<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(b) => b,
+            Self::Copied(c) => c,
+        }
+    }
+}
+
 /// A call's secret arguments, each read once its type is checked: a `bytes` object's own bytes borrowed (they are
-/// immutable, and Python's to free), and each `bytearray` or `memoryview` copied once, however many times the call
-/// names it, into storage wiped when the call ends. A `memoryview` of bytes is copied straight from its buffer; one of
-/// another format goes through its `tobytes()`, an intermediate `bytes` Python frees unwiped.
+/// immutable, and Python's to free), and each `bytearray` or `memoryview` copied once ([`secret_copy`]), however many
+/// times the call names it, into storage wiped when the call ends.
 #[derive(Default)]
 struct SecretCopies {
     copies: Vec<Zeroizing<Vec<u8>>>,
@@ -1757,15 +2051,7 @@ impl SecretCopies {
         if let Some(&copied) = self.by_object.get(&key) {
             return Ok(Held::Copied(copied));
         }
-        let copy = if let Ok(b) = obj.cast::<PyByteArray>() {
-            Zeroizing::new(b.to_vec())
-        } else if let Ok(view) = PyBuffer::<u8>::get(obj) {
-            let mut copy = Zeroizing::new(alloc::vec![0; view.item_count()]);
-            view.copy_to_slice(obj.py(), &mut copy)?;
-            copy
-        } else {
-            Zeroizing::new(bytes(obj, at)?.into_owned())
-        };
+        let copy = secret_copy(obj, at)?;
         self.copies.push(copy);
         let copied = self.copies.len().saturating_sub(1);
         self.by_object.insert(key, copied);

@@ -170,6 +170,41 @@ fn a_seed_or_signing_key_of_the_wrong_length_names_its_subject_and_lengths() {
     );
 }
 
+/// `SuiteId::measure` (a binding's, under `sign`) refuses, from lengths alone, exactly the widths `verify_bytes`
+/// refuses first, in its order (the proof's, then the key's), and passes the one pair `verify_bytes` goes on to decode:
+/// a binding that measures before it copies refuses as verification would.
+#[cfg(feature = "sign")]
+#[test]
+fn measuring_refuses_the_widths_verification_refuses_first() {
+    for suite in SuiteId::ALL {
+        for key in [0, 31, 32, 33, 64] {
+            for proof in [0, 79, 80, 81] {
+                let verified = suite.verify_bytes(&vec![0; key], b"alpha", &vec![0; proof]);
+                match suite.measure(key, proof) {
+                    Err(refused) => assert_eq!(verified, Err(refused), "{suite:?} key {key} proof {proof}"),
+                    // the zero key decodes to a point of order 4, refused as the first check past the widths
+                    Ok(()) => assert_eq!(
+                        (key, proof, verified),
+                        (32, 80, Err(VrfError::SmallOrderPublicKey)),
+                        "{suite:?}: measured"
+                    ),
+                }
+            }
+        }
+        assert_eq!(
+            suite.measure(31, 79),
+            Err(VrfError::Malformed { subject: VrfSubject::Proof, expected: 80, actual: 79 }),
+            "{suite:?}: the proof's width first"
+        );
+        assert_eq!(
+            suite.measure(31, 80),
+            Err(VrfError::Malformed { subject: VrfSubject::PublicKey, expected: 32, actual: 31 }),
+            "{suite:?}: then the key's"
+        );
+        assert_eq!(suite.measure(32, 80), Ok(()), "{suite:?}: both widths");
+    }
+}
+
 /// The coverage gate (conformance.md section 6) for `VrfError`: every kind of the schema has a `rejections` or a
 /// `keyDecoding` row, but the one exemption, `HashToCurveFailed`, which has none. The SDK's `VrfError` is generated
 /// with those kinds, so a kind added to the schema is a variant here, and needs a row.

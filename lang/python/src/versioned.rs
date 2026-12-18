@@ -739,6 +739,22 @@ impl PyVersionedTrie {
         self.vt.version(&self.ver_arg(obj, place)?).map_err(fail(py))
     }
 
+    /// Whether a `VersionedHead` argument is one, as [`Self::head_arg`] refuses one that is not (`versionedHead`, the
+    /// whole argument), without reading its version's value or copying its roots: for a call that checks every
+    /// argument's type before any argument's value.
+    fn head_kind<'py>(&self, obj: &Bound<'py, PyAny>, place: At) -> Result<(), Fail<'py>> {
+        let py = obj.py();
+        let class = crate::boundary::class(py, Module::ProofTypes, "VersionedHead")?;
+        if !obj.get_type().is(&class) {
+            return Err(place.refused(HostType::VersionedHead));
+        }
+        let head = |f: Fail<'py>| f.refused_as(place, HostType::VersionedHead);
+        self.ver_kind(&obj.getattr("version")?, place).map_err(head)?;
+        bytes_len(&obj.getattr("state_root")?, place).map_err(head)?;
+        bytes_len(&obj.getattr("history_root")?, place).map_err(head)?;
+        Ok(())
+    }
+
     /// A `VersionedHead` argument, exactly that class (its fields are read by their slots): one whose version is not
     /// of this trie's key type, or whose roots are not bytes, is not one (`versionedHead`, the whole argument).
     fn head_arg<'py>(&self, obj: &Bound<'py, PyAny>, place: At) -> Result<HeadN, Fail<'py>> {
@@ -1146,8 +1162,14 @@ fn budget_arg<'py>(
         SnapshotResource::Items => items_at.refused(HostType::SafeSize),
         SnapshotResource::Bytes => bytes_at.refused(HostType::SafeSize),
     };
-    let items = u64_arg(max_items, items_at).map_err(|f| f.refused_as(items_at, HostType::SafeSize))?;
-    let bytes = u64_arg(max_bytes, bytes_at).map_err(|f| f.refused_as(bytes_at, HostType::SafeSize))?;
+    // each limit whole, the items' before the bytes' is read, so the first argument outside its type is refused
+    let safe = |obj: &Bound<'py, PyAny>, place: At| match u64_arg(obj, place) {
+        Ok(n) if n <= SnapshotBudget::MAX_LIMIT => Ok(n),
+        Ok(_) => Err(place.refused(HostType::SafeSize)),
+        Err(f) => Err(f.refused_as(place, HostType::SafeSize)),
+    };
+    let items = safe(max_items, items_at)?;
+    let bytes = safe(max_bytes, bytes_at)?;
     SnapshotBudget::new(items, bytes).map_err(|e| out_of_range(e.resource))
 }
 
@@ -1177,10 +1199,12 @@ impl PyReplica {
     ) -> PyResult<Py<PyAny>> {
         let py = vt.py();
         call(py, || {
+            // every argument's host type, in argument order, then the head's version, before any chunk is taken
             let t = vt_of(vt, at(0))?;
+            t.head_kind(trusted, at(1))?;
+            let objs = items_lazily(chunks, at(2))?;
             let budget = budget_arg(max_items, at(3), max_bytes, at(4))?;
             let head = t.head_arg(trusted, at(1))?;
-            let objs = items_lazily(chunks, at(2))?;
             let mut reader = t.vt.restore(&head, budget).map_err(fail(py))?;
             for (i, c) in objs.enumerate() {
                 let c = c?;

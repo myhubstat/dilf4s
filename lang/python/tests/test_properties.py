@@ -301,10 +301,39 @@ class HostileBytes(bytes):
         raise RuntimeError
 
 
+class HostileBytearray(bytearray):
+    """A `bytearray` whose length and buffer a caller defines, both raising."""
+
+    def __len__(self) -> int:
+        raise RuntimeError
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        raise RuntimeError
+
+
+class RaisingLengthStr(str):
+    """A `str` whose `__len__` raises: a JLVM source's length floor is its own code points."""
+
+    __slots__ = ()
+
+    def __len__(self) -> int:
+        raise RuntimeError
+
+
+def released_view() -> memoryview:
+    """A `memoryview` released before it is passed: a `TypeMismatch` wherever bytes are taken, never an exception."""
+    view = memoryview(b"released")
+    view.release()
+    return view
+
+
 hostile: Final = st.one_of(
     wide_ints.map(HostileInt),
     any_text.map(HostileStr),
+    any_text.map(RaisingLengthStr),
     st.binary(max_size=40).map(HostileBytes),
+    st.binary(max_size=40).map(HostileBytearray),
+    st.builds(released_view),
     st.lists(st.integers(), max_size=3).map(lambda xs: range(len(xs))),
 )
 

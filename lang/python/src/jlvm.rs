@@ -21,8 +21,8 @@ use pyo3::pyclass::CompareOp;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyMemoryView, PyString};
 
 use crate::boundary::{
-    Answer, At, Fail, Fault, Module, at, bytes, call, distinct_names, first_not_text, gas_limit_arg, instance,
-    json_text, json_text_given, of_kind, py_bool, py_bytes, py_str, py_tuple, py_u64, value,
+    Answer, At, Fail, Fault, Module, at, bytes, bytes_len, call, distinct_names, first_not_text, gas_limit_arg,
+    instance, json_text, json_text_given, of_kind, py_bool, py_bytes, py_str, py_tuple, py_u64, value,
 };
 use crate::core_api::as_algorithm;
 use crate::errors::{Refusal, preview};
@@ -156,34 +156,37 @@ fn jlvm_render(program: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     })
 }
 
-/// A program's or data's text (a `str`) or canonical CBOR (`bytes`, `bytearray` or a `memoryview`), its type checked in
-/// O(1), nothing read.
+/// A program's or data's text (a `str`) or canonical CBOR (`bytes`, `bytearray` or a `memoryview`), its type checked and
+/// its length measured in O(1), nothing read: a length it is never shorter than as given, a text's code points (each at
+/// least a byte of its UTF-8) and a byte sequence's bytes.
 #[derive(Clone, Copy)]
 enum Source<'a, 'py> {
-    Text(&'a Bound<'py, PyAny>),
-    Cbor(&'a Bound<'py, PyAny>),
+    Text(&'a Bound<'py, PyAny>, u64),
+    Cbor(&'a Bound<'py, PyAny>, u64),
 }
 
 impl<'a, 'py> Source<'a, 'py> {
-    /// `obj` as a source, if it is one.
-    fn of(obj: &'a Bound<'py, PyAny>) -> Option<Self> {
-        if obj.is_instance_of::<PyString>() {
-            Some(Self::Text(obj))
-        } else if obj.is_instance_of::<PyBytes>()
+    /// `obj` as a source, if it is one, measured by its type's own size (a `str`'s code points, the bytes of a `bytes`,
+    /// a `bytearray` or a `memoryview`), never by a subclass's `__len__`, so no caller code runs: a released
+    /// `memoryview` is a `TypeMismatch` (`bytes`, at `place`), as reading it would be.
+    fn of(obj: &'a Bound<'py, PyAny>, place: At) -> Result<Option<Self>, Fail<'py>> {
+        let length = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        if let Ok(text) = obj.cast::<PyString>() {
+            return Ok(Some(Self::Text(obj, length(text.code_point_len()?))));
+        }
+        if obj.is_instance_of::<PyBytes>()
             || obj.is_instance_of::<PyByteArray>()
             || obj.is_instance_of::<PyMemoryView>()
         {
-            Some(Self::Cbor(obj))
-        } else {
-            None
+            return Ok(Some(Self::Cbor(obj, length(bytes_len(obj, place)?))));
         }
+        Ok(None)
     }
 
-    /// A length it is never shorter than as given, in O(1), nothing read: a text's code points (each at least a byte of
-    /// its UTF-8), a byte sequence's items (each at least a byte).
-    fn floor(self) -> PyResult<u64> {
+    /// The length it is never shorter than as given.
+    const fn floor(self) -> u64 {
         match self {
-            Self::Text(o) | Self::Cbor(o) => o.len().map(|n| u64::try_from(n).unwrap_or(u64::MAX)),
+            Self::Text(_, n) | Self::Cbor(_, n) => n,
         }
     }
 
@@ -191,8 +194,8 @@ impl<'a, 'py> Source<'a, 'py> {
     /// its bytes.
     fn read(self, place: At) -> Result<Read<'a>, Fail<'py>> {
         match self {
-            Self::Text(o) => json_text_given(o, place).map(|(text, n)| Read::Text(text, n)),
-            Self::Cbor(o) => bytes(o, place).map(Read::Cbor),
+            Self::Text(o, _) => json_text_given(o, place).map(|(text, n)| Read::Text(text, n)),
+            Self::Cbor(o, _) => bytes(o, place).map(Read::Cbor),
         }
     }
 }
@@ -226,6 +229,12 @@ fn refused<'py>(py: Python<'py>, r: &Refused) -> Fail<'py> {
     }
 }
 
+/// What `compile` is given: a program built already, or its source to read.
+enum ToCompile<'a, 'py> {
+    Built(&'a Program),
+    Read(Source<'a, 'py>),
+}
+
 /// Checks a program's special forms, once, for any number of evaluations. A `Program` has the basis of its canonical
 /// form (its encoding's length and its rationals); its text (a `str`) or canonical CBOR (bytes) is read first, metered
 /// as an evaluation's read of it is, within `gas_limit` (2**24 unless given), on the latest gas schedule: a limit
@@ -238,12 +247,22 @@ fn refused<'py>(py: Python<'py>, r: &Refused) -> Fail<'py> {
 fn jlvm_compile(program: &Bound<'_, PyAny>, gas_limit: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
     let py = program.py();
     call(py, || {
-        if let Ok(p) = program.cast::<PyProgram>() {
-            let c = Compiled::new(p.get().0.clone()).map_err(|e| refuse(py, &e))?;
-            return Ok(Bound::new(py, PyCompiled(c))?.into_any());
-        }
-        let source = Source::of(program).ok_or_else(|| at(0).refused(HostType::ProgramSource))?;
-        let limit = match gas_limit.filter(|g| !g.is_none()).map(|g| gas_limit_arg(g, at(1))).transpose()? {
+        // both arguments' types first: a `Program`, which is not read, uses no limit, but its limit is of its type
+        let given = match program.cast::<PyProgram>() {
+            Ok(p) => ToCompile::Built(&p.get().0),
+            Err(_) => {
+                ToCompile::Read(Source::of(program, at(0))?.ok_or_else(|| at(0).refused(HostType::ProgramSource))?)
+            }
+        };
+        let asked = gas_limit.filter(|g| !g.is_none()).map(|g| gas_limit_arg(g, at(1))).transpose()?;
+        let source = match given {
+            ToCompile::Read(source) => source,
+            ToCompile::Built(p) => {
+                let c = Compiled::new(p.clone()).map_err(|e| refuse(py, &e))?;
+                return Ok(Bound::new(py, PyCompiled(c))?.into_any());
+            }
+        };
+        let limit = match asked {
             None => GasLimit::DEFAULT,
             Some(Ok(limit)) => GasLimit(Gas::new(limit)),
             Some(Err(reason)) => {
@@ -251,9 +270,8 @@ fn jlvm_compile(program: &Bound<'_, PyAny>, gas_limit: Option<&Bound<'_, PyAny>>
             }
         };
         let schedule = GasSchedule::LATEST;
-        // nothing read past what the gas pays for: a text's code points and a byte sequence's items are each a byte
-        // at least
-        if let Some(over) = beyond(&schedule, limit, source.floor()?, 0) {
+        // nothing read past what the gas pays for: a text's code points are each a byte at least
+        if let Some(over) = beyond(&schedule, limit, source.floor(), 0) {
             return Err(refused(py, &over));
         }
         let read = source.read(at(0))?;
@@ -410,14 +428,14 @@ fn jlvm_evaluate(
     call(py, || -> Answer<'_> {
         let p = program.cast::<PyProgram>().ok();
         let c = program.cast::<PyCompiled>().ok();
-        let target = match (&p, &c, Source::of(program)) {
+        let target = match (&p, &c, Source::of(program, at(0))?) {
             (Some(p), _, _) => Target::Program(&p.get().0),
             (None, Some(c), _) => Target::Compiled(&c.get().0),
             (None, None, Some(s)) => Target::Source(s),
             (None, None, None) => return Err(at(0).refused(HostType::GivenProgram)),
         };
         let d = data.cast::<PyValue>().ok();
-        let given_data = match (&d, Source::of(data)) {
+        let given_data = match (&d, Source::of(data, at(1))?) {
             (Some(v), _) => Data::Value(v),
             (None, Some(s)) => Data::Source(s),
             (None, None) => return Err(at(1).refused(HostType::GivenData)),
@@ -437,9 +455,9 @@ fn jlvm_evaluate(
             Err(e) => return Ok(outcome(py, &refused_outcome(e, Gas::ZERO))?),
         };
         let config = Config { limit: GasLimit(Gas::new(limit)), schedule: GasSchedule::LATEST };
-        // nothing read past what the gas pays for: a text's code points and a byte sequence's items are each a byte
-        // at least, so lengths past the limit are refused from these alone, as the evaluation would refuse them
-        let floor = |s: Option<Source<'_, '_>>| s.map_or(Ok(0), Source::floor);
+        // nothing read past what the gas pays for: a text's code points are each a byte at least, so lengths past the
+        // limit are refused from these alone, as the evaluation would refuse them
+        let floor = |s: Option<Source<'_, '_>>| s.map_or(0, Source::floor);
         let program_source = match target {
             Target::Source(s) => Some(s),
             Target::Program(_) | Target::Compiled(_) => None,
@@ -448,7 +466,7 @@ fn jlvm_evaluate(
             Data::Source(s) => Some(s),
             Data::Value(_) => None,
         };
-        if let Some(over) = beyond(&config.schedule, config.limit, floor(program_source)?, floor(data_source)?) {
+        if let Some(over) = beyond(&config.schedule, config.limit, floor(program_source), floor(data_source)) {
             return Ok(outcome(py, &refused_outcome(over.error, over.gas_used))?);
         }
         let held_program = match target {

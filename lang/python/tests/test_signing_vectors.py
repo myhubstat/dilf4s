@@ -1,7 +1,11 @@
 """`shared/vectors/signing_v3.json` through the Python API: every scheme signs and verifies byte for byte, every verdict
 and refusal, key decoding, BIP-39, SLIP-10, BIP-32, Icarus and path strictness."""
 
+import ctypes
+import struct
 from typing import Final, assert_never, get_args
+
+import pytest
 
 from dilf4s import Err, Ok
 from dilf4s.errors import (
@@ -42,6 +46,8 @@ from tests.support import (
     Mismatch,
     argument,
     as_row,
+    buffers,
+    cpython_test_buffer,
     differs,
     err,
     failures,
@@ -53,6 +59,7 @@ from tests.support import (
     refusal,
     untyped,
 )
+from tests.test_proofs_vectors import Traced, in_own_tracer
 
 VECTORS: Final = load("signing_v3.json")
 RANDOMISED: Final = {"BIP-340", "secp256k1-tagged-Schnorr", "ristretto255-Schnorr"}
@@ -644,3 +651,235 @@ def test_eip2333_test_cases_and_refusals() -> None:
         failures(section["childRefusals"], child),
     )
     assert counts == (4, 2, 3), "EIP-2333's test cases, and the master-key and child-key refusals"
+
+
+RELEASED: Final = memoryview(b"")
+RELEASED.release()
+
+
+def test_a_secret_view_is_copied_with_no_python_temporary() -> None:
+    in_own_tracer(a_secret_view_is_copied_with_no_python_temporary)
+
+
+def a_secret_view_is_copied_with_no_python_temporary() -> None:
+    """A secret given as a `memoryview` is copied straight into the binding's wiped storage, whatever its layout: no
+    copy of it passes through memory Python allocates and frees unwiped (which tracemalloc sees), here shown by a
+    seed of a mebibyte, refused for its width after its one copy."""
+    mib = 1 << 20
+
+    def width(actual: int) -> Err[crypto.CryptoError]:
+        subject = crypto_subject.SigningKey("Ed25519")
+        return Err(crypto.InvalidEncoding(subject, crypto_encoding_reason.Width(32, actual)))
+
+    spread = bytearray(2 * mib)
+
+    class Seed(ctypes.Structure):
+        _fields_ = (("bytes", ctypes.c_ubyte * mib),)
+
+    views = (
+        ("contiguous", memoryview(bytearray(mib))),
+        ("strided", memoryview(spread)[::2]),
+        ("32-bit words", memoryview(bytearray(mib)).cast("I")),
+        ("strided 32-bit words", memoryview(spread).cast("I")[::2]),
+        ("every other row", memoryview(spread).cast("B", (mib // 2, 4))[::2]),
+        ("every other row of 32-bit words", memoryview(spread).cast("I", (mib // 4, 2))[::2]),
+        ("ctypes bytes, <B", memoryview((ctypes.c_ubyte * mib)())),
+        ("ctypes chars, <c", memoryview(ctypes.create_string_buffer(mib))[:mib]),
+        ("ctypes words, <I", memoryview((ctypes.c_uint32 * (mib // 4))())),
+        ("a ctypes structure, a scalar", memoryview(Seed())),
+        # cast a slice at a time: smaller views, as each item is a slice
+        ("strided ctypes bytes, <B", memoryview((ctypes.c_ubyte * (mib // 4))())[::2]),
+        ("strided ctypes words, <I", memoryview((ctypes.c_uint32 * (mib // 8))())[::2]),
+    )
+    # a view copied an item or a slice at a time makes and frees a few Python objects for each: some kibibytes at a
+    # peak, never the mebibyte a temporary of Python's holds
+    within = mib // 16
+    with Traced() as traced:
+        for what, view in views:
+            assert SigningKey.from_seed("Ed25519", view) == width(view.nbytes), what
+            assert traced.step() < min(within, view.nbytes // 4), f"{what}: no copy of Python's"
+
+
+def test_an_empty_or_scalar_secret_view_is_read() -> None:
+    """A view with no bytes, of several dimensions (which `cast` refuses), is empty: refused for its width. A scalar
+    view (a ctypes structure) gives the same key as its bytes."""
+    empty = memoryview(bytearray(32)).cast("I", (4, 2))[:0]
+    assert empty.shape == (0, 2), f"an empty view of two dimensions: {empty.shape}"
+    want = Err(crypto.InvalidEncoding(crypto_subject.SigningKey("Ed25519"), crypto_encoding_reason.Width(32, 0)))
+    assert SigningKey.from_seed("Ed25519", empty) == want, "empty"
+    seed = bytes(range(32))
+
+    class Seed(ctypes.Structure):
+        _fields_ = (("bytes", ctypes.c_ubyte * 32),)
+
+    scalar = memoryview(Seed.from_buffer_copy(seed))
+    assert scalar.ndim == 0, f"a scalar: {scalar.ndim}"
+    assert SigningKey.from_seed("Ed25519", scalar) == SigningKey.from_seed("Ed25519", seed), "a scalar"
+
+
+def test_a_secret_reads_alike_from_ctypes_buffers() -> None:
+    """ctypes' arrays, of formats `<B`, `<c` and `<I`, whole and every other item, and a string buffer give the same
+    key as their bytes."""
+    seed = bytes(range(32))
+    want = SigningKey.from_seed("Ed25519", seed)
+    for item in (ctypes.c_ubyte, ctypes.c_char, ctypes.c_uint32):
+        size = ctypes.sizeof(item)
+        array = (item * (len(seed) // size)).from_buffer_copy(seed)
+        assert SigningKey.from_seed("Ed25519", memoryview(array)) == want, item.__name__
+        spread = bytearray(2 * len(seed))
+        for i in range(0, len(seed), size):
+            spread[2 * i : 2 * i + size] = seed[i : i + size]
+        strided = memoryview((item * (len(spread) // size)).from_buffer_copy(spread))[::2]
+        assert SigningKey.from_seed("Ed25519", strided) == want, f"{item.__name__}, every other item"
+    string = memoryview(ctypes.create_string_buffer(seed))[: len(seed)]
+    assert SigningKey.from_seed("Ed25519", string) == want, "create_string_buffer"
+
+
+def test_a_secret_view_read_while_its_buffer_is_released_is_read() -> None:
+    """The view Python hands an exporter's `__release_buffer__`, live but exporting no buffer of its own, is read as
+    `bytes` reads it: the same key as its bytes give."""
+    seed = bytes(range(32))
+    want = SigningKey.from_seed("Ed25519", seed)
+
+    class Exporter:
+        def __init__(self) -> None:
+            self.data = bytearray(seed)
+            self.got: object = None
+
+        def __buffer__(self, flags: int) -> memoryview:
+            return memoryview(self.data)
+
+        def __release_buffer__(self, view: memoryview) -> None:
+            self.got = SigningKey.from_seed("Ed25519", view)
+
+    exporter = Exporter()
+    with memoryview(exporter):
+        pass
+    assert exporter.got == want, f"read while released: {exporter.got}"
+
+
+def layouts_of_test_buffer(b: bytes) -> tuple[tuple[str, memoryview], ...]:
+    """`b` (of a multiple of 8 bytes) in layouts only CPython's `_testbuffer` exports, each giving `b` in C order: bytes
+    and one-byte chars behind pointers (suboffsets), rows behind pointers, rows strided within (each copied straight
+    into the binding's storage); rows of 32-bit words behind pointers (staged in a private bytearray); and 32-bit words
+    behind pointers, which only `tobytes()` reads."""
+    tb = cpython_test_buffer()
+    n = len(b)
+    spread = bytearray(2 * n)
+    spread[::2] = b
+    words = list(struct.unpack(f"{n // 4}I", b))
+    return (
+        ("indirect bytes", memoryview(tb.ndarray(list(b), shape=[n], format="B", flags=tb.ND_PIL))),
+        ("indirect chars", memoryview(tb.ndarray([bytes([x]) for x in b], shape=[n], format="c", flags=tb.ND_PIL))),
+        ("indirect rows", memoryview(tb.ndarray(list(b), shape=[n // 4, 4], format="B", flags=tb.ND_PIL))),
+        ("rows strided within", memoryview(tb.ndarray(list(spread), shape=[n // 4, 4], strides=[8, 2], format="B"))),
+        ("indirect rows of words", memoryview(tb.ndarray(words, shape=[n // 8, 2], format="I", flags=tb.ND_PIL))),
+        ("indirect words", memoryview(tb.ndarray(words, shape=[n // 4], format="I", flags=tb.ND_PIL))),
+    )
+
+
+def test_a_secret_reads_alike_from_layouts_only_cpythons_test_buffer_exports() -> None:
+    """Every signer's seed and BIP-39 entropy give the same key or mnemonic from `bytes` and from each layout of
+    `layouts_of_test_buffer`."""
+    for s in VECTORS["signing"]:
+        scheme: str = s["scheme"]
+        assert is_signer(scheme), scheme
+        seed = bytes.fromhex(s["keys"][0]["seed"])
+        want = ok(SigningKey.from_seed(scheme, seed), f"{scheme} from bytes")
+        views = layouts_of_test_buffer(seed)
+        assert len(views) == 6, "every layout"
+        for what, view in views:
+            assert view.tobytes() == seed, f"{what}: the seed in C order"
+            assert SigningKey.from_seed(scheme, view) == Ok(want), f"{scheme} seed as {what}"
+    c = VECTORS["bip39"][0]
+    for what, view in layouts_of_test_buffer(bytes.fromhex(c["entropy"])):
+        assert mnemonic_from_entropy(view) == Ok(c["mnemonic"]), f"entropy as {what}"
+
+
+def test_an_indirect_secret_view_is_copied_with_no_python_temporary() -> None:
+    cpython_test_buffer()
+    in_own_tracer(an_indirect_secret_view_is_copied_with_no_python_temporary)
+
+
+def an_indirect_secret_view_is_copied_with_no_python_temporary() -> None:
+    """Bytes behind pointers, rows behind pointers and rows strided within are copied straight into the binding's
+    wiped storage (bytes one at a time by index, each a cached small int or one-byte `bytes`; rows whole), no copy of
+    them in memory Python allocates. Rows of words behind pointers take one staging copy, which the binding wipes;
+    words behind pointers are the exception `tobytes()` reads, through a copy of Python's. Both pinned here, as the
+    README states them."""
+    n = 1 << 17
+    refused = Err(crypto.InvalidEncoding(crypto_subject.SigningKey("Ed25519"), crypto_encoding_reason.Width(32, n)))
+    views = layouts_of_test_buffer(bytes(n))
+    within = n // 4
+    with Traced() as traced:
+        for what, view in views[:4]:
+            assert SigningKey.from_seed("Ed25519", view) == refused, what
+            assert traced.step() < within, f"{what}: no copy of Python's"
+        (staged, view) = views[4]
+        assert SigningKey.from_seed("Ed25519", view) == refused, staged
+        step = traced.step()
+        assert n - within < step < n + within, f"{staged}: one staging copy, which the binding wipes: {step}"
+        (unread, view) = views[5]
+        assert SigningKey.from_seed("Ed25519", view) == refused, unread
+        step = traced.step()
+        assert step > 2 * n - within, f"{unread}: tobytes() and the temporary it gathers through: {step}"
+
+
+def test_a_secret_view_too_large_to_copy_is_memory_error() -> None:
+    """A view's logical size can be any, its strides zero: storage the binding cannot reserve for its copy is Python's
+    `MemoryError`, raised as it is, never an abort of the process."""
+    tb = cpython_test_buffer()
+    huge = memoryview(tb.ndarray([7], shape=[2**62], strides=[0], format="B"))
+    with pytest.raises(MemoryError):
+        SigningKey.from_seed("Ed25519", huge)
+
+
+def test_a_secret_reads_alike_from_any_bytes_buffer() -> None:
+    """A key's seed or encoding, a BLS master seed, BIP-39 entropy, an extended key's seed, entropy or root, and the
+    signing randomness give the same key, mnemonic or signature from `bytes` and from every mutable buffer (whose one
+    copy the binding wipes); a released view is refused as the argument's type, and only after the scheme's."""
+    aux = bytes.fromhex(VECTORS["randomness"])
+    for s in VECTORS["signing"]:
+        scheme: str = s["scheme"]
+        assert is_signer(scheme), scheme
+        k = s["keys"][0]
+        seed = bytes.fromhex(k["seed"])
+        want = ok(SigningKey.from_seed(scheme, seed), f"{scheme} from bytes")
+        for what, given in buffers(seed):
+            assert SigningKey.from_seed(scheme, given) == Ok(want), f"{scheme} seed as {what}"
+        for what, given in buffers(want.to_bytes()):
+            assert SigningKey.from_bytes(scheme, given) == Ok(want), f"{scheme} key as {what}"
+        if scheme in RANDOMISED:
+            message = bytes.fromhex(k["signatures"][0]["message"])
+            signed = ok(want.sign(message, aux), f"{scheme} sign")
+            for what, given in buffers(aux):
+                assert want.sign(message, given) == Ok(signed), f"{scheme} randomness as {what}"
+        assert SigningKey.from_seed(scheme, RELEASED) == mismatch(argument("bytes", 1)), f"{scheme} released seed"
+        assert SigningKey.from_bytes(scheme, RELEASED) == mismatch(argument("bytes", 1)), f"{scheme} released key"
+    assert len(VECTORS["signing"]) == 7, "every scheme with signing rows"
+    bls_seed = bytes(range(32))
+    bls = ok(SigningKey.bls_derive_master(bls_seed), "BLS master")
+    for what, given in buffers(bls_seed):
+        assert SigningKey.bls_derive_master(given) == Ok(bls), f"BLS master seed as {what}"
+    for c in VECTORS["bip39"]:
+        for what, given in buffers(bytes.fromhex(c["entropy"])):
+            assert mnemonic_from_entropy(given) == Ok(c["mnemonic"]), f"entropy as {what}"
+    masters = (
+        (ExtendedKey.slip10_master, bytes.fromhex(VECTORS["slip10Ed25519"]["seed"])),
+        (ExtendedKey.bip32_master, bytes.fromhex(VECTORS["bip32Secp256k1"]["seed"])),
+    )
+    for master, seed in masters:
+        root = ok(master(seed), "master")
+        for what, given in buffers(seed):
+            got = ok(master(given), f"master of a seed as {what}")
+            assert (got.key, got.chain_code) == (root.key, root.chain_code), f"master of a seed as {what}"
+    i = VECTORS["ed25519Bip32"]
+    entropy = bytes.fromhex(i["entropy"])
+    icarus = ok(ExtendedKey.icarus_from_entropy(entropy, i["passphrase"]), "icarus root")
+    for what, given in buffers(entropy):
+        got = ok(ExtendedKey.icarus_from_entropy(given, i["passphrase"]), f"icarus entropy as {what}")
+        assert (got.key, got.chain_code) == (icarus.key, icarus.chain_code), f"icarus entropy as {what}"
+    secret = icarus.key.to_bytes() + icarus.chain_code
+    for what, given in buffers(secret):
+        got = ok(ExtendedKey.icarus_root(given), f"icarus root as {what}")
+        assert (got.key, got.chain_code) == (icarus.key, icarus.chain_code), f"icarus root as {what}"

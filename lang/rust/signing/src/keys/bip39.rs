@@ -32,6 +32,32 @@ fn nfkd(s: &str) -> String {
     s.nfkd().collect()
 }
 
+/// `prefix` then the NFKD form of secret text, in storage of its final size wiped when it drops: measured first, so
+/// no smaller copy is freed unwiped as it grows.
+fn secret_nfkd(prefix: &str, s: &str) -> Zeroizing<String> {
+    let length = s.nfkd().map(char::len_utf8).fold(prefix.len(), usize::saturating_add);
+    let mut out = Zeroizing::new(String::with_capacity(length));
+    out.push_str(prefix);
+    for c in s.nfkd() {
+        out.push(c);
+    }
+    out
+}
+
+/// `words` joined by `separator`, in storage of its final size wiped when it drops.
+fn secret_join(words: &[String], separator: char) -> Zeroizing<String> {
+    let separators = separator.len_utf8().saturating_mul(words.len().saturating_sub(1));
+    let length = words.iter().map(String::len).fold(separators, usize::saturating_add);
+    let mut out = Zeroizing::new(String::with_capacity(length));
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            out.push(separator);
+        }
+        out.push_str(w);
+    }
+    out
+}
+
 /// A validated BIP-39 word list: exactly 2048 distinct words (NFKD-normalised), and the separator its phrases use.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WordList {
@@ -122,14 +148,7 @@ pub struct Mnemonic {
 impl Mnemonic {
     /// The words joined by the list's separator.
     pub fn phrase(&self) -> Zeroizing<String> {
-        let mut out = Zeroizing::new(String::new());
-        for (i, w) in self.words.iter().enumerate() {
-            if i > 0 {
-                out.push(self.separator);
-            }
-            out.push_str(w);
-        }
-        out
+        secret_join(&self.words, self.separator)
     }
 
     /// The number of words.
@@ -159,9 +178,10 @@ impl PartialEq for Mnemonic {
 
 impl Eq for Mnemonic {}
 
-/// The bits of `bytes`, most significant first, as 0/1 bytes.
-fn bits_of(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
-    let mut bits = Zeroizing::new(Vec::with_capacity(bytes.len().saturating_mul(8)));
+/// The bits of `bytes`, most significant first, as 0/1 bytes, with room for `more` bits after them (so appending them
+/// frees no smaller copy unwiped).
+fn bits_of(bytes: &[u8], more: usize) -> Zeroizing<Vec<u8>> {
+    let mut bits = Zeroizing::new(Vec::with_capacity(bytes.len().saturating_mul(8).saturating_add(more)));
     for b in bytes {
         for j in (0u32..8).rev() {
             bits.push(b.checked_shr(j).unwrap_or(0) & 1);
@@ -182,10 +202,10 @@ pub fn to_mnemonic(entropy: &[u8], list: &WordList) -> Result<Mnemonic, KeyError
     if !ENTROPY_LENGTHS.contains(&n) {
         return Err(KeyError::InvalidEntropy { actual: Some(size(n)) });
     }
-    let checksum = sha256(&[entropy]);
-    let mut bits = bits_of(entropy);
-    let cs_bits = bits_of(checksum.get(..1).unwrap_or_default());
+    let checksum = Zeroizing::new(sha256(&[entropy]));
     // ENT / 32 checksum bits: n bytes are 8n bits, so n / 4
+    let mut bits = bits_of(entropy, n / 4);
+    let cs_bits = bits_of(checksum.get(..1).unwrap_or_default(), 0);
     bits.extend(cs_bits.iter().take(n / 4));
     let words = bits.chunks(11).map(|group| String::from(list.word(pack(group)).unwrap_or_default())).collect();
     Ok(Mnemonic { words, separator: list.separator })
@@ -223,7 +243,7 @@ pub fn to_entropy(phrase: &str, list: &WordList) -> Result<(Mnemonic, SecretByte
     if !assigned_text(phrase) {
         return Err(KeyError::InvalidMnemonic { reason: MnemonicReason::UnassignedCodePoint });
     }
-    let normalised = Zeroizing::new(nfkd(phrase));
+    let normalised = secret_nfkd("", phrase);
     let tokens: Vec<String> = normalised.split(is_separator).filter(|t| !t.is_empty()).map(String::from).collect();
     let mnemonic = Mnemonic { words: tokens, separator: list.separator };
     let count = mnemonic.words.len();
@@ -244,7 +264,8 @@ pub fn to_entropy(phrase: &str, list: &WordList) -> Result<(Mnemonic, SecretByte
     let (entropy_bits, checksum_bits) = bits.split_at(bits.len().saturating_sub(cs));
     let entropy =
         SecretBytes::from_vec(entropy_bits.chunks(8).map(|byte| u8::try_from(pack(byte)).unwrap_or(0)).collect());
-    let expected = bits_of(sha256(&[entropy.expose()]).get(..1).unwrap_or_default());
+    let checksum = Zeroizing::new(sha256(&[entropy.expose()]));
+    let expected = bits_of(checksum.get(..1).unwrap_or_default(), 0);
     if expected.get(..cs) != Some(checksum_bits) {
         return Err(KeyError::InvalidMnemonic { reason: MnemonicReason::Checksum });
     }
@@ -257,19 +278,41 @@ pub fn seed(mnemonic: &Mnemonic, passphrase: &str) -> Result<Secret<64>, KeyErro
     if !assigned_text(passphrase) {
         return Err(KeyError::InvalidPassphrase { reason: PassphraseReason::UnassignedCodePoint });
     }
-    let mut password = Zeroizing::new(String::new());
-    for (i, w) in mnemonic.words.iter().enumerate() {
-        if i > 0 {
-            password.push(' ');
-        }
-        password.push_str(w);
-    }
-    let password = Zeroizing::new(nfkd(&password));
-    let mut salt = Zeroizing::new(String::from("mnemonic"));
-    salt.push_str(&nfkd(passphrase));
+    let password = secret_nfkd("", &secret_join(&mnemonic.words, ' '));
+    let salt = secret_nfkd("mnemonic", passphrase);
     let mut out = [0u8; 64];
     pbkdf2::pbkdf2_hmac::<sha2::Sha512>(password.as_bytes(), salt.as_bytes(), 2048, &mut out);
     let secret = Secret::new(out);
     out.zeroize();
     Ok(secret)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::{bits_of, nfkd, secret_join, secret_nfkd};
+
+    /// Secret text is built in storage of its final size: never grown, so no smaller copy is freed unwiped.
+    #[test]
+    fn secret_text_is_built_at_its_final_size() {
+        // U+00C5 and U+FB01 decompose (NFKD) into two code points each, one to longer UTF-8
+        for (prefix, text) in [("", ""), ("mnemonic", ""), ("", "abandon"), ("mnemonic", "p\u{c5}ss \u{fb01} \u{3000}")]
+        {
+            let built = secret_nfkd(prefix, text);
+            assert_eq!(*built, String::from(prefix) + &nfkd(text), "{prefix:?} {text:?}");
+            assert_eq!(built.capacity(), built.len(), "{prefix:?} {text:?}: sized exactly");
+        }
+        let words: Vec<String> = ["abandon", "\u{3042}", "zoo"].into_iter().map(String::from).collect();
+        for separator in [' ', '\u{3000}'] {
+            let joined = secret_join(&words, separator);
+            assert_eq!(*joined, words.join(separator.encode_utf8(&mut [0; 4])), "{separator:?}");
+            assert_eq!(joined.capacity(), joined.len(), "{separator:?}: sized exactly");
+        }
+        assert_eq!(*secret_join(&[], ' '), "", "no words");
+        let bits = bits_of(&[0xa5], 3);
+        assert_eq!(*bits, [1, 0, 1, 0, 0, 1, 0, 1], "most significant first");
+        assert_eq!(bits.capacity(), 11, "room for the three bits after them");
+    }
 }

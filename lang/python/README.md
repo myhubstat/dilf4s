@@ -31,6 +31,28 @@ hedged: derived from that randomness, the signing key and the message (`docs/spe
 same 32 bytes with one key for two different messages no longer forces a repeated nonce and does not reveal the key, but
 fresh randomness can still mitigate some fault and side-channel attacks. Pass `secrets.token_bytes(32)` on every call.
 
+## Secrets in memory
+
+A seed, key, entropy or randomness given as a `bytearray` or `memoryview` is copied straight into memory the SDK
+wipes when the call returns, as are the SDK's copies of a mnemonic or passphrase; `bytes` are read in place. A view of
+bytes (`B` or `c`) is copied whole when its last dimension is direct (no suboffsets) and unit-strided, else item by
+item. A view of any other format is cast to bytes when C-contiguous, or a slice of its first dimension at a time when
+C-contiguous past it; else, when its last dimension is direct and unit-strided (indirect rows, say), it is copied by
+`bytearray`'s constructor into a private `bytearray` that the SDK wipes in place. `tobytes()`, whose result `bytes`
+Python frees unwiped (as it does the temporary it gathers a view through when the view's last dimension is indirect or
+strided), reads only:
+
+* the view Python hands a `__release_buffer__` method, whose buffer cannot be taken again;
+* a view of items neither `B` nor `c`, its last dimension indirect or strided, that is indirect or strided past its
+  first dimension. Only another exporter's buffer (NumPy's, say) gives one: a `memoryview` of `bytes`, `bytearray`,
+  `array` or a ctypes object is direct, and slicing strides it in its first dimension only.
+
+The SDK wipes its own copies of a key's secret too, `to_bytes` and `chain_code` among them, but not the `bytes` or `str`
+they return or any object the caller holds. Python cannot wipe an immutable object, so a caller that must clear a
+secret keeps it in a `bytearray` and clears that. Wiping is best effort: it clears the copies the SDK makes, not copies
+the compiler, the allocator or a library's scratch space (such as Unicode normalization's, for a long passphrase) may
+make.
+
 ## Building
 
 One abi3 wheel serves CPython 3.12 and later:

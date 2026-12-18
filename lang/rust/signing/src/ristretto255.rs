@@ -261,7 +261,7 @@ mod signing {
     pub fn from_seed(seed: &[u8]) -> Result<(SigningKey, VerifyingKey), CryptoError> {
         let seed = Zeroizing::new(exact::<32>(CryptoSubject::RistrettoSeed, seed)?);
         let wide = Zeroizing::new(sha512(&[&*seed]));
-        let scalar = Scalar::from_bytes_mod_order_wide(&wide);
+        let scalar = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&wide));
         let sk = SigningKey::from_bytes(&*Zeroizing::new(scalar.to_bytes()))?;
         let vk = sk.verifying_key();
         Ok((sk, vk))

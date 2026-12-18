@@ -417,7 +417,8 @@ def test_compile_reads_text_and_encodings_within_its_limit() -> None:
     """jlvm.md section 7: `compile` given a program's text or its canonical CBOR reads it as an evaluation does, on the
     latest schedule: a limit outside its range is `Limit` with no gas; the bytes are charged from the length before any
     is read, `OutOfGas` using the whole limit past it; a read's refusal keeps the charges taken; not a program, text or
-    bytes is the argument's `TypeMismatch`."""
+    bytes is the argument's `TypeMismatch`. A `Program`, built already, reads nothing: its limit, any integer, is
+    unused."""
     text = '{"+": [1, 2]}'
     encoded = ok(ok(parse(text), "parse").encode(), "encode")
     bytes_of = PROGRAM_BYTE * len(text)
@@ -436,6 +437,10 @@ def test_compile_reads_text_and_encodings_within_its_limit() -> None:
     assert not isinstance(syntax, TypeMismatch), "text is text"
     assert jlvm.compile("{") == Err(Refused(syntax, PROGRAM_BYTE)), "a refused read keeps its byte's charge"
     assert jlvm.compile(untyped(1.5)) == type_mismatch(argument("programSource", 0)), "neither a program nor its source"
+    built = ok(parse(text), "parse")
+    for unused in (-1, 0, 2**53, 2**64):
+        assert ok(jlvm.compile(built, unused), f"built, limit {unused}").program == built, "a built program reads none"
+    assert jlvm.compile(built, untyped("1")) == type_mismatch(argument("integer", 1)), "its limit is of its type"
 
 
 def test_a_lone_surrogate_in_a_text_is_charged_as_wtf8_counts_it() -> None:
@@ -518,6 +523,75 @@ def test_a_gas_limit_outside_its_range_is_limit_through_both_entry_points() -> N
             assert o.gas_used == 0, f"limit {limit}: no gas used, got {o.gas_used}"
         for wrong in (1.5, "10", True):
             assert evaluate(target, data, None, wrong) == type_mismatch(argument("integer", 3)), f"limit {wrong!r}"  # type: ignore[arg-type]
+
+
+class RaisingText(str):
+    """A `str` whose `__len__` raises."""
+
+    __slots__ = ()
+
+    def __len__(self) -> int:
+        raise LookupError
+
+
+class LongText(str):
+    """A `str` whose `__len__` claims far more than it holds."""
+
+    __slots__ = ()
+
+    def __len__(self) -> int:
+        return 2**40
+
+
+class RaisingBytes(bytes):
+    """A `bytes` whose `__len__` raises."""
+
+    def __len__(self) -> int:
+        raise LookupError
+
+
+class LongBytearray(bytearray):
+    """A `bytearray` whose `__len__` claims far more than it holds."""
+
+    def __len__(self) -> int:
+        return 2**40
+
+
+def test_a_source_is_measured_by_its_own_length_never_by_a_subclass_len() -> None:
+    """The O(1) length floor that refuses a source too long for the gas before it is read (jlvm.md section 7) is a
+    `str`'s code points and a byte sequence's bytes, read with the concrete API: a subclass's `__len__` never runs
+    (README: no caller code runs while an argument is read), so one that raises or lies changes no outcome, through
+    `compile` and `evaluate`, as the program or the data, within the gas and one unit short of it."""
+    text, data_text = '{"+": [1, {"var": "x"}]}', '{"x": 2}'
+    cbor = ok(ok(parse(text), "program").encode(), "the program's CBOR")
+    data_cbor = ok(cbor_encode(ok(parse_value(data_text), "data")), "the data's CBOR")
+    for source, as_given in (
+        (text, (RaisingText(text), LongText(text))),
+        (cbor, (RaisingBytes(cbor), LongBytearray(cbor))),
+    ):
+        want = ok(jlvm.compile(source), "compiled").program
+        short = jlvm.compile(source, 1)
+        assert short == Err(Refused(error=jlvm_errors.OutOfGas(available=1), gas_used=1)), f"one unit: {short}"
+        charged = ok(evaluate(source, data_text), "plain").gas_used
+        for given in as_given:
+            what = type(given).__name__
+            assert ok(jlvm.compile(given), what).program == want, f"compile {what}"
+            assert jlvm.compile(given, 1) == short, f"compile {what} short of gas"
+            for limit in (charged, charged - 1):
+                plain = evaluate(source, data_text, None, limit)
+                assert evaluate(given, data_text, None, limit) == plain, f"evaluate {what} at {limit}"
+    for data, as_given in (
+        (data_text, (RaisingText(data_text), LongText(data_text))),
+        (data_cbor, (RaisingBytes(data_cbor), LongBytearray(data_cbor))),
+    ):
+        charged = ok(evaluate(text, data), "plain data").gas_used
+        for given in as_given:
+            what = type(given).__name__
+            for limit in (charged, charged - 1):
+                plain = evaluate(text, data, None, limit)
+                assert evaluate(text, given, None, limit) == plain, f"evaluate data {what} at {limit}"
+    long = LongText(text)
+    assert ok(evaluate(long, data_text), "long").result == Ok(ok(Value.int(3), "3")), "a lying length is not charged"
 
 
 class Twin(str):

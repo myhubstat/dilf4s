@@ -504,6 +504,24 @@ pub mod internals {
     }
 }
 
+/// For a host binding, which builds `sign`: a verifier-only build (the SP1 guest) verifies with
+/// [`SuiteId::verify_bytes`], which measures the same widths itself, and so is built without it.
+#[cfg(feature = "sign")]
+impl SuiteId {
+    /// The key's and the proof's lengths measured as [`Self::verify_bytes`] measures them first, the proof's then the
+    /// key's (`Malformed`), so a caller holding buffers it would copy can refuse them uncopied. The alpha has any
+    /// length.
+    pub fn measure(self, key: usize, proof: usize) -> Result<(), VrfError> {
+        if proof != PROOF_LENGTH {
+            return Err(malformed(VrfSubject::Proof, PROOF_LENGTH, proof));
+        }
+        if key != VERIFYING_KEY_LENGTH {
+            return Err(malformed(VrfSubject::PublicKey, VERIFYING_KEY_LENGTH, key));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(feature = "sign")]
 pub use signing::{SigningKey, from_seed};
 
@@ -545,18 +563,21 @@ mod signing {
             if bytes.len() != length {
                 return Err(super::malformed(VrfSubject::SigningKey, length, bytes.len()));
             }
+            // the seed is borrowed until the key holds it, so a refused key leaves no copy of it
             let (seed, stored) = bytes.split_at(32);
-            let seed: [u8; 32] = seed.try_into().map_err(|_| VrfError::KeyMismatch)?;
-            let public = public_of(&seed);
+            let seed: &[u8; 32] = seed.try_into().map_err(|_| VrfError::KeyMismatch)?;
+            let public = public_of(seed);
             if !stored.is_empty() && stored != public {
                 return Err(VrfError::KeyMismatch);
             }
-            Ok(Self { seed, public, suite: PhantomData })
+            Ok(Self { seed: *seed, public, suite: PhantomData })
         }
 
-        /// The secret key's encoding: the seed, followed by the public key for draft-03.
+        /// The secret key's encoding: the seed, followed by the public key for draft-03, written into storage of its
+        /// final size, so no smaller copy of the seed is freed unwiped as it grows.
         pub fn to_bytes(&self) -> Zeroizing<alloc::vec::Vec<u8>> {
-            let mut out = Zeroizing::new(self.seed.to_vec());
+            let mut out = Zeroizing::new(alloc::vec::Vec::with_capacity(S::ID.signing_key_length()));
+            out.extend_from_slice(&self.seed);
             if S::ID == SuiteId::Draft03 {
                 out.extend_from_slice(&self.public);
             }
@@ -574,14 +595,16 @@ mod signing {
         pub fn prove(&self, alpha: &[u8]) -> Result<(Proof<S>, Output<S>), VrfError> {
             let suite = S::ID;
             let (x, prefix) = expand(&self.seed);
-            let x = Zeroizing::new(x);
             let h = hash_to_curve(suite, &self.public, alpha)?;
             let hb = encode(&h);
             let gamma = h * *x;
             let gb = encode(&gamma);
-            let k = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&sha512(&[&*prefix, &hb])));
+            let wide = Zeroizing::new(sha512(&[&*prefix, &hb]));
+            let k = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&wide));
             let c = challenge(suite, &self.public, &hb, &gb, &encode(&EdwardsPoint::mul_base(&k)), &encode(&(h * *k)));
-            let s = super::scalar16(&c) * *x + *k;
+            // c x is as secret as x: held, as k is, until s = k + c x is formed
+            let cx = Zeroizing::new(super::scalar16(&c) * *x);
+            let s = *cx + *k;
             let mut bytes = [0u8; 80];
             for (o, b) in bytes.iter_mut().zip(gb.iter().chain(c.iter()).chain(s.to_bytes().iter())) {
                 *o = *b;
@@ -612,8 +635,8 @@ mod signing {
 
     /// A key pair from a 32-byte seed (draft-03 keys become `seed || pk`).
     pub fn from_seed<S: Suite>(seed: &[u8]) -> Result<(SigningKey<S>, VerifyingKey<S>), VrfError> {
-        let seed: [u8; 32] = seed.try_into().map_err(|_| super::malformed(VrfSubject::Seed, 32, seed.len()))?;
-        let sk = SigningKey { seed, public: public_of(&seed), suite: PhantomData };
+        let seed: &[u8; 32] = seed.try_into().map_err(|_| super::malformed(VrfSubject::Seed, 32, seed.len()))?;
+        let sk = SigningKey { seed: *seed, public: public_of(seed), suite: PhantomData };
         let vk = sk.verifying_key();
         Ok((sk, vk))
     }

@@ -21,7 +21,21 @@ from dilf4s.signing import (
     sigma_verify_dlog,
     vrf_verify,
 )
-from tests.support import Json, Mismatch, differs, err, failures, load, ok, refusal, wire
+from tests.support import (
+    Json,
+    Mismatch,
+    argument,
+    buffers,
+    differs,
+    err,
+    failures,
+    load,
+    mismatch,
+    ok,
+    refusal,
+    wire,
+)
+from tests.test_proofs_vectors import SMALL, Traced, in_own_tracer
 
 if TYPE_CHECKING:
     from dilf4s._native_types import Buffer
@@ -189,6 +203,60 @@ def test_kes_keys_signatures_loading_and_evolution_byte_for_byte() -> None:
         assert err(key.evolve(), "exhausted") == kes_errors.Exhausted(period=last)
         first = ok(kes.generate(bytes.fromhex(v["seed"])), "generate")
         assert ok(first.evolve_to(last), "evolve_to").to_bytes().hex() == v["periods"][-1]["key"], "evolve_to the last"
+
+
+RELEASED: Final = memoryview(b"")
+RELEASED.release()
+
+
+def test_vrf_verify_measures_before_it_copies() -> None:
+    in_own_tracer(vrf_verify_measures_before_it_copies)
+
+
+def vrf_verify_measures_before_it_copies() -> None:
+    """`vrf_verify` checks every argument's type, then the proof's and the key's widths, before it copies a buffer: a
+    width refused copies none (a `memoryview`'s copy is a Python allocation, which tracemalloc sees), and the refusal is
+    `verify_bytes`' own, the proof's width before the key's."""
+    big, mb = memoryview(bytes(1 << 20)), 1 << 20
+    key, proof = memoryview(bytes(32)), memoryview(bytes(80))
+    with Traced() as traced:
+        for suite in VRF_SUITES:
+            got = vrf_verify(suite, big, big, big)
+            assert got == Err(vrf_errors.Malformed(subject="proof", expected=80, actual=mb)), f"{suite}: {got}"
+            assert traced.step() < SMALL, f"{suite}: the proof's width, nothing copied"
+            got = vrf_verify(suite, big, big, proof)
+            assert got == Err(vrf_errors.Malformed(subject="publicKey", expected=32, actual=mb)), f"{suite}: {got}"
+            assert traced.step() < SMALL, f"{suite}: the key's width, nothing copied"
+        got = vrf_verify(VRF_SUITES[0], key, big, proof)
+        assert got == Err(vrf_errors.SmallOrderPublicKey()), f"widths that fit, then the key: {got}"
+        assert traced.step() > mb - SMALL, "past the widths, the buffers are copied: a mebibyte, within what is freed"
+
+
+def test_vrf_and_kes_secrets_read_alike_from_any_bytes_buffer() -> None:
+    """A VRF key's seed or encoding, and a KES seed or key encoding, give the same key from `bytes` and from every
+    mutable buffer (whose one copy the binding wipes); a released view is refused as the argument's type, and only
+    after the suite's."""
+    for suite in VRF["suites"]:
+        name = suite["suite"]
+        seed = bytes.fromhex(suite["keys"][0]["seed"])
+        want = ok(VrfSigningKey.from_seed(name, seed), f"{name} from bytes").to_bytes()
+        for what, given in buffers(seed):
+            assert ok(VrfSigningKey.from_seed(name, given), f"{name} {what}").to_bytes() == want, f"{name} seed {what}"
+        for what, given in buffers(want):
+            assert ok(VrfSigningKey.from_bytes(name, given), f"{name} {what}").to_bytes() == want, f"{name} key {what}"
+        assert VrfSigningKey.from_seed(name, RELEASED) == mismatch(argument("bytes", 1)), f"{name} released seed"
+        assert VrfSigningKey.from_bytes(name, RELEASED) == mismatch(argument("bytes", 1)), f"{name} released key"
+    assert len(VRF["suites"]) == 3, "every suite"
+    for v in KES["vectors"]:
+        kes = ok(scheme_of(v["construction"], v["parameters"]), v["construction"])
+        seed = bytes.fromhex(v["seed"])
+        key = ok(kes.generate(seed), "generate").to_bytes()
+        for what, given in buffers(seed):
+            assert ok(kes.generate(given), what).to_bytes() == key, f"{v['construction']} seed as {what}"
+        for what, given in buffers(key):
+            assert ok(kes.load(given, 0), what).to_bytes() == key, f"{v['construction']} key as {what}"
+        assert kes.generate(RELEASED) == mismatch(argument("bytes", 0)), f"{v['construction']} released seed"
+        assert kes.load(RELEASED, 0) == mismatch(argument("bytes", 0)), f"{v['construction']} released key"
 
 
 # ------------------------------------------------------------------------------------------------ sigma
