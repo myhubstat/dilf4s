@@ -290,11 +290,13 @@ Further rules:
 - **Bignums** (tags 2 and 3) are checked in this order, and the first failure is the refusal: the item the tag wraps
   has a well-formed head (its own refusal, step 1 of the refusal order below: `UnexpectedEnd` when truncated,
   `Unsupported` for a float or a simple value with a one-byte argument, a reserved value or an indefinite length), of a byte
-  string (`NonCanonical`), present in full (`UnexpectedEnd`), non-empty with no leading zero byte and longer than 8
-  bytes (`NonCanonical`), and at most `MaxIntegerBits` wide (`IntegerTooWide`, §1). The width is read from the length
-  alone, before the integer is built: Java's `bitLength` of `m` and of `-1 - m` are both `m`'s, so either tag's width
-  is `8 (len - 1)` plus the bit length of the first byte, and a bignum of 4153 bytes is within the bound exactly when its
-  first byte is below `0x08`. A rational's part is checked the same way, against `MaxRationalBits` (`RationalTooWide`).
+  string (`NonCanonical`), present in full (`UnexpectedEnd`), with no leading zero byte and longer than 8 bytes
+  (`NonCanonical`, reasons `bignumLeadingZero` and `bignumInRange`; an empty byte string is a leading zero, refused
+  before its length, so `c240` is `bignumLeadingZero`), and at most `MaxIntegerBits` wide (`IntegerTooWide`, §1). The
+  width is read from the length alone, before the integer is built: Java's `bitLength` of `m` and of `-1 - m` are both
+  `m`'s, so either tag's width is `8 (len - 1)` plus the bit length of the first byte, and a bignum of 4153 bytes is
+  within the bound exactly when its first byte is below `0x08`. A rational's part is checked the same way, against
+  `MaxRationalBits` (`RationalTooWide`).
 - **Rationals** are checked in this order, and the first failure is the refusal: the item tag 30 wraps has a
   well-formed head (its own refusal, as for a bignum) and is a 2-element array (`NonCanonical`); the numerator is a canonical integer (`NonCanonical`) at most `MaxRationalBits` wide
   (`RationalTooWide`, §1); the same for the denominator; the denominator is at least 2

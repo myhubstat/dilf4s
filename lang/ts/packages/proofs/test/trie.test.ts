@@ -61,6 +61,8 @@ describe("trie_v3.json", () => {
       "variable-3-everything",
       "fixed-2-twins",
     ]);
+    const ranges = vectors.fixtures.flatMap((f) => f.proof.rangeListings);
+    expect([ranges.length, ranges.filter((r) => r.result === "notCovered").length], "range listings, and those not covered").toEqual([21, 7]);
   });
 
   describe.each(vectors.fixtures.map((f) => [f.name, f] as const))("%s", (_, f) => {

@@ -28,6 +28,8 @@ const CALLS = [
   "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
   "metakit JsonLogicSpec: division by zero should throw error for integer division",
   "metakit gas vector 203",
+  "dilf4s gas limit: 2^53 is Limit, with no gas used",
+  "dilf4s input charges: a program that does not compile uses its input charges",
 ];
 
 /** The call a row writes, read from its texts. */
@@ -110,7 +112,7 @@ describe("zk_jlvm_v4.json", { timeout: 120_000 }, () => {
         refused++;
       }
     }
-    expect(refused, "8 calls, each with its 8 fields changed in turn").toBe(64);
+    expect(refused, "10 calls, each with its 8 fields changed in turn").toBe(80);
   });
 
   it("checkStatement refuses the first field in its order that differs", () => {

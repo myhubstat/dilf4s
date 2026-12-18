@@ -134,6 +134,12 @@ public class ProofVectorsTest {
     final List<Value.Map> fixtures = rows(t, "fixtures");
     assertEquals(8, fixtures.size());
     assertEquals(18, rows(t, "malformed").size(), "malformed rows");
+    final List<Value.Map> ranges = fixtures.stream().flatMap(f -> rows(map(get(f, "proof")), "rangeListings").stream()).toList();
+    assertEquals(
+      List.of(21L, 7L),
+      List.of((long) ranges.size(), ranges.stream().filter(r -> !(get(r, "result") instanceof Value.Map)).count()),
+      "range listings, and those not covered"
+    );
     assertAll(Stream.concat(
       fixtures.stream().map(f -> (Executable) () -> {
         final Trie.KeyMode mode = mode(map(get(f, "mode")));
@@ -661,7 +667,12 @@ public class ProofVectorsTest {
   @Test
   void zk() throws IOException {
     final Value.Map z = file("zk_v2.json");
-    assertEquals(List.of(21, 24, 22, 18), Stream.of("add", "mul", "pairing", "sp1Groth16").map(s -> rows(z, s).size()).toList());
+    // the groth16 rows build a key from its points, which this binding has no call for (it verifies SP1's proofs under
+    // SP1's key, as the reference's typed key is built): counted, and run by the Rust, TypeScript and Python SDKs
+    assertEquals(
+      List.of(21, 24, 22, 31, 14),
+      Stream.of("add", "mul", "pairing", "sp1Groth16", "groth16").map(s -> rows(z, s).size()).toList()
+    );
     assertAll(Stream.of(
       rows(z, "add").stream().map(r -> (Executable) () -> point(r, Zk.add(hexAt(r, "a"), hexAt(r, "b")))),
       rows(z, "mul").stream().map(r -> (Executable) () -> point(r, Zk.mul(hexAt(r, "point"), hexAt(r, "scalar")))),

@@ -300,7 +300,10 @@ a fixed order, the same in every implementation, in three stages:
    before the proof is bound to the root (`versioned_trie_v3.json`'s `versionErrors` pin a version one byte short
    against a root the proof does not bind to). A signature verification over raw encodings measures the key's, the
    message's (BIP-340's 32 bytes) and the signature's widths in argument order before it decodes the key's point,
-   then the signature's rules (`signing.md` §1; `signing_v3.json`'s `verification` rows with two faults). ecrecover
+   then the signature's rules (`signing.md` §1; `signing_v3.json`'s `verification` rows with two faults). A VRF
+   verification over raw encodings measures the proof's width before the key's, the reverse of argument order and of
+   the JLVM's `ecvrf_verify`, then decodes the key (`vrf.md` §3; `vrf_v2.json`'s `short-key-and-proof` rows, one per
+   suite). ecrecover
    measures the digest, then the signature, then reads `v` (`signing_v3.json`'s `ecrecover` rows with two faults), and
    EIP-2333's child derivation from a parent given as bytes checks the parent's width, then the index, then the
    parent's scalar (`signing.md` §1.6). BN254's operations check every argument's width (addition's two

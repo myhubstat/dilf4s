@@ -80,10 +80,10 @@ CI runs the same commands in the `sp1-guest` job of `.github/workflows/ci.yml`.
 | BLS | Including the proofs of possession |
 | ecrecover | Every committed secp256k1 signature at both parities, plus go-ethereum's vector and its refusals |
 | Sigma | Both vector files |
-| BN254 and SP1 Groth16 | Every add, mul, pairing and `sp1Groth16` case |
+| BN254 and SP1 Groth16 | Every add, mul, pairing and `sp1Groth16` case; not the 14 `groth16` rows, which build a key from its points (counted) |
 | Poseidon | Hashes and Merkle roots |
 | VRF (TAI, ELL2, draft-03) | Every committed proof and rejection row of `vrf_v2.json`, one family per suite; also prints the guest's cycles and gas per verification |
-| JLVM | 769 of the 3563 rows of `jlvm_v4.json`, picked by operation so every operation runs ("The JLVM rows" below); one family per operation that reaches an SP1 patch (22), and one of the rest |
+| JLVM | 770 of the 3567 rows of `jlvm_v4.json`, picked by operation so every operation runs ("The JLVM rows" below); one family per operation that reaches an SP1 patch (22), and one of the rest |
 
 For each family the test asserts four things:
 

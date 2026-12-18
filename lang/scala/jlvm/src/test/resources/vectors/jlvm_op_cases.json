@@ -24022,6 +24022,274 @@
         }
       },
       "gasLimit" : 1099511627776
+    },
+    {
+      "name" : "dilf4s result ceiling: a host value past the encoding ceiling, returned through a read, is OutOfGas at 2^40",
+      "program" : "{\"var\": \"$v\"}",
+      "data" : "null",
+      "built" : {
+        "v" : {
+          "leaf" : "4100",
+          "steps" : [
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8261246124",
+              "times" : 1
+            },
+            {
+              "template" : "8261246124",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            }
+          ]
+        }
+      },
+      "gasLimit" : 1099511627776
+    },
+    {
+      "name" : "dilf4s result ceiling: a host value past the encoding ceiling, returned through a read, is OutOfGas at the largest limit, 2^53 - 1",
+      "program" : "{\"var\": \"$v\"}",
+      "data" : "null",
+      "built" : {
+        "v" : {
+          "leaf" : "4100",
+          "steps" : [
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            },
+            {
+              "template" : "8261246124",
+              "times" : 1
+            },
+            {
+              "template" : "8261246124",
+              "times" : 1
+            },
+            {
+              "template" : "8361246124f6",
+              "times" : 1
+            }
+          ]
+        }
+      },
+      "gasLimit" : 9007199254740991
+    },
+    {
+      "name" : "dilf4s bn254_mul: G times r, a scalar not below r, is the identity",
+      "program" : "{\"bn254_mul\":[{\"var\":\"a0\"},{\"var\":\"a1\"}]}",
+      "data" : "{\"a0\":\"0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002\",\"a1\":\"0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001\"}"
+    },
+    {
+      "name" : "dilf4s bn254_mul: G times 2^256 - 1, a scalar not below r, is a point",
+      "program" : "{\"bn254_mul\":[{\"var\":\"a0\"},{\"var\":\"a1\"}]}",
+      "data" : "{\"a0\":\"0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002\",\"a1\":\"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}"
     }
   ]
 }

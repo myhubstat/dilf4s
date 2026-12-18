@@ -544,7 +544,7 @@ public class SigningVectorsTest {
         assertEquals(ErrorWire.row(r, "result"), ErrorWire.outcome(got, "valid", ErrorWire::vrf), str(r, "suite") + " " + str(r, "name"));
       })
     ));
-    assertEquals(33, rejections.size());
+    assertEquals(36, rejections.size());
   }
 
   @Test

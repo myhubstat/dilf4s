@@ -65,6 +65,8 @@ CALLS: Final = (
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
     "metakit gas vector 203",
+    "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    "dilf4s input charges: a program that does not compile uses its input charges",
 )
 
 FIELDS: Final[tuple[StatementField, ...]] = (
@@ -254,7 +256,7 @@ def test_check_statement_accepts_each_calls_public_values_and_refuses_each_field
             committed = ok(jlvm.decode_statement(changed), f)
             assert check(c, changed) == Err(StatementMismatch(mismatch(s, committed, f))), f"{c.name}: {f} changed"
             refused += 1
-    assert refused == 64, "8 calls, each with its 8 fields changed in turn"
+    assert refused == 80, "10 calls, each with its 8 fields changed in turn"
 
 
 def test_check_statement_refuses_the_first_field_in_its_order_that_differs() -> None:

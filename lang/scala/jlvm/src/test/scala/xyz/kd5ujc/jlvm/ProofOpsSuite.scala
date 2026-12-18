@@ -417,7 +417,7 @@ object ProofOpsSuite extends IOSuite {
         get(fx.hcursor.downField("proof").downField("rangeListings").as[List[Json]])
           .map(l => get(TrieRangeListing.codec.decoder.decode(get(CanonicalJson.parse(l.noSpaces)))).result)
       }
-      expect.same(18, results.size).and(expect.same(4, results.count(_ == TrieRangeResult.NotCovered))) |+| fixtures(f).foldMap { fx =>
+      expect.same(21, results.size).and(expect.same(7, results.count(_ == TrieRangeResult.NotCovered))) |+| fixtures(f).foldMap { fx =>
         val c = fx.hcursor
         val (md, root, proof) = (mode(get(c.downField("mode").as[Json])), rootOf(fx), proofOf(fx))
         val vs = values(fx)

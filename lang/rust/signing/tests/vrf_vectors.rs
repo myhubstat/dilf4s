@@ -124,7 +124,7 @@ fn vrf_v2_rejections() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(v.rejections.len(), 33, "rejection cases");
+    assert_eq!(v.rejections.len(), 36, "rejection cases");
     assert!(v.rejections.iter().all(|r| SuiteId::from_name(&r.suite).is_some()));
 }
 

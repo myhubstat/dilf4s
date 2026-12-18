@@ -239,8 +239,10 @@ async fn bn254_and_groth16() {
     assert_eq!(count(|c| matches!(c, Case::Bn254Add { .. })), 21, "bn254: additions");
     assert_eq!(count(|c| matches!(c, Case::Bn254Mul { .. })), 24, "bn254: multiplications");
     assert_eq!(count(|c| matches!(c, Case::Bn254Pairing { .. })), 22, "bn254: pairings");
-    assert_eq!(count(|c| matches!(c, Case::Sp1Groth16 { .. })), 18, "bn254: SP1 Groth16 rows");
-    assert_eq!(cases.len(), 85, "bn254: every row is a case");
+    assert_eq!(count(|c| matches!(c, Case::Sp1Groth16 { .. })), 31, "bn254: SP1 Groth16 rows");
+    assert_eq!(cases.len(), 98, "bn254: every row of those sections is a case");
+    // the groth16 section builds keys from their points, which no guest case does: counted, and run natively alone
+    assert_eq!(vectors::keyed_groth16().unwrap().len(), 14, "bn254: groth16 rows under a key built from its points");
     check("bn254", cases, &[SyscallCode::BN254_FP_ADD, SyscallCode::BN254_FP_MUL, SyscallCode::BN254_FP2_MUL]).await;
 }
 
@@ -274,8 +276,11 @@ fn cycles(report: &ExecutionReport) -> u64 {
 /// committed proof (its run less an empty run's), and its `ED_ADD` calls.
 async fn vrf(suite: SuiteId) {
     let name = suite.name();
-    check(name, vectors::vrf(suite, true).unwrap(), &[SyscallCode::ED_ADD, SyscallCode::ED_DECOMPRESS]).await;
+    let cases = vectors::vrf(suite, true).unwrap();
+    assert_eq!(cases.len(), 21, "{name}: 9 committed proofs and 12 rejection rows");
+    check(name, cases, &[SyscallCode::ED_ADD, SyscallCode::ED_DECOMPRESS]).await;
     let proofs: Vec<_> = vectors::vrf(suite, false).unwrap().into_iter().map(|n| n.case).collect();
+    assert_eq!(proofs.len(), 9, "{name}: committed proofs");
     let (_, empty) = execute(&Request::Run(Vec::new())).await.unwrap();
     let (_, report) = execute(&Request::Run(proofs.clone())).await.unwrap();
     let n = u64::try_from(proofs.len()).unwrap();
@@ -672,7 +677,7 @@ fn an_operation_the_guest_rows_miss_is_a_typed_miss() {
 #[test]
 fn the_jlvm_sample_is_exact() {
     let sample = vectors::jlvm(real_inputs).unwrap();
-    assert_eq!(sample.rows.len(), 769, "the JLVM rows the guest runs");
+    assert_eq!(sample.rows.len(), 770, "the JLVM rows the guest runs");
 }
 
 /// A value that does not encode crosses SP1's public values with its codec's refusal whole, as that refusal's own

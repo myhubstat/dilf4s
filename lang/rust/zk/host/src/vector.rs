@@ -402,8 +402,9 @@ const fn optional(name: &'static str) -> Covered {
 
 /// The `jlvm_v4.json` rows the file covers: a success that calls `ecrecover` (the one proved), an error a cryptographic
 /// operation raises, out of gas with a host binding, a sigma threshold, a host binding read, a `Type` and an
-/// `Arithmetic` error, and a `Crypto` error with a cause.
-pub const CALLS: [Covered; 8] = [
+/// `Arithmetic` error, a `Crypto` error with a cause, and the two calls whose `gasUsed` zk-jlvm.md section 2 sets apart:
+/// a gas limit over the maximum (`Limit`, no gas used) and a program that does not compile (its inputs' charges).
+pub const CALLS: [Covered; 10] = [
     Covered { name: PROVED, proof: Proof::Required },
     optional("contract multisig_wallet: an unrecoverable signature is an error"),
     optional("contract erc721: mint with too little gas"),
@@ -412,6 +413,8 @@ pub const CALLS: [Covered; 8] = [
     optional("metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)"),
     optional("metakit JsonLogicSpec: division by zero should throw error for integer division"),
     optional("metakit gas vector 203"),
+    optional("dilf4s gas limit: 2^53 is Limit, with no gas used"),
+    optional("dilf4s input charges: a program that does not compile uses its input charges"),
 ];
 
 /// The call whose Groth16 proof the file pins: the one row of [`CALLS`] with [`Proof::Required`], named here for the

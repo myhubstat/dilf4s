@@ -656,6 +656,21 @@
             "from" : "62",
             "until" : "ff",
             "result" : "notCovered"
+          },
+          {
+            "from" : "62",
+            "until" : "62",
+            "result" : "notCovered"
+          },
+          {
+            "from" : "63",
+            "until" : "62",
+            "result" : "notCovered"
+          },
+          {
+            "from" : "ff00",
+            "until" : "ff",
+            "result" : "notCovered"
           }
         ]
       }

@@ -64,7 +64,7 @@ def test_vrf_rejections() -> None:
         outcome = "valid" if isinstance(got, Ok) else refusal(got.error)
         return differs(f"{r['suite']} {r['name']}", "verdict", r["result"], outcome)
 
-    assert failures(VRF["rejections"], check) == 33
+    assert failures(VRF["rejections"], check) == 36
 
 
 def test_vrf_signing_key_decoding() -> None:

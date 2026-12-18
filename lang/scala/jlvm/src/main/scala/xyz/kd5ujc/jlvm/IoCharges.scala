@@ -60,8 +60,9 @@ final case class IoCharges(
    * `left`, it is `Left` of that charge alone. Otherwise the charge is `Right` of the whole when `value`'s encoding is at
    * most the bytes the rest pays for, and `Left` of the smallest charge over `left`, the node charge and one byte more
    * than the rest pays for. The encoding is measured only that far ([[Cbor.encodedLengthWithin]]), so a shared
-   * structure that expands past it is not walked. A result's weight bound keeps its encoding far below
-   * [[Cbor.MaxEncodedBytes]].
+   * structure that expands past it is not walked, and never past [[Cbor.MaxEncodedBytes]]: a host binding or data
+   * returned through a read is not held to the weight bound of the values an evaluation builds, so a result can be
+   * past the ceiling, and its charge is then over `left` whatever the gas.
    */
   def resulted(value: CanonicalValue, left: Gas): Either[Gas, Gas] = {
     val walked = resultNode * value.nodes

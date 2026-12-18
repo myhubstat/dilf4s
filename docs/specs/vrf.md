@@ -80,3 +80,9 @@ comparisons in `docs/test-vectors/vrf/draft03-corpus` are normative test data.
 | Rejected: invalid `Gamma` | `Gamma` does not decode. |
 | Rejected: non-canonical scalar | `s ≥ L`. |
 | Rejected: challenge mismatch | The recomputed challenge differs from `c`. |
+
+**Order.** Verification over raw encodings measures the proof's width (80 bytes), then the key's (32 bytes), then
+decodes the key (invalid, then small order), then `Gamma`, then checks `s < L`, then hashes to the curve and compares
+the challenge. A short key with a short proof is refused for the proof: the reverse of argument order, and of the
+JLVM's `ecvrf_verify`, which measures its arguments in their order. `vrf_v2.json`'s `short-key-and-proof` rows pin it,
+one per suite.

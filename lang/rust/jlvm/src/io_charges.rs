@@ -132,8 +132,8 @@ impl IoCharges {
     }
 }
 
-/// The encoding ceiling every SDK applies, `2^31 - 9` bytes (`cbor::MAX_ENCODED_BYTES`): a result's weight bound keeps
-/// its encoding far below it.
+/// The encoding ceiling every SDK applies, `2^31 - 9` bytes (`cbor::MAX_ENCODED_BYTES`). A value returned through a
+/// read is not held to the weight bound of built values, so a result can be past it: its charge is then over `left`.
 const MAX_ENCODED_BYTES: u64 = dilf4s_core::generated::limits::CANONICAL_MAX_ENCODED_BYTES;
 
 /// An evaluation's gas used and result once a schedule with [`IoCharges`] has charged the value it returns, last

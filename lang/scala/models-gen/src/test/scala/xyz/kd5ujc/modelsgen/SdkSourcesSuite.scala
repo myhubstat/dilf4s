@@ -112,7 +112,7 @@ object SdkSourcesSuite extends SimpleIOSuite {
       val declaration = """export (?:interface|type) .*|export \* as [A-Za-z][A-Za-z0-9]* from .*""".r
       val loose = exported.filterNot { case (_, line) => constant.matches(line) || declaration.matches(line) }
       expect(loose.isEmpty, s"exports neither a combinator's codec, a number nor a type: ${loose.take(5).mkString(", ")}")
-        .and(expect.same(583, exported.count { case (_, line) => constant.matches(line) }))
+        .and(expect.same(585, exported.count { case (_, line) => constant.matches(line) }))
     }
   }
 

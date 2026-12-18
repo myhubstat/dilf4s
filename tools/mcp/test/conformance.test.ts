@@ -182,16 +182,16 @@ async function calledOverStdio(c: Case, limit: bigint): Promise<Called> {
 
 describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
   it("the file holds exactly the textual and built cases this test covers", () => {
-    expect(vectors.cases.length, "cases").toBe(3563);
-    expect(textual.length, "textual cases").toBe(3510);
-    expect(vectors.cases.filter((c) => c.built !== undefined).length, "built cases").toBe(31);
+    expect(vectors.cases.length, "cases").toBe(3567);
+    expect(textual.length, "textual cases").toBe(3512);
+    expect(vectors.cases.filter((c) => c.built !== undefined).length, "built cases").toBe(33);
     expect(encoded.length, "cases given as canonical CBOR").toBe(22);
     expect(encoded.filter((c) => c.built !== undefined).length, "of them built").toBe(0);
     expect(
       encoded.map((c) => c.name.slice(0, c.name.indexOf(":"))).reduce((n, g) => n.set(g, (n.get(g) ?? 0) + 1), new Map<string, number>()),
       "their groups",
     ).toEqual(new Map([["contract erc721", 1], ["dilf4s input charges", 20], ["dilf4s gas limit", 1]]));
-    expect(committed.size, "the file's rows, each named once").toBe(3563);
+    expect(committed.size, "the file's rows, each named once").toBe(3567);
   });
 
   it("every text of every case a text carries is within the server's caps, but the rows past the exponent budget", () => {
@@ -240,7 +240,7 @@ describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
 
   it("each case whose bindings are built with shared parts has a binding no text within the cap can carry", () => {
     const heavy = vectors.cases.filter((c) => c.built !== undefined);
-    expect(heavy.length, "the built cases this test checks").toBe(31);
+    expect(heavy.length, "the built cases this test checks").toBe(33);
     for (const c of heavy) {
       const renderings = [...(c.built ?? new Map<string, models.jlvmVectors.BuiltValue>()).values()].map((b) => json.renderWithin(built(b), MAX_TEXT_BYTES));
       expect(
@@ -254,11 +254,20 @@ describe("jlvm_v4.json through jlvm_evaluate", { timeout: 600_000 }, () => {
 describe("zk_jlvm_v4.json through jlvm_evaluate", { timeout: 120_000 }, () => {
   it("each call's statement is the file's, and its canonical CBOR is the proof's public values", async () => {
     const { call, close } = await connected();
-    expect(zk.calls.length).toBe(8);
+    expect(zk.calls.length).toBe(10);
+    // a call refused before the JLVM reads it, as its jlvm_v4.json row is: 2^53 is a number, but no safe integer
+    expect(zk.calls.filter((c) => ADMITTED.has(c.name)).map((c) => c.name), "the calls refused before the JLVM").toEqual([
+      "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    ]);
     for (const c of zk.calls) {
       const limit = Number(c.gasLimit);
       expect(BigInt(limit), `${c.name}: a limit a number holds exactly`).toBe(c.gasLimit);
       const r = await call("jlvm_evaluate", argsOf(c, limit));
+      const admitted = ADMITTED.get(c.name);
+      if (admitted !== undefined) {
+        expect(admissionOf(r), `${c.name}: refused before the JLVM`).toEqual(admitted);
+        continue;
+      }
       expect(r.structured["ok"], c.name).toBe(true);
       const s = r.structured["statement"] as Readonly<Record<string, unknown>>;
       expect({ program: s["program"], input: s["input"], bindings: s["bindings"], gasUsed: s["gasUsed"] }, `${c.name}: the digests`).toEqual({

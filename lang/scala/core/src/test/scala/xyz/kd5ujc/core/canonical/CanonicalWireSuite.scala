@@ -182,7 +182,7 @@ object CanonicalWireSuite extends SimpleIOSuite {
       val accepted = (integerRows ++ nullRows).count(_ == CanonicalTypedMapOutcome.Accepted)
       (json ++ cbor ++ render ++ limits ++ typedMaps).foldLeft(
         expect.same(
-          (67, 80, 3, 28, 11, 3, 2),
+          (67, 87, 3, 28, 11, 3, 2),
           (json.size, cbor.size, render.size, limits.size, integerRows.size, nullRows.size, accepted)
         )
       )(_ and _)

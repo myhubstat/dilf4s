@@ -165,6 +165,44 @@
         "program": "4a2b85fd1d8b0800192df6357b360522b239e78836f01e00d46add450f38ccf7",
         "schedule": 3
       }
+    },
+    {
+      "data": "null",
+      "gasLimit": 9007199254740992,
+      "name": "dilf4s gas limit: 2^53 is Limit, with no gas used",
+      "program": "{\"+\": [1, 2]}",
+      "publicValues": "a965696e707574582029b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677676761735573656400676f7574636f6d65a1656572726f72654c696d69746770726f6772616d58203ff51cb74a41329e58fefa9d0b5b0a881f05a931edd1c3d48318e27e1f54d0526776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741b0020000000000000686c616e677561676501687363686564756c6503",
+      "statement": {
+        "bindings": "e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575",
+        "gasLimit": 9007199254740992,
+        "gasUsed": 0,
+        "input": "29b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677",
+        "language": 1,
+        "outcome": {
+          "error": "Limit"
+        },
+        "program": "3ff51cb74a41329e58fefa9d0b5b0a881f05a931edd1c3d48318e27e1f54d052",
+        "schedule": 3
+      }
+    },
+    {
+      "data": "null",
+      "gasLimit": 16777216,
+      "name": "dilf4s input charges: a program that does not compile uses its input charges",
+      "program": "{\"let\":[[[\"x\",1],[\"x\",2]],1]}",
+      "publicValues": "a965696e707574582029b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b6776767617355736564193df1676f7574636f6d65a1656572726f72694d616c666f726d65646770726f6772616d58202010f503cf72e4dde8e7eeebf56fd786a99bd1d365a380bed37228684e8f45ef6776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741a01000000686c616e677561676501687363686564756c6503",
+      "statement": {
+        "bindings": "e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575",
+        "gasLimit": 16777216,
+        "gasUsed": 15857,
+        "input": "29b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677",
+        "language": 1,
+        "outcome": {
+          "error": "Malformed"
+        },
+        "program": "2010f503cf72e4dde8e7eeebf56fd786a99bd1d365a380bed37228684e8f45ef",
+        "schedule": 3
+      }
     }
   ],
   "circuit": "v6.1.0",

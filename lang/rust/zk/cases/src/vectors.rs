@@ -601,6 +601,8 @@ fn zk_point(r: &ZkPointResult) -> Result<Expect, VectorError> {
 }
 
 /// Every BN254 addition, multiplication and pairing case and every SP1 Groth16 case of `zk_v2.json`, refusals whole.
+/// Its `groth16` rows ([`keyed_groth16`]) are no case: each builds a key from its points, and the guest verifies Groth16
+/// as SP1's wrapper under SP1's key alone.
 pub fn bn254() -> Result<Vec<Named>, VectorError> {
     let v: ZkVectors = load("zk_v2.json")?;
     let mut out = Vec::new();
@@ -634,6 +636,12 @@ pub fn bn254() -> Result<Vec<Named>, VectorError> {
         out.push(named(format!("sp1Groth16 {}", c.name), case, expect));
     }
     Ok(out)
+}
+
+/// The names of `zk_v2.json`'s `groth16` rows, which [`bn254`] makes no case of.
+pub fn keyed_groth16() -> Result<Vec<String>, VectorError> {
+    let v: ZkVectors = load("zk_v2.json")?;
+    Ok(v.groth16.into_iter().map(|c| c.name).collect())
 }
 
 /// Every Poseidon hash of `poseidon_v1.json`, and the root each Merkle proof folds its position's leaf (0 when empty)

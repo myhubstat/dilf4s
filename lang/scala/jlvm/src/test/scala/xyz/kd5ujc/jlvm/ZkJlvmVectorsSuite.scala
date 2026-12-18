@@ -12,7 +12,7 @@ import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, DecodeFailure, DecodeReason, Preview, ValueKind}
 import xyz.kd5ujc.core.hash.DomainTag
 import xyz.kd5ujc.crypto.sigma.{Secp256k1Group, SigmaError}
-import xyz.kd5ujc.jlvm.JlvmError.{ArithmeticReason, CryptoReason, TypeReason}
+import xyz.kd5ujc.jlvm.JlvmError.{ArithmeticReason, CryptoReason, LimitReason, MalformedReason, TypeReason}
 import xyz.kd5ujc.jlvm.ProvedCall.{Field, Mismatch, NoStatement, Refusal, Undecodable}
 import xyz.kd5ujc.models.hash_errors.HashErrorKind
 import xyz.kd5ujc.models.jlvm_errors.{JlvmErrorKind, JlvmSite}
@@ -132,7 +132,9 @@ object ZkJlvmVectorsSuite extends IOSuite {
     "contract vesting: release at 1333",
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
-    "metakit gas vector 203"
+    "metakit gas vector 203",
+    "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    "dilf4s input charges: a program that does not compile uses its input charges"
   )
   private val provedNames = Vector("contract multisig_wallet: 2 of 3 owners sign")
 
@@ -149,13 +151,17 @@ object ZkJlvmVectorsSuite extends IOSuite {
       CryptoReason.Refused(
         CryptoCause.Sigma(SigmaError.InvalidPoint(SigmaError.PointRole.PublicKey, Secp256k1Group.DecodeError.Width(33, 64L)))
       )
-    )
+    ),
+    "dilf4s gas limit: 2^53 is Limit, with no gas used" ->
+    JlvmError.Limit(LimitReason.GasRange(GasLimit.Max.requested + 1, GasLimit.Max.requested)),
+    "dilf4s input charges: a program that does not compile uses its input charges" ->
+    JlvmError.Malformed(MalformedReason.DuplicateBinding)
   )
 
   test("each statement is its call's, each refusal is exact, and the public values are its canonical CBOR") {
     case (jlvm, file) =>
       IO {
-        file.calls.foldLeft(expect.same(callNames, file.calls.map(_.name).toVector).and(expect.same(5, refusals.size))) { (acc, c) =>
+        file.calls.foldLeft(expect.same(callNames, file.calls.map(_.name).toVector).and(expect.same(7, refusals.size))) { (acc, c) =>
           val p = call(c)
           val s = right(ProvedCall.statement(jlvm, p))
           val refusal = jlvm.evaluate(p.program, p.data, p.env, Config(limit = GasLimit.of(c.gasLimit))).result.left.toOption
@@ -215,7 +221,7 @@ object ZkJlvmVectorsSuite extends IOSuite {
         val accepted = file.calls.foldLeft(success) { (acc, c) =>
           acc.and(expect.same(ProvedCall.decodeStatement(c.publicValues), ProvedCall.checkStatement(jlvm, call(c), c.publicValues)))
         }
-        checked.foldLeft(expect.same(64, checked.size).and(accepted)) {
+        checked.foldLeft(expect.same(80, checked.size).and(accepted)) {
           case (acc, (c, field)) =>
             val s = right(ProvedCall.decodeStatement(c.publicValues))
             val changed = mutated(s, field)

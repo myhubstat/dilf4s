@@ -1055,6 +1055,38 @@ object OpCoverageCases extends IOApp {
       )
       .spaces2 + "\n"
 
+  /**
+   * The result's encoding ceiling (jlvm.md §7, "The result"): a value whose encoding is past 2^31 - 9 bytes, returned
+   * whole, is `OutOfGas` whatever the gas, refused from its cached weight before any byte is measured. The weight bound
+   * on results (§2) does not reach a host binding passed through a read, so only the ceiling stops it: at 2^40 the gas
+   * left after the node charge pays for more bytes than the ceiling, and 2^53 - 1 is the largest limit.
+   */
+  val resultCeiling: List[Case] = {
+    val heavy = BuiltValues.ofWeight(xyz.kd5ujc.core.canonical.Cbor.MaxEncodedBytes + 1)
+    List("2^40" -> (1L << 40), "the largest limit, 2^53 - 1" -> ((1L << 53) - 1)).map {
+      case (label, limit) =>
+        Case(
+          s"dilf4s result ceiling: a host value past the encoding ceiling, returned through a read, is OutOfGas at $label",
+          """{"var": "$v"}""",
+          CNull,
+          Option(limit),
+          Map("v" -> heavy)
+        )
+    }
+  }
+
+  /**
+   * `bn254_mul` takes any 32-byte scalar (zk.md §1, EIP-196): one not below `r` multiplies as itself, so `r` gives the
+   * identity and 2^256 - 1 a point, as `zk_v2.json`'s `mul` rows give them.
+   */
+  val bn254Scalars: List[Case] = {
+    val g = CBytes(Bn254.be32(1) ++ Bn254.be32(2))
+    List(
+      probe("G times r, a scalar not below r, is the identity", Op.Bn254Mul, g, CBytes(Bn254.be32(Bn254.R))),
+      probe("G times 2^256 - 1, a scalar not below r, is a point", Op.Bn254Mul, g, CBytes(ByteVector.high(32)))
+    )
+  }
+
   /** The file's exact bytes, as this generator writes them. */
   def rendered: IO[String] =
     (Secp256k1.load[IO], vector("merkle_v3.json"), vector("trie_v3.json"), vector("sigma_v1.json"))
@@ -1063,7 +1095,7 @@ object OpCoverageCases extends IOApp {
           tr
         ) ++ sigmaBounds ++
         frameLookups ++ nonCanonicalEd25519 ++ surfaceReading ++ gasShapes ++ errorSites ++ gasLimits ++ exponentBudget ++ sortKeyCeiling ++ hostBindings ++ lookupBounds ++ resultBounds ++ unboundedWork ++
-        verdicts(sg) ++ rootVerifiers(sg) ++ dedupBound ++ refusalOrder
+        verdicts(sg) ++ rootVerifiers(sg) ++ dedupBound ++ refusalOrder ++ resultCeiling ++ bn254Scalars
       )
       .map(render)
 

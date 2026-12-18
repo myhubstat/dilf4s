@@ -54,6 +54,28 @@ export const ZkFailure: c.Codec<ZkFailure> = c.record<ZkFailure>({
 });
 
 /**
+ * `zk-groth16` (`shared/schemas/zk-vectors.cddl`).
+ *
+ * Groth16 verification under a key a caller builds from its points (zk.md section 2): the key is built first, then the
+ * proof is verified for the inputs, each 32 bytes big-endian. Every point and input is at its exact width.
+ */
+export interface ZkGroth16 {
+  readonly name: string;
+  readonly key: ZkGroth16Key;
+  readonly proof: Hex;
+  readonly inputs: readonly Hex[];
+  readonly result: ZkGroth16Result;
+}
+
+export const ZkGroth16: c.Codec<ZkGroth16> = c.record<ZkGroth16>({
+  name: c.required("name", c.text),
+  key: c.required("key", c.defer(() => ZkGroth16Key)),
+  proof: c.required("proof", c.defer(() => Hex)),
+  inputs: c.required("inputs", c.vector(c.defer(() => Hex), 0, null)),
+  result: c.required("result", c.defer(() => ZkGroth16Result)),
+});
+
+/**
  * `zk-groth16-failure` (`shared/schemas/zk-vectors.cddl`).
  *
  * A Groth16 refusal, whole.
@@ -64,6 +86,27 @@ export interface ZkGroth16Failure {
 
 export const ZkGroth16Failure: c.Codec<ZkGroth16Failure> = c.record<ZkGroth16Failure>({
   error: c.required("error", c.defer(() => cryptoErrors.Groth16Error)),
+});
+
+/**
+ * `zk-groth16-key` (`shared/schemas/zk-vectors.cddl`).
+ *
+ * The key's points in the encodings of zk.md section 1: "ic" holds IC_0, then one point per public input.
+ */
+export interface ZkGroth16Key {
+  readonly alpha: Hex;
+  readonly beta: Hex;
+  readonly gamma: Hex;
+  readonly delta: Hex;
+  readonly ic: readonly Hex[];
+}
+
+export const ZkGroth16Key: c.Codec<ZkGroth16Key> = c.record<ZkGroth16Key>({
+  alpha: c.required("alpha", c.defer(() => Hex)),
+  beta: c.required("beta", c.defer(() => Hex)),
+  gamma: c.required("gamma", c.defer(() => Hex)),
+  delta: c.required("delta", c.defer(() => Hex)),
+  ic: c.required("ic", c.vector(c.defer(() => Hex), 0, null)),
 });
 
 /**
@@ -164,6 +207,7 @@ export interface ZkVectors {
   readonly mul: readonly ZkMul[];
   readonly pairing: readonly ZkPairing[];
   readonly sp1Groth16: readonly ZkSp1Groth16[];
+  readonly groth16: readonly ZkGroth16[];
 }
 
 export const ZkVectors: c.Codec<ZkVectors> = c.record<ZkVectors>({
@@ -174,4 +218,5 @@ export const ZkVectors: c.Codec<ZkVectors> = c.record<ZkVectors>({
   mul: c.required("mul", c.vector(c.defer(() => ZkMul), 0, null)),
   pairing: c.required("pairing", c.vector(c.defer(() => ZkPairing), 0, null)),
   sp1Groth16: c.required("sp1Groth16", c.vector(c.defer(() => ZkSp1Groth16), 0, null)),
+  groth16: c.required("groth16", c.vector(c.defer(() => ZkGroth16), 0, null)),
 });

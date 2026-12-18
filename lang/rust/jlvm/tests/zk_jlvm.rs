@@ -70,7 +70,7 @@ fn as_hex(s: &ZkJlvmStatement) -> ZkJlvmStatementHex {
 }
 
 /// The file's calls, by name, in its order.
-const CALLS: [&str; 8] = [
+const CALLS: [&str; 10] = [
     "contract multisig_wallet: 2 of 3 owners sign",
     "contract multisig_wallet: an unrecoverable signature is an error",
     "contract erc721: mint with too little gas",
@@ -79,6 +79,8 @@ const CALLS: [&str; 8] = [
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
     "metakit gas vector 203",
+    "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    "dilf4s input charges: a program that does not compile uses its input charges",
 ];
 
 #[test]
@@ -160,7 +162,7 @@ fn check_statement_accepts_each_calls_public_values_and_refuses_each_field_chang
             refused += 1;
         }
     }
-    assert_eq!(refused, 64, "8 calls, each with its 8 fields changed in turn");
+    assert_eq!(refused, 80, "10 calls, each with its 8 fields changed in turn");
 }
 
 /// The order `check_statement` compares the fields in: those the call alone gives, the cheapest first, then those its

@@ -221,7 +221,10 @@ fn fixtures() {
         );
     }
     assert_eq!((v.fixtures.len(), proved), (8, 8), "fixtures, each proof produced byte for byte");
-    assert_eq!((lookups, prefixes, ranges), (29, 2, 18), "lookups, prefix listings and range listings");
+    assert_eq!((lookups, prefixes, ranges), (29, 2, 21), "lookups, prefix listings and range listings");
+    let not_covered = v.fixtures.iter().flat_map(|f| &f.proof.range_listings);
+    let not_covered = not_covered.filter(|r| matches!(r.result, TrieRangeResult::NotCovered)).count();
+    assert_eq!(not_covered, 7, "range listings not covered");
 }
 
 /// The proof the prover makes of `f`'s queries over `f`'s entries, as CBOR hex.

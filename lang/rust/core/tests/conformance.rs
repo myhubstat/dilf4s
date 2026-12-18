@@ -318,7 +318,7 @@ fn typed_maps() {
 fn cbor_rejections() {
     let (v, _, _) = vectors();
     let n = run(&v.cbor_rejections, |c| refused(&c.cbor, &c.error, cbor::decode(&bytes(&c.cbor)).err().as_ref()));
-    assert_eq!(n, 80, "CBOR refusals");
+    assert_eq!(n, 87, "CBOR refusals");
     eprintln!("cborRejections: {n} cases");
 }
 

@@ -66,7 +66,7 @@ describe("vrf_v2.json", { timeout: 60_000 }, () => {
   }
 
   test("rejections: every verdict and refusal, whole", () => {
-    expect(vectors.rejections.length).toBe(33);
+    expect(vectors.rejections.length).toBe(36);
     for (const r of vectors.rejections) {
       expect(outcome(suite(r.suite).verifyBytes(h(r.verifyingKey), h(r.alpha), h(r.pi)), "valid"), `${r.suite}/${r.name}`).toEqual(r.result);
     }

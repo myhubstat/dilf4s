@@ -1,7 +1,8 @@
 ; Schema of shared/vectors/zk_v2.json (conformance vectors for docs/specs/zk.md sections 1 and 2). BN254 operations on
 ; exact-width bytes: the go-ethereum EIP-196/197 vectors (docs/test-vectors/zk) at the widths the operations take, then
-; malformed and invalid points. SP1 Groth16: two real SP1 v6.1.0 proofs and tamperings of them. Each refusal is the
-; whole error, its kind and every field, normative (conformance.md section 2).
+; malformed and invalid points. SP1 Groth16: two real SP1 v6.1.0 proofs and tamperings of them. Groth16: a key given
+; as its points, a proof and its inputs, for the refusals SP1's framing cannot reach. Each refusal is the whole error,
+; its kind and every field, normative (conformance.md section 2).
 ;# import crypto-errors as errors
 
 zk-vectors = {
@@ -12,6 +13,7 @@ zk-vectors = {
   "mul": [* zk-mul],
   "pairing": [* zk-pairing],
   "sp1Groth16": [* zk-sp1-groth16],
+  "groth16": [* zk-groth16],
 }
 
 zk-add = { "name": text, "a": hex, "b": hex, "result": zk-point-result }
@@ -49,5 +51,24 @@ zk-groth16-result = "verified" / zk-groth16-failure
 
 ; A Groth16 refusal, whole.
 zk-groth16-failure = { "error": errors.groth16-error }
+
+; Groth16 verification under a key a caller builds from its points (zk.md section 2): the key is built first, then the
+; proof is verified for the inputs, each 32 bytes big-endian. Every point and input is at its exact width.
+zk-groth16 = {
+  "name": text,
+  "key": zk-groth16-key,
+  "proof": hex,
+  "inputs": [* hex],
+  "result": zk-groth16-result,
+}
+
+; The key's points in the encodings of zk.md section 1: "ic" holds IC_0, then one point per public input.
+zk-groth16-key = {
+  "alpha": hex,
+  "beta": hex,
+  "gamma": hex,
+  "delta": hex,
+  "ic": [* hex],
+}
 
 hex = text .regexp "([0-9a-f]{2})*"

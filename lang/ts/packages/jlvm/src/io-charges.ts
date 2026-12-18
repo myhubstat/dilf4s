@@ -53,8 +53,9 @@ export type ResultCharge = { readonly t: "within"; readonly gas: number } | { re
  * The result charge on `value` with `left` gas left. Its nodes are charged first, from the cached count in O(1): `over`
  * that charge alone when `left` cannot pay it. Then `within` when `value`'s encoding is at most the bytes the rest of
  * `left` pays for, and otherwise `over`, the smallest charge over `left`, one byte more than it pays for. The encoding
- * is measured only that far, so a shared structure that expands past it is not walked. A result's weight bound keeps
- * its encoding far below `cbor.MAX_ENCODED_BYTES`.
+ * is measured only that far, so a shared structure that expands past it is not walked, and never past
+ * `cbor.MAX_ENCODED_BYTES`: a host binding or data returned through a read is not held to the weight bound of the values
+ * an evaluation builds, so a result can be past the ceiling, and its charge is then over `left` whatever the gas.
  */
 export function resultedCharge(io: IoCharges, value: Value, left: number): ResultCharge {
   const nodes = times(io.resultNode, amount(value.nodes));

@@ -62,6 +62,7 @@ from dilf4s.proofs import (
     bn254_add,
     bn254_mul,
     bn254_pairing,
+    groth16_verify,
     merkle_check_consistency,
     merkle_check_inclusion,
     merkle_consistency_proof,
@@ -689,7 +690,9 @@ def test_a_checked_trie_proof_answers_the_same_every_time() -> None:
                 listed = ok(checked.range(start, until), "range")
                 assert listed == expected, f"{f['name']}: range from {start.hex()}, turn {turn}"
             assert ok(checked.encode(), "encode") == proof, f"{f['name']}: encode, turn {turn}"
-    assert queries == {"lookups": 29, "prefixListings": 2, "rangeListings": 18}
+    assert queries == {"lookups": 29, "prefixListings": 2, "rangeListings": 21}
+    listings = [row for f in TRIE["fixtures"] for row in f["proof"]["rangeListings"]]
+    assert sum(row["result"] == "notCovered" for row in listings) == 7, "range listings not covered"
 
 
 def bounds_of(row: Json) -> tuple[bytes, bytes | None]:
@@ -1133,7 +1136,7 @@ def test_bn254_add_mul_and_pairing() -> None:
 
 
 def test_sp1_groth16() -> None:
-    assert len(ZK["sp1Groth16"]) == 18
+    assert len(ZK["sp1Groth16"]) == 31
     vk = ok(Groth16VerifyingKey.sp1(), "the SP1 verifying key")
     assert vk.public_inputs == 5
     for c in ZK["sp1Groth16"]:
@@ -1141,6 +1144,18 @@ def test_sp1_groth16() -> None:
         outcome = "verified" if got == Ok(None) else refusal(err(got, c["name"]))
         assert outcome == c["result"], c["name"]
     assert ok(sp1_hash_public_values(b"any public values"), "hash")[0] & 0xE0 == 0, "below 2**253"
+
+
+def test_groth16_under_a_key_built_from_its_points() -> None:
+    assert len(ZK["groth16"]) == 14
+    for c in ZK["groth16"]:
+        k = c["key"]
+        alpha, beta, gamma, delta = (bytes.fromhex(k[f]) for f in ("alpha", "beta", "gamma", "delta"))
+        key = Groth16VerifyingKey.from_bytes(alpha, beta, gamma, delta, [bytes.fromhex(p) for p in k["ic"]])
+        inputs = [bytes.fromhex(x) for x in c["inputs"]]
+        got = groth16_verify(key.value, bytes.fromhex(c["proof"]), inputs) if isinstance(key, Ok) else key
+        outcome = "verified" if got == Ok(None) else refusal(err(got, c["name"]))
+        assert outcome == c["result"], c["name"]
 
 
 def test_every_zk_error_kind_has_a_row() -> None:
@@ -1218,7 +1233,7 @@ def statement_of(call: Json) -> Json:
 
 
 def test_each_statement_is_its_call_and_the_public_values_its_encoding() -> None:
-    assert len(ZK_JLVM["calls"]) == 8, "zk_jlvm_v4.json call coverage"
+    assert len(ZK_JLVM["calls"]) == 10, "zk_jlvm_v4.json call coverage"
     for c in ZK_JLVM["calls"]:
         expected = dict(c["statement"])
         if "error" in expected["outcome"]:

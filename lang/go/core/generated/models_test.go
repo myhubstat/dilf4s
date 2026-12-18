@@ -454,7 +454,7 @@ func TestEveryBuiltValueBuilds(t *testing.T) {
 		got, want int
 	}{
 		{"refusals_v3.json values", refused, 194},
-		{"jlvm_v4.json bindings", bindings, 32},
+		{"jlvm_v4.json bindings", bindings, 34},
 		{"jlvm_v4.json decodings", decodings, 37},
 	} {
 		if n.got != n.want {

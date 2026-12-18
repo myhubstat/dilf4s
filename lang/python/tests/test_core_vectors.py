@@ -157,7 +157,7 @@ def test_cbor_rejections() -> None:
         r = cbor_decode(bytes.fromhex(c["cbor"]))
         return differs(c["cbor"][:40], "refusal", Err(wire(canonical.CanonicalError, c["error"])), r)
 
-    assert failures(V["cborRejections"], check) == 80
+    assert failures(V["cborRejections"], check) == 87
 
 
 EXEMPT: Final = {"TypeMismatch"}

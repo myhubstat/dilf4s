@@ -286,7 +286,7 @@ public class CanonicalVectorsTest {
 
   @Test
   void cborRejections() {
-    check("cborRejections", 80, r -> () -> {
+    check("cborRejections", 87, r -> () -> {
       final CanonicalError e = err(Cbor.decode(hex(str(r, "cbor"))), str(r, "cbor"));
       assertEquals(get(r, "error"), ErrorWire.canonical(e), "the refusal of " + str(r, "cbor"));
     });

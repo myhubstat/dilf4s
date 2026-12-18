@@ -79,11 +79,28 @@ fn outcome(r: &Result<(), Groth16Error>) -> ZkGroth16Result {
 #[test]
 fn sp1_groth16() {
     let v = vectors();
-    assert_eq!(v.sp1_groth16.len(), 18);
+    assert_eq!(v.sp1_groth16.len(), 31);
     let vk = sp1::verifying_key().expect("the SP1 verifying key's points are valid");
     assert_eq!(vk.public_inputs(), 5);
     for c in v.sp1_groth16 {
         let r = sp1::verify_with(&vk, &bytes(&c.program_vkey), &bytes(&c.public_values), &bytes(&c.proof_bytes));
+        assert_eq!(outcome(&r), c.result, "{}: {r:?}", c.name);
+    }
+}
+
+/// Every `groth16` row: the key built from its points, then the proof verified for the row's inputs, the outcome the
+/// row's whole result.
+#[test]
+fn groth16_under_a_key_built_from_its_points() {
+    use dilf4s_proofs::zk::groth16::{VerifyingKey, verify};
+    let v = vectors();
+    assert_eq!(v.groth16.len(), 14);
+    for c in v.groth16 {
+        let ic: Vec<[u8; 64]> = c.key.ic.iter().map(|p| g1(p)).collect();
+        let inputs: Vec<[u8; 32]> = c.inputs.iter().map(|x| bytes(x).try_into().unwrap()).collect();
+        let r =
+            VerifyingKey::from_bytes(&g1(&c.key.alpha), &g2(&c.key.beta), &g2(&c.key.gamma), &g2(&c.key.delta), &ic)
+                .and_then(|vk| verify(&vk, &bytes(&c.proof), &inputs));
         assert_eq!(outcome(&r), c.result, "{}: {r:?}", c.name);
     }
 }

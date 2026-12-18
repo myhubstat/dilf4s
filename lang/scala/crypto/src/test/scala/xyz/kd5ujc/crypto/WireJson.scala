@@ -17,8 +17,11 @@ object WireJson {
     override def getMessage: String = cause.toString
   }
 
-  def of[N, W](native: N)(using p: WireProjection[N, W], c: Canonical[W]): Json =
-    c.canonical(p.wire(native))
+  def of[N, W](native: N)(using p: WireProjection[N, W], c: Canonical[W]): Json = view(p.wire(native))
+
+  /** A wire view as canonical JSON. */
+  def view[W](w: W)(using c: Canonical[W]): Json =
+    c.canonical(w)
       .leftMap(Unwritable(_))
       .flatMap(v => CanonicalJson.render(v).leftMap(Unwritable(_)))
       .flatMap(t => io.circe.parser.parse(t).leftMap(Unwritable(_)))
@@ -27,4 +30,7 @@ object WireJson {
 
   /** A row's refusal: `{"error": <the wire view>}`. */
   def refusal[N, W](native: N)(using WireProjection[N, W], Canonical[W]): Json = Json.obj("error" -> of(native))
+
+  /** A row's refusal given as its wire view, for a refusal no native error of the reference's holds. */
+  def viewRefusal[W](w: W)(using Canonical[W]): Json = Json.obj("error" -> view(w))
 }

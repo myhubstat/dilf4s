@@ -352,6 +352,21 @@
       }
     },
     {
+      "suite" : "ECVRF-EDWARDS25519-SHA512-TAI",
+      "name" : "short-key-and-proof",
+      "verifyingKey" : "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531",
+      "alpha" : "616263",
+      "pi" : "3743d6556abe90ede08c716ecb58180d4b6509e60653ba312ec0a1fe6ab90a70110e83beb9316709b2436f8c26e308bd06b9612dfc97f5a3164ee202e7743b549fc11a5117fe813bc2f5b198d5c19c",
+      "result" : {
+        "error" : {
+          "actual" : 79,
+          "expected" : 80,
+          "kind" : "Malformed",
+          "subject" : "proof"
+        }
+      }
+    },
+    {
       "suite" : "ECVRF-EDWARDS25519-SHA512-ELL2",
       "name" : "valid",
       "verifyingKey" : "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
@@ -486,6 +501,21 @@
       }
     },
     {
+      "suite" : "ECVRF-EDWARDS25519-SHA512-ELL2",
+      "name" : "short-key-and-proof",
+      "verifyingKey" : "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531",
+      "alpha" : "616263",
+      "pi" : "1e8eeb656832d2097ce8d65269ab3389d006c652afd12ab703fdcf340f16fa88ffa87c19809b43e889d38ca2e206c6540d08bdc381c45bddfac6eca8333d945425a2d83d5ab533add19cf743c1e150",
+      "result" : {
+        "error" : {
+          "actual" : 79,
+          "expected" : 80,
+          "kind" : "Malformed",
+          "subject" : "proof"
+        }
+      }
+    },
+    {
       "suite" : "ECVRF-ED25519-SHA512-Elligator2 (draft-03)",
       "name" : "valid",
       "verifyingKey" : "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
@@ -608,6 +638,21 @@
       "suite" : "ECVRF-ED25519-SHA512-Elligator2 (draft-03)",
       "name" : "short-proof",
       "verifyingKey" : "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "alpha" : "616263",
+      "pi" : "2e52229edf693035555e7d5a71b8e7725ada5cf3db802e7951654a920243e207013de88f834b0a3b00161288afb95bb28b1213cc553adecbd21c3c50c4105b9f327bd1c93ebbf2434813015e857347",
+      "result" : {
+        "error" : {
+          "actual" : 79,
+          "expected" : 80,
+          "kind" : "Malformed",
+          "subject" : "proof"
+        }
+      }
+    },
+    {
+      "suite" : "ECVRF-ED25519-SHA512-Elligator2 (draft-03)",
+      "name" : "short-key-and-proof",
+      "verifyingKey" : "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531",
       "alpha" : "616263",
       "pi" : "2e52229edf693035555e7d5a71b8e7725ada5cf3db802e7951654a920243e207013de88f834b0a3b00161288afb95bb28b1213cc553adecbd21c3c50c4105b9f327bd1c93ebbf2434813015e857347",
       "result" : {

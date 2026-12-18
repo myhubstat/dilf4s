@@ -428,7 +428,7 @@ object JlvmVectorsSuite extends IOSuite {
                 }
               )
             expect.same(name -> Some(warnings), name -> actual)
-        }.and(expect.same(3563, in.cases.size))
+        }.and(expect.same(3567, in.cases.size))
       }
   }
 
@@ -844,7 +844,7 @@ object JlvmVectorsSuite extends IOSuite {
         val rough = scanned.collect { case (name, (_, r)) if r > 0 => name }
         val seen = scanned.map(_._2._1).sum
         expect
-          .same(96, seen)
+          .same(98, seen)
           .and(expect(rough.isEmpty, s"${rough.size} outcomes hold a rope: ${rough.take(5).mkString("; ")}"))
       }
   }

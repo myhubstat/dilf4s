@@ -1,6 +1,7 @@
 // Groth16 and SP1's wrapper (zk.md section 2) against zk_v2.json, as the Rust SDK's zk tests run them: every sp1Groth16
-// row gives the row's verdict or whole refusal. Then what the rows leave implicit: the key's checks, the general verifier
-// on the rows' own proofs, the reference's refusal order where two refusals meet, and what is not of its type.
+// and groth16 row gives the row's verdict or whole refusal. Then what the rows leave implicit: the key's checks, the
+// general verifier on the rows' own proofs, the reference's refusal order where two refusals meet, and what is not of
+// its type.
 import { runInNewContext } from "node:vm";
 
 import { models, type Result, type TypeMismatch } from "@kd5ujc/dilf4s-core";
@@ -65,7 +66,7 @@ function patched(b: Uint8Array, at: number, with_: Uint8Array): Uint8Array {
 
 describe("zk_v2.json sp1Groth16", { timeout: 120_000 }, () => {
   it("every row, under a key built once", () => {
-    expect(rows).toHaveLength(18);
+    expect(rows).toHaveLength(31);
     expect(vk.publicInputs).toBe(5);
     for (const c of rows) expect(rowOutcome(sp1.verifyWith(vk, bytes(c.programVKey), bytes(c.publicValues), bytes(c.proofBytes))), c.name).toEqual(c.result);
   });
@@ -89,6 +90,17 @@ describe("zk_v2.json sp1Groth16", { timeout: 120_000 }, () => {
     expect(sp1.PROOF_BYTES).toBe(356);
     expect(sp1.VK_ROOT).toBe(0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352n);
     expect(premium.proofBytes.slice(0, 8)).toBe(sp1.SELECTOR.toString(16));
+  });
+});
+
+describe("zk_v2.json groth16", { timeout: 120_000 }, () => {
+  it("every row: the key built from its points, then the proof verified for the row's inputs", () => {
+    expect(vectors.groth16).toHaveLength(14);
+    for (const c of vectors.groth16) {
+      const key = groth16.VerifyingKey.of(bytes(c.key.alpha), bytes(c.key.beta), bytes(c.key.gamma), bytes(c.key.delta), c.key.ic.map((p) => bytes(p)));
+      const got = key.ok ? groth16.verify(key.value, bytes(c.proof), c.inputs.map((x) => BigInt(`0x${x}`))) : key;
+      expect(rowOutcome(got), c.name).toEqual(c.result);
+    }
   });
 });
 
