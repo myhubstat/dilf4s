@@ -71,9 +71,11 @@ before it is decoded (`conformance.md` §5). Claimed values (a value, a listing'
 together are `TooLarge`, refused before any is hashed and before the proof is decoded. No producer emits a proof
 heavier than `MaxProofWeight`: proving or encoding one is `TooLarge`.
 
-**Verification against `root`** takes the mode:
-1. Recompute the partial trie's hash: a stub contributes its hash, and other nodes hash per §3. The result must equal `root`; otherwise it is `RootMismatch`, a well-formed proof of another trie.
+**Verification against `root`** takes the mode. After the arguments' own checks (the root's width among them,
+`conformance.md` §5), a proof meets three checks in this order, and the first it fails is the refusal:
+1. Decoding, as above: `Encoding`.
 2. Check what the mode decides, and refuse a violation as `InvalidProof`: a fixed-mode leaf ends exactly at the key length; a variable-mode leaf or branch value ends on a byte boundary within it; fixed mode has no branch values; and no path is longer than the key length. Nodes are checked in pre-order, each by where its segment ends (saturated at 2^63 - 1): a leaf by that end (`LeafEnd`); a branch by its children first (`BranchChildren`), then its value (`BranchValue`), then whether it leaves a bit for a child (`BranchDepth`). The reason (`trie-proof-reason`, `proofs-errors.cddl`) names the end and the mode.
+3. Compare the partial trie's hash with `root`: a stub contributes its hash, and other nodes hash per §3. A different hash is `RootMismatch`, a well-formed proof of another trie. So a decoded proof that breaks the mode is `InvalidProof` against any root of the right width (in the JLVM, an error rather than `false`).
 
 A partial trie built in memory rather than decoded has not met the decoder, so verification also checks the branch
 invariant, as `InvalidProof`. For a decoded proof that check cannot fail. The `malformed` vectors record the kind for
@@ -91,9 +93,16 @@ each rule.
 **Prefix query** for prefix `p`: walk to the node whose subtree holds exactly the keys starting with `p`. If any stub lies inside that subtree, the proof doesn't cover `p`. Otherwise every key/value-hash pair under `p` is listed, and the list is **complete**, because the expanded subtree hashes to the committed value.
 
 **Range query** for `[from, until)`, with `until` absent meaning unbounded. Keys are compared in bitwise lexicographic
-order, a proper prefix before its extensions. Walk every subtree whose keys can fall in the range:
+order, a proper prefix before its extensions. Walk every subtree not wholly outside the bounds, each bound read alone:
+the subtree of keys starting with `s` is skipped only when it lies wholly below `from` (`from` does not start with
+`s`, and `s` sorts before `from`) or wholly above `until` (`until <= s`). Then:
 - a stub there means the proof doesn't cover the range;
 - otherwise every key/value-hash pair with `from <= key < until` is listed, in key order.
+
+The test reads each bound alone, so it walks subtrees that no key of the range can reach when the range is empty:
+for `from >= until`, every subtree whose path is a prefix of `from` and a proper prefix of `until` (the top node,
+unless `until` is empty). A stub there makes the empty range not covered, as for any range; with none, the answer is
+the complete, empty listing.
 
 The list is **complete**, including when it is empty, because every subtree that could hold such a key is expanded.
 `from` and `until` are bit strings and need not be keys.
