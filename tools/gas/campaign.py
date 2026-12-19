@@ -92,6 +92,7 @@ class Unconfirmed(enum.Enum):
     OUTCOME = 'outcome'  # a case whose check printed another outcome than its shape expects of it
     CHARGE = 'charge'
     NAME = 'name'  # a process number not written canonically (`jvm-01.tsv`): an alias, never a process of its own
+    CAPACITY = 'capacity'  # a process file in a capacity job, which times nothing
 
 
 class Command(enum.Enum):
@@ -391,10 +392,15 @@ def refusal(j, path, protocols=(ratios.PROTOCOL,)):
 
 
 def vouched(j, path, protocols):
-    digits = os.path.basename(path)[len(j.backend.value) + 1:-len('.tsv')]
-    number = int(digits)
-    if digits != str(number):
+    named = process_file(path)
+    if named is None or named[1] != str(int(named[1])):
         return NotConfirmed(path, Unconfirmed.NAME)
+    owner, digits = named
+    if j.mode == plan.Mode.CAPACITY:
+        return NotConfirmed(path, Unconfirmed.CAPACITY)
+    if owner != j.backend:
+        return NotConfirmed(path, Unconfirmed.BACKEND)
+    number = int(digits)
     process = Label(Command.PROCESS, number)
     if not 1 <= number <= j.processes:
         return NotConfirmed(path, Unconfirmed.UNPLANNED)
@@ -454,9 +460,22 @@ def missing_processes(j):
             if not any(os.path.exists(os.path.join(j.path, f'{j.backend.value}-{i}.{ext}')) for ext in ('tsv', 'incomplete'))]
 
 
+PROCESS_FILE = re.compile('(' + '|'.join(re.escape(b.value) for b in plan.Backend) + r')-([0-9]+)\.tsv')
+
+
+def process_file(path):
+    """A process file's backend and process number as its name writes them (`jvm-2.tsv`: JVM, '2'), or None."""
+    m = PROCESS_FILE.fullmatch(os.path.basename(path))
+    return None if m is None else (plan.Backend(m[1]), m[2])
+
+
 def process_files(j):
-    return [p for p in sorted(glob.glob(os.path.join(glob.escape(j.path), f'{j.backend.value}-*.tsv')))
-            if re.fullmatch(rf'{j.backend.value}-[0-9]+\.tsv', os.path.basename(p))]
+    """Every file of a job's directory named as any backend's process file, by backend, number and name: a file of
+    another backend than the job's, or in a capacity job, is one, which `refusal` refuses."""
+    named = [(process_file(p), p) for p in glob.glob(os.path.join(glob.escape(j.path), '*.tsv'))]
+    order = list(plan.Backend)
+    return [p for f, p in sorted(((f, p) for f, p in named if f is not None),
+                                 key=lambda fp: (order.index(fp[0][0]), int(fp[0][1]), fp[1]))]
 
 
 def measure_rows(jobs, refused, protocols):
@@ -645,6 +664,18 @@ class Excused(enum.Enum):
     EXCLUDED = 'excluded'
 
 
+def unpriced(j, results):
+    """A confirmed process file's cases with no accepted round (`ratios.process`' results), in its shape's order, and
+    whether they fail its job: a required job's do, an indicative job's are excused (`Excused.INDICATIVE`). Both
+    `--confirm` and `--decisions` judge a file by this."""
+    names = tuple(name for i, name, _ in labelled(j.shape, j.backend) if results[i]['ratio'] is None)
+    match j.pricing:
+        case plan.Pricing.REQUIRED:
+            return names, bool(names)
+        case plan.Pricing.INDICATIVE:
+            return names, False
+
+
 def confirm(job_dir):
     """One job's confirmation: 0 when every planned process has a complete, vouched-for file with a price for each of
     its cases, else 1, with each process that does not and why. An indicative job's cases with no accepted round are
@@ -662,14 +693,12 @@ def confirm(job_dir):
         elif (e := refusal(j, path)) is not None:
             problems.append((path, e))
         else:
-            results = ratios.process(path)[1]
-            unpriced = [(f'{path}\t{name}', Unpriced.NO_ACCEPTED_ROUND) for i, name, _ in labelled(j.shape, j.backend)
-                        if results[i]['ratio'] is None]
-            match j.pricing:
-                case plan.Pricing.REQUIRED:
-                    problems += unpriced
-                case plan.Pricing.INDICATIVE:
-                    excused += unpriced
+            names, fails = unpriced(j, ratios.process(path)[1])
+            listed = [(f'{path}\t{name}', Unpriced.NO_ACCEPTED_ROUND) for name in names]
+            if fails:
+                problems += listed
+            else:
+                excused += listed
     for where, what in problems:
         print(f'{where}\t{what!r}')
     for where, what in excused:
@@ -687,7 +716,14 @@ class Gap(enum.Enum):
     DUPLICATE_JOB = 'duplicate-job'  # a job two or more directories record: none of them is read
     NO_CAPACITY_RESULT = 'no-capacity-result'  # a capacity job without its check's and exact check's statuses
     MISSING_PROCESS = 'missing-process'  # a planned process of a measuring job without a complete file
-    REFUSED_PROCESS = 'refused-process'  # a process file `refusal` refuses, planned or not
+    REFUSED_PROCESS = 'refused-process'  # a process file `refusal` refuses, planned or not, of any backend or job
+    UNPRICED_PROCESS = 'unpriced-process'  # a required job's confirmed file with cases no round prices (`unpriced`)
+
+
+@dataclass(frozen=True)
+class UnpricedCases:
+    """A required job's confirmed process file's cases with no accepted round: their names, in its shape's order."""
+    names: tuple
 
 
 @dataclass(frozen=True)
@@ -735,6 +771,19 @@ class DuplicateRun(CampaignError):
     run: str
 
 
+@dataclass
+class AliasedRun(CampaignError):
+    """Two run arguments that are one directory (its device and inode): a relative path, a symlink or a mount of it."""
+    first: str
+    second: str
+
+
+@dataclass
+class UnreadableRun(CampaignError):
+    """A run directory that cannot be read (its `OSError` is the cause)."""
+    directory: str
+
+
 class Identity(enum.Enum):
     """How a name and a case identity (`case_hash`) of the decisions disagree."""
     HASHES = 'hashes'  # a name with two or more identities: its adjustment, program, baseline, data or work changed
@@ -759,10 +808,10 @@ def exact(x):
     return repr(float(x))
 
 
-def process_rows(run, j, stem, path):
-    """One decision row per case of a confirmed process file, in its shape's order."""
+def process_rows(run, j, stem, measured):
+    """One decision row per case of a confirmed process file (`measured`, its `ratios.process`), in its shape's order."""
     hashes = [case_hash(line) for line in shapes.read_lines(os.path.join(j.path, 'cases.tsv'))]
-    anchor, results, protocol = ratios.process(path)
+    anchor, results, protocol = measured
     rows = []
     for index, name, _ in labelled(j.shape, j.backend):
         p = results[index]
@@ -804,22 +853,27 @@ def run_decisions(run, root, planned, admitted):
                 for e, why in shapes.parse(p['shape']).excluded(plan.Backend(p['backend']))]
     rows = []
     for j in jobs:
+        files = [(os.path.basename(p)[:-len('.tsv')], p) for p in process_files(j)]
         if j.mode == plan.Mode.CAPACITY:
-            # a capacity job's result is its check's outcome, an exhausted heap included: recorded, or a gap
+            # a capacity job's result is its check's outcome, an exhausted heap included: recorded, or a gap; it times
+            # nothing, so each process file in it is refused
             if CHECK not in j.statuses or EXACT not in j.statuses:
                 gaps.append(Missing(run, j.id, None, Gap.NO_CAPACITY_RESULT, None))
+            gaps += [Missing(run, j.id, stem, Gap.REFUSED_PROCESS, refusal(j, path, accepted)) for stem, path in files]
             continue
-        files = sorted(((os.path.basename(p)[:-len('.tsv')], p) for p in process_files(j)),
-                       key=lambda f: (int(f[0][len(j.backend.value) + 1:]), f[0]))
         stems = {stem for stem, _ in files}
         gaps += [Missing(run, j.id, f'{j.backend.value}-{i}', Gap.MISSING_PROCESS, None)
                  for i in range(1, j.processes + 1) if f'{j.backend.value}-{i}' not in stems]
         for stem, path in files:
             cause = refusal(j, path, accepted)
-            if cause is None:
-                rows += process_rows(run, j, stem, path)
-            else:
+            if cause is not None:
                 gaps.append(Missing(run, j.id, stem, Gap.REFUSED_PROCESS, cause))
+                continue
+            measured = ratios.process(path)
+            rows += process_rows(run, j, stem, measured)
+            names, fails = unpriced(j, measured[1])
+            if fails:
+                gaps.append(Missing(run, j.id, stem, Gap.UNPRICED_PROCESS, UnpricedCases(names)))
     return rows, gaps, excluded
 
 
@@ -837,7 +891,17 @@ def decisions(runs, excuses=(), admitted=()):
     """Every run's decision rows, gaps, excluded cases and identity conflicts (`--decisions`): `runs` are (directory of
     job directories, campaign.json) pairs. 0 when every gap is excused, else 1; an excuse that covers no gap is refused
     before anything is printed."""
-    names = [os.path.basename(os.path.normpath(d)) for d, _ in runs]
+    # each run is a directory once, however it is spelt, before any job is read; a run's name is its directory's
+    seen = {}
+    for d, _ in runs:
+        try:
+            st = os.stat(d)
+        except OSError as error:
+            raise UnreadableRun(d) from error
+        if (st.st_dev, st.st_ino) in seen:
+            raise AliasedRun(seen[(st.st_dev, st.st_ino)], d)
+        seen[(st.st_dev, st.st_ino)] = d
+    names = [os.path.basename(os.path.abspath(d)) for d, _ in runs]
     for n in names:
         if names.count(n) > 1:
             raise DuplicateRun(n)
@@ -981,7 +1045,7 @@ def selftest():
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
         rows = measure_rows([j], {}, {os.path.join(j.path, 'jvm-1.tsv'): ratios.PROTOCOL})
         assert rows == [['int-5-permuted-unique', 'jvm', 4, 'glibc 2.39', 'model', 1, '0/0/1', 0] + ['-'] * 10 +
-                        ['0/0/20/0', 'procs,no-accepted,baseline,single-job', 6000]], rows
+                        ['0/0/20/0', 'procs,no-accepted,baseline,unconverged,single-job', 6000]], rows
         legacy_spec = {k: v for k, v in spec.items() if k != 'shape'} | dict(kind='int', count=5, order='permuted', op='unique')
         for k, (kwargs, record) in enumerate([(dict(spec=[]), 'job.json'),
                                               (dict(spec=dict(spec, shape='dedup:bad-kind:5:permuted:unique')), 'job.json'),
@@ -1189,19 +1253,25 @@ def selftest():
                     f.write('\n'.join(lines[:2] + [lines[2].replace('\tp\t', f'\t{program}\t')] + lines[3:]) + '\n')
             return d
 
-        def capacity_job(run, statuses):
-            return write(os.path.join(root, run, f'gas-{cap["id"]}'), spec=cap, statuses=statuses)
+        def capacity_job(run, statuses, stray=False):
+            d = write(os.path.join(root, run, f'gas-{cap["id"]}'), spec=cap, statuses=statuses)
+            if not stray:
+                os.remove(os.path.join(d, 'jvm-1.tsv'))
+            return d
 
         def damage(path):
             with open(path, 'wb') as f:
                 f.write(b'label\tstatus\tseconds\n\xff\xfe\n')
-        # run-a: the first job's second case without an accepted round; the second job's second process without a
-        # file and a third it never planned; a directory naming no planned job; a capacity job whose heap was exhausted
-        run_job('run-a', j1, (1, 2), broken=(1,))
+        # run-a: the first job's second case without an accepted round in both processes, and a Rust file in that JVM
+        # job; the second job's second process without a file and a third it never planned; a directory naming no
+        # planned job; a capacity job whose heap was exhausted, with a process file it cannot have timed
+        a1 = run_job('run-a', j1, (1, 2), broken=(1,))
+        foreign = os.path.join(a1, 'rust-1.tsv')
+        shutil.copy(os.path.join(a1, 'jvm-1.tsv'), foreign)
         unplanned = os.path.join(run_job('run-a', j2, (1,)), 'jvm-3.tsv')
         shutil.copy(os.path.join(root, 'run-a', f'gas-{j2["id"]}', 'jvm-1.tsv'), unplanned)
         os.makedirs(os.path.join(root, 'run-a', 'gas-unread'))
-        capacity_job('run-a', (('jvm-check', 3), ('check-exact', 1)))
+        stray = os.path.join(capacity_job('run-a', (('jvm-check', 3), ('check-exact', 1)), stray=True), 'jvm-1.tsv')
         # run-b: the first job's first case edited; its second process file not text; no second job; a capacity job
         # interrupted before its check's status was recorded
         damaged = os.path.join(run_job('run-b', j1, (1, 2), program='p2'), 'jvm-2.tsv')
@@ -1246,9 +1316,15 @@ def selftest():
                            '1', '0', '0', '1', '0', '0', '0'], rows[1]
         assert [r[20] for r in rows] == ['yes', 'no', 'yes'] * 2 + ['yes'] * 6, [r[20] for r in rows]
         unplanned_cause = NotConfirmed(unplanned, Unconfirmed.UNPLANNED)
+        # a required job's confirmed file with an unpriced case is a gap, as `--confirm` fails it; its rows are kept
+        unpriced_cause = UnpricedCases((timed[1],))
         gaps = [['run-a', 'gas-unread', '-', 'unreadable-job', repr(MissingRecord('gas-unread', 'job.json')), 'no'],
+                ['run-a', j1['id'], 'jvm-1', 'unpriced-process', repr(unpriced_cause), 'no'],
+                ['run-a', j1['id'], 'jvm-2', 'unpriced-process', repr(unpriced_cause), 'no'],
+                ['run-a', j1['id'], 'rust-1', 'refused-process', repr(NotConfirmed(foreign, Unconfirmed.BACKEND)), 'no'],
                 ['run-a', j2['id'], 'jvm-2', 'missing-process', '-', 'no'],
                 ['run-a', j2['id'], 'jvm-3', 'refused-process', repr(unplanned_cause), 'no'],
+                ['run-a', cap['id'], 'jvm-1', 'refused-process', repr(NotConfirmed(stray, Unconfirmed.CAPACITY)), 'no'],
                 ['run-b', j2['id'], '-', 'missing-job', '-', 'no'],
                 ['run-b', j1['id'], 'jvm-2', 'refused-process', repr(UnreadableFile(damaged)), 'no'],
                 ['run-b', cap['id'], '-', 'no-capacity-result', '-', 'no'],
@@ -1271,18 +1347,19 @@ def selftest():
         assert [(d, e) for d, e in c_unread] == [(f'gas-{j2["id"]}', UnreadableRecord(f'gas-{j2["id"]}', 'status.tsv'))]
         assert isinstance(c_unread[0][1].__cause__, UnicodeDecodeError), repr(c_unread[0][1].__cause__)
         # every gap excused: a job's whole, or one process; the rows are the same, and the runs are decided
-        excuses = [Excuse.parse(e) for e in ('run-a/gas-unread', f'run-a/{j2["id"]}/jvm-2', f'run-a/{j2["id"]}/jvm-3',
-                                             f'run-b/{j2["id"]}', f'run-b/{j1["id"]}/jvm-2', f'run-b/{cap["id"]}',
-                                             f'run-c/{j2["id"]}', f'run-c/{j1["id"]}', f'run-c/{cap["id"]}')]
+        excuses = [Excuse.parse(e) for e in (
+            'run-a/gas-unread', f'run-a/{j1["id"]}/jvm-1', f'run-a/{j1["id"]}/jvm-2', f'run-a/{j1["id"]}/rust-1',
+            f'run-a/{j2["id"]}/jvm-2', f'run-a/{j2["id"]}/jvm-3', f'run-a/{cap["id"]}', f'run-b/{j2["id"]}',
+            f'run-b/{j1["id"]}/jvm-2', f'run-b/{cap["id"]}', f'run-c/{j2["id"]}', f'run-c/{j1["id"]}', f'run-c/{cap["id"]}')]
         status, excused = decided(runs, excuses)
         assert status == 0 and excused['decisions'] == sections['decisions'], status
         assert excused['gaps'][1] == [g[:-1] + ['yes'] for g in gaps], excused['gaps']
-        status, partly = decided(runs, excuses[:2] + excuses[3:])
-        assert status == 1 and [g[-1] for g in partly['gaps'][1]] == ['yes', 'yes', 'no'] + ['yes'] * 6, partly['gaps']
-        assert decided(runs, [Excuse.parse(f'run-a/{j2["id"]}')] + excuses[3:] + excuses[:1])[0] == 0
+        status, partly = decided(runs, excuses[:4] + excuses[5:])
+        assert status == 1 and [g[-1] for g in partly['gaps'][1]] == ['yes'] * 4 + ['no'] + ['yes'] * 8, partly['gaps']
+        assert decided(runs, [Excuse.parse(f'run-a/{j2["id"]}')] + excuses[:4] + excuses[6:])[0] == 0
         # an excuse that covers nothing is refused before anything is printed
-        for text in (f'run-a/{j2["id"]}/jvm-1', f'run-b/{j1["id"]}/jvm-1', 'run-d/gas-unread', f'run-a/{j1["id"]}',
-                     f'run-c/gas-{j2["id"]}', f'run-a/{cap["id"]}'):
+        for text in (f'run-a/{j2["id"]}/jvm-1', f'run-b/{j1["id"]}/jvm-1', 'run-d/gas-unread', f'run-a/{j1["id"]}/jvm-3',
+                     f'run-c/gas-{j2["id"]}', f'run-c/{cap["id"]}/jvm-1'):
             with contextlib.redirect_stdout(io.StringIO()) as printed:
                 try:
                     decisions(runs, [Excuse.parse(text)])
@@ -1298,12 +1375,24 @@ def selftest():
             else:
                 raise AssertionError(f'{text!r}: expected MalformedExcuse')
         assert Excuse.parse('r/j/jvm-2') == Excuse('r', 'j', 'jvm-2') and Excuse.parse('r/j') == Excuse('r', 'j', None)
-        try:
-            decisions(runs[:1] + [(os.path.join(root, 'run-a') + os.sep, campaign_path)])
-        except DuplicateRun as error:
-            assert error == DuplicateRun('run-a'), error
-        else:
-            raise AssertionError('expected DuplicateRun')
+        # one directory given twice, however spelt, is refused before any job is read; so are two runs of one name
+        os.symlink(os.path.join(root, 'run-a'), os.path.join(root, 'run-link'))
+        os.makedirs(os.path.join(root, 'other', 'run-a'))
+        for second, expected in ((os.path.join(root, 'run-a') + os.sep, None), (os.path.relpath(runs[0][0]), None),
+                                 (os.path.join(root, 'run-link'), None),
+                                 (os.path.join(root, 'other', 'run-a'), DuplicateRun('run-a')),
+                                 (os.path.join(root, 'missing'), UnreadableRun(os.path.join(root, 'missing')))):
+            expected = expected or AliasedRun(runs[0][0], second)
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                try:
+                    decisions(runs[:1] + [(second, campaign_path)])
+                except CampaignError as error:
+                    assert error == expected and printed.getvalue() == '', (error, expected)
+                    assert isinstance(error.__cause__, FileNotFoundError) == isinstance(expected, UnreadableRun), \
+                        repr(error.__cause__)
+                else:
+                    raise AssertionError(f'{second}: expected {expected!r}')
+        os.remove(os.path.join(root, 'run-link'))
         # a run directory is a path, not a pattern: `run[a]` reads its own jobs, never a sibling `runa`'s
         os.makedirs(os.path.join(root, 'run[a]'))
         shutil.copytree(os.path.join(root, 'run-a', f'gas-{j1["id"]}'), os.path.join(root, 'runa', f'gas-{j1["id"]}'))
@@ -1319,21 +1408,27 @@ def selftest():
         negative = suite_job('negative', suite_text(timed, 'varAccess', charges=[-3, 7, 6000]), spec=bindings, names=timed,
                              group='varAccess', check=(6000, 1000, -3, 7, 6000))
         assert refusal(negative, os.path.join(negative.path, 'jvm-1.tsv')) is None
-        signed = process_rows('r', negative, 'jvm-1', os.path.join(negative.path, 'jvm-1.tsv'))
+        signed = process_rows('r', negative, 'jvm-1', ratios.process(os.path.join(negative.path, 'jvm-1.tsv')))
         assert [(r[10], r[11], r[12]) for r in signed] == [('6000.0', -3, '-2000.0'), ('6000.0', 7, repr(6000 / 7)),
                                                            ('6000.0', 6000, '1.0')], [(r[10], r[11], r[12]) for r in signed]
         zero = suite_job('zero-charge', suite_text(timed, 'varAccess', charges=[0, 6000, 6000]), spec=bindings, names=timed,
                          group='varAccess', check=(6000, 1000, 0, 6000, 6000))
-        assert process_rows('r', zero, 'jvm-1', os.path.join(zero.path, 'jvm-1.tsv'))[0][11:13] == [0, 'inf']
+        assert process_rows('r', zero, 'jvm-1', ratios.process(os.path.join(zero.path, 'jvm-1.tsv')))[0][11:13] == [0, 'inf']
         # --confirm reconciles every complete file: one past the plan fails a job whose planned processes all confirm
+        # and so does another backend's file in it
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             extra = suite_job('bindings-extra', suite_text(timed, 'varAccess'), spec=bindings, names=timed,
                               group='varAccess')
-            shutil.copy(os.path.join(extra.path, 'jvm-1.tsv'), os.path.join(extra.path, 'jvm-2.tsv'))
+            for name in ('jvm-2.tsv', 'rust-1.tsv'):
+                shutil.copy(os.path.join(extra.path, 'jvm-1.tsv'), os.path.join(extra.path, name))
             assert confirm(extra.path) == 1
-        past = os.path.join(extra.path, 'jvm-2.tsv')
-        assert printed.getvalue().splitlines()[0] == f'{past}\t{NotConfirmed(past, Unconfirmed.UNPLANNED)!r}', \
+        past, other = os.path.join(extra.path, 'jvm-2.tsv'), os.path.join(extra.path, 'rust-1.tsv')
+        assert printed.getvalue().splitlines()[:2] == [f'{past}\t{NotConfirmed(past, Unconfirmed.UNPLANNED)!r}',
+                                                       f'{other}\t{NotConfirmed(other, Unconfirmed.BACKEND)!r}'], \
             printed.getvalue()
+        assert [os.path.basename(p) for p in process_files(extra)] == ['jvm-1.tsv', 'jvm-2.tsv', 'rust-1.tsv']
+        assert [process_file(p) for p in ('jvm-12.tsv', 'x/rust-01.tsv', 'jvm-check.tsv', 'go-1.tsv', 'jvm-1.gc')] == [
+            (plan.Backend.JVM, '12'), (plan.Backend.RUST, '01'), None, None, None]
         # cheap checks first: a file's name, plan, exit and snapshots before the check's rows and cases file are read
         damage(os.path.join(extra.path, 'cases.tsv'))
         assert refusal(extra, past) == NotConfirmed(past, Unconfirmed.UNPLANNED)

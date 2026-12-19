@@ -13,8 +13,9 @@
 #   no other run's files are priced. A filter (`|`-separated substrings) times only the cases whose names contain one:
 #   each group's cases file holds only those, so both harnesses time the same cases, and a group with none is not run;
 #   a filter no case meets is refused (shape.py's NoMatchingCases) before the Rust build. Each group's cases
-#   file, raw rounds, GC logs and table (tools/gas/ratios.py's summary.tsv) on each backend are in
-#   <out dir>/<group>/<backend>; <out dir>/groups lists them as <group>/<backend>.
+#   file, raw rounds and GC logs on each backend are in <out dir>/<group>/<backend>, and <out dir>/groups lists them
+#   as <group>/<backend>; the group's table, both backends joined (tools/gas/ratios.py --group), is
+#   <out dir>/<group>/summary.tsv.
 set -euo pipefail
 
 out=${1:?usage: tools/gas/calibrate.sh <out dir> [jvm processes] [rust processes] [rounds] [filter]}
@@ -61,10 +62,13 @@ for ((i = 1; i <= (jvms > rusts ? jvms : rusts); i++)); do
     esac
   done
 done
-# every group's table, then the status: a group ratios.py refuses (its reason on stderr) fails the run
+# every group's table, its backends joined by name (ratios.py --group: a case both time named alike, the cases only one
+# times exactly those the other excludes, each priced at the higher), then the status: a group ratios.py refuses (its
+# reason on stderr) fails the run
+mapfile -t names < <(printf '%s\n' "${groups[@]%/*}" | uniq)
 analysed=0
-for g in "${groups[@]}"; do
-  python3 tools/gas/ratios.py "$out/$g" > "$out/$g/summary.tsv" || analysed=1
+for n in "${names[@]}"; do
+  python3 tools/gas/ratios.py --group "$out/$n" > "$out/$n/summary.tsv" || analysed=1
 done
-echo "calibration done: $out (${#groups[@]} groups)"
+echo "calibration done: $out (${#names[@]} groups)"
 exit "$analysed"

@@ -8,13 +8,15 @@ live set (the largest measured was about 1.6 GiB of the 4 GiB heap's 2.67 GiB ol
 Its output directory must not exist, and one run claims it, so no other run's files are priced. A filter
 (`|`-separated substrings, as the Rust harness reads them) keeps only the cases whose names contain one, in each
 group's files, so both harnesses time the same cases; a file with none is not run, and a filter no case meets is
-refused before the Rust build. `<out>/<group>/<backend>` holds the group's cases file, raw rounds, GC logs and `ratios.py` table
-(`summary.tsv`) on that backend, and `<out>/groups` lists them as `<group>/<backend>`. One JVM process given every case (`GasRatios check` or `measure`
-without a cases file, or with the whole export) prepares them all at once, about 4.0 GiB live: at 4 GiB it collects
-continuously, so give it a capacity heap (8 GiB), or check one group's cases file as `job.sh` does. `dedup.sh` measures
-one large host-input shape per process so other maximum-size shapes do not occupy its heap. Run from any directory on a
-quiet Linux machine with Java 21, sbt, Cargo, Python and `taskset`. `CPU` selects one permitted CPU (default 0 for
-`calibrate.sh`, the last CPU for `job.sh`).
+refused before the Rust build. `<out>/<group>/<backend>` holds the group's cases file, raw rounds and GC logs on that
+backend, and `<out>/groups` lists them as `<group>/<backend>`. `<out>/<group>/summary.tsv` is the group's table
+(`ratios.py --group`): both backends joined by name, a case both time named alike and priced at the higher, and the
+cases only one times exactly those `EXCLUDED` declares the other excludes. One JVM process given every case
+(`GasRatios check` or `measure` without a cases file, or with the whole export) prepares them all at once, about
+4.0 GiB live: at 4 GiB it collects continuously, so give it a capacity heap (8 GiB), or check one group's cases file as
+`job.sh` does. `dedup.sh` measures one large host-input shape per process so other maximum-size shapes do not occupy
+its heap. Run from any directory on a quiet Linux machine with Java 21, sbt, Cargo, Python and `taskset`. `CPU`
+selects one permitted CPU (default 0 for `calibrate.sh`, the last CPU for `job.sh`).
 
 ```sh
 tools/gas/dedup.sh .gas/short-max short 1864135 permuted 101 3

@@ -67,18 +67,26 @@ accepted round in a process is flagged `no-accepted` there; a case no backend pr
 with its charge. Both backends must name each case alike. Gas is ratio x the anchor's own charge; the schedule's
 charge is beside it.
 
-usage: ratios.py [--gross-1] [--gross-2] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
+`--group <dir>` reads a partition group's directory (`shape.py --partition`: `<group>/jvm` and `<group>/rust`, each
+timing that group's cases but those its backend excludes) and joins the backends by name: a case both time must be
+named alike, and the cases only one times must be exactly those `shape.py`'s EXCLUDED declares the other excludes.
+
+usage: ratios.py [--gross-1] [--gross-2] [--group] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
 """
 import enum
 import glob
 import itertools
 import math
+import os
 import random
 import re
 import statistics
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # its sibling modules, also under python -I
+import shape as shapes  # noqa: E402
 
 class Protocol(enum.Enum):
     """The raw format: gross 2 lacks the clean baselines, so a unit's baseline level is learned from the rounds it
@@ -351,6 +359,30 @@ class MixedCases(AnalysisError):
     """Processes that name one case index differently (name, group, charge) or charge their anchors differently."""
     index: int
     cases: frozenset
+
+
+@dataclass
+class MixedBackends(AnalysisError):
+    """Backends that time a case of one name in different groups or at different charges: its (name, group, charge)
+    as each names it."""
+    name: str
+    cases: frozenset
+
+
+@dataclass
+class OneSided(AnalysisError):
+    """A case whose backends with files are not exactly those that do not exclude it (`joined`): its name, the backends
+    that time it, and those declared to exclude it (`shapes.Backend`)."""
+    name: str
+    timed: frozenset
+    excluded: frozenset
+
+
+@dataclass
+class UnreadableGroup(AnalysisError):
+    """A `--group` directory whose name is no partition group (`shape.py --partition`'s): the name's first 64
+    characters (its `shapes.Malformed` is the cause)."""
+    name: str
 
 
 @dataclass(frozen=True)
@@ -912,6 +944,11 @@ def backend(paths):
         common = dict(meta=per[0]['meta'], procs=len(per), priced=len(priced), rejected=rejected, collections=collections,
                       clean=clean,
                       accepted=sum(p['accepted'] for p in per))
+        # converged only where every process converged (`conditions`): the widest interval and cross-check of the
+        # priced processes, and no process unpriced, nor with shares or clean levels out of bounds; a case no process
+        # prices is unconverged too
+        if any(conditions(p) for p in per):
+            flags.append(Flag.UNCONVERGED)
         if not priced:
             results[idx] = dict(common, ratio=None, flags=flags)
             continue
@@ -921,10 +958,6 @@ def backend(paths):
         half = max(p['half'] for p in per)
         cross = max(p['cross'] for p in priced)
         spread = (max(ratios) - min(ratios)) / abs(m) if len(ratios) > 1 else None
-        # converged only where every process converged (`conditions`): the widest interval and cross-check of the
-        # priced processes, and no process unpriced, nor with shares or clean levels out of bounds
-        if any(conditions(p) for p in per):
-            flags.append(Flag.UNCONVERGED)
         if spread is not None and spread > 0.05:
             flags.append(Flag.SPREAD)
         results[idx] = dict(common, ratio=max(ratios), second=sorted(ratios)[-2] if len(ratios) > 1 else max(ratios),
@@ -935,58 +968,88 @@ def backend(paths):
     return runs[0][0], results, runs[0][2]
 
 
+ENGINES = {shapes.Backend.JVM: Engine.JVM, shapes.Backend.RUST: Engine.RUST}  # the engine each backend's files name
+
+
 def analyse(d, admitted=()):
-    """Every case of both backends; files of an earlier protocol only when `admitted` names it, their cases flagged."""
-    results = defaultdict(dict)
+    """Every case of both backends' files in one directory (`joined`): both must time the same cases."""
+    return joined({b: d for b in shapes.Backend}, admitted)
+
+
+def group_dirs(d):
+    """A partition group's directory (`shape.py --partition`, one directory per backend), its backends' directories, and
+    the (name, backend) pairs its shape excludes (`shape.EXCLUDED`)."""
+    name = os.path.basename(os.path.normpath(d))
+    try:
+        shape = shapes.group(name)
+    except shapes.Malformed as error:
+        raise UnreadableGroup(name[:64]) from error
+    return ({b: os.path.join(d, b.value) for b in shapes.Backend},
+            frozenset((e.case.name, b) for b in shapes.Backend for e, _ in shape.excluded(b)))
+
+
+def joined(dirs, admitted=(), excluded=frozenset()):
+    """Every case of each backend's files in its directory (`dirs`, by `shapes.Backend`), joined by name, in the order
+    the JVM's files and then Rust's declare them; files of an earlier protocol only when `admitted` names it, their cases
+    flagged. A case two backends time must be named alike (its group and charge, else `MixedBackends`); when both have
+    files, each case must be timed by exactly the backends that do not exclude it (`excluded`, (name, backend) pairs,
+    else `OneSided`)."""
+    results = {}
     anchors, configs, protocols = {}, {}, set()
-    for be in ('jvm', 'rust'):
+    for b, d in dirs.items():
         # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
-        paths = sorted(glob.glob(f'{glob.escape(d)}/{be}-*.tsv'))
+        paths = sorted(glob.glob(f'{glob.escape(d)}/{b.value}-*.tsv'))
         if not paths:
             continue
         for p in paths:
             raw = load(p)
-            if raw.engine != {'jvm': Engine.JVM, 'rust': Engine.RUST}[be]:
+            if raw.engine != ENGINES[b]:
                 raise EngineMismatch(p, raw.engine)
             if raw.protocol != PROTOCOL and raw.protocol not in admitted:
                 raise Unadmitted(p, raw.protocol)
-        if be == 'jvm':
-            configs[be] = configurations(paths)
-        anchors[be], per_case, protocol = backend(paths)
+        if b == shapes.Backend.JVM:
+            configs[b] = configurations(paths)
+        anchors[b], per_case, protocol = backend(paths)
         protocols.add(protocol)
-        for idx, r in per_case.items():
-            results[idx][be] = dict(r, flags=r['flags'] + ([LEGACY[protocol]] if protocol in LEGACY else []))
+        for idx in sorted(per_case, key=int):
+            r = per_case[idx]
+            results.setdefault(r['meta']['name'], {})[b] = dict(r, flags=r['flags'] + ([LEGACY[protocol]] if protocol in LEGACY else []))
     if len(protocols) > 1:
         raise MixedProtocols(frozenset(protocols))
-    if len(anchors) > 1 and len({frozenset(i for i, e in results.items() if be in e) for be in anchors}) != 1:
-        raise CaseSets(frozenset(frozenset(i for i, e in results.items() if be in e) for be in anchors))
-    for idx, e in results.items():
+    for name, e in results.items():
         identities = {(r['meta']['name'], r['meta']['group'], r['meta']['charged']) for r in e.values()}
         if len(identities) != 1:
-            raise MixedCases(int(idx), frozenset(identities))
+            raise MixedBackends(name, frozenset(identities))
+    if len(anchors) > 1:
+        for name, e in results.items():
+            excluding = frozenset(b for b in anchors if (name, b) in excluded)
+            if frozenset(e) != frozenset(anchors) - excluding:
+                raise OneSided(name, frozenset(e), excluding)
     return anchors, configs, results
 
 
-def main(d, filt='', admitted=()):
-    anchors, configs, results = analyse(d, admitted)
+def main(analysed, filt=''):
+    """The table of `analyse` or `joined`: one row per case, each backend's columns, then the highest gas of them."""
+    anchors, configs, results = analysed
     cols = ['name', 'group', 'charged']
-    for be in ('jvm', 'rust'):
+    for b in shapes.Backend:
+        be = b.value
         cols += [f'{be}_gas', f'{be}_ci%', f'{be}_agree%', f'{be}_cross%', f'{be}_clusters', f'{be}_rej/acc', f'{be}_us',
                  f'{be}_2nd', f'{be}_near', f'{be}_rej_m/p/b/c', f'{be}_settle%', f'{be}_gc_a/x/r']
     cols += ['worst', 'worst/charged', 'flags']
-    print('# anchors ' + ', '.join(f'{k} {v}' for k, v in anchors.items()))
-    for be, config in configs.items():
-        print(f'# configuration {be} {config}')
+    print('# anchors ' + ', '.join(f'{k.value} {v}' for k, v in anchors.items()))
+    for b, config in configs.items():
+        print(f'# configuration {b.value} {config}')
     print('\t'.join(cols))
-    for idx in sorted(results, key=int):
-        e = results[idx]
+    for e in results.values():
         meta = next(iter(e.values()))['meta']
         if filt and not re.search(filt, meta['name']):
             continue
         row = [meta['name'], meta['group'], str(meta['charged'])]
         worst, flags = None, []
-        for be in ('jvm', 'rust'):
-            x = e.get(be)
+        for b in shapes.Backend:
+            be = b.value
+            x = e.get(b)
             if not x:
                 row += ['-'] * 12
                 continue
@@ -997,13 +1060,13 @@ def main(d, filt='', admitted=()):
                 row += ['-'] * 5 + [f"{sum(x['rejected'].values())}/{x['accepted']}"] + ['-'] * 2 + \
                        [f"0/{x['procs']}", rej, '-', gc]
                 continue
-            g = x['ratio'] * anchors[be]
+            g = x['ratio'] * anchors[b]
             worst = g if worst is None else max(worst, g)
-            cl = '/'.join(f"{k.value}:{v * anchors[be]:.0f}({x['rounds'][k]})" for k, v in sorted(x['clusters'].items(), key=lambda kv: kv[0].value))
+            cl = '/'.join(f"{k.value}:{v * anchors[b]:.0f}({x['rounds'][k]})" for k, v in sorted(x['clusters'].items(), key=lambda kv: kv[0].value))
             row += [f'{g:.0f}', f"{100 * x['half']:.1f}", '-' if x['spread'] is None else f"{100 * x['spread']:.1f}",
                     f"{100 * x['cross']:.1f}", cl,
                     f"{sum(x['rejected'].values())}/{x['accepted']}", f"{x['x_us']:.3f}",
-                    f"{x['second'] * anchors[be]:.0f}", f"{x['near']}/{x['procs']}", rej, f"{100 * x['settle']:.1f}", gc]
+                    f"{x['second'] * anchors[b]:.0f}", f"{x['near']}/{x['procs']}", rej, f"{100 * x['settle']:.1f}", gc]
         c = meta['charged']
         if worst is None:
             row += ['-', '-']
@@ -1052,7 +1115,8 @@ def header(rounds, cases=1, protocol=PROTOCOL):
 
 def selftest():
     """Exact round classification, settle accounting and refusals on synthetic raw files."""
-    import os
+    import contextlib
+    import io
     import tempfile
     rnd = random.Random(7)
 
@@ -1250,7 +1314,8 @@ def selftest():
         c = process(path)[1]['2']
         assert c['ratio'] is None and c['rejected'] == counts(baseline=20), (c['ratio'], c['rejected'])
         _, per_case, _ = backend([path])
-        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.CLEAN], per_case['2']['flags']
+        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.CLEAN, Flag.UNCONVERGED], \
+            per_case['2']['flags']
         assert per_case['2']['clean'] == {CleanReason.ABOVE}, per_case['2']['clean']
         # the clean baseline cannot itself reject rounds: 4 slow clean batches (the JIT still compiling, an interrupted
         # batch) leave the median of the 11 others, and each clean batch's settle is charged to it over its own
@@ -1371,7 +1436,7 @@ def selftest():
         else:
             raise AssertionError('expected an unadmitted protocol')
         results = analyse(f'{d}/legacy', (Protocol.GROSS_1,))[2]
-        assert results['2']['jvm']['flags'] == [Flag.PROCESSES, Flag.GROSS_1], results['2']['jvm']['flags']
+        assert results['case'][shapes.Backend.JVM]['flags'] == [Flag.PROCESSES, Flag.GROSS_1], results['case']
         # a directory whose name a glob would read as a pattern is read as itself: `legacy[2]`, not `legacy2`
         os.mkdir(f'{d}/legacy[2]')
         os.mkdir(f'{d}/legacy2')
@@ -1379,6 +1444,69 @@ def selftest():
             g.write('# configuration selftest\n' + f.read())
         assert analyse(f'{d}/legacy[2]', (Protocol.GROSS_1,))[2] == results
         assert analyse(f'{d}/legacy2', (Protocol.GROSS_1,))[2] == {}
+
+        # backends joined by name (`joined`): each times its own file of a partition group; a case only one times must
+        # be one the other excludes, a case both time must be named alike, and the table prices each from the higher
+        def timed(path, engine, names, charge=6000):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            body = ''.join(f'C\t{i}\t{n}\tg\t{charge}\t1\t512\n' + clean_rows(i) + ''.join(
+                g_row(i, k, 180000, [occurrence(30000.0)] * 2 + [occurrence(60000.0)] * 2 + [occurrence(5000.0)])
+                for k in range(20)) for i, n in enumerate(names, start=2))
+            with open(path, 'w') as f:
+                f.write(('# configuration selftest\n' if engine == Engine.JVM else '') +
+                        header(20, len(names)).replace('# backend JVM', f'# backend {engine.value}') + body)
+        one_sided = 'get: 65,536 lookups of one key in 1048576 keys, 1-character prefix'
+        jvm, rust = shapes.Backend.JVM, shapes.Backend.RUST
+        group = f'{d}/out/lookups'
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'])
+        dirs, excluded = group_dirs(group)
+        assert (dirs, excluded) == ({jvm: f'{group}/jvm', rust: f'{group}/rust'}, frozenset({(one_sided, rust)})), \
+            (dirs, excluded)
+        anchors, _, results = joined(dirs, (), excluded)
+        assert list(anchors) == [jvm, rust] and list(results) == ['a', 'b', one_sided], (anchors, list(results))
+        assert [set(e) for e in results.values()] == [{jvm, rust}, {jvm, rust}, {jvm}], results
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            main(joined(dirs, (), excluded))
+        table = [r.split('\t') for r in printed.getvalue().splitlines()[2:]]
+        assert table[0][27:29] == ['worst', 'worst/charged'] and [r[0] for r in table[1:]] == ['a', 'b', one_sided]
+        assert [(r[3], r[15], r[27]) for r in table[1:]] == [('12000', '12000', '12000')] * 2 + [('12000', '-', '12000')], \
+            table
+        assert group_dirs(f'{group}/') == (dirs, excluded)
+        # undeclared: the other backend's files must time the case too
+        try:
+            joined(dirs)
+        except OneSided as error:
+            assert error == OneSided(one_sided, frozenset({jvm}), frozenset()), repr(error)
+        else:
+            raise AssertionError('expected a one-sided case')
+        # declared and timed by both: the exclusion is exact, so an excluded case timed is refused
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b', one_sided])
+        try:
+            joined(dirs, (), excluded)
+        except OneSided as error:
+            assert error == OneSided(one_sided, frozenset({jvm, rust}), frozenset({rust})), repr(error)
+        else:
+            raise AssertionError('expected an excluded case timed')
+        assert list(joined(dirs)[2]) == ['a', 'b', one_sided]
+        # named alike but charged differently: never joined
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'], charge=6001)
+        try:
+            joined(dirs, (), excluded)
+        except MixedBackends as error:
+            assert error == MixedBackends('a', frozenset({('a', 'g', 6000), ('a', 'g', 6001)})), repr(error)
+        else:
+            raise AssertionError('expected mixed backends')
+        # one backend alone (a filter's): nothing to compare, its cases all priced
+        os.remove(f'{group}/rust/rust-1.tsv')
+        assert list(joined(dirs, (), excluded)[2]) == ['a', 'b', one_sided]
+        for name in ('nogroup', 'suite:lookups'):
+            try:
+                group_dirs(f'{d}/out/{name}')
+            except UnreadableGroup as error:
+                assert error == UnreadableGroup(name) and error.__cause__ == shapes.Malformed(name), repr(error)
+            else:
+                raise AssertionError(f'{name}: expected an unreadable group')
         # a collection outside the case's program batches rejects its round (here in the anchor's program)
         write(path, shaped([(180000, 2)] * 40, anchor_gc=lambda k: (1, 0, 0) if k % 10 == 0 else (0, 0, 0)))
         c = process(path)[1]['2']
@@ -1390,7 +1518,9 @@ def selftest():
         c = process(path)[1]['2']
         assert c['ratio'] is None and c['rejected'] == counts(baseline=20), f'all rejected: {c}'
         _, per_case, _ = backend([path])
-        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE], per_case['2']['flags']
+        # a case no process prices fails every process's predicate (`conditions`), so it is unconverged as well
+        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.UNCONVERGED], \
+            per_case['2']['flags']
         assert per_case['2']['ratio'] is None, 'no price without an accepted round'
         # rejected rounds cannot move the scale baselines are judged on: 9 migrated rounds with a tenfold case program
         # leave the 4 rounds whose case baselines differ by 4000 ns (over 5% of the kept rounds' 60300) rejected
@@ -1576,9 +1706,16 @@ if __name__ == '__main__':
         selftest()
     else:
         admitted, args = admissions(sys.argv[1:])
-        if not args:
-            sys.exit('usage: ratios.py [--gross-1] [--gross-2] <dir> [regex] | ratios.py --selftest')
+        grouped = args[:1] == ['--group']
+        args = args[1:] if grouped else args
+        if not args or len(args) > 2:
+            sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--group] <dir> [regex] | ratios.py --selftest')
         try:
-            main(args[0], args[1] if len(args) > 1 else '', admitted)
+            if grouped:
+                dirs, excluded = group_dirs(args[0])
+                analysed = joined(dirs, admitted, excluded)
+            else:
+                analysed = analyse(args[0], admitted)
+            main(analysed, args[1] if len(args) > 1 else '')
         except AnalysisError as error:
             sys.exit(f'refused: {error!r}')

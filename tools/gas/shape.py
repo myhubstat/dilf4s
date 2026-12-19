@@ -810,6 +810,16 @@ def parse(token):
     raise Malformed(str(token)[:64])
 
 
+def group(name):
+    """A partition group's directory name (`partition`: a suite's, or `rest`), as its shape."""
+    if name == Rest.REST.value:
+        return Remainder()
+    try:
+        return Named(Suite(name))
+    except ValueError as error:
+        raise Malformed(str(name)[:64]) from error
+
+
 def backend(name):
     """A backend's name, typed."""
     try:
@@ -968,6 +978,14 @@ def selftest():
     assert Dedup(Kind.SHORT, 5, Order.REPEATED, Operation.UNIQUE).render() == 'short-5-repeated-unique'
     assert Named(Suite.FRAMES).render() == 'suite-frames'
     assert parse('rest') == Remainder() and (Remainder().token(), Remainder().render()) == ('rest', 'rest')
+    assert [group(g.value) for g in Suite] == [Named(g) for g in Suite] and group('rest') == Remainder()
+    for name in ('suite:lookups', 'Rest', '', 'dedup'):
+        try:
+            group(name)
+        except Malformed as error:
+            assert error == Malformed(name), error
+        else:
+            raise AssertionError(f'{name!r}: expected Malformed')
     assert [backend(b) for b in ('jvm', 'rust')] == [Backend.JVM, Backend.RUST]
     for name in ('go', 'JVM', '', None):
         try:
