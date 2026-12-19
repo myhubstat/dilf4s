@@ -18,8 +18,10 @@ size, as gross batches, then the collections over the whole row (the JVM's, read
 batch; Rust 0). Every declared
 case must have exactly its declared rounds and its clean batches, each numbered in order. Protocol `gross 3` has no
 `W` row, `gross 2` no `B` rows either, and `gross 1` neither the round's collection count; each is read only when
-admitted (`--gross-1`, `--gross-2`, `--gross-3`), and its rows are flagged. A process whose warm-up was capped (its probe
-still moving at the cap) has every case fail `Condition.WARM_UP`: flagged `warm-up` and unconverged, never refused.
+admitted (`--gross-1`, `--gross-2`, `--gross-3`), and its rows are flagged. A `W` row no harness can print is refused
+(`ImpossibleWarmUp`: steps that are not whole windows, a settling before the floor or after the cap, a cap before its
+time). A process whose warm-up was capped (its probe still moving at the cap) has every case fail `Condition.WARM_UP`:
+flagged `warm-up` and unconverged, never refused.
 
 - an occurrence's cost per evaluation is program + settle / n less the mean of its baselines, each + settle / n_base:
   deferred work is charged to the batch that left it, never to the next one;
@@ -126,6 +128,9 @@ OCCURRENCES = ('anchor1', 'anchor2', 'case1', 'case2', 'reference')
 BATCHES = ('program', 'baseline1', 'baseline2')
 G_FIELDS = {p: 4 + 2 + len(OCCURRENCES) * len(BATCHES) * 3 + (1 if p.counts_rounds else 0) for p in Protocol}
 CLEAN_BATCHES = 15  # `B` rows per case (GasRatios.CleanBatches, CLEAN_BATCHES in gas_ratios.rs)
+# the process's warm-up (GasRatios.WarmUpWindow, WarmUpFloor and WarmUpCap; WARM_UP_* in gas_ratios.rs): its steps are
+# whole windows, a settled one ran at least the floor's and ended by the cap, a capped one ended at or after it
+WARM_UP_WINDOW, WARM_UP_FLOOR, WARM_UP_CAP = 1024, 16, 120 * 10 ** 9
 CLEAN_QUORUM = CLEAN_BATCHES // 2 + 1  # matched collection-free clean batches a unit needs in a cluster: a majority
 
 
@@ -313,6 +318,21 @@ class MissingWarmUp(AnalysisError):
     path: str
 
 
+class WarmUpFault(enum.Enum):
+    """Why a `W` row records a warm-up the harnesses cannot have run, in the order it is checked."""
+    PARTIAL_WINDOW = 'partial-window'  # steps that are not a positive count of whole windows
+    BEFORE_FLOOR = 'before-floor'  # settled in fewer than WARM_UP_FLOOR windows
+    AFTER_CAP = 'after-cap'  # settled in a window that ended after WARM_UP_CAP
+    BEFORE_CAP = 'before-cap'  # capped before WARM_UP_CAP
+
+
+@dataclass
+class ImpossibleWarmUp(AnalysisError):
+    path: str
+    line: int
+    fault: WarmUpFault
+
+
 @dataclass
 class LateWarmUp(AnalysisError):
     """A `W` row after a case's row, or before a unit's: the warm-up runs on the sized anchor, before the first case."""
@@ -442,11 +462,23 @@ class EmptyGroup(AnalysisError):
 
 @dataclass
 class CaseList(AnalysisError):
-    """A partition group's backend whose process files time other cases than its cases file lists, or in another
-    order: its directory, the listed cases they lack and the cases they time that it does not list, each in order."""
+    """A partition group's backend whose process files time other cases than its cases file lists: its directory, the
+    listed cases they lack and the cases they time that it does not list, each in order."""
     directory: str
     missing: tuple
     unexpected: tuple
+
+
+@dataclass
+class CaseOrder(AnalysisError):
+    """A partition group's process file that times its cases file's cases in another order than the file lists them,
+    in the order it declares them (its `C` rows), whatever their indices: the first position where they differ, the
+    case listed there and the case the process timed there."""
+    directory: str
+    process: str
+    position: int
+    listed: str
+    timed: str
 
 
 @dataclass
@@ -644,14 +676,25 @@ W_FIELDS = 5
 
 
 def parse_warm_up(path, line_number, f):
-    """A `W` row: how the warm-up ended, its steps, its nanoseconds and its last window's median probe."""
+    """A `W` row: how the warm-up ended, its steps, its nanoseconds and the median probe of its last windows; refused
+    when the harnesses cannot have run it (`WarmUpFault`)."""
     if len(f) != W_FIELDS or f[1] not in {s.value for s in Settling}:
         raise MalformedRow(path, line_number, len(f))
+    settling = Settling(f[1])
+    steps, nanos = integer(path, line_number, len(f), f[2]), integer(path, line_number, len(f), f[3])
     level = number(path, line_number, 'warm-up.level', f[4])
     if not math.isfinite(level) or level <= 0:
         raise InvalidTiming(path, line_number, ('warm-up.level',))
-    return WarmUp(Settling(f[1]), integer(path, line_number, len(f), f[2]),
-                  integer(path, line_number, len(f), f[3], low=0), level)
+    if steps % WARM_UP_WINDOW:
+        raise ImpossibleWarmUp(path, line_number, WarmUpFault.PARTIAL_WINDOW)
+    match settling:
+        case Settling.SETTLED if steps < WARM_UP_FLOOR * WARM_UP_WINDOW:
+            raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_FLOOR)
+        case Settling.SETTLED if nanos > WARM_UP_CAP:
+            raise ImpossibleWarmUp(path, line_number, WarmUpFault.AFTER_CAP)
+        case Settling.CAPPED if nanos < WARM_UP_CAP:
+            raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_CAP)
+    return WarmUp(settling, steps, nanos, level)
 
 
 def parse_clean(path, line_number, f):
@@ -1151,9 +1194,10 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     flagged. A name is one case in a backend (else `DuplicateName`), and a case two backends time must be named alike
     (its group and charge, else `MixedBackends`). Each case must be timed by exactly the backends `coverage` requires
     but those that exclude it (`excluded`, (name, backend) pairs, else `OneSided`). In a `Coverage.DECLARED` group, each
-    backend with a cases file must time exactly its cases in its order (`CaseList`), and a group with no files is
+    backend with a cases file must time exactly its cases (`CaseList`), each process in its order, as its `C` rows
+    declare them (`CaseOrder`), and a group with no files is
     refused (`EmptyGroup`)."""
-    results, measured = {}, {}
+    results, measured, orders = {}, {}, {}
     anchors, configs, protocols = {}, {}, set()
     for b, d in dirs.items():
         # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
@@ -1166,6 +1210,8 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                 raise EngineMismatch(p, raw.engine)
             if raw.protocol != PROTOCOL and raw.protocol not in admitted:
                 raise Unadmitted(p, raw.protocol)
+            # the order the process timed its cases: its `C` rows', whatever their indices
+            orders.setdefault(b, []).append((p, tuple(m['name'] for m in raw.meta.values())))
         if b == shapes.Backend.JVM:
             configs[b] = configurations(paths)
         anchors[b], per_case, protocol = backend(paths)
@@ -1199,11 +1245,18 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                 raise OneSided(name, frozenset(e), excluding)
     match coverage:
         case Coverage.DECLARED:
-            # each backend times its own cases file's cases, all of them, in its order: no case dropped from both
+            # each backend times its own cases file's cases, all of them, and each process in its order: no case
+            # dropped from both, and none timed out of turn
             for b, d in dirs.items():
                 wanted, got = listed_cases(d), measured.get(b, [])
-                if wanted is not None and got != wanted:
+                if wanted is None:
+                    continue
+                if set(got) != set(wanted) or len(got) != len(wanted):
                     raise CaseList(d, tuple(n for n in wanted if n not in got), tuple(n for n in got if n not in wanted))
+                for p, timed in orders.get(b, []):
+                    if list(timed) != list(wanted):
+                        at = next(i for i, (x, y) in enumerate(zip(wanted, timed)) if x != y)
+                        raise CaseOrder(d, p, at, wanted[at], timed[at])
         case Coverage.OBSERVED:
             pass
     return anchors, configs, results
@@ -1289,11 +1342,15 @@ def clean_rows(index, batch=(300.0, 0.0, 0), units=None, probe=180000):
     return ''.join(b_row(index, k, (batch,) * 3 if units is None else units(k), probe) for k in range(CLEAN_BATCHES))
 
 
+# a valid `W` row's steps, nanoseconds and level, by its settling
+WARM_UP_ROW = {Settling.SETTLED: '16384\t21000000000\t180000.0', Settling.CAPPED: '122880\t120000000001\t181000.0'}
+
+
 def header(rounds, cases=1, protocol=PROTOCOL, settling=Settling.SETTLED):
     """A raw file's header and unit rows, then its warm-up's `W` row when the protocol records one."""
     return (f'# backend JVM selftest; {cases} cases; {rounds} rounds; probe 1 steps\n# protocol {protocol.value}; selftest\n'
             f'# anchor 6000; reference 1000\nU\tanchor\t4\t512\nU\treference\t64\t512\n'
-            + (f'W\t{settling.value}\t4096\t10000000000\t180000.0\n' if protocol.warms_up else ''))
+            + (f'W\t{settling.value}\t{WARM_UP_ROW[settling]}\n' if protocol.warms_up else ''))
 
 
 def selftest():
@@ -1630,11 +1687,14 @@ def selftest():
 
         # backends joined by name (`joined`): each times its own file of a partition group; a case only one times must
         # be one the other excludes, a case both time must be named alike, and the table prices each from the higher
-        def timed(path, engine, names, charge=6000):
+        def timed(path, engine, names, charge=6000, emitted=None):
+            """A process file timing `names` as cases 2, 3, ...: each case's block in that order, or in `emitted`'s
+            order of positions in `names`, each keeping its index."""
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            body = ''.join(f'C\t{i}\t{n}\tg\t{charge}\t1\t512\n' + clean_rows(i) + ''.join(
+            blocks = [f'C\t{i}\t{n}\tg\t{charge}\t1\t512\n' + clean_rows(i) + ''.join(
                 g_row(i, k, 180000, [occurrence(30000.0)] * 2 + [occurrence(60000.0)] * 2 + [occurrence(5000.0)])
-                for k in range(20)) for i, n in enumerate(names, start=2))
+                for k in range(20)) for i, n in enumerate(names, start=2)]
+            body = ''.join(blocks[k] for k in (range(len(names)) if emitted is None else emitted))
             with open(path, 'w') as f:
                 f.write(('# configuration selftest\n' if engine == Engine.JVM else '') +
                         header(20, len(names)).replace('# backend JVM', f'# backend {engine.value}') + body)
@@ -1716,10 +1776,25 @@ def selftest():
         timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'])
         try:
             joined(dirs, (), excluded, Coverage.DECLARED)
-        except CaseList as error:
-            assert error == CaseList(f'{group}/jvm', (), ()), repr(error)
+        except CaseOrder as error:
+            assert error == CaseOrder(f'{group}/jvm', f'{group}/jvm/jvm-1.tsv', 0, 'a', 'b'), repr(error)
         else:
             raise AssertionError('expected another order')
+        # a second process that times the listed cases out of turn, each keeping its index, is refused by the order
+        # it timed them in, never by its indices' order
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
+        timed(f'{group}/jvm/jvm-2.tsv', Engine.JVM, ['a', 'b', one_sided], emitted=[0, 2, 1])
+        with open(f'{group}/jvm/jvm-2.tsv') as f:
+            declared = [line.split('\t')[1:3] for line in f if line.startswith('C\t')]
+        assert declared == [['2', 'a'], ['4', one_sided], ['3', 'b']], declared
+        assert load(f'{group}/jvm/jvm-2.tsv').meta.keys() == {'2', '3', '4'}
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except CaseOrder as error:
+            assert error == CaseOrder(f'{group}/jvm', f'{group}/jvm/jvm-2.tsv', 1, 'b', one_sided), repr(error)
+        else:
+            raise AssertionError('expected a process out of turn')
+        os.remove(f'{group}/jvm/jvm-2.tsv')
         timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
         with open(f'{group}/rust/cases.tsv', 'wb') as f:
             f.write(b'\xff\n')
@@ -1933,30 +2008,52 @@ def selftest():
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 1), head=header(1).replace('JVM selftest', 'selftest'))
         # the warm-up's `W` row (gross 4): exactly one, after both units, before the first case; read exactly
         body = cleaned + g_row(2, 0, 100, good)
-        w_row = 'W\tsettled\t4096\t10000000000\t180000.0\n'
+        w_row = 'W\tsettled\t16384\t21000000000\t180000.0\n'
         assert header(1).endswith('U\treference\t64\t512\n' + w_row)
-        with open(path, 'w') as f:
-            f.write(header(1) + body)
-        assert load(path).warm_up == WarmUp(Settling.SETTLED, 4096, 10 ** 10, 180000.0)
         no_w = header(1).replace(w_row, '')
+        # every row the harnesses can print is read exactly: settled after the floor, by the cap; capped at or after it
+        for row, expected in ((w_row, WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9, 180000.0)),
+                              ('W\tsettled\t16384\t120000000000\t180000.0\n',
+                               WarmUp(Settling.SETTLED, 16384, WARM_UP_CAP, 180000.0)),
+                              ('W\tsettled\t1048576\t1\t1.5\n', WarmUp(Settling.SETTLED, 1048576, 1, 1.5)),
+                              ('W\tcapped\t122880\t120000000001\t181000.0\n',
+                               WarmUp(Settling.CAPPED, 122880, WARM_UP_CAP + 1, 181000.0)),
+                              ('W\tcapped\t1024\t120000000000\t181000.0\n',
+                               WarmUp(Settling.CAPPED, 1024, WARM_UP_CAP, 181000.0))):
+            with open(path, 'w') as f:
+                f.write(no_w + row + body)
+            assert load(path).warm_up == expected, (row, load(path).warm_up)
+        # and none they cannot: a partial window, a settling before the floor or after the cap, a cap before its time
+        for row, fault in (('W\tsettled\t16000\t21000000000\t180000.0\n', WarmUpFault.PARTIAL_WINDOW),
+                           ('W\tcapped\t123000\t120000000001\t181000.0\n', WarmUpFault.PARTIAL_WINDOW),
+                           ('W\tsettled\t15360\t21000000000\t180000.0\n', WarmUpFault.BEFORE_FLOOR),
+                           ('W\tsettled\t1024\t21000000000\t180000.0\n', WarmUpFault.BEFORE_FLOOR),
+                           ('W\tsettled\t16384\t120000000001\t180000.0\n', WarmUpFault.AFTER_CAP),
+                           ('W\tcapped\t122880\t119999999999\t181000.0\n', WarmUpFault.BEFORE_CAP),
+                           ('W\tcapped\t1048576\t1\t181000.0\n', WarmUpFault.BEFORE_CAP)):
+            refused(body, ImpossibleWarmUp(path, 6, fault), head=no_w + row)
+        assert [f.value for f in WarmUpFault] == ['partial-window', 'before-floor', 'after-cap', 'before-cap']
         refused(body, LateWarmUp(path, 6), head=no_w)
         refused(body.replace('\nG\t', '\n' + w_row + 'G\t', 1), LateWarmUp(path, 6), head=no_w)
         refused(body, Duplicate(path, 7, Declaration.WARM_UP), head=header(1) + w_row)
         refused(body, LateWarmUp(path, 5), head=no_w.replace('U\treference\t64\t512\n', w_row + 'U\treference\t64\t512\n'))
         refused('', MissingWarmUp(path), head=no_w.replace('1 cases', '0 cases'), rounds=1, cases=0)
-        for row, expected in (('W\tsettling\t4096\t10000000000\t180000.0\n', MalformedRow(path, 6, 5)),
-                              ('W\tsettled\t4096\t10000000000\n', MalformedRow(path, 6, 4)),
-                              ('W\tsettled\t0\t10000000000\t180000.0\n', MalformedRow(path, 6, 5)),
-                              ('W\tsettled\t4096\t-1\t180000.0\n', MalformedRow(path, 6, 5)),
-                              ('W\tsettled\t4096\t10000000000\t0\n', InvalidTiming(path, 6, ('warm-up.level',))),
-                              ('W\tsettled\t4096\t10000000000\tnan\n', InvalidTiming(path, 6, ('warm-up.level',)))):
+        for row, expected in (('W\tsettling\t16384\t21000000000\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t21000000000\n', MalformedRow(path, 6, 4)),
+                              ('W\tsettled\t0\t21000000000\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t0\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t-1\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t21000000000\t0\n', InvalidTiming(path, 6, ('warm-up.level',))),
+                              ('W\tsettled\t16384\t21000000000\tnan\n', InvalidTiming(path, 6, ('warm-up.level',)))):
             refused(body, expected, head=no_w + row)
         # an earlier protocol has no warm-up: a `W` row there is no row of its
         refused(body, MalformedRow(path, 6, 5), head=header(1, protocol=Protocol.GROSS_3) + w_row)
         # a capped warm-up prices the process's cases but leaves every one unconverged and flagged
         write(path, shaped([(180000, 2)] * 20))
         with open(path) as f:
-            capped_text = f.read().replace('W\tsettled\t', 'W\tcapped\t')
+            capped_text = f.read().replace(f'W\tsettled\t{WARM_UP_ROW[Settling.SETTLED]}\n',
+                                           f'W\tcapped\t{WARM_UP_ROW[Settling.CAPPED]}\n')
+        assert capped_text.count(f'W\tcapped\t{WARM_UP_ROW[Settling.CAPPED]}\n') == 1, capped_text
         with open(path, 'w') as f:
             f.write(capped_text)
         c = process(path)[1]['2']
@@ -1995,7 +2092,7 @@ def selftest():
         else:
             raise AssertionError('expected mixed configurations')
     # one process's conditions of convergence: each failing one by itself, at its bound and past it, then all at once
-    settled = WarmUp(Settling.SETTLED, 4096, 10 ** 10, 180000.0)
+    settled = WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9, 180000.0)
     priced = dict(ratio=2.0, half=CONVERGED, cross=CONVERGED, baseline_share=SHARE, collection_share=SHARE,
                   clean=frozenset(), warm_up=settled)
     assert conditions(priced) == []

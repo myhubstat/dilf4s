@@ -140,10 +140,14 @@ object GasRatios extends IOApp {
   /** The windows each side of the stability test ([[settling]]). */
   val WarmUpWindows: Int = 4
 
-  /** How far the last [[WarmUpWindows]] windows' level may move from the level of the ones before. */
-  val WarmUpTolerance: Double = 0.01
+  /** How far, in percent, the last [[WarmUpWindows]] windows' level may move from the level of the ones before. */
+  val WarmUpPercent: Int = 1
 
-  /** The warm-up's cap (ns): a probe that has not settled by then is recorded as capped, and `ratios.py` flags the process. */
+  /**
+   * The warm-up's cap (ns): a probe that has not settled in a window that ended by then is recorded as capped, and
+   * `ratios.py` flags the process. The cap is checked as each window ends, so a warm-up overruns it by less than one
+   * window (about 1 s).
+   */
   val WarmUpCap: Long = 120_000_000_000L
 
   /** How a process's warm-up ended (its `W` row): its probe settled after the floor, or the cap came first. */
@@ -161,18 +165,20 @@ object GasRatios extends IOApp {
   private[benchmarks] def level(xs: Vector[Double]): Double = xs.sorted.apply(xs.size / 2)
 
   /**
-   * Whether a warm-up whose windows had these levels (each its probes' [[level]]) is done after `elapsed` ns, and how
-   * (`settling` in `gas_ratios.rs`): settled once it has run [[WarmUpFloor]] windows and the level of its last
-   * [[WarmUpWindows]] is within [[WarmUpTolerance]] of the level of the ones before (a level of window levels, so one
-   * slow window cannot hold it back); capped once [[WarmUpCap]] has passed without that; still warming (None) otherwise.
+   * Whether a warm-up whose windows had these levels (each its probes' [[level]]) is done when its last window ends,
+   * `elapsed` ns after it began, and how (`settling` in `gas_ratios.rs`): settled when that window ended by the cap,
+   * after at least [[WarmUpFloor]] windows, and the level of the last [[WarmUpWindows]] is within [[WarmUpPercent]]%
+   * of the level of the ones before (a level of window levels, so one slow window cannot hold it back); capped when it
+   * ended at or after the cap without settling; still warming (None) otherwise. The levels are whole nanoseconds, so
+   * the comparison is exact.
    */
   private[benchmarks] def settling(levels: Vector[Double], elapsed: Long): Option[Settling] = {
     val (before, last) = levels.takeRight(2 * WarmUpWindows).splitAt(WarmUpWindows)
-    val stable = levels.size >= WarmUpFloor && last.size == WarmUpWindows && {
-      val moved = level(last) / level(before) - 1
-      moved.abs <= WarmUpTolerance
-    }
-    Option.when(stable)(Settling.Settled).orElse(Option.when(elapsed >= WarmUpCap)(Settling.Capped))
+    val stable = levels.size >= WarmUpFloor && last.size == WarmUpWindows &&
+      100 * (level(last) - level(before)).abs <= WarmUpPercent * level(before)
+    Option
+      .when(stable && elapsed <= WarmUpCap)(Settling.Settled)
+      .orElse(Option.when(elapsed >= WarmUpCap)(Settling.Capped))
   }
 
   /**
@@ -842,7 +848,7 @@ object GasRatios extends IOApp {
           _ <- IO.println(s"# configuration ${configuration.label}")
           _ <- IO.println(s"# warm-up ${warmUp.label}; ${mix.size} mixed cases first")
           _ <- IO.println(
-            f"# protocol $Protocol; target $Target%.0f ns; warm-up of a probe and an anchor occurrence per step, in windows of $WarmUpWindow, for at least $WarmUpFloor windows and until the median probe of the last $WarmUpWindows windows is within ${WarmUpTolerance * 100}%.0f%% of the $WarmUpWindows before, at most ${WarmUpCap / 1e9}%.0f s; $CleanBatches clean baselines per unit after $ProbeWarmup probes before each case's rounds; program, baseline, baseline per occurrence; no settle, collections counted per batch"
+            f"# protocol $Protocol; target $Target%.0f ns; warm-up of a probe and an anchor occurrence per step, in windows of $WarmUpWindow, for at least $WarmUpFloor windows and until the median probe of the last $WarmUpWindows windows is within $WarmUpPercent%% of the $WarmUpWindows before, in a window ending by ${WarmUpCap / 1e9}%.0f s; $CleanBatches clean baselines per unit after $ProbeWarmup probes before each case's rounds; program, baseline, baseline per occurrence; no settle, collections counted per batch"
           )
           // the anchor's charge first, and the reference's only once the anchor's holds (as gas_ratios.rs's `?`)
           charges <- anchor.charged(jlvm).flatMap(a => reference.charged(jlvm).map((a, _))).leftMap(Failure(_)).liftTo[IO]

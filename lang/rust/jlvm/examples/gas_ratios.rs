@@ -80,9 +80,10 @@ const WARM_UP_WINDOW: usize = 1024;
 const WARM_UP_FLOOR: usize = 16;
 /// The windows each side of the stability test (`GasRatios.WarmUpWindows`).
 const WARM_UP_WINDOWS: usize = 4;
-/// How far the last windows' level may move from the level of the ones before (`GasRatios.WarmUpTolerance`).
-const WARM_UP_TOLERANCE: f64 = 0.01;
-/// The warm-up's cap in nanoseconds (`GasRatios.WarmUpCap`).
+/// How far, in percent, the last windows' level may move from the level of the ones before (`GasRatios.WarmUpPercent`).
+const WARM_UP_PERCENT: u32 = 1;
+/// The warm-up's cap in nanoseconds (`GasRatios.WarmUpCap`), checked as each window ends: a warm-up overruns it by
+/// less than one window.
 const WARM_UP_CAP: u128 = 120_000_000_000;
 /// The encoding ceiling, `2^31 - 9` bytes, within which a result is measured and encoded as the result charge measures
 /// it.
@@ -128,16 +129,17 @@ fn level(xs: &[f64]) -> f64 {
     sorted[sorted.len() / 2]
 }
 
-/// Whether a warm-up whose windows had these levels is done after `elapsed` ns, and how (`GasRatios.settling`):
-/// settled once it has run [`WARM_UP_FLOOR`] windows and the level of its last [`WARM_UP_WINDOWS`] is within
-/// [`WARM_UP_TOLERANCE`] of the level of the ones before; capped once [`WARM_UP_CAP`] has passed without that; still
-/// warming (None) otherwise.
+/// Whether a warm-up whose windows had these levels is done when its last window ends, `elapsed` ns after it began,
+/// and how (`GasRatios.settling`): settled when that window ended by the cap, after at least [`WARM_UP_FLOOR`]
+/// windows, and the level of the last [`WARM_UP_WINDOWS`] is within [`WARM_UP_PERCENT`]% of the level of the ones
+/// before; capped when it ended at or after the cap without settling; still warming (None) otherwise. The levels are
+/// whole nanoseconds, so the comparison is exact.
 fn settling(levels: &[f64], elapsed: u128) -> Option<Settling> {
     let stable = levels.len() >= WARM_UP_FLOOR && levels.len() >= 2 * WARM_UP_WINDOWS && {
         let (before, last) = levels[levels.len() - 2 * WARM_UP_WINDOWS..].split_at(WARM_UP_WINDOWS);
-        (level(last) / level(before) - 1.0).abs() <= WARM_UP_TOLERANCE
+        100.0 * (level(last) - level(before)).abs() <= f64::from(WARM_UP_PERCENT) * level(before)
     };
-    if stable {
+    if stable && elapsed <= WARM_UP_CAP {
         Some(Settling::Settled)
     } else if elapsed >= WARM_UP_CAP {
         Some(Settling::Capped)
@@ -731,8 +733,7 @@ fn measure(b: &Bench, cases: &[Case], rounds: usize, filter: &str) -> Result<(),
         .collect();
     println!("# backend Rust; {} cases; {rounds} rounds; probe {PROBE_STEPS} steps", chosen.len());
     println!(
-        "# protocol {PROTOCOL}; target {TARGET:.0} ns; warm-up of a probe and an anchor occurrence per step, in windows of {WARM_UP_WINDOW}, for at least {WARM_UP_FLOOR} windows and until the median probe of the last {WARM_UP_WINDOWS} windows is within {:.0}% of the {WARM_UP_WINDOWS} before, at most {:.0} s; {CLEAN_BATCHES} clean baselines per unit after {PROBE_WARMUP} probes before each case's rounds; program, baseline, baseline per occurrence; settle {SETTLE_BYTES}-byte allocation after every batch",
-        WARM_UP_TOLERANCE * 100.0,
+        "# protocol {PROTOCOL}; target {TARGET:.0} ns; warm-up of a probe and an anchor occurrence per step, in windows of {WARM_UP_WINDOW}, for at least {WARM_UP_FLOOR} windows and until the median probe of the last {WARM_UP_WINDOWS} windows is within {WARM_UP_PERCENT}% of the {WARM_UP_WINDOWS} before, in a window ending by {:.0} s; {CLEAN_BATCHES} clean baselines per unit after {PROBE_WARMUP} probes before each case's rounds; program, baseline, baseline per occurrence; settle {SETTLE_BYTES}-byte allocation after every batch",
         WARM_UP_CAP as f64 / 1e9
     );
     let (anchor_gas, reference_gas) = (b.charged(anchor)?, b.charged(reference)?);
@@ -1141,16 +1142,20 @@ mod tests {
         const CAP: u128 = WARM_UP_CAP;
         let steady = |tail: &[f64]| [vec![100.0; 12], tail.to_vec()].concat();
         assert_eq!(
-            (WARM_UP_WINDOW, WARM_UP_FLOOR, WARM_UP_WINDOWS, WARM_UP_TOLERANCE, CAP, PROTOCOL),
-            (1024, 16, 4, 0.01, 120_000_000_000, "gross 4")
+            (WARM_UP_WINDOW, WARM_UP_FLOOR, WARM_UP_WINDOWS, WARM_UP_PERCENT, CAP, PROTOCOL),
+            (1024, 16, 4, 1, 120_000_000_000, "gross 4")
         );
         assert_eq!(level(&[4.0, 1.0, 3.0, 2.0]), 3.0);
         assert_eq!(level(&[3.0, 1.0, 2.0]), 2.0);
         assert_eq!(settling(&[100.0; 15], 0), None);
         assert_eq!(settling(&[100.0; 15], CAP), Some(Settling::Capped));
         assert_eq!(settling(&[100.0; 16], 0), Some(Settling::Settled));
-        assert_eq!(settling(&steady(&[100.9; 4]), 0), Some(Settling::Settled));
-        assert_eq!(settling(&steady(&[99.1; 4]), 0), Some(Settling::Settled));
+        assert_eq!(settling(&steady(&[101.0; 4]), 0), Some(Settling::Settled));
+        assert_eq!(settling(&steady(&[99.0; 4]), 0), Some(Settling::Settled));
+        let wide = |tail: f64| [vec![200_000.0; 12], vec![tail; 4]].concat();
+        assert_eq!(settling(&wide(202_000.0), 0), Some(Settling::Settled));
+        assert_eq!(settling(&wide(202_001.0), 0), None);
+        assert_eq!(settling(&wide(197_999.0), 0), None);
         assert_eq!(settling(&steady(&[101.5; 4]), 0), None);
         assert_eq!(settling(&steady(&[98.5; 4]), 0), None);
         assert_eq!(settling(&steady(&[100.0, 130.0, 100.0, 100.0]), 0), Some(Settling::Settled));
@@ -1158,6 +1163,7 @@ mod tests {
         assert_eq!(settling(&steady(&[98.5; 4]), CAP - 1), None);
         assert_eq!(settling(&steady(&[98.5; 4]), CAP), Some(Settling::Capped));
         assert_eq!(settling(&[100.0; 16], CAP), Some(Settling::Settled));
+        assert_eq!(settling(&[100.0; 16], CAP + 1), Some(Settling::Capped));
         assert_eq!([Settling::Settled, Settling::Capped].map(Settling::label), ["settled", "capped"]);
         let settled = WarmedUp { settling: Settling::Settled, steps: 16384, nanos: 16_123_456_789, level: 221_612.34 };
         assert_eq!(settled.row(), "W\tsettled\t16384\t16123456789\t221612.3");

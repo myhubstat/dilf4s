@@ -283,8 +283,26 @@ def recorded_shape(spec):
                         plan.Operation(spec['op']))
 
 
+@dataclass(frozen=True)
+class Recorded:
+    """A job directory's job.json, read and, with a plan, matched to its planned entry: the job it records."""
+    id: str
+    mode: plan.Mode
+    backend: plan.Backend
+    shape: object
+    heap: int
+    rounds: int
+    processes: int
+    pricing: plan.Pricing
+
+
 def job(job_dir, planned=None):
     """A job directory's record; with a plan, its job.json must match its planned entry exactly."""
+    return job_records(job_dir, recorded(job_dir, planned))
+
+
+def recorded(job_dir, planned=None):
+    """A job directory's job.json (`Recorded`); with a plan, it must match its planned entry exactly."""
     name = os.path.basename(job_dir)
     try:
         spec = json.loads(read(job_dir, 'job.json'))
@@ -296,15 +314,20 @@ def job(job_dir, planned=None):
                                     pricing != recorded_pricing(planned[spec['id']]) or
                                     shape != shapes.parse(planned[spec['id']]['shape'])):
             raise MalformedRecord(name, 'job.json', 1)
-        mode, backend = plan.Mode(spec['mode']), plan.Backend(spec['backend'])
-        heap, job_id, rounds, processes = int(spec['heap']), str(spec['id']), int(spec['rounds']), int(spec['processes'])
+        return Recorded(str(spec['id']), plan.Mode(spec['mode']), plan.Backend(spec['backend']), shape, int(spec['heap']),
+                        int(spec['rounds']), int(spec['processes']), pricing)
     except (KeyError, ValueError, TypeError, AttributeError, shapes.ShapeError) as error:
         raise MalformedRecord(name, 'job.json', 1) from error
+
+
+def job_records(job_dir, r):
+    """The job a directory's job.json records (`r`, from `recorded`), with its other records."""
     pinned = re.search(r' cpu=(\d+)', read(job_dir, 'environment.txt'))
     if not pinned:
-        raise MalformedRecord(name, 'environment.txt', 2)
-    return Job(job_dir, job_id, mode, backend, shape, heap, rounds, processes, pricing, read(job_dir, 'cpu-model').strip(),
-               read(job_dir, 'libc').strip(), statuses(job_dir, backend), *steal(job_dir, f'cpu{pinned.group(1)}'))
+        raise MalformedRecord(os.path.basename(job_dir), 'environment.txt', 2)
+    return Job(job_dir, r.id, r.mode, r.backend, r.shape, r.heap, r.rounds, r.processes, r.pricing,
+               read(job_dir, 'cpu-model').strip(), read(job_dir, 'libc').strip(), statuses(job_dir, r.backend),
+               *steal(job_dir, f'cpu{pinned.group(1)}'))
 
 
 def collections(gc_log):
@@ -335,11 +358,16 @@ def median_interval(xs, confidence=0.95):
     return best
 
 
+def line(fields):
+    """One TSV line: each field rendered once, as its `cell`."""
+    print('\t'.join(cell(x) for x in fields))
+
+
 def table(name, header, rows):
     print(f'## {name}')
-    print('\t'.join(header))
+    line(header)
     for r in rows:
-        print('\t'.join(str(x) for x in r))
+        line(r)
     print()
 
 
@@ -634,27 +662,29 @@ def planned_measures(planned):
 
 def read_jobs(root, planned, entries=None):
     """A run's job directories (its `entries`, else `run_entries`): the jobs each recorded by one directory, the
-    directories whose record is refused (name, refusal), and the id of each directory recording a job another
-    directory records too (neither read)."""
-    recorded, unread = [], []
+    refused directories (the job its job.json names, else, when that is refused, the directory's name; the refusal),
+    and the id of each job two or more directories record (none of them read)."""
+    found, unread = [], []
     for d in run_entries(root) if entries is None else entries:
         if os.path.isdir(d):
+            # a directory whose job.json is refused is known only by its name
             try:
-                j = job(d, planned)
+                r = recorded(d, planned)
             except CampaignError as error:
                 unread.append((os.path.basename(d), error))
                 continue
-            # a directory that cannot be listed is refused here, as a record is, under the job its record names
+            # once its job.json names the job, any later refusal, of a record or of its listing, is the job's
             try:
+                j = job_records(d, r)
                 process_files(j)
-                recorded.append((j, None))
-            except UnreadableListing as error:
-                recorded.append((j, error))
-    # a job two directories record is duplicated whether or not each can be listed: neither is read
-    duplicates = {j.id for j, _ in recorded if sum(k.id == j.id for k, _ in recorded) > 1}
-    unread += [(j.id, e) for j, e in recorded if e is not None and j.id not in duplicates]
-    return ([j for j, e in recorded if e is None and j.id not in duplicates], unread,
-            [j.id for j, _ in recorded if j.id in duplicates])
+                found.append((r.id, j, None))
+            except CampaignError as error:
+                found.append((r.id, None, error))
+    # a job two directories record is duplicated whether or not each can be read: neither is read
+    duplicates = {i for i, _, _ in found if sum(k == i for k, _, _ in found) > 1}
+    unread += [(i, e) for i, _, e in found if e is not None and i not in duplicates]
+    return ([j for i, j, e in found if e is None and i not in duplicates], unread,
+            [i for i, _, _ in found if i in duplicates])
 
 
 def excluded_rows(jobs, planned):
@@ -669,7 +699,7 @@ def excluded_rows(jobs, planned):
 def main(root, campaign=None, admitted=()):
     planned = planned_jobs(campaign) if campaign else None
     jobs, refused_records, duplicated = read_jobs(root, planned)
-    unread = [[d, cell(e)] for d, e in refused_records] + [[i, 'duplicate job'] for i in duplicated]
+    unread = [[d, e] for d, e in refused_records] + [[i, 'duplicate job'] for i in duplicated]
     # a planned job some directory records, readable or not, is no missing artifact: its refusal is its one row
     seen = {j.id for j in jobs} | set(duplicated) | {artifact_job(d, planned or {}) or d for d, _ in refused_records}
     missing = [[i, 'no artifact'] for i in (planned or {}) if i not in seen]
@@ -679,7 +709,7 @@ def main(root, campaign=None, admitted=()):
     accepted = (ratios.PROTOCOL,) + tuple(admitted)
     refused = {p: e for j in jobs for p in process_files(j) if (e := refusal(j, p, accepted)) is not None}
     protocols = {p: ratios.load(p).protocol for j in jobs for p in process_files(j) if p not in refused}
-    table('refused processes', ['file', 'refusal'], [[os.path.relpath(p, root), cell(e)] for p, e in refused.items()])
+    table('refused processes', ['file', 'refusal'], [[os.path.relpath(p, root), e] for p, e in refused.items()])
     table('jobs', ['id', 'cpu', 'libc', 'statuses', 'max steal %'],
           [[j.id, j.cpu, j.libc, ' '.join(f'{k.render(j.backend)}:{Status.of(v[0]).value}/{v[1]:.0f}s'
                                           for k, v in j.statuses.items()),
@@ -758,17 +788,17 @@ def confirm(job_dir):
             problems.append((path, e))
         else:
             names, fails = unpriced(j, ratios.process(path)[1])
-            listed = [(f'{path}\t{name}', Unpriced.NO_ACCEPTED_ROUND) for name in names]
+            listed = [(path, name, Unpriced.NO_ACCEPTED_ROUND) for name in names]
             if fails:
                 problems += listed
             else:
                 excused += listed
-    for where, what in problems:
-        print(f'{where}\t{cell(what)}')
-    for where, what in excused:
-        print(f'{where}\t{cell(what)}\t{Excused.INDICATIVE.value}')
+    for fields in problems:
+        line(fields)
+    for fields in excused:
+        line(fields + (Excused.INDICATIVE,))
     for e, why in j.shape.excluded(j.backend):
-        print(f'{j.path}\t{e.case.name}\t{cell(why)}\t{Excused.EXCLUDED.value}')
+        line((j.path, e.case.name, why, Excused.EXCLUDED))
     return 1 if problems or j.processes < 1 else 0
 
 
@@ -982,7 +1012,7 @@ def decisions(runs, excuses=(), admitted=()):
     excused = [any(e.covers(g) for e in excuses) for g in gaps]
     table('decisions', DECISIONS, rows)
     table('gaps', ['run', 'job', 'process', 'gap', 'cause', 'excused'],
-          [[g.run, g.job, '-' if g.process is None else g.process, g.gap.value, '-' if g.cause is None else cell(g.cause),
+          [[g.run, g.job, '-' if g.process is None else g.process, g.gap, '-' if g.cause is None else g.cause,
             'yes' if x else 'no']
            for g, x in zip(gaps, excused)])
     table('excluded', ['run', 'job', 'backend', 'case', 'reason'], excluded)
@@ -1044,6 +1074,9 @@ def selftest():
         'no-accepted-round', 'nonpositive-net', '4', 'a\\tb\\nc\\rd\\\\',
         'NotConfirmed(path=/r/jvm-1.tsv, reason=charge)', 'UnpricedCases(names=[x: 1, y])',
         '{duplicate-job, missing-job}']
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        line(['a\tb', NotConfirmed('/p\tq\n', Unconfirmed.CHARGE), 3])
+    assert printed.getvalue() == 'a\\tb\tNotConfirmed(path=/p\\tq\\n, reason=charge)\t3\n', printed.getvalue()
 
     root = tempfile.mkdtemp()
     try:
@@ -1055,6 +1088,13 @@ def selftest():
             # a planned second process without a complete file: the job is not confirmed
             assert confirm(write(os.path.join(root, 'half'), spec=dict(spec, processes=2),
                                  statuses=(('jvm-check', 0), ('check-exact', 0), ('jvm-1', 0), ('jvm-2', 124)))) == 1
+        # a path's tabs, line breaks and backslashes stay inside its one cell of the one line
+        odd = os.path.join(root, 'odd\tdir\\x\ny')
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            assert confirm(write(odd, spec=dict(spec, processes=2),
+                                 statuses=(('jvm-check', 0), ('check-exact', 0), ('jvm-1', 0), ('jvm-2', 124)))) == 1
+        assert printed.getvalue() == cell(os.path.join(odd, 'jvm-2.tsv')) + '\tno-file\n', printed.getvalue()
+        assert cell(odd).endswith('odd\\tdir\\\\x\\ny'), cell(odd)
         cases = [
             (dict(statuses=(('jvm-check', 3), ('check-exact', 1), ('jvm-1', 0))), Unconfirmed.CHECK_FAILED),
             (dict(statuses=(('jvm-check', 0), ('check-exact', 0), ('jvm-1', 1))), Unconfirmed.EXIT),
@@ -1104,7 +1144,8 @@ def selftest():
         assert [(r[8], r[16], r[20]) for r in rows] == [('12000', 'inf', 0)], rows
         # a warm-up that reached its cap is flagged, never refused: its process confirms, priced, and each of its cases
         # fails the warm-up condition, so none converges
-        capped = good_text.replace('W\tsettled\t', 'W\tcapped\t')
+        capped = good_text.replace(f'W\tsettled\t{ratios.WARM_UP_ROW[ratios.Settling.SETTLED]}\n',
+                                    f'W\tcapped\t{ratios.WARM_UP_ROW[ratios.Settling.CAPPED]}\n')
         assert capped != good_text
         j = job(write(os.path.join(root, 'capped'), extra={'jvm-1.tsv': capped}))
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
@@ -1430,7 +1471,7 @@ def selftest():
         unreadable = refusal(b_jobs[0], damaged)
         assert unreadable == UnreadableFile(damaged) and isinstance(unreadable.__cause__, UnicodeDecodeError), unreadable
         _, c_unread, _ = read_jobs(os.path.join(root, 'run-c'), {p['id']: p for p in (j1, j2, cap)})
-        assert [(d, e) for d, e in c_unread] == [(f'gas-{j2["id"]}', UnreadableRecord(f'gas-{j2["id"]}', 'status.tsv'))]
+        assert [(d, e) for d, e in c_unread] == [(j2['id'], UnreadableRecord(f'gas-{j2["id"]}', 'status.tsv'))]
         assert isinstance(c_unread[0][1].__cause__, UnicodeDecodeError), repr(c_unread[0][1].__cause__)
         # every gap excused: a job's whole, or one process; the rows are the same, and the runs are decided
         excuses = [Excuse.parse(e) for e in (
@@ -1492,6 +1533,39 @@ def selftest():
                            (cap['id'], 'missing-job'))], hopped['gaps']
         for run in ('run-x', 'run-y'):
             os.remove(os.path.join(root, f'hop-{run}'))
+        # a run whose name holds a tab keeps every row's columns: the name is one escaped cell
+        run_job('run\tt', j1, (1, 2))
+        _, tabbed = decided([(os.path.join(root, 'run\tt'), campaign_path)])
+        assert {len(r) for r in tabbed['decisions'][1]} == {len(DECISIONS)} and \
+            {r[4] for r in tabbed['decisions'][1]} == {'run\\tt'}, tabbed['decisions']
+        assert [g[:4] for g in tabbed['gaps'][1]] == [['run\\tt', j2['id'], '-', 'missing-job'],
+                                                      ['run\\tt', cap['id'], '-', 'missing-job']], tabbed['gaps']
+        # an artifact renamed whose job.json names its planned job but whose later record is refused is that job's one
+        # gap, its cause kept, in the decisions and the summary alike; recorded twice, by a readable copy too, the job
+        # is duplicated and neither read
+        later = run_job('run-g', j1, (1, 2), name='renamed-later')
+        damage(os.path.join(later, 'status.tsv'))
+        g_planned = {p['id']: p for p in (j1, j2, cap)}
+        _, g_unread, _ = read_jobs(os.path.join(root, 'run-g'), g_planned)
+        assert g_unread == [(j1['id'], UnreadableRecord('renamed-later', 'status.tsv'))], g_unread
+        assert isinstance(g_unread[0][1].__cause__, UnicodeDecodeError), repr(g_unread[0][1].__cause__)
+        status, g_sections = decided([(os.path.join(root, 'run-g'), campaign_path)])
+        assert status == 1 and g_sections['gaps'][1] == [
+            ['run-g', j1['id'], '-', 'unreadable-job', cell(UnreadableRecord('renamed-later', 'status.tsv')), 'no'],
+            ['run-g', j2['id'], '-', 'missing-job', '-', 'no'], ['run-g', cap['id'], '-', 'missing-job', '-', 'no']], \
+            g_sections['gaps']
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            main(os.path.join(root, 'run-g'), campaign_path)
+        summary = printed.getvalue().split('## missing jobs\n', 1)[1].split('\n\n', 1)[0].splitlines()
+        assert summary == ['job\tmissing', f'{j2["id"]}\tno artifact', f'{cap["id"]}\tno artifact',
+                           f'{j1["id"]}\tUnreadableRecord(job=renamed-later, record=status.tsv)'], summary
+        run_job('run-g', j1, (1, 2))
+        jobs_g, g_unread, g_duplicated = read_jobs(os.path.join(root, 'run-g'), g_planned)
+        assert (jobs_g, g_unread, g_duplicated) == ([], [], [j1['id'], j1['id']]), (jobs_g, g_unread, g_duplicated)
+        _, g_sections = decided([(os.path.join(root, 'run-g'), campaign_path)])
+        assert [g[:4] for g in g_sections['gaps'][1]] == [['run-g', j1['id'], '-', 'duplicate-job'],
+                                                          ['run-g', j2['id'], '-', 'missing-job'],
+                                                          ['run-g', cap['id'], '-', 'missing-job']], g_sections['gaps']
         # a job directory that cannot be listed is its planned job's unreadable gap, its cause kept; --confirm refuses it
         # (root lists any directory, so there is nothing to deny it)
         # (an artifact renamed: its record names its planned job, which is its one gap). A job directory the system will

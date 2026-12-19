@@ -116,12 +116,13 @@ def main(table, new, old=None):
     print('\t'.join(['name', 'jvm_gas', 'rust_gas', 'worst', 'old', 'new', 'worst/new', 'flags']))
     for r in rows[1:]:
         name = r[0]
+        # the measurement's own flags first, whatever the new schedule charges
+        flags = [flag_text(*f) for f in flags_of(r[ix['flags']]) if f[1] in KEPT]
         if name not in now:
-            print('\t'.join([name, r[ix['jvm_gas']], r[ix['rust_gas']], '-', '-', '-', '-', 'uncharged']))
+            print('\t'.join([name, r[ix['jvm_gas']], r[ix['rust_gas']], '-', '-', '-', '-', ','.join(flags + ['uncharged'])]))
             continue
         measured = [g for g in (gas(r[ix['jvm_gas']]), gas(r[ix['rust_gas']])) if g is not None]
         c, result = now[name]
-        flags = [flag_text(*f) for f in flags_of(r[ix['flags']]) if f[1] in KEPT]
         if result.result != Result.OK:
             flags.append(result.result.value + ('' if result.kind is None else f' {result.kind.value}'))
         o = str(before[name][0]) if name in before else '-'
@@ -174,6 +175,23 @@ def selftest():
             assert error == MalformedCheck(path, 2), repr(error)
         else:
             raise AssertionError('expected a malformed check line')
+        # a measured case the new schedule does not charge keeps its measurement's flags, then `uncharged`; a charged
+        # one its flags and its verdict
+        summary = os.path.join(d, 'summary.tsv')
+        with open(summary, 'w') as f:
+            f.write('# anchors jvm 7318\nname\tjvm_gas\trust_gas\tflags\n'
+                    'gone\t1310\t-\tjvm:procs=1,jvm:warm-up,jvm:unconverged\n'
+                    'kept\t1310\t-\tjvm:procs=1,jvm:warm-up,jvm:unconverged\n')
+        with open(path, 'w') as f:
+            f.write('kept\t1000\tok\n')
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            main(summary, path)
+        assert printed.getvalue().splitlines() == [
+            'name\tjvm_gas\trust_gas\tworst\told\tnew\tworst/new\tflags',
+            'gone\t1310\t-\t-\t-\t-\t-\tjvm:warm-up,jvm:unconverged,uncharged',
+            'kept\t1310\t-\t1310\t-\t1000\t1.31\tjvm:warm-up,jvm:unconverged,UNDER'], printed.getvalue()
     print('selftest ok')
 
 
