@@ -46,7 +46,6 @@ usage: campaign.py [--gross-1] [--gross-2] <directory of job directories> [campa
        | campaign.py --selftest
 """
 import enum
-import glob
 import hashlib
 import json
 import math
@@ -140,6 +139,13 @@ class MalformedRecord(CampaignError):
     job: str
     record: str
     line: int
+
+
+@dataclass
+class UnreadableListing(CampaignError):
+    """A job directory whose entries cannot be listed, so its process files cannot all be found (its `OSError` is the
+    cause): refused as a record is, though each file could be opened by name."""
+    job: str
 
 
 @dataclass
@@ -471,8 +477,13 @@ def process_file(path):
 
 def process_files(j):
     """Every file of a job's directory named as any backend's process file, by backend, number and name: a file of
-    another backend than the job's, or in a capacity job, is one, which `refusal` refuses."""
-    named = [(process_file(p), p) for p in glob.glob(os.path.join(glob.escape(j.path), '*.tsv'))]
+    another backend than the job's, or in a capacity job, is one, which `refusal` refuses. A directory that cannot be
+    listed is refused (`UnreadableListing`), never read as one without files."""
+    try:
+        with os.scandir(j.path) as entries:
+            named = [(process_file(e.name), os.path.join(j.path, e.name)) for e in entries]
+    except OSError as error:
+        raise UnreadableListing(os.path.basename(j.path)) from error
     order = list(plan.Backend)
     return [p for f, p in sorted(((f, p) for f, p in named if f is not None),
                                  key=lambda fp: (order.index(fp[0][0]), int(fp[0][1]), fp[1]))]
@@ -623,7 +634,9 @@ def read_jobs(root, planned, entries=None):
     for d in run_entries(root) if entries is None else entries:
         if os.path.isdir(d):
             try:
-                jobs.append(job(d, planned))
+                j = job(d, planned)
+                process_files(j)  # a directory that cannot be listed is refused here, as a record is
+                jobs.append(j)
             except CampaignError as error:
                 unread.append((os.path.basename(d), error))
     duplicates = {j.id for j in jobs if sum(k.id == j.id for k in jobs) > 1}
@@ -1412,6 +1425,25 @@ def selftest():
                 else:
                     raise AssertionError(f'{second}: expected {expected!r}')
         os.remove(os.path.join(root, 'run-link'))
+        # a job directory that cannot be listed is its planned job's unreadable gap, its cause kept; --confirm refuses it
+        # (root lists any directory, so there is nothing to deny it)
+        if os.geteuid() != 0:
+            hidden = run_job('run-e', j1, (1, 2))
+            os.chmod(hidden, 0o311)
+            status, unlisted = decided([(os.path.join(root, 'run-e'), campaign_path)])
+            _, e_unread, _ = read_jobs(os.path.join(root, 'run-e'), {p['id']: p for p in (j1, j2, cap)})
+            try:
+                confirm(hidden)
+            except UnreadableListing as error:
+                refused_listing = error
+            os.chmod(hidden, 0o755)
+            assert status == 1 and unlisted['decisions'][1] == [] and unlisted['gaps'][1] == [
+                ['run-e', j1['id'], '-', 'unreadable-job', repr(UnreadableListing(f'gas-{j1["id"]}')), 'no'],
+                ['run-e', j2['id'], '-', 'missing-job', '-', 'no'], ['run-e', cap['id'], '-', 'missing-job', '-', 'no']], \
+                unlisted
+            assert isinstance(e_unread[0][1].__cause__, PermissionError), repr(e_unread)
+            assert refused_listing == UnreadableListing(f'gas-{j1["id"]}') and \
+                isinstance(refused_listing.__cause__, PermissionError), repr(refused_listing)
         # a run directory is a path, not a pattern: `run[a]` reads its own jobs, never a sibling `runa`'s
         os.makedirs(os.path.join(root, 'run[a]'))
         shutil.copytree(os.path.join(root, 'run-a', f'gas-{j1["id"]}'), os.path.join(root, 'runa', f'gas-{j1["id"]}'))

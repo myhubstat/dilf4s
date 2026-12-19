@@ -74,7 +74,7 @@ named alike, and the cases only one times must be exactly those `shape.py`'s EXC
 usage: ratios.py [--gross-1] [--gross-2] [--group] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
 """
 import enum
-import glob
+import fnmatch
 import itertools
 import math
 import os
@@ -400,10 +400,17 @@ class Coverage(enum.Enum):
 
 
 @dataclass
-class UnreadableGroup(AnalysisError):
+class UnknownGroup(AnalysisError):
     """A `--group` directory whose name is no partition group (`shape.py --partition`'s): the name's first 64
     characters (its `shapes.Malformed` is the cause)."""
     name: str
+
+
+@dataclass
+class UnreadableDirectory(AnalysisError):
+    """A directory of process files that cannot be listed, or a group's that cannot be opened (its `OSError` is the
+    cause): refused, never read as one without files."""
+    directory: str
 
 
 @dataclass(frozen=True)
@@ -992,21 +999,45 @@ def backend(paths):
 ENGINES = {shapes.Backend.JVM: Engine.JVM, shapes.Backend.RUST: Engine.RUST}  # the engine each backend's files name
 
 
+def process_paths(d, b):
+    """Backend `b`'s process files in directory `d` (`<backend>-*.tsv`), by name; none when `d` does not exist, and a
+    directory that exists but cannot be listed is refused (`UnreadableDirectory`)."""
+    try:
+        with os.scandir(d) as entries:
+            return sorted(os.path.join(d, e.name) for e in entries if fnmatch.fnmatchcase(e.name, f'{b.value}-*.tsv'))
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise UnreadableDirectory(d) from error
+
+
+def opened(d):
+    """The real path of a directory the system opens as `d` (its `..` taken after its links, never lexically), or a
+    refusal (`UnreadableDirectory`, its `OSError` the cause)."""
+    try:
+        with os.scandir(d):
+            return os.path.realpath(d, strict=True)
+    except OSError as error:
+        raise UnreadableDirectory(d) from error
+
+
 def analyse(d, admitted=()):
-    """Every case of both backends' files in one directory (`joined`): both must time the same cases."""
+    """Every case of both backends' files in one directory (`joined`), which must exist: both must time the same
+    cases."""
+    opened(d)
     return joined({b: d for b in shapes.Backend}, admitted)
 
 
 def group_dirs(d):
-    """A partition group's directory (`shape.py --partition`, one directory per backend), its backends' directories, and
-    the (name, backend) pairs its shape excludes (`shape.EXCLUDED`)."""
-    base = os.path.abspath(d)
-    name = os.path.basename(base)
+    """A partition group's directory (`shape.py --partition`, one directory per backend), its backends' directories as
+    the system resolves them under `d`, and the (name, backend) pairs its shape excludes (`shape.EXCLUDED`). The group is
+    named by the directory the system opens, so `.` inside one names it, and a spelling that does not open is refused."""
+    name = os.path.basename(opened(d))
     try:
         shape = shapes.group(name)
     except shapes.Malformed as error:
-        raise UnreadableGroup(name[:64]) from error
-    return ({b: os.path.join(base, b.value) for b in shapes.Backend},
+        raise UnknownGroup(name[:64]) from error
+    return ({b: os.path.join(d, b.value) for b in shapes.Backend},
             frozenset((e.case.name, b) for b in shapes.Backend for e, _ in shape.excluded(b)))
 
 
@@ -1021,7 +1052,7 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     anchors, configs, protocols = {}, {}, set()
     for b, d in dirs.items():
         # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
-        paths = sorted(glob.glob(f'{glob.escape(d)}/{b.value}-*.tsv'))
+        paths = process_paths(d, b)
         if not paths:
             continue
         for p in paths:
@@ -1507,12 +1538,29 @@ def selftest():
         assert table[0][27:29] == ['worst', 'worst/charged'] and [r[0] for r in table[1:]] == ['a', 'b', one_sided]
         assert [(r[3], r[15], r[27]) for r in table[1:]] == [('12000', '12000', '12000')] * 2 + [('12000', '-', '12000')], \
             table
-        # a group's directory however spelt, from inside it too
+        # a group's directory however spelt, from inside it too, and as the system resolves it: `hop/..` is where `hop`
+        # leads up from, never the decoy group a lexical `..` would name
         here = os.getcwd()
         os.chdir(group)
-        spelt = [group_dirs(x) for x in ('.', os.getcwd(), f'../{os.path.basename(group)}/')]
+        spelt = []
+        for x in ('.', os.getcwd(), f'../{os.path.basename(group)}/'):
+            x_dirs, x_excluded = group_dirs(x)
+            spelt.append((x_excluded, list(joined(x_dirs, (), x_excluded, Coverage.DECLARED)[2])))
         os.chdir(here)
-        assert group_dirs(f'{group}/') == (dirs, excluded) and spelt == [group_dirs(spelt[0][0][jvm] + '/..')] * 3, spelt
+        assert spelt == [(excluded, ['a', 'b', one_sided])] * 3, spelt
+        os.makedirs(f'{d}/out/x')
+        os.symlink(f'{d}/out/x', f'{d}/hop')
+        timed(f'{d}/lookups/jvm/jvm-1.tsv', Engine.JVM, ['decoy'])
+        hopped, hop_excluded = group_dirs(f'{d}/hop/../lookups')
+        assert hop_excluded == excluded and list(joined(hopped, (), excluded, Coverage.DECLARED)[2]) == \
+            ['a', 'b', one_sided], hopped
+        for spelling in (f'{d}/out/no-such/../lookups', f'{d}/out/lookups/jvm/jvm-1.tsv'):
+            try:
+                group_dirs(spelling)
+            except UnreadableDirectory as error:
+                assert error == UnreadableDirectory(spelling) and isinstance(error.__cause__, OSError), repr(error)
+            else:
+                raise AssertionError(f'{spelling}: expected an unreadable directory')
         # undeclared: the other backend's files must time the case too
         for coverage in Coverage:
             try:
@@ -1567,12 +1615,19 @@ def selftest():
             raise AssertionError('expected an empty group')
         assert joined(dirs)[2] == {}
         for name in ('nogroup', 'suite:lookups'):
+            os.makedirs(f'{d}/out/{name}')
             try:
                 group_dirs(f'{d}/out/{name}')
-            except UnreadableGroup as error:
-                assert error == UnreadableGroup(name) and error.__cause__ == shapes.Malformed(name), repr(error)
+            except UnknownGroup as error:
+                assert error == UnknownGroup(name) and error.__cause__ == shapes.Malformed(name), repr(error)
             else:
-                raise AssertionError(f'{name}: expected an unreadable group')
+                raise AssertionError(f'{name}: expected an unknown group')
+        try:
+            analyse(f'{d}/out/absent')
+        except UnreadableDirectory as error:
+            assert error == UnreadableDirectory(f'{d}/out/absent') and isinstance(error.__cause__, FileNotFoundError)
+        else:
+            raise AssertionError('expected an unreadable directory')
         # a collection outside the case's program batches rejects its round (here in the anchor's program)
         write(path, shaped([(180000, 2)] * 40, anchor_gc=lambda k: (1, 0, 0) if k % 10 == 0 else (0, 0, 0)))
         c = process(path)[1]['2']

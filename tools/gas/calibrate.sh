@@ -12,10 +12,10 @@
 #   CPU=<n> picks the CPU (default 0); run it on a quiet machine. The out dir must not exist, and one run claims it, so
 #   no other run's files are priced. A filter (`|`-separated substrings) times only the cases whose names contain one:
 #   each group's cases file holds only those, so both harnesses time the same cases, and a group with none is not run;
-#   a filter no case meets is refused (shape.py's NoMatchingCases) before the Rust build. Each group's cases
-#   file, raw rounds and GC logs on each backend are in <out dir>/<group>/<backend>, and <out dir>/groups lists them
-#   as <group>/<backend>; the group's table, both backends joined (tools/gas/ratios.py --group), is
-#   <out dir>/<group>/summary.tsv.
+#   a filter no case meets is refused (shape.py's NoMatchingCases) before the Rust build, as is one that leaves the
+#   backends that run none (a backend given 0 processes is not run). Each group's cases file, raw rounds and GC logs
+#   on each backend are in <out dir>/<group>/<backend>, and <out dir>/groups lists those timed as <group>/<backend>;
+#   the group's table, both backends joined (tools/gas/ratios.py --group), is <out dir>/<group>/summary.tsv.
 set -euo pipefail
 
 out=${1:?usage: tools/gas/calibrate.sh <out dir> [jvm processes] [rust processes] [rounds] [filter]}
@@ -35,16 +35,23 @@ cd "$(dirname "$0")/../.."
 tools/sbt -batch "export benchmarks/Test/fullClasspath" | tail -1 > "$out/classpath"
 java -Xmx4g -cp "$(cat "$out/classpath")" xyz.kd5ujc.benchmarks.GasRatios export "$out/cases.tsv"
 python3 tools/gas/shape.py --partition "$out/cases.tsv" "$out" "$filter" > "$out/groups"
-mapfile -t groups < "$out/groups"
-(cd lang/rust/native && cargo build --release -p dilf4s-jlvm --example gas_ratios)
+mapfile -t partitioned < "$out/groups"
 
-# each line is <group>/<backend>, a closed set shape.py wrote: any other backend stops the run before anything is timed
-for g in "${groups[@]}"; do
+# each line is <group>/<backend>, a closed set shape.py wrote: any other backend stops the run before anything is
+# timed. The files of the backends that run are the selection both the timing and the tables use; a filter that leaves
+# them none (it keeps only cases another backend times) is refused before the Rust build
+groups=()
+for g in "${partitioned[@]}"; do
   case "${g##*/}" in
-    jvm|rust) ;;
+    jvm) if ((jvms > 0)); then groups+=("$g"); fi ;;
+    rust) if ((rusts > 0)); then groups+=("$g"); fi ;;
     *) echo "calibrate.sh: unknown backend in $g" >&2; exit 2 ;;
   esac
 done
+((${#groups[@]} > 0)) || { echo "calibrate.sh: the filter leaves the backends that run no case" >&2; exit 2; }
+printf '%s\n' "${groups[@]}" > "$out/groups"
+(cd lang/rust/native && cargo build --release -p dilf4s-jlvm --example gas_ratios)
+
 for ((i = 1; i <= (jvms > rusts ? jvms : rusts); i++)); do
   for g in "${groups[@]}"; do
     case "${g##*/}" in
