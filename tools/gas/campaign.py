@@ -21,7 +21,8 @@ row), and whose clean baselines, recorded before a case's first round, set each 
 the rounds judged against it. `--gross-3` admits files of the protocol before the warm-up, `--gross-2` those of the one
 that learns the baseline level from the rounds themselves, and `--gross-1` those of the one before that, which also
 lacks the round's collection count (collections between batches); their rows are flagged `gross-3`, `gross-2` and
-`gross-1`.
+`gross-1`. A job's cases are today's plan's for its shape, whatever its protocol: a run of a shape whose cases have
+changed since is not confirmed (`Unconfirmed.CASES`), and is read by the revision that planned it.
 
 `--confirm <job directory>` applies the same confirmation to one job and exits 1 unless every planned process is
 priced (job.sh's last step). A job whose group is `"pricing": "indicative"` instead lists its cases with no accepted
@@ -379,11 +380,12 @@ def table(name, header, rows):
 @dataclass(frozen=True)
 class Checked:
     """A case as its job's check vouched for it: its identity and adjustment from `cases.tsv`, its charge and outcome from
-    the check."""
+    the check, and its line's hash (`case_hash`), from the same reading."""
     case: shapes.Case
     adjust: int
     charge: int
     outcome: shapes.Outcome
+    hash: str
 
 
 def case_line(line):
@@ -403,14 +405,16 @@ def check_rows(j):
     log, cases = os.path.join(j.path, f'{j.backend.value}-check.log'), os.path.join(j.path, 'cases.tsv')
     if j.statuses.get(CHECK, (1, 0))[0] != 0 or not os.path.exists(log) or not os.path.exists(cases):
         return None
-    named = [case_line(line) for line in shapes.read_lines(cases)]
+    lines = shapes.read_lines(cases)
+    named = [case_line(line) for line in lines]
     rows = [line.split('\t') for line in shapes.read_lines(log)]
     outcomes = {o.value: o for o in shapes.Outcome}
     if None in named or len(rows) != len(named) or any(
             len(f) != 3 or f[0] != c.name or f[2] not in outcomes or not re.fullmatch(r'-?[0-9]{1,19}', f[1])
             for f, (c, _) in zip(rows, named)):
         return None
-    return [Checked(c, adjust, int(f[1]), outcomes[f[2]]) for f, (c, adjust) in zip(rows, named)]
+    return [Checked(c, adjust, int(f[1]), outcomes[f[2]], case_hash(line))
+            for f, (c, adjust), line in zip(rows, named, lines)]
 
 
 def reference_label(heap):
@@ -427,8 +431,10 @@ class Refused:
 @dataclass(frozen=True)
 class Measured:
     """A process file `verdict` prices: its result as `ratios.process` returns it (its anchor, per case, protocol),
-    from the one reading every check was made on."""
+    from the one reading every check was made on, and the hash of each line of the cases file its job's check was
+    confirmed against (`Checked.hash`), in its order."""
     result: tuple
+    hashes: tuple
 
 
 def verdict(j, path, protocols=(ratios.PROTOCOL,)):
@@ -510,7 +516,7 @@ def vouched(j, path, protocols):
         return Refused(HeapMismatch(path, j.heap, (raw.configuration or '')[:64]))
     # the statistics last, once every identity is confirmed, of the reading they were confirmed on
     try:
-        return Measured(ratios.priced(path, raw))
+        return Measured(ratios.priced(path, raw), tuple(c.hash for c in checked))
     except ratios.AnalysisError as error:
         return Refused(error)
 
@@ -544,18 +550,19 @@ def process_files(j):
                                  key=lambda fp: (order.index(fp[0][0]), int(fp[0][1]), fp[1]))]
 
 
-def measure_rows(jobs, refused, measured):
+def measure_rows(jobs, listed, refused, measured):
     """One row per shape, backend, heap, C library and protocol of the priced files (an earlier one only when admitted),
-    for all CPU models and for each; `measured` maps each priced file to its result (`Measured.result`), its protocol
-    last."""
+    for all CPU models and for each: `listed` maps each job's directory to its process files as they were listed once,
+    `refused` each refused one to its refusal and `measured` each priced one to its result (`Measured.result`), its
+    protocol last."""
     rows = []
     for protocol in ratios.Protocol:
-        rows += protocol_rows(jobs, dict(refused) | {p: None for p, m in measured.items() if m[2] != protocol}, protocol,
-                              measured)
+        rows += protocol_rows(jobs, listed, dict(refused) | {p: None for p, m in measured.items() if m[2] != protocol},
+                              protocol, measured)
     return rows
 
 
-def protocol_rows(jobs, excluded, protocol, measured):
+def protocol_rows(jobs, listed, excluded, protocol, measured):
     groups = defaultdict(list)
     for j in jobs:
         if j.mode == plan.Mode.MEASURE:
@@ -565,27 +572,27 @@ def protocol_rows(jobs, excluded, protocol, measured):
                                                    key=lambda kv: (kv[0][0].render(), kv[0][1].value, kv[0][2], kv[0][3])):
         models = sorted({j.cpu for j in js})
         cohorts = [c for model in (['all'] if len(models) > 1 else []) + models
-                   if (c := cohort(js, model, excluded, protocol, measured)) is not None]
+                   if (c := cohort(js, model, listed, excluded, protocol, measured)) is not None]
         for index, _, label in labelled(shape, backend):
             for c in cohorts:
                 rows.append(case_row(c, index, [label, backend.value, heap, libc]))
     return rows
 
 
-def cohort(js, model, excluded, protocol, measured):
+def cohort(js, model, listed, excluded, protocol, measured):
     """A group's jobs on one CPU model ('all' for every model) under this protocol, with their files analysed once for
     every case: None when no row is due."""
     chosen = [j for j in js if model in ('all', j.cpu)]
     # this protocol's files and every refused one; priced, only this protocol's that were not refused. A row counts the
     # jobs of its own cohort, and a group whose files are all of another protocol has no row here
-    every = [(j, p) for j in chosen for p in process_files(j) if excluded.get(p, ...) is not None]
+    every = [(j, p) for j in chosen for p in listed[j.path] if excluded.get(p, ...) is not None]
     files = [(j, p) for j, p in every if p not in excluded]
-    other = any(excluded.get(p, ...) is None for j in chosen for p in process_files(j))
+    other = any(excluded.get(p, ...) is None for j in chosen for p in listed[j.path])
     if not files and (protocol != ratios.PROTOCOL or other):
         return None
     members = {j.id for j, _ in every}
     if protocol == ratios.PROTOCOL:
-        members |= {j.id for j in chosen if not process_files(j)}
+        members |= {j.id for j in chosen if not listed[j.path]}
     chosen = [j for j in chosen if j.id in members] if members else chosen
     out = dict(model=model, chosen=chosen, every=every, files=files, protocol=protocol, anchor=None, per_case={},
                processes=[])
@@ -731,8 +738,10 @@ def main(root, campaign=None, admitted=()):
               j.statuses.get(EXACT, (1, 0))[0] == 0 for p in missing_processes(j)]
     table('missing jobs', ['job', 'missing'], missing + unread + absent)
     accepted = (ratios.PROTOCOL,) + tuple(admitted)
-    # each file priced once, from the reading its checks were made on: its refusal, or its result for every table
-    verdicts = {p: verdict(j, p, accepted) for j in jobs for p in process_files(j)}
+    # each job's files listed once, and each file priced once, from the reading its checks were made on: its refusal,
+    # or its result for every table
+    listed = {j.path: process_files(j) for j in jobs}
+    verdicts = {p: verdict(j, p, accepted) for j in jobs for p in listed[j.path]}
     refused = {p: v.cause for p, v in verdicts.items() if isinstance(v, Refused)}
     measured = {p: v.result for p, v in verdicts.items() if isinstance(v, Measured)}
     table('refused processes', ['file', 'refusal'], [[os.path.relpath(p, root), e] for p, e in refused.items()])
@@ -746,7 +755,7 @@ def main(root, campaign=None, admitted=()):
                       'gas (highest)', 'highest ci%', 'median gas (jobs)', 'median ci >=95% (jobs, coverage)', 'spread%',
                       'within-job%', 'between-job%', 'widest ci%/cross%', 'highest/charged', 'max steal%',
                       'rej m/p/b/c', 'flags', 'charged'],
-          measure_rows(jobs, refused, measured))
+          measure_rows(jobs, listed, refused, measured))
     table('excluded', ['shape', 'backend', 'case', 'reason'], excluded_rows(jobs, planned))
 
 
@@ -931,9 +940,10 @@ def exact(x):
 
 
 def process_rows(run, j, stem, measured):
-    """One decision row per case of a confirmed process file (`measured`, its `ratios.process`), in its shape's order."""
-    hashes = [case_hash(line) for line in shapes.read_lines(os.path.join(j.path, 'cases.tsv'))]
-    anchor, results, protocol = measured
+    """One decision row per case of a confirmed process file (`measured`, its `verdict`), in its shape's order, each
+    case identified by the line its job's check was confirmed against."""
+    hashes = measured.hashes
+    anchor, results, protocol = measured.result
     rows = []
     for index, name, _ in labelled(j.shape, j.backend):
         p = results[index]
@@ -991,9 +1001,9 @@ def run_decisions(run, root, entries, planned, admitted):
             match verdict(j, path, accepted):
                 case Refused(cause):
                     gaps.append(Missing(run, j.id, stem, Gap.REFUSED_PROCESS, cause))
-                case Measured(measured):
+                case Measured() as measured:
                     rows += process_rows(run, j, stem, measured)
-                    names, fails = unpriced(j, measured[1])
+                    names, fails = unpriced(j, measured.result[1])
                     if fails:
                         gaps.append(Missing(run, j.id, stem, Gap.UNPRICED_PROCESS, UnpricedCases(names)))
     return rows, gaps, excluded
@@ -1162,6 +1172,14 @@ def selftest():
             j = job(write(os.path.join(root, f'c{k}'), **kwargs))
             got = refusal(j, os.path.join(j.path, 'jvm-1.tsv'))
             assert got == NotConfirmed(os.path.join(j.path, 'jvm-1.tsv'), reason), (k, got)
+        # a configuration after the file's first row is no declaration: refused as ratios.py refuses it, never matched
+        # against the job's heap
+        configured = f'# configuration {reference_label(4)}\n'
+        late = good_text.replace(configured, '').replace('U\treference', configured + 'U\treference', 1)
+        assert late.splitlines()[3:5] == ['U\tanchor\t4\t512', configured.rstrip('\n')], late
+        j = job(write(os.path.join(root, 'late-configuration'), extra={'jvm-1.tsv': late}))
+        got = refusal(j, os.path.join(j.path, 'jvm-1.tsv'))
+        assert got == ratios.LateDeclaration(os.path.join(j.path, 'jvm-1.tsv'), 5, ratios.Declaration.CONFIGURATION), got
         # a file of an earlier protocol is priced only when that protocol is admitted
         legacy = (ratios.header(20, protocol=ratios.Protocol.GROSS_2).replace('# protocol', f'# configuration {reference_label(4)}\n# protocol')
                   + f'C\t2\t{case}\tunique\t6000\t1\t512\n' + ''.join(rnd_rows))
@@ -1173,23 +1191,39 @@ def selftest():
         zero = good_text.replace('\tunique\t6000\t1\t512\n', '\tunique\t0\t1\t512\n')
         j = job(write(os.path.join(root, 'zero'), check=(6000, 1000, 0), extra={'jvm-1.tsv': zero}))
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
-        rows = measure_rows([j], {}, priced_first(j))
+        rows = measure_rows([j], {j.path: process_files(j)}, {}, priced_first(j))
         assert [(r[8], r[16], r[20]) for r in rows] == [('12000', 'inf', 0)], rows
         # read back by its column names, a converged case's cross-check within 5% is the measurement, beside its zero
         # flag: the decisions table as `--decisions` writes it
-        anchor, measured, protocol = ratios.process(os.path.join(good.path, 'jvm-1.tsv'))
+        confirmed = verdict(good, os.path.join(good.path, 'jvm-1.tsv'))
+        anchor, measured, protocol = confirmed.result
         assert list(measured) == ['2'] and measured['2']['cross'] == 0.0, measured
         measured['2'] = dict(measured['2'], cross=0.012)
         # (and each run's name as it is, though a run's directory may be named with double quotes, or one of them)
         runs = ['run', '"run"', '"run']
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            table('decisions', DECISIONS, [r for run in runs for r in process_rows(run, good, 'jvm-1',
-                                                                                    (anchor, measured, protocol))])
+            table('decisions', DECISIONS, [r for run in runs for r in process_rows(
+                run, good, 'jvm-1', Measured((anchor, measured, protocol), confirmed.hashes))])
         written = printed.getvalue().split('\n', 1)[1]
         assert [(r['run'], r['cross'], r['fails cross'], r['half'], r['converged'], r['fails warm-up'])
                 for r in csv.DictReader(io.StringIO(written), delimiter='\t')] == \
             [(run, '0.012', '0', '0.0', 'yes', '0') for run in runs], written
         assert written.splitlines()[2].split('\t')[4] == '"""run"""', written
+        # a case's identity is the line its check was confirmed against: a cases file changed after the verdict, its
+        # baseline replaced under the same name, changes no row
+        rows_before = process_rows('run', good, 'jvm-1', confirmed)
+        cases_path = os.path.join(good.path, 'cases.tsv')
+        with open(cases_path) as f:
+            listed = f.read()
+        lines = listed.splitlines(keepends=True)
+        replaced = lines[2].split('\t')
+        replaced[4] = 'another baseline'
+        with open(cases_path, 'w') as f:
+            f.write(''.join(lines[:2] + ['\t'.join(replaced)] + lines[3:]))
+        assert rows_before[0][1] == case_hash(lines[2].rstrip('\n')) != case_hash('\t'.join(replaced).rstrip('\n'))
+        assert process_rows('run', good, 'jvm-1', confirmed) == rows_before
+        with open(cases_path, 'w') as f:
+            f.write(listed)
         # each process file is read and priced once, whichever command reads it: what its checks confirmed is what it
         # prices, and every table its result
         once = os.path.join(root, 'once')
@@ -1217,6 +1251,20 @@ def selftest():
         finally:
             ratios.load, ratios.priced = real_load, real_priced
         assert readings == [[('load', lone_file), ('priced', lone_file)]] * 3, readings
+        # the summary's tables are of the files its jobs listed once: a file that arrives or leaves after the verdicts
+        # neither fails them nor changes a row
+        lone_listed = {lone.path: process_files(lone)}
+        lone_measured = {p: v.result for p in lone_listed[lone.path] if isinstance(v := verdict(lone, p), Measured)}
+        assert list(lone_measured) == [lone_file], lone_measured
+        rows_once = measure_rows([lone], lone_listed, {}, lone_measured)
+        assert [r[6] for r in rows_once] == ['1/0/1'], rows_once
+        with open(lone_file) as f:
+            lone_text = f.read()
+        with open(os.path.join(lone.path, 'jvm-2.tsv'), 'w') as f:
+            f.write(lone_text)
+        assert measure_rows([lone], lone_listed, {}, lone_measured) == rows_once
+        os.remove(lone_file)
+        assert measure_rows([lone], lone_listed, {}, lone_measured) == rows_once
         # a warm-up that reached its cap is flagged, never refused: its process confirms, priced, and each of its cases
         # fails the warm-up condition, so none converges
         capped = good_text.replace(f'W\tsettled\t{ratios.WARM_UP_ROW[ratios.Settling.SETTLED]}\n',
@@ -1226,7 +1274,7 @@ def selftest():
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
         with contextlib.redirect_stdout(io.StringIO()):
             assert confirm(j.path) == 0, 'a capped warm-up confirms'
-        rows = process_rows('run', j, 'jvm-1', ratios.process(os.path.join(j.path, 'jvm-1.tsv')))
+        rows = process_rows('run', j, 'jvm-1', verdict(j, os.path.join(j.path, 'jvm-1.tsv')))
         assert [(r[10], r[20], dict(zip(DECISIONS[21:], r[21:]))) for r in rows] == [
             ('12000.0', 'no', {f'fails {c.value}': int(c == ratios.Condition.WARM_UP) for c in ratios.Condition})], rows
         # a process file whose number is not written canonically is an alias, refused and never priced again
@@ -1234,7 +1282,7 @@ def selftest():
         refused = {p: e for p in process_files(j) if (e := refusal(j, p)) is not None}
         aliases = [os.path.join(j.path, name) for name in ('jvm-001.tsv', 'jvm-01.tsv')]
         assert refused == {p: NotConfirmed(p, Unconfirmed.NAME) for p in aliases}, refused
-        rows = measure_rows([j], refused, priced_first(j))
+        rows = measure_rows([j], {j.path: process_files(j)}, refused, priced_first(j))
         assert [r[6] for r in rows] == ['1/2/1'] and rows[0][19] == 'procs,refused,single-job', rows
         # a vouched-for file without an accepted round (its case baselines disagree in every round) is complete but
         # unpriced: its row prices no process
@@ -1245,7 +1293,7 @@ def selftest():
                     + ''.join(disagreeing))
         j = job(write(os.path.join(root, 'unpriced'), extra={'jvm-1.tsv': unpriced}))
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
-        rows = measure_rows([j], {}, priced_first(j))
+        rows = measure_rows([j], {j.path: process_files(j)}, {}, priced_first(j))
         assert rows == [['int-5-permuted-unique', 'jvm', 4, 'glibc 2.39', 'model', 1, '0/0/1', 0] + ['-'] * 10 +
                         ['0/0/20/0', 'procs,no-accepted,baseline,unconverged,single-job', 6000]], rows
         legacy_spec = {k: v for k, v in spec.items() if k != 'shape'} | dict(kind='int', count=5, order='permuted', op='unique')
@@ -1301,7 +1349,7 @@ def selftest():
                              work=work, adjust=adjust), {spec['id']: spec})
         s = suite_job('suite')
         assert s.shape == shapes.Named(shapes.Suite.MAP_BOUND) and refusal(s, os.path.join(s.path, 'jvm-1.tsv')) is None
-        rows = measure_rows([s], {}, priced_first(s))
+        rows = measure_rows([s], {s.path: process_files(s)}, {}, priced_first(s))
         assert [(r[0], r[8]) for r in rows] == [(n, '6000') for n in names], rows
         for k, (text, check, reason) in enumerate([(suite_text(order=(1, 0, 2)), None, Unconfirmed.CASES),
                                                    (suite_text(order=(0, 1)), None, Unconfirmed.CASES),
@@ -1418,7 +1466,7 @@ def selftest():
         assert refusal(whole, os.path.join(whole.path, 'jvm-1.tsv')) == NotConfirmed(
             os.path.join(whole.path, 'jvm-1.tsv'), Unconfirmed.CASES)
         # the summary never prices an excluded case: it lists it, of each planned shape and backend that has one
-        rows = measure_rows([b], {}, priced_first(b))
+        rows = measure_rows([b], {b.path: process_files(b)}, {}, priced_first(b))
         assert [r[0] for r in rows] == timed, rows
         assert excluded_rows([b], None) == [['suite-bindings', 'jvm', 'let: one binding', 'nonpositive-net']]
         lookup_plan = {i['id']: i for i in plan.matrix(dict(suites=[dict(backends=['rust', 'jvm'],
@@ -1729,12 +1777,12 @@ def selftest():
         negative = suite_job('negative', suite_text(timed, 'varAccess', charges=[-3, 7, 6000]), spec=bindings, names=timed,
                              group='varAccess', check=(6000, 1000, -3, 7, 6000))
         assert refusal(negative, os.path.join(negative.path, 'jvm-1.tsv')) is None
-        signed = process_rows('r', negative, 'jvm-1', ratios.process(os.path.join(negative.path, 'jvm-1.tsv')))
+        signed = process_rows('r', negative, 'jvm-1', verdict(negative, os.path.join(negative.path, 'jvm-1.tsv')))
         assert [(r[10], r[11], r[12]) for r in signed] == [('6000.0', -3, '-2000.0'), ('6000.0', 7, repr(6000 / 7)),
                                                            ('6000.0', 6000, '1.0')], [(r[10], r[11], r[12]) for r in signed]
         zero = suite_job('zero-charge', suite_text(timed, 'varAccess', charges=[0, 6000, 6000]), spec=bindings, names=timed,
                          group='varAccess', check=(6000, 1000, 0, 6000, 6000))
-        assert process_rows('r', zero, 'jvm-1', ratios.process(os.path.join(zero.path, 'jvm-1.tsv')))[0][11:13] == [0, 'inf']
+        assert process_rows('r', zero, 'jvm-1', verdict(zero, os.path.join(zero.path, 'jvm-1.tsv')))[0][11:13] == [0, 'inf']
         # --confirm reconciles every complete file: one past the plan fails a job whose planned processes all confirm
         # and so does another backend's file in it
         with contextlib.redirect_stdout(io.StringIO()) as printed:

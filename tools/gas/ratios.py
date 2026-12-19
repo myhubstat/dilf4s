@@ -4,7 +4,8 @@
 Reads the raw rounds that GasRatios (JVM) and gas_ratios (Rust) print, one file per process, named
 `<backend>-<n>.tsv` (backend `jvm` or `rust`), and prints one row per case.
 
-Raw format (protocol `gross 4`): the header declares the cases and rounds, `U` rows give the anchor's and the
+Raw format (protocol `gross 4`): the header declares the cases and rounds (its backend, configuration, protocol and
+anchor declarations, each before the first row, else `LateDeclaration`), `U` rows give the anchor's and the
 reference's batch sizes, one `W` row the process's warm-up before its first case (how it ended, `settled` or `capped`,
 its steps, its nanoseconds and the median probe of its last windows), `C` rows a case's, then `B` rows its clean
 baselines, and each `G` row one round: its two
@@ -92,7 +93,7 @@ import re
 import statistics
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # its sibling modules, also under python -I
 import shape as shapes  # noqa: E402
@@ -306,6 +307,21 @@ class Duplicate(AnalysisError):
 
 
 @dataclass
+class LateDeclaration(AnalysisError):
+    """A header declaration (its backend, configuration, protocol or anchor) after the file's first row: every reader
+    takes a file's declarations from its header alone."""
+    path: str
+    line: int
+    declaration: Declaration
+
+
+@dataclass
+class ChangedFile(AnalysisError):
+    """A file whose declarations, read again to price its rounds, are not those its first reading was checked on."""
+    path: str
+
+
+@dataclass
 class UnknownProtocol(AnalysisError):
     path: str
     protocol: object  # the first 32 characters of the protocol named, or None
@@ -490,6 +506,13 @@ class CaseOrder(AnalysisError):
 
 
 @dataclass
+class MissingCaseList(AnalysisError):
+    """A partition group's backend directory with process files but no cases file (`FileNotFoundError` is the cause):
+    its processes are held to the cases it lists, so they cannot be read without it."""
+    path: str
+
+
+@dataclass
 class UnreadableCaseList(AnalysisError):
     """A partition group's cases file that cannot be read as text (its `OSError` or `UnicodeDecodeError` is the
     cause)."""
@@ -584,11 +607,19 @@ class Raw:
 
 @dataclass(frozen=True)
 class Declared:
-    """What a raw file declares, without its rounds (`joined` checks every file's before pricing any): its protocol,
-    its anchor's charge and its cases (`Raw.meta`, in the order its `C` rows declare them)."""
+    """What a raw file declares, without its rounds (`joined` checks every file's before pricing any, and each again
+    when it prices it): its engine, protocol, configuration, anchor's charge and cases (`Raw.meta`), and the order its
+    `C` rows declare them in."""
+    engine: Engine
     protocol: Protocol
+    configuration: object  # str, or None
     anchor: int
     meta: dict
+    order: tuple
+
+    @staticmethod
+    def of(raw):
+        return Declared(raw.engine, raw.protocol, raw.configuration, raw.anchor, raw.meta, tuple(raw.meta))
 
 
 @dataclass(frozen=True)
@@ -797,12 +828,22 @@ def parse_round(path, line_number, f, protocol):
     return Round(line_number, p1, p2, tuple(occurrences), total)
 
 
+# the header lines a file declares itself by, each before its first row
+HEADER_DECLARATIONS = (('# backend ', Declaration.BACKEND), ('# configuration ', Declaration.CONFIGURATION),
+                       ('# protocol ', Declaration.PROTOCOL), ('# anchor', Declaration.ANCHOR))
+
+
 def load(path):
     protocol, anchor, reference, configuration, declared, engine, sizes, meta = None, None, None, None, None, None, {}, {}
     rounds, clean, warm_up = defaultdict(list), defaultdict(list), None
+    body = False  # past the header: a row has been read
     for line_number, line in enumerate(open(path), start=1):
         text = line.rstrip('\n')
         f = text.split('\t')
+        if body and (late := next((d for prefix, d in HEADER_DECLARATIONS if text.startswith(prefix)), None)):
+            raise LateDeclaration(path, line_number, late)
+        if not text.startswith('#'):
+            body = True
         if text.startswith('# backend '):
             m = re.match(r'# backend (JVM|Rust)\b[^;]*; ([0-9]{1,9}) cases; ([0-9]{1,9}) rounds;', text)
             if not m:
@@ -897,19 +938,9 @@ def load(path):
     return Raw(path, engine, protocol, anchor, reference, configuration, declared[1], sizes, meta, rounds, clean, warm_up)
 
 
-def configuration(path):
-    """The configuration a JVM process names in its header, or None."""
-    for line in open(path):
-        if line.startswith('# configuration '):
-            return line[len('# configuration '):].strip()
-        if not line.startswith('#'):
-            return None
-    return None
-
-
-def configurations(paths):
-    """The one configuration every JVM file names, refusing mixed or unnamed ones."""
-    configs = {configuration(p) for p in paths}
+def configurations(declared):
+    """The one configuration every JVM file names (each `Declared`), refusing mixed or unnamed ones."""
+    configs = {d.configuration for d in declared}
     if len(configs) != 1 or None in configs:
         raise MixedConfigurations(frozenset(configs))
     return next(iter(configs))
@@ -1213,12 +1244,12 @@ def process_paths(d, b):
 
 def listed_cases(d):
     """The case names a partition group's backend directory's cases file lists (`shape.py --partition`: the two units,
-    then its cases), or None when it has none."""
+    then its cases), or `MissingCaseList` when it has none."""
     path = os.path.join(d, 'cases.tsv')
     try:
         return [line.split('\t', 1)[0] for line in shapes.read_lines(path)[2:]]
-    except FileNotFoundError:
-        return None
+    except FileNotFoundError as error:
+        raise MissingCaseList(path) from error
     except (OSError, UnicodeDecodeError) as error:
         raise UnreadableCaseList(path) from error
 
@@ -1275,7 +1306,7 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                 raise EngineMismatch(p, raw.engine)
             if raw.protocol != PROTOCOL and raw.protocol not in admitted:
                 raise Unadmitted(p, raw.protocol)
-            files.setdefault(b, []).append((p, Declared(raw.protocol, raw.anchor, raw.meta)))
+            files.setdefault(b, []).append((p, Declared.of(raw)))
             del raw
     protocols = {raw.protocol for fs in files.values() for _, raw in fs}
     if len(protocols) > 1:
@@ -1286,7 +1317,10 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     # a backend's processes declare one anchor and the same cases at the same indices (as `backend` holds them)
     # indices are the files' own keys, compared as written (`2` is not `02`), ordered by their value
     declared = {}  # backend -> {index: (name, group, charged)}, in index order
+    configs = {}
     for b, fs in files.items():
+        if b == shapes.Backend.JVM:
+            configs[b] = configurations([raw for _, raw in fs])
         if len({raw.anchor for _, raw in fs}) != 1:
             raise MixedCases(0, frozenset(('anchor', raw.anchor) for _, raw in fs))
         if len({frozenset(raw.meta) for _, raw in fs}) != 1:
@@ -1342,8 +1376,12 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
             # each backend times its own cases file's cases, all of them, and each process in its order: no case
             # dropped from both, and none timed out of turn
             for b, d in dirs.items():
-                wanted, got = listed_cases(d), measured.get(b, [])
-                if wanted is None:
+                # a backend the filter left no case runs no process, and its directory may have no cases file
+                try:
+                    wanted, got = listed_cases(d), measured.get(b, [])
+                except MissingCaseList:
+                    if b in files:
+                        raise
                     continue
                 if set(got) != set(wanted) or len(got) != len(wanted):
                     raise CaseList(d, tuple(n for n in wanted if n not in got), tuple(n for n in got if n not in wanted))
@@ -1354,13 +1392,17 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                         raise CaseOrder(d, p, at, wanted[at], timed[at])
         case Coverage.OBSERVED:
             pass
-    # only now are rounds priced
-    results, anchors, configs = {}, {}, {}
+    # only now are rounds priced, a file at a time, each from a reading that declares what its first one did
+    results, anchors = {}, {}
     for b, fs in files.items():
-        paths = [p for p, _ in fs]
-        if b == shapes.Backend.JVM:
-            configs[b] = configurations(paths)
-        anchors[b], per_case, protocol = backend(paths)
+        runs = []
+        for p, checked in fs:
+            raw = load(p)
+            if Declared.of(raw) != checked:
+                raise ChangedFile(p)
+            runs.append(priced(p, raw))
+            del raw
+        anchors[b], per_case, protocol = combined(runs)
         for idx in sorted(per_case, key=int):
             r = per_case[idx]
             results.setdefault(r['meta']['name'], {})[b] = dict(
@@ -2024,6 +2066,21 @@ def selftest():
                 raise AssertionError(f'{names}: expected its cases file held')
         assert list(joined(alone)[2]) == ['b', 'a', one_sided]
         assert ALONE == {'--only-jvm': jvm, '--only-rust': rust}
+        # a backend with process files and no cases file is never read without it, alone or joined
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'])
+        assert list(joined(dirs, (), excluded, Coverage.DECLARED)[2]) == ['a', 'b', one_sided]
+        os.remove(f'{group}/jvm/cases.tsv')
+        for ds, xs in ((alone, alone_excluded), (dirs, excluded)):
+            try:
+                joined(ds, (), xs, Coverage.DECLARED)
+            except MissingCaseList as error:
+                assert error == MissingCaseList(f'{group}/jvm/cases.tsv') and \
+                    isinstance(error.__cause__, FileNotFoundError), repr(error)
+            else:
+                raise AssertionError(f'{list(ds)}: expected a missing cases file')
+        listing(jvm, ['a', 'b', one_sided])
+        os.remove(f'{group}/rust/rust-1.tsv')
         timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, [one_sided])
         listing(jvm, [one_sided])
         os.remove(f'{group}/rust/cases.tsv')
@@ -2298,17 +2355,64 @@ def selftest():
         rows = ''.join(g_row(2, k, 100, negative) for k in range(5))
         rows += g_row(2, 5, 100, [occurrence(30000.0)] * 4 + [((250.0, 0.0, 0), (300.0, 0.0, 0), (300.0, 0.0, 0))])
         refused(cleaned + rows, NonpositiveCost(path, first + 5, ('reference',)), rounds=6)
-        # JVM files must name one configuration
-        with open(f'{d}/jvm-2.tsv', 'w') as f:
-            f.write('# configuration -Xms12g\n')
-        with open(path, 'w') as f:
-            f.write('# configuration -Xms4g\n')
+        # JVM files must name one configuration, in their header: a later one is no declaration any reader takes
+        valid = cleaned + ''.join(g_row(2, k, 180000, good) for k in range(20))
+        configured = f'{d}/configured'
+        os.mkdir(configured)
+        one, two = f'{configured}/jvm-1.tsv', f'{configured}/jvm-2.tsv'
+        for name, heap in ((one, 4), (two, 12)):
+            with open(name, 'w') as f:
+                f.write(f'# configuration -Xms{heap}g\n' + header(20) + valid)
         try:
-            configurations([path, f'{d}/jvm-2.tsv'])
+            analyse(configured)
         except MixedConfigurations as error:
             assert error == MixedConfigurations(frozenset({'-Xms4g', '-Xms12g'})), repr(error)
         else:
             raise AssertionError('expected mixed configurations')
+        with open(two, 'w') as f:
+            f.write('# configuration -Xms4g\n' + header(20) + valid)
+        assert analyse(configured)[1] == {shapes.Backend.JVM: '-Xms4g'}
+        # the configuration after the first row, and the anchor's declaration after it
+        late = header(20).replace('U\treference', '# configuration -Xms4g\nU\treference') + valid
+        anchored = '# configuration -Xms4g\n' + header(20).replace('# anchor 6000; reference 1000\nU\tanchor\t4\t512\n',
+                                                                   'U\tanchor\t4\t512\n# anchor 6000; reference 1000\n') + valid
+        assert late.splitlines()[3:5] == ['U\tanchor\t4\t512', '# configuration -Xms4g'], late
+        assert anchored.splitlines()[3:5] == ['U\tanchor\t4\t512', '# anchor 6000; reference 1000'], anchored
+        for text, expected in ((late, LateDeclaration(two, 5, Declaration.CONFIGURATION)),
+                               (anchored, LateDeclaration(two, 5, Declaration.ANCHOR))):
+            with open(two, 'w') as f:
+                f.write(text)
+            for reader in (lambda: load(two), lambda: analyse(configured)):
+                try:
+                    reader()
+                except LateDeclaration as error:
+                    assert error == expected, repr(error)
+                else:
+                    raise AssertionError(f'expected {expected!r}')
+        # a file whose declarations change once checked is refused when it is priced, never priced as it now reads
+        with open(two, 'w') as f:
+            f.write('# configuration -Xms4g\n' + header(20) + valid)
+        real_load, loads = load, []
+
+        def changing(name):
+            loads.append(name)
+            raw = real_load(name)
+            if name == two and loads.count(two) == 2:
+                return replace(raw, anchor=12000)
+            return raw
+        globals()['load'] = changing
+        try:
+            analyse(configured)
+        except ChangedFile as error:
+            assert error == ChangedFile(two), repr(error)
+        else:
+            raise AssertionError('expected a changed file')
+        finally:
+            globals()['load'] = real_load
+        assert loads == [one, two, one, two], loads
+        for name in (one, two):
+            os.remove(name)
+        os.rmdir(configured)
     # one process's conditions of convergence: each failing one by itself, at its bound and past it, then all at once
     settled = WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9, 180000.0)
     priced = dict(ratio=2.0, half=CONVERGED, cross=CONVERGED, baseline_share=SHARE, collection_share=SHARE,

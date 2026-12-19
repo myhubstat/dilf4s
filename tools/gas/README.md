@@ -218,7 +218,10 @@ not fix deferred work, they only dilute it.
 
 Keep raw TSV rounds, check logs, GC logs and `summary.tsv`. `ratios.py` reports rejected rounds by reason
 (migration, probe, baseline, collection), confidence intervals, process spread, settle share and insufficient process
-counts. It refuses a file whose cases or rounds differ from those its header declares. A
+counts. It refuses a file whose cases or rounds differ from those its header declares, and a header declaration (its
+backend, configuration, protocol or anchor) after the first row (`LateDeclaration`). It checks every file's
+declarations before it prices any round, then prices each file from a reading that declares the same (`ChangedFile`
+otherwise), so it holds one file's rounds at a time. A
 one-process exploratory result is not a completed calibration. Nonpositive or nonfinite timings, and a nonpositive
 cost in an accepted round, fail analysis explicitly: preserve the failed run and investigate its baseline and
 measurement conditions before collecting a replacement. Do not drop those rounds to produce a price. Compare sorted,
@@ -246,7 +249,9 @@ is its result); the summary job runs `campaign.py` over all of them and the plan
 listed as missing rather than left out. `campaign.py` prices a process only when its job vouches for it: a planned
 process that exited 0 after an exact check, with the job's backend, rounds, case and checked charges, the full JVM
 configuration for its heap, and protocol `gross 4` (`--gross-3`, `--gross-2` and `--gross-1` admit files of the
-earlier protocols, flagged).
+earlier protocols, flagged). A job's cases are always today's plan's for its shape: an earlier run of a shape whose cases
+have changed since (such as `rounding` and `bindings` before `gross 4`) is not confirmed (`Unconfirmed.CASES`), and is
+read by the revision that planned it.
 
 `campaign.py --decisions` combines one or more downloaded runs, each a directory of job directories with the plan it
 ran, into the table a price is decided from: one row per case of every confirmed process, unrounded, keyed by the case's
