@@ -20,7 +20,8 @@ case must have exactly its declared rounds and its clean batches, each numbered 
 `W` row, `gross 2` no `B` rows either, and `gross 1` neither the round's collection count; each is read only when
 admitted (`--gross-1`, `--gross-2`, `--gross-3`), and its rows are flagged. A `W` row no harness can print is refused
 (`ImpossibleWarmUp`: steps that are not whole windows, a level that is no whole nanosecond, a settling before the floor
-or after the cap, a cap before its time, or less time than the probes at or above its level took). A process whose warm-up was capped (its probe still moving at the cap) has every case fail `Condition.WARM_UP`:
+or after the cap, a cap before its time or after a window that had already reached it, or less time than the probes at
+or above its level took). A process whose warm-up was capped (its probe still moving at the cap) has every case fail `Condition.WARM_UP`:
 flagged `warm-up` and unconverged, never refused.
 
 - an occurrence's cost per evaluation is program + settle / n less the mean of its baselines, each + settle / n_base:
@@ -75,8 +76,11 @@ charge is beside it.
 `--group <dir>` reads a partition group's directory (`shape.py --partition`: `<group>/jvm` and `<group>/rust`, each
 timing that group's cases but those its backend excludes) and joins the backends by name: a case both time must be
 named alike, and the cases only one times must be exactly those `shape.py`'s EXCLUDED declares the other excludes.
+`--only-jvm` or `--only-rust` with it reads that backend's directory alone, when the other ran no process. Each
+backend's processes must time every case its cases file lists, in its order.
 
-usage: ratios.py [--gross-1] [--gross-2] [--gross-3] [--group] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
+usage: ratios.py [--gross-1] [--gross-2] [--gross-3] [--group [--only-jvm | --only-rust]] <dir with jvm-*.tsv and
+rust-*.tsv> [regex] | ratios.py --selftest
 """
 import enum
 import fnmatch
@@ -327,6 +331,7 @@ class WarmUpFault(enum.Enum):
     AFTER_CAP = 'after-cap'  # settled in a window that ended after WARM_UP_CAP
     BEFORE_CAP = 'before-cap'  # capped before WARM_UP_CAP
     TOO_FAST = 'too-fast'  # less time than the probes at or above its level took (`warm_up_floor_nanos`)
+    LATE_CAP = 'late-cap'  # capped after a window whose probes alone had reached WARM_UP_CAP, when it would have stopped
 
 
 @dataclass
@@ -707,6 +712,14 @@ def warm_up_floor_nanos(settling, steps, level):
             return probes * level
 
 
+def warm_up_capped_before(steps, level):
+    """The least time a capped warm-up's windows before its last took: of its last min(4, windows) windows, at least
+    that many less half of them, rounded down, have their level at or above its own (its 512 probes too), and all but
+    the last of those precede it. The harness checks the cap at each window's end, so this is below WARM_UP_CAP."""
+    last = min(WARM_UP_WINDOWS, steps // WARM_UP_WINDOW)
+    return (last - last // 2 - 1) * (WARM_UP_WINDOW // 2) * level
+
+
 def parse_warm_up(path, line_number, f):
     """A `W` row: how the warm-up ended, its steps, its nanoseconds and the median probe of its last windows; refused
     when the harnesses cannot have run it (`WarmUpFault`)."""
@@ -735,6 +748,8 @@ def parse_warm_up(path, line_number, f):
             raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_CAP)
     if nanos < warm_up_floor_nanos(settling, steps, level):
         raise ImpossibleWarmUp(path, line_number, WarmUpFault.TOO_FAST)
+    if settling == Settling.CAPPED and warm_up_capped_before(steps, level) >= WARM_UP_CAP:
+        raise ImpossibleWarmUp(path, line_number, WarmUpFault.LATE_CAP)
     return WarmUp(settling, steps, nanos, level)
 
 
@@ -911,7 +926,12 @@ def unpriced(raw, idx, rejected, baseline, foreign, clean, flags):
 
 def process(path):
     """Per case: its ratio and diagnostics in this process (ratio None when it has no price here)."""
-    raw = load(path)
+    return priced(path, load(path))
+
+
+def priced(path, raw):
+    """`process` of the file at `path` already loaded (`load(path)`), so that a caller that checked it prices what it
+    checked, read once."""
     an, anb = raw.sizes.get(Unit.ANCHOR, (1, 1))
     rn, rnb = raw.sizes.get(Unit.REFERENCE, (1, 1))
 
@@ -1114,7 +1134,11 @@ def process(path):
 
 def backend(paths):
     """Per case, the processes' results combined: the highest ratio, spread, flags."""
-    runs = [process(p) for p in paths]
+    return combined([process(p) for p in paths])
+
+
+def combined(runs):
+    """`backend` of processes already priced (each `process`'s result, in their files' order)."""
     protocols = {r[2] for r in runs}
     if len(protocols) != 1:
         raise MixedProtocols(frozenset(protocols))
@@ -1216,24 +1240,26 @@ def analyse(d, admitted=()):
     return joined({b: d for b in shapes.Backend}, admitted)
 
 
-def group_dirs(d):
-    """A partition group's directory (`shape.py --partition`, one directory per backend), its backends' directories as
-    the system resolves them under `d`, and the (name, backend) pairs its shape excludes (`shape.EXCLUDED`). The group is
-    named by the directory the system opens, so `.` inside one names it, and a spelling that does not open is refused."""
+def group_dirs(d, backends=frozenset(shapes.Backend)):
+    """A partition group's directory (`shape.py --partition`, one directory per backend), the directories of its
+    `backends` (all, unless one ran alone) as the system resolves them under `d`, and the (name, backend) pairs its shape
+    excludes on them (`shape.EXCLUDED`). The group is named by the directory the system opens, so `.` inside one names
+    it, and a spelling that does not open is refused."""
     name = os.path.basename(opened(d))
     try:
         shape = shapes.group(name)
     except shapes.Malformed as error:
         raise UnknownGroup(name[:64]) from error
-    return ({b: os.path.join(d, b.value) for b in shapes.Backend},
-            frozenset((e.case.name, b) for b in shapes.Backend for e, _ in shape.excluded(b)))
+    return ({b: os.path.join(d, b.value) for b in shapes.Backend if b in backends},
+            frozenset((e.case.name, b) for b in shapes.Backend if b in backends for e, _ in shape.excluded(b)))
 
 
 def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     """Every case of each backend's files in its directory (`dirs`, by `shapes.Backend`), joined by name, in the order
     the JVM's files and then Rust's declare them; files of an earlier protocol only when `admitted` names it, their cases
     flagged. Every file's declarations are checked before any round is priced: a backend's processes declare the same
-    cases at the same indices and anchor (`MixedCases`, `CaseSets`); under `Coverage.OBSERVED` the backends do too. A
+    cases at the same indices (`MixedCases`, `CaseSets`), and every file one anchor charge (`MixedCases` at index 0);
+    under `Coverage.OBSERVED` the backends declare the same cases at the same indices too. A
     name is one case in a backend (else `DuplicateName`), and a case two backends time must be named alike (its group
     and charge, else `MixedBackends`). Each case must be timed by exactly the backends `coverage` requires but those that
     exclude it (`excluded`, (name, backend) pairs, else `OneSided`). In a `Coverage.DECLARED` group, each backend with a
@@ -1270,6 +1296,11 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
             if len(identities) != 1:
                 raise MixedCases(int(idx), frozenset(identities))
         declared[b] = {idx: identity(fs[0][1].meta[idx]) for idx in sorted(fs[0][1].meta, key=int)}
+    # each backend's gas is its ratios times its anchor's charge: the backends joined declare one anchor charge, or the
+    # higher of their gas compares unlike units
+    anchors = {raw.anchor for fs in files.values() for _, raw in fs}
+    if len(anchors) > 1:
+        raise MixedCases(0, frozenset(('anchor', a) for a in anchors))
     match coverage:
         case Coverage.OBSERVED:
             # one cases file: the backends with files declare the same cases at the same indices
@@ -1948,6 +1979,21 @@ def selftest():
             assert error == CaseSets(frozenset({frozenset({'2'}), frozenset({'02'})})), repr(error)
         else:
             raise AssertionError('expected an index written otherwise')
+        # the backends joined declare one anchor charge, from one cases file or two
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b'])
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'])
+        with open(f'{group}/rust/rust-1.tsv') as f:
+            doubled = f.read().replace('# anchor 6000;', '# anchor 12000;')
+        with open(f'{group}/rust/rust-1.tsv', 'w') as f:
+            f.write(doubled)
+        assert (load(f'{group}/jvm/jvm-1.tsv').anchor, load(f'{group}/rust/rust-1.tsv').anchor) == (6000, 12000)
+        for coverage in Coverage:
+            try:
+                joined(dirs, (), frozenset(), coverage)
+            except MixedCases as error:
+                assert error == MixedCases(0, frozenset({('anchor', 6000), ('anchor', 12000)})), repr(error)
+            else:
+                raise AssertionError(f'{coverage}: expected mixed anchors')
         timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
         listing(jvm, ['a', 'b', one_sided])
         timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'], charge=6001)
@@ -1961,6 +2007,23 @@ def selftest():
         else:
             raise AssertionError('expected a missing backend')
         assert list(joined(dirs, (), excluded)[2]) == ['a', 'b', one_sided]
+        # one backend run alone (`--group --only-jvm`): its directory alone, held to its cases file all the same, where
+        # a directory of its files read as it is (observed) takes a process that dropped a case
+        alone, alone_excluded = group_dirs(group, frozenset({jvm}))
+        assert (alone, alone_excluded) == ({jvm: f'{group}/jvm'}, frozenset()), (alone, alone_excluded)
+        assert group_dirs(group, frozenset({rust})) == ({rust: f'{group}/rust'}, frozenset({(one_sided, rust)}))
+        assert list(joined(alone, (), alone_excluded, Coverage.DECLARED)[2]) == ['a', 'b', one_sided]
+        for names, expected in ((['a', one_sided], CaseList(f'{group}/jvm', ('b',), ())),
+                                (['b', 'a', one_sided], CaseOrder(f'{group}/jvm', f'{group}/jvm/jvm-1.tsv', 0, 'a', 'b'))):
+            timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, names)
+            try:
+                joined(alone, (), alone_excluded, Coverage.DECLARED)
+            except (CaseList, CaseOrder) as error:
+                assert error == expected, repr(error)
+            else:
+                raise AssertionError(f'{names}: expected its cases file held')
+        assert list(joined(alone)[2]) == ['b', 'a', one_sided]
+        assert ALONE == {'--only-jvm': jvm, '--only-rust': rust}
         timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, [one_sided])
         listing(jvm, [one_sided])
         os.remove(f'{group}/rust/cases.tsv')
@@ -2149,6 +2212,9 @@ def selftest():
                               # and 2 of the 4 before's at or above theirs, within 1% of it
                               ('W\tsettled\t16384\t2048\t1.0\n', WarmUp(Settling.SETTLED, 16384, 2048, 1)),
                               ('W\tsettled\t16384\t411648\t202.0\n', WarmUp(Settling.SETTLED, 16384, 411648, 202)),
+                              # a window short of the cap before its last
+                              ('W\tcapped\t3072\t250000000000\t234374999.0\n',
+                               WarmUp(Settling.CAPPED, 3072, 250000000000, 234374999)),
                               ('W\tcapped\t122880\t120000000001\t181000.0\n',
                                WarmUp(Settling.CAPPED, 122880, WARM_UP_CAP + 1, 181000.0)),
                               ('W\tcapped\t1024\t120000000000\t181000.0\n',
@@ -2171,10 +2237,13 @@ def selftest():
                            ('W\tsettled\t16384\t411647\t202.0\n', WarmUpFault.TOO_FAST),
                            ('W\tsettled\t16384\t21000000000\t1.0000000000000001\n', WarmUpFault.FRACTIONAL_LEVEL),
                            # a cap after one window of 120 s probes: half its probes at or above the level
-                           ('W\tcapped\t1024\t120000000000\t234375001.0\n', WarmUpFault.TOO_FAST)):
+                           ('W\tcapped\t1024\t120000000000\t234375001.0\n', WarmUpFault.TOO_FAST),
+                           # 2 of its 3 windows' levels at or above its own: the first of those alone took 120 s
+                           ('W\tcapped\t3072\t250000000000\t234375000.0\n', WarmUpFault.LATE_CAP)):
             refused(body, ImpossibleWarmUp(path, 6, fault), head=no_w + row)
         assert [f.value for f in WarmUpFault] == ['partial-window', 'fractional-level', 'before-floor', 'after-cap',
-                                                  'before-cap', 'too-fast']
+                                                  'before-cap', 'too-fast', 'late-cap']
+        assert [warm_up_capped_before(w * WARM_UP_WINDOW, 3) for w in (1, 2, 3, 4, 16)] == [0, 0, 1536, 1536, 1536]
         assert [warm_up_floor_nanos(Settling.CAPPED, w * WARM_UP_WINDOW, 3) for w in (1, 2, 3, 4, 16)] == \
             [1536, 1536, 3072, 3072, 3072]
         # a settled level's windows before: ceil(100 * level / 101), exactly
@@ -2272,6 +2341,8 @@ def selftest():
 # the earlier protocols, admitted by name
 OPTIONS = {'--gross-1': Protocol.GROSS_1, '--gross-2': Protocol.GROSS_2, '--gross-3': Protocol.GROSS_3}
 GROUP = '--group'  # the directory is a partition group's (`group_dirs`), its backends joined (`Coverage.DECLARED`)
+# with --group, one backend's directory alone (the other ran no process), held to its cases file all the same
+ALONE = {f'--only-{b.value}': b for b in shapes.Backend}
 
 
 def admissions(args):
@@ -2285,14 +2356,16 @@ if __name__ == '__main__':
         selftest()
     else:
         # the leading options in any order: the protocols they admit, and whether the directory is a group's
-        leading = list(itertools.takewhile(lambda a: a in OPTIONS or a == GROUP, sys.argv[1:]))
+        leading = list(itertools.takewhile(lambda a: a in OPTIONS or a == GROUP or a in ALONE, sys.argv[1:]))
         admitted, _ = admissions([a for a in leading if a in OPTIONS])
         grouped, args = GROUP in leading, sys.argv[1 + len(leading):]
-        if not args or len(args) > 2:
-            sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--gross-3] [--group] <dir> [regex] | ratios.py --selftest')
+        alone = {ALONE[a] for a in leading if a in ALONE}
+        if not args or len(args) > 2 or len(alone) > 1 or (alone and not grouped):
+            sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--gross-3] [--group [--only-jvm | --only-rust]] <dir> '
+                     '[regex] | ratios.py --selftest')
         try:
             if grouped:
-                dirs, excluded = group_dirs(args[0])
+                dirs, excluded = group_dirs(args[0], frozenset(alone) or frozenset(shapes.Backend))
                 analysed = joined(dirs, admitted, excluded, Coverage.DECLARED)
             else:
                 analysed = analyse(args[0], admitted)

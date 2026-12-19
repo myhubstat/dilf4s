@@ -11,7 +11,9 @@ group's files, so both harnesses time the same cases; a file with none is not ru
 refused before the Rust build. `<out>/<group>/<backend>` holds the group's cases file, raw rounds and GC logs on that
 backend, and `<out>/groups` lists them as `<group>/<backend>`. `<out>/<group>/summary.tsv` is the group's table
 (`ratios.py --group`): both backends joined by name, a case both time named alike and priced at the higher, and the
-cases only one times exactly those `EXCLUDED` declares the other excludes. One JVM process given every case
+cases only one times exactly those `EXCLUDED` declares the other excludes; with a backend given no process, the other's
+alone (`--group --only-jvm` or `--only-rust`). Either way each backend's processes time every case its cases file
+lists, in its order. One JVM process given every case
 (`GasRatios check` or `measure` without a cases file, or with the whole export) prepares them all at once, about
 4.0 GiB live: at 4 GiB it collects continuously, so give it a capacity heap (8 GiB), or check one group's cases file as
 `job.sh` does. `dedup.sh` measures one large host-input shape per process so other maximum-size shapes do not occupy
@@ -169,7 +171,8 @@ windows (16,384 probes) and settles once the median of its last 4 windows' level
 before. The cap is checked as each window ends: a warm-up that has not settled in a window ending by 120 s is recorded
 as `capped`, so it overruns the cap by less than one window (about 1 s). `ratios.py` refuses a `W` row no harness can
 print (`ImpossibleWarmUp`: steps that are not whole windows, a level that is no whole nanosecond, a settling before the
-floor or after the cap, a cap before its time, or less time than the probes at or above its level took). A capped process is flagged, not refused: every one of its cases fails the `warm-up` condition, so none
+floor or after the cap, a cap before its time or after a window that had already reached it, or less time than the
+probes at or above its level took). A capped process is flagged, not refused: every one of its cases fails the `warm-up` condition, so none
 converges, but its rounds stay priced and readable. On the local
 JVM rounding run of `gross 3`, which had no warm-up, the probe stepped from 258 to 229 and then to 222 µs over the
 first four cases (about 5,500 probes, 15-20 s, when HotSpot compiled it at the speed it keeps), so every round of the

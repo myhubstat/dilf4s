@@ -76,18 +76,15 @@ for ((i = 1; i <= (jvms > rusts ? jvms : rusts); i++)); do
     esac
   done
 done
-# every group's table, then the status: a group ratios.py refuses (its reason on stderr) fails the run. With both
-# backends timed, the table joins them by name (ratios.py --group: each case timed by both but a backend that excludes
-# it, named alike, priced at the higher); with one, it is that backend's own
+# every group's table, then the status: a group ratios.py refuses (its reason on stderr) fails the run. Each backend's
+# files are held to its cases file (ratios.py --group: every case it lists timed, each process in its order). With both
+# backends timed, the table joins them by name (each case timed by both but a backend that excludes it, named alike,
+# priced at the higher); with one, it is that backend's alone (--only-<backend>)
 mapfile -t names < <(printf '%s\n' "${groups[@]%/*}" | uniq)
-if ((jvms == 0)); then only=rust; elif ((rusts == 0)); then only=jvm; else only=; fi
+if ((jvms == 0)); then alone=(--only-rust); elif ((rusts == 0)); then alone=(--only-jvm); else alone=(); fi
 analysed=0
 for n in "${names[@]}"; do
-  if [[ -z $only ]]; then
-    python3 tools/gas/ratios.py --group "$out/$n" > "$out/$n/summary.tsv" || analysed=1
-  else
-    python3 tools/gas/ratios.py "$out/$n/$only" > "$out/$n/summary.tsv" || analysed=1
-  fi
+  python3 tools/gas/ratios.py --group "${alone[@]}" "$out/$n" > "$out/$n/summary.tsv" || analysed=1
 done
 echo "calibration done: $out (${#names[@]} groups)"
 exit "$analysed"
