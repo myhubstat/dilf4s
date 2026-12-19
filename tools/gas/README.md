@@ -168,8 +168,8 @@ a round times them, and the steps are judged in windows of 1024 by their median 
 windows (16,384 probes) and settles once the median of its last 4 windows' levels is within 1% of the median of the 4
 before. The cap is checked as each window ends: a warm-up that has not settled in a window ending by 120 s is recorded
 as `capped`, so it overruns the cap by less than one window (about 1 s). `ratios.py` refuses a `W` row no harness can
-print (`ImpossibleWarmUp`: steps that are not whole windows, a settling before the floor or after the cap, a cap before
-its time). A capped process is flagged, not refused: every one of its cases fails the `warm-up` condition, so none
+print (`ImpossibleWarmUp`: steps that are not whole windows, a level that is no whole nanosecond, a settling before the
+floor or after the cap, a cap before its time, or less time than the probes at or above its level took). A capped process is flagged, not refused: every one of its cases fails the `warm-up` condition, so none
 converges, but its rounds stay priced and readable. On the local
 JVM rounding run of `gross 3`, which had no warm-up, the probe stepped from 258 to 229 and then to 222 µs over the
 first four cases (about 5,500 probes, 15-20 s, when HotSpot compiled it at the speed it keeps), so every round of the

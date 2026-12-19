@@ -34,7 +34,7 @@ file: the case's name and identity (a sha256 of its cases.tsv adjustment, progra
 keys on it, so a case edited between runs is never pooled with its earlier self), backend, heap, run, job, process
 and CPU model, its gas (ratio x anchor), charge and their ratio, its widest interval half-width and cross-check, its
 baseline, probe and collection shares, its accepted rounds, and each condition of ratios.py's convergence (`Condition`)
-it fails in that process. `gaps` reconciles every run against its plan: a planned job or process without a
+it fails in that process (a `fails <condition>` column each, 1 or 0; every column's name is its own). `gaps` reconciles every run against its plan: a planned job or process without a
 confirmed file, a complete file it does not confirm, or a capacity job without its check's recorded outcome, and why
 (`Gap`), is an error, and the command exits 1, unless an `--excuse <run>/<job>[/<process>]` covers it (a process by
 its file's stem, `jvm-2`; an unreadable directory naming no planned job by its name); an excuse that covers nothing is
@@ -47,6 +47,7 @@ usage: campaign.py [--gross-1] [--gross-2] [--gross-3] <directory of job directo
                      <run directory> <campaign.json> [<run directory> <campaign.json>]...
        | campaign.py --selftest
 """
+import csv
 import dataclasses
 import enum
 import hashlib
@@ -663,28 +664,30 @@ def planned_measures(planned):
 def read_jobs(root, planned, entries=None):
     """A run's job directories (its `entries`, else `run_entries`): the jobs each recorded by one directory, the
     refused directories (the job its job.json names, else, when that is refused, the directory's name; the refusal),
-    and the id of each job two or more directories record (none of them read)."""
+    and the id of each job two or more directories record, once per directory (none of them read past its job.json)."""
     found, unread = [], []
     for d in run_entries(root) if entries is None else entries:
         if os.path.isdir(d):
             # a directory whose job.json is refused is known only by its name
             try:
-                r = recorded(d, planned)
+                found.append((d, recorded(d, planned)))
             except CampaignError as error:
                 unread.append((os.path.basename(d), error))
-                continue
-            # once its job.json names the job, any later refusal, of a record or of its listing, is the job's
-            try:
-                j = job_records(d, r)
-                process_files(j)
-                found.append((r.id, j, None))
-            except CampaignError as error:
-                found.append((r.id, None, error))
-    # a job two directories record is duplicated whether or not each can be read: neither is read
-    duplicates = {i for i, _, _ in found if sum(k == i for k, _, _ in found) > 1}
-    unread += [(i, e) for i, _, e in found if e is not None and i not in duplicates]
-    return ([j for i, j, e in found if e is None and i not in duplicates], unread,
-            [i for i, _, _ in found if i in duplicates])
+    # a job two directories record is duplicated, whatever their other records hold: none of them is read further
+    ids = [r.id for _, r in found]
+    duplicated = [i for i in ids if ids.count(i) > 1]
+    jobs = []
+    for d, r in found:
+        if r.id in duplicated:
+            continue
+        # once its job.json names the job, any later refusal, of a record or of its listing, is the job's
+        try:
+            j = job_records(d, r)
+            process_files(j)
+            jobs.append(j)
+        except CampaignError as error:
+            unread.append((r.id, error))
+    return jobs, unread, duplicated
 
 
 def excluded_rows(jobs, planned):
@@ -886,7 +889,7 @@ class Identity(enum.Enum):
 
 DECISIONS = ['name', 'hash', 'backend', 'heap', 'run', 'job', 'process', 'cpu', 'pricing', 'protocol', 'gas', 'charged',
              'gas/charged', 'half', 'cross', 'baseline share', 'probe share', 'collection share', 'accepted', 'rounds',
-             'converged'] + [c.value for c in ratios.Condition]
+             'converged'] + [f'fails {c.value}' for c in ratios.Condition]
 
 
 def case_hash(line):
@@ -1153,7 +1156,7 @@ def selftest():
             assert confirm(j.path) == 0, 'a capped warm-up confirms'
         rows = process_rows('run', j, 'jvm-1', ratios.process(os.path.join(j.path, 'jvm-1.tsv')))
         assert [(r[10], r[20], dict(zip(DECISIONS[21:], r[21:]))) for r in rows] == [
-            ('12000.0', 'no', {c.value: int(c == ratios.Condition.WARM_UP) for c in ratios.Condition})], rows
+            ('12000.0', 'no', {f'fails {c.value}': int(c == ratios.Condition.WARM_UP) for c in ratios.Condition})], rows
         # a process file whose number is not written canonically is an alias, refused and never priced again
         j = job(write(os.path.join(root, 'alias'), extra={'jvm-01.tsv': good_text, 'jvm-001.tsv': good_text}))
         refused = {p: e for p in process_files(j) if (e := refusal(j, p)) is not None}
@@ -1423,8 +1426,18 @@ def selftest():
         status, sections = decided(runs)
         assert status == 1 and list(sections) == ['decisions', 'gaps', 'excluded', 'identities'], (status, sections)
         header, rows = sections['decisions']
-        assert header == DECISIONS and header[21:] == ['no-accepted', 'interval', 'cross', 'baseline', 'collections',
-                                                       'clean-above', 'clean-unverified', 'warm-up'], header
+        assert header == DECISIONS and header[21:] == [
+            'fails no-accepted', 'fails interval', 'fails cross', 'fails baseline', 'fails collections',
+            'fails clean-above', 'fails clean-unverified', 'fails warm-up'], header
+        # every column is its own: read by its name, a cross-check reads back as the measurement, never its condition
+        assert len(set(DECISIONS)) == len(DECISIONS), DECISIONS
+        # (a converged row's cross-check, nonzero and within 5%, beside its zero flag)
+        assert header[13:15] == ['half', 'cross'] and rows[0][20] == 'yes', (header, rows[0])
+        within = rows[0][:14] + ['0.012'] + rows[0][15:]
+        read_back = next(csv.DictReader(io.StringIO('\t'.join(header) + '\n' + '\t'.join(within) + '\n'),
+                                        delimiter='\t'))
+        assert (read_back['cross'], read_back['fails cross'], read_back['half'], read_back['fails interval']) == \
+            ('0.012', '0', rows[0][13], '0'), read_back
         # each case identified by its line's adjustment, program, baseline, data and work, so the case run-b edited is
         # another case under the same name
         unedited = hashlib.sha256(b'[0,"p","b","null","evaluate"]').hexdigest()
@@ -1560,8 +1573,19 @@ def selftest():
         assert summary == ['job\tmissing', f'{j2["id"]}\tno artifact', f'{cap["id"]}\tno artifact',
                            f'{j1["id"]}\tUnreadableRecord(job=renamed-later, record=status.tsv)'], summary
         run_job('run-g', j1, (1, 2))
-        jobs_g, g_unread, g_duplicated = read_jobs(os.path.join(root, 'run-g'), g_planned)
+        # its twins' job.json alone is read: their other records are never opened
+        reads, real_read = [], read
+
+        def counted(job_dir, name):
+            reads.append((os.path.basename(job_dir), name))
+            return real_read(job_dir, name)
+        globals()['read'] = counted
+        try:
+            jobs_g, g_unread, g_duplicated = read_jobs(os.path.join(root, 'run-g'), g_planned)
+        finally:
+            globals()['read'] = real_read
         assert (jobs_g, g_unread, g_duplicated) == ([], [], [j1['id'], j1['id']]), (jobs_g, g_unread, g_duplicated)
+        assert sorted(reads) == [(f'gas-{j1["id"]}', 'job.json'), ('renamed-later', 'job.json')], reads
         _, g_sections = decided([(os.path.join(root, 'run-g'), campaign_path)])
         assert [g[:4] for g in g_sections['gaps'][1]] == [['run-g', j1['id'], '-', 'duplicate-job'],
                                                           ['run-g', j2['id'], '-', 'missing-job'],
