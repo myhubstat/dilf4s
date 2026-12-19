@@ -79,13 +79,22 @@ object UncountedCasesSuite extends SimpleIOSuite {
     if (r.signum < 0) q - 1 else q
   }
 
-  /** A rounding of the data's rational `a0`, by its numerator and denominator. */
-  private def rounded(f: (BigInt, BigInt) => BigInt): Value = data =>
-    field(data, "a0").collect { case CRational(r) => integer(f(r.numerator, r.denominator)) }
+  /** The rounding rows' numerator: the unstructured 4096-bit word of seed 21, made odd and prime to 5. */
+  private val numerator: BigInt = {
+    val odd = GasCases.word(4096, 21).setBit(0)
+    if (odd % 5 == 0) odd + 2 else odd
+  }
+
+  /** The rounding rows' denominators: each power of 5 and its width in bits. */
+  private val fives: List[(Int, Int)] = List((441, 1024), (882, 2048), (1763, 4094))
+
+  /** A rounding of the data's rational `a0`, which must be exactly `n/d`: none of any other operand. */
+  private def rounded(n: BigInt, d: BigInt, f: (BigInt, BigInt) => BigInt): Value = data =>
+    field(data, "a0").collect { case CRational(r) if r.numerator == n && r.denominator == d => integer(f(n, d)) }
 
   /**
    * Each rounding operation's group, its charges on a rational of a 4096-bit numerator over 1024, 2048 and 4094 bits
-   * (`UncountedCases.Fives`' order), and its value.
+   * ([[fives]]' order), and its value.
    */
   private val roundings: List[(String, List[Long], (BigInt, BigInt) => BigInt)] = List(
     ("floor", List(716L, 844L, 1092L), floor),
@@ -221,9 +230,9 @@ object UncountedCasesSuite extends SimpleIOSuite {
       ("2 keys sharing a 131000-character prefix, in reverse order, 256 times", 10752L, mapOf(2, 131000))
     ).map((n, charge, v) => (s"map expression: $n", "element", 0L, charge, v, one))
     val rounding = roundings.flatMap { (o, charges, f) =>
-      List((441, 1024), (882, 2048), (1763, 4094)).zip(charges).flatMap { case ((k, bits), charge) =>
-        List("+", "-").map(sign =>
-          (s"$o: ${sign}4096-bit numerator over 5^$k ($bits bits)", o, 21L, charge, rounded(f), reads(1))
+      fives.zip(charges).flatMap { case ((k, bits), charge) =>
+        List("+" -> numerator, "-" -> -numerator).map((sign, n) =>
+          (s"$o: ${sign}4096-bit numerator over 5^$k ($bits bits)", o, 21L, charge, rounded(n, BigInt(5).pow(k), f), reads(1))
         )
       }
     }
@@ -256,6 +265,12 @@ object UncountedCasesSuite extends SimpleIOSuite {
       (n, "varAccess", 0L, 15L * (70 + 4 + 11) * 1024, fill(1024, array(Vector.fill(16)(CInt(7)))), fill(1024, array(Vector(CInt(7)))))
     )
     paths ++ lookups ++ mapExpressions ++ rounding ++ products ++ trims ++ bindings
+  }
+
+  pureTest("the rounding rows' operands: one 4096-bit numerator, prime to 10, over 5^441, 5^882 and 5^1763") {
+    expect.same(4096, numerator.bitLength) and
+      expect.same((true, true), (numerator.testBit(0), numerator.mod(5) != 0)) and
+      expect.same(fives.map(_._2), fives.map((k, _) => BigInt(5).pow(k).bitLength))
   }
 
   /** A case as `check` shows it, with its baseline's outcome. */

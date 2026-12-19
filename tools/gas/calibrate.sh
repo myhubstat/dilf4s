@@ -2,17 +2,19 @@
 # The gas calibration as the schedule's prices are derived (docs/specs/jlvm.md section 7): every case of GasCases,
 # timed by both node harnesses in separate processes, one at a time, each pinned to one CPU. As the hosted campaign
 # does (tools/gas/job.sh), a process times one group of cases from its own cases file, so it holds that group's live
-# set alone: each `shape.py` suite, then `rest`, the export's cases no suite names (`shape.py --partition`). A case two
-# suites name is timed with each. Process i of every group runs before process i + 1 of any. The JVM runs in the
-# reference configuration (GasRatios.Reference), which GasRatios checks before it measures.
+# set alone: each `shape.py` suite, then `rest`, the export's cases no suite names (`shape.py --partition`), each
+# backend from the file a hosted job of that group on that backend times (a suite's cases but those shape.py's EXCLUDED
+# declares that backend cannot price). A case two suites name is timed with each. Process i of every group runs before
+# process i + 1 of any. The JVM runs in the reference configuration (GasRatios.Reference), which GasRatios checks before
+# it measures.
 #
 # usage: tools/gas/calibrate.sh <out dir> [jvm processes (10)] [rust processes (3)] [rounds (101)] [substrings]
 #   CPU=<n> picks the CPU (default 0); run it on a quiet machine. The out dir must not exist, and one run claims it, so
 #   no other run's files are priced. A filter (`|`-separated substrings) times only the cases whose names contain one:
 #   each group's cases file holds only those, so both harnesses time the same cases, and a group with none is not run;
 #   a filter no case meets is refused (shape.py's NoMatchingCases) before the Rust build. Each group's cases
-#   file, raw rounds, GC logs and table (tools/gas/ratios.py's summary.tsv) are in <out dir>/<group>; <out dir>/groups
-#   lists the groups.
+#   file, raw rounds, GC logs and table (tools/gas/ratios.py's summary.tsv) on each backend are in
+#   <out dir>/<group>/<backend>; <out dir>/groups lists them as <group>/<backend>.
 set -euo pipefail
 
 out=${1:?usage: tools/gas/calibrate.sh <out dir> [jvm processes] [rust processes] [rounds] [filter]}
@@ -34,18 +36,29 @@ python3 tools/gas/shape.py --partition "$out/cases.tsv" "$out" "$filter" > "$out
 mapfile -t groups < "$out/groups"
 (cd lang/rust/native && cargo build --release -p dilf4s-jlvm --example gas_ratios)
 
+# each line is <group>/<backend>, a closed set shape.py wrote: any other backend stops the run before anything is timed
+for g in "${groups[@]}"; do
+  case "${g##*/}" in
+    jvm|rust) ;;
+    *) echo "calibrate.sh: unknown backend in $g" >&2; exit 2 ;;
+  esac
+done
 for ((i = 1; i <= (jvms > rusts ? jvms : rusts); i++)); do
   for g in "${groups[@]}"; do
-    if ((i <= jvms)); then
-      taskset -c "$cpu" java "${reference[@]}" "-Xlog:gc:file=$out/$g/jvm-$i.gc" -cp "$(cat "$out/classpath")" \
-        xyz.kd5ujc.benchmarks.GasRatios measure "$rounds" '' "$out/$g/cases.tsv" > "$out/$g/jvm-$i.tsv"
-      sleep 20
-    fi
-    if ((i <= rusts)); then
-      taskset -c "$cpu" lang/rust/native/target/release/examples/gas_ratios "$out/$g/cases.tsv" "$rounds" \
-        > "$out/$g/rust-$i.tsv"
-      sleep 20
-    fi
+    case "${g##*/}" in
+      jvm)
+        if ((i <= jvms)); then
+          taskset -c "$cpu" java "${reference[@]}" "-Xlog:gc:file=$out/$g/jvm-$i.gc" -cp "$(cat "$out/classpath")" \
+            xyz.kd5ujc.benchmarks.GasRatios measure "$rounds" '' "$out/$g/cases.tsv" > "$out/$g/jvm-$i.tsv"
+          sleep 20
+        fi ;;
+      rust)
+        if ((i <= rusts)); then
+          taskset -c "$cpu" lang/rust/native/target/release/examples/gas_ratios "$out/$g/cases.tsv" "$rounds" \
+            > "$out/$g/rust-$i.tsv"
+          sleep 20
+        fi ;;
+    esac
   done
 done
 # every group's table, then the status: a group ratios.py refuses (its reason on stderr) fails the run

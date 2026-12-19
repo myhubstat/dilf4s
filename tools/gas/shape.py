@@ -16,10 +16,11 @@ backend, the cases that backend's timing cannot price whatever its rounds (`Unme
 dwarfs the case's, or a net at or below zero). A job's cases file leaves them out, so they are never timed, and
 `campaign.py` lists each with its reason wherever it accounts for the suite's cases.
 
-`--partition` writes the whole export a group at a time, for `calibrate.sh`: each suite's cases file, every case of
-the suite, then `rest`'s, each in `<out dir>/<group>/cases.tsv`, and prints the groups, one a line. With a filter,
-`|`-separated substrings (the Rust harness's), each group's file holds only the cases whose names contain one, and a
-group with none is left out; a filter no case's name meets is refused (`NoMatchingCases`).
+`--partition` writes the whole export a group at a time on each backend, for `calibrate.sh`: each suite's cases file,
+then `rest`'s, on the JVM and on Rust, each the file that group's hosted job on that backend times, in
+`<out dir>/<group>/<backend>/cases.tsv`, and prints them as `<group>/<backend>`, one a line. With a filter,
+`|`-separated substrings (the Rust harness's), each file holds only the cases whose names contain one, and one with
+none is left out; a filter no case's name meets is refused (`NoMatchingCases`).
 
 usage: shape.py <all cases> <out cases> <shape> <backend> | shape.py --outcomes <shape> <backend> |
   shape.py --verify <all cases> | shape.py --partition <all cases> <out dir> [substrings] | shape.py --selftest
@@ -545,15 +546,27 @@ EXCLUDED = {
 # description, outcome)`: `verify` holds an export to exactly these and the suites' cases. Those whose value is false
 # print false: a negation of a truthy value, a comparison or search that does not hold, a pairing check whose product is
 # not one and a Poseidon Merkle proof of arbitrary siblings
+OK, FALSE = Outcome.OK, Outcome.FALSE
 INTEGER_WIDTHS = (64, 4000)
 RATIONAL_WIDTHS = (256, 1000, 2000)
-# `GasCases.maps`: a map of 2^20 keys updated and read by its last key, then maps of `keys` keys sharing a
-# `prefix`-character prefix, each by its first, last and absent keys; `GasCases.lookups`: reads of a key of such maps
+# each operation's outcome on a value of size 1 and 8000 (`!` of a truthy value is false)
+UNARY = (('!', FALSE), ('!!', OK), ('typeof', OK), ('exists', OK))
+# each integer operation's outcome on two different integers of each width
+INTEGER_OPS = (('+', OK), ('-', OK), ('/', OK), ('%', OK), ('min', OK), ('max', OK), ('<', FALSE), ('<=', FALSE),
+               ('>', OK), ('>=', OK), ('==', FALSE), ('!=', OK), ('===', FALSE), ('!==', OK))
+# each rational operation, the widths it has rows at and its outcome on them (`*` has no 2000-bit row of its own: it
+# is `products`')
+RATIONAL_OPS = (('+', RATIONAL_WIDTHS, OK), ('-', RATIONAL_WIDTHS, OK), ('*', (256, 1000), OK), ('/', RATIONAL_WIDTHS, OK),
+                ('%', RATIONAL_WIDTHS, OK), ('<', RATIONAL_WIDTHS, FALSE), ('min', RATIONAL_WIDTHS, OK),
+                ('max', RATIONAL_WIDTHS, OK))
+# `GasCases.maps`: a map of 2^20 keys updated and read by its last key (`has` of it is no row), then maps of `keys` keys
+# sharing a `prefix`-character prefix, each by its first, last and absent keys; `GasCases.lookups`: reads of a key of
+# such maps
+LARGEST_MAP_UPDATES = (('get', 'last'), ('set', 'absent'), ('set', 'last'), ('unset', 'last'))
 UPDATES = (('get', 'first'), ('get', 'last'), ('has', 'last'), ('set', 'absent'), ('set', 'last'), ('unset', 'last'))
 MAP_SHAPES = ((8, 1), (8000, 1), (8, 4096), (128, 4096), (1024, 4096), (8, 65536), (64, 65536))
 READ_SHAPES = ((8, 1), (8000, 1), (1048576, 1), (8, 4096), (1024, 4096), (64, 65536))
 HASHES = ('sha256', 'sha3_256', 'keccak256', 'blake2b256')
-FALSE = Outcome.FALSE
 
 
 def data_reads(keys, prefix):
@@ -566,14 +579,12 @@ def data_reads(keys, prefix):
     return static, ('var', f'a computed key, {where}'), missing, ('missing_some', f'one key, {where}')
 
 
-REST = (Expected(Case('node: map over 1000 elements, against 10', 'callbackRun', Work.EVALUATE), Outcome.OK),) + evaluated(
-    *((o, f'size {n}', *((FALSE,) if o == '!' else ())) for o in ('!', '!!', 'typeof', 'exists') for n in (1, 8000)),
+REST = (Expected(Case('node: map over 1000 elements, against 10', 'callbackRun', Work.EVALUATE), OK),) + evaluated(
+    *((o, f'size {n}', outcome) for o, outcome in UNARY for n in (1, 8000)),
     ('if', 'three conditions'), ('and', 'four values'), ('or', 'four values'), ('default', 'two values'),
-    *((o, f'{n}-bit integers', *((FALSE,) if o in ('<', '<=', '==', '===') else ()))
-      for o in ('+', '-', '/', '%', 'min', 'max', '<', '<=', '>', '>=', '==', '!=', '===', '!==') for n in INTEGER_WIDTHS),
+    *((o, f'{n}-bit integers', outcome) for o, outcome in INTEGER_OPS for n in INTEGER_WIDTHS),
     ('*', '64-bit integers'),
-    *((o, f'{n}-bit rationals', *((FALSE,) if o == '<' else ()))
-      for o in ('+', '-', '*', '/', '%', '<', 'min', 'max') for n in RATIONAL_WIDTHS if (o, n) != ('*', 2000)),
+    *((o, f'{n}-bit rationals', outcome) for o, widths, outcome in RATIONAL_OPS for n in widths),
     ('abs', 'a 256-bit rational'), ('abs', 'a 2000-bit rational'), *((o, 'a 256-bit rational') for o in (
         'round', 'round_half_up', 'floor', 'ceil')),
     *(('pow', p) for p in ('a 64-bit integer to the 2nd', 'a 64-bit integer to the 60th', 'a 64-bit integer to the -60th',
@@ -601,7 +612,7 @@ REST = (Expected(Case('node: map over 1000 elements, against 10', 'callbackRun',
         (4096, 1), (4096, 1024), (8, 1024))),
     ('merge', '4096 keys with a 1024-character prefix'), ('map', '4 elements, a literal body'),
     *((o, f'{n} elements, a literal body') for o in ('filter', 'all', 'some', 'none', 'find', 'reduce') for n in (4, 4000)),
-    *((o, f'1048576 keys, 1-character prefix, the {which}') for o, which in UPDATES[1:] if o != 'has'),
+    *((o, f'1048576 keys, 1-character prefix, the {which}') for o, which in LARGEST_MAP_UPDATES),
     *((o, f'{keys} keys, {prefix}-character prefix, the {which}') for keys, prefix in MAP_SHAPES for o, which in UPDATES),
     *(r for keys, prefix in READ_SHAPES for r in data_reads(keys, prefix)),
     ('hex', 'size 32'), ('hex', 'size 64000'), ('unhex', 'hex text of 32 bytes'), ('unhex', 'hex text of 32000 bytes'),
@@ -931,15 +942,14 @@ EVERY = Substrings(('',))
 
 
 def partition(all_cases, substrings=EVERY):
-    """The whole export a group at a time (a `Suite` or `Rest.REST`), each a cases file's lines: each suite's, every
-    case it names ([resolved]: both backends time one file, so none is `EXCLUDED`), then `rest`, the anchor, the
-    reference and every case no suite names, in `REST`'s order, as a hosted `rest` job's file holds them (`verify`
-    holds the export to exactly those). A case that two suites name is in both. Each group keeps only the cases
-    `substrings` takes, and a group with none is left out; when none is left, the filter is refused
-    (`NoMatchingCases`)."""
+    """The whole export a group at a time on each backend, each `((group, backend), lines)`: each suite (a `Suite`),
+    then `rest` (`Rest.REST`), each on the JVM and then on Rust, its lines the cases file that group's hosted job on that
+    backend times (`lines`: a suite's cases but those `EXCLUDED` there, and `REST`'s), so a local calibration times
+    exactly what a campaign does. A case that two suites name is in both. Each keeps only the cases `substrings` takes,
+    and one with none is left out; when none is left, the filter is refused (`NoMatchingCases`)."""
     verify(all_cases)
-    groups = [(s, resolved(all_cases, [e.case for e in SUITES[s]])) for s in Suite] + \
-        [(Rest.REST, resolved(all_cases, [e.case for e in REST]))]
+    shapes = [(s, Named(s)) for s in Suite] + [(Rest.REST, Remainder())]
+    groups = [((g, b), lines(all_cases, shape, b)) for g, shape in shapes for b in Backend]
     taken = [(g, ls[:2] + [line for line in ls[2:] if substrings.takes(line.split('\t', 1)[0])]) for g, ls in groups]
     kept = [(g, ls) for g, ls in taken if len(ls) > 2]
     if not kept:
@@ -995,20 +1005,41 @@ def selftest():
     export = [line(ANCHOR), line(REFERENCE), line(distinct[0])] + unnamed[:1] + [line(distinct[1])] + unnamed[1:] + \
         [line(c) for c in distinct[2:]]
     verify(export)
-    # the whole export a group at a time: every suite, every case of it, then the cases no suite names, in the
-    # export's order, each after the units
+    # the whole export a group at a time on each backend: every suite, then the cases no suite names, each on the JVM
+    # and then on Rust, each exactly the file a hosted job of that shape on that backend times
     groups = partition(export)
-    assert [g for g, _ in groups] == list(Suite) + [Rest.REST], [g for g, _ in groups]
-    assert groups[-1] == (Rest.REST, export[:2] + unnamed) and Rest.REST.value not in {s.value for s in Suite}
-    assert groups[:-1] == [(s, export[:2] + [line(e.case) for e in SUITES[s]]) for s in Suite]
-    assert {x for _, ls in groups for x in ls[2:]} == set(export[2:]) and all(ls[:2] == export[:2] for _, ls in groups)
-    # a filter keeps the cases whose names contain one of its parts, metacharacters literal, in each group holding one
+    assert [g for g, _ in groups] == [(g, b) for g in list(Suite) + [Rest.REST] for b in Backend], [g for g, _ in groups]
+    assert groups[-2:] == [((Rest.REST, b), export[:2] + unnamed) for b in Backend]
+    assert Rest.REST.value not in {s.value for s in Suite}
+    assert groups[:-2] == [((s, b), lines(export, Named(s), b)) for s in Suite for b in Backend]
+    assert groups[-2:] == [((Rest.REST, b), lines(export, Remainder(), b)) for b in Backend]
+    # every case once a backend, but those excluded there: the exclusions' groups differ by backend, no other does
+    for b in Backend:
+        held = {x for (_, on), ls in groups if on == b for x in ls[2:]}
+        assert held == set(export[2:]) - {line(e.case) for s in Suite for e, _ in Named(s).excluded(b)}, b
+    assert [g for (g, _), ls in groups if ls != dict(groups)[(g, Backend.JVM)]] == [Suite.LOOKUPS]
+    assert dict(groups)[(Suite.ROUNDING, Backend.JVM)] == export[:2] + [line(e.case) for e in SUITES[Suite.ROUNDING][4:]]
+    assert all(ls[:2] == export[:2] for _, ls in groups)
+    # a filter keeps the cases whose names contain one of its parts, metacharacters literal, in each file holding one
     pairs, sixty_four = 'map expression: 2 keys', 'pmt_verify: 64 siblings'
     filtered = partition(export, Substrings.parse(f'{sixty_four}|{pairs}'))
-    assert filtered == [(Suite.MAP_EXPRESSIONS, export[:2] + [line(e.case) for e in SUITES[Suite.MAP_EXPRESSIONS]
-                                                               if pairs in e.case.name]),
-                        (Rest.REST, export[:2] + [u for u in unnamed if sixty_four in u])], filtered
-    assert len(filtered[0][1]) == 4 and len(filtered[1][1]) == 3 and len(SUITES[Suite.MAP_EXPRESSIONS]) > 2
+    kept = export[:2] + [line(e.case) for e in SUITES[Suite.MAP_EXPRESSIONS] if pairs in e.case.name]
+    rested = export[:2] + [u for u in unnamed if sixty_four in u]
+    assert filtered == [((Suite.MAP_EXPRESSIONS, b), kept) for b in Backend] + \
+        [((Rest.REST, b), rested) for b in Backend], filtered
+    assert len(kept) == 4 and len(rested) == 3 and len(SUITES[Suite.MAP_EXPRESSIONS]) > 2
+    # a filter that only an excluded case meets on one backend leaves that backend's file out
+    one_key = 'get: 65,536 lookups of one key in 1048576 keys, 1-character prefix'
+    assert partition(export, Substrings.parse(one_key)) == [((Suite.LOOKUPS, Backend.JVM), export[:2] + [
+        line(e.case) for e in SUITES[Suite.LOOKUPS] if e.case.name == one_key])]
+    for text, parts in (('let: one binding', ('let: one binding',)),
+                        ('round_half_up: a 2000|floor: a 2000', ('round_half_up: a 2000', 'floor: a 2000'))):
+        try:
+            partition(export, Substrings.parse(text))
+        except ShapeError as error:
+            assert error == NoMatchingCases(Substrings(parts)), repr(error)
+        else:
+            raise AssertionError(f'{text}: expected NoMatchingCases, every case it meets being excluded')
     assert partition(export, Substrings.parse('')) == groups and partition(export, Substrings.parse('x|')) == groups
     for text, parts in (('no such case', ('no such case',)), (f'^{sixty_four}$|x y', (f'^{sixty_four}$', 'x y'))):
         try:
@@ -1375,11 +1406,12 @@ def main(args):
             return
         if len(args) in (3, 4) and args[0] == '--partition':
             groups = partition(read_lines(args[1]), Substrings.parse((args[3:] or [''])[0]))
-            for group, out in groups:
-                os.makedirs(os.path.join(args[2], group.value), exist_ok=True)
-                with open(os.path.join(args[2], group.value, 'cases.tsv'), 'w', encoding='utf-8', newline='') as f:
+            for (group, on), out in groups:
+                os.makedirs(os.path.join(args[2], group.value, on.value), exist_ok=True)
+                with open(os.path.join(args[2], group.value, on.value, 'cases.tsv'), 'w', encoding='utf-8',
+                          newline='') as f:
                     f.write(''.join(line + '\n' for line in out))
-            print(''.join(group.value + '\n' for group, _ in groups), end='')
+            print(''.join(f'{group.value}/{on.value}\n' for (group, on), _ in groups), end='')
             return
         if len(args) != 4:
             sys.exit(__doc__.split('usage: ')[1])

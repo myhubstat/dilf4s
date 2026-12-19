@@ -2,13 +2,14 @@
 
 `calibrate.sh` measures the standard corpus on Scala and Rust, a group of cases at a time as the hosted campaign does:
 it exports the cases, `shape.py --partition` writes each suite's cases file and one for `rest` (the cases no suite
-names), and every group runs in its own processes from its own file, so a JVM process holds one group's live set (the
-largest measured was about 1.6 GiB of the 4 GiB heap's 2.67 GiB old generation, `jlvm.md` section 7). Its output
-directory must not exist, and one run claims it, so no other run's files are priced. A filter (`|`-separated
-substrings, as the Rust harness reads them) keeps only the cases whose names contain one, in each group's file, so both
-harnesses time the same cases; a group with none is not run, and a filter no case meets is refused before the Rust
-build. `<out>/<group>` holds the group's cases file, raw rounds, GC logs and `ratios.py` table
-(`summary.tsv`), and `<out>/groups` lists the groups. One JVM process given every case (`GasRatios check` or `measure`
+names) on each backend, each exactly the file a hosted job of that group on that backend times (so the cases `EXCLUDED`
+there are not timed), and every group runs in its own processes from its own file, so a JVM process holds one group's
+live set (the largest measured was about 1.6 GiB of the 4 GiB heap's 2.67 GiB old generation, `jlvm.md` section 7).
+Its output directory must not exist, and one run claims it, so no other run's files are priced. A filter
+(`|`-separated substrings, as the Rust harness reads them) keeps only the cases whose names contain one, in each
+group's files, so both harnesses time the same cases; a file with none is not run, and a filter no case meets is
+refused before the Rust build. `<out>/<group>/<backend>` holds the group's cases file, raw rounds, GC logs and `ratios.py` table
+(`summary.tsv`) on that backend, and `<out>/groups` lists them as `<group>/<backend>`. One JVM process given every case (`GasRatios check` or `measure`
 without a cases file, or with the whole export) prepares them all at once, about 4.0 GiB live: at 4 GiB it collects
 continuously, so give it a capacity heap (8 GiB), or check one group's cases file as `job.sh` does. `dedup.sh` measures
 one large host-input shape per process so other maximum-size shapes do not occupy its heap. Run from any directory on a
@@ -119,7 +120,7 @@ round is accepted, and a tie would be a nonpositive cost), and on Rust the 65,53
 <backend>`) holds the suite's other cases, in order, so `ratios.py` never reads one and no round is dropped to price
 it. `campaign.py --confirm` lists each excluded case as excused with its reason, refuses a process file that holds
 one, and still fails on any other case without an accepted round; the summary lists them in its `excluded` table and
-never prices one. `calibrate.sh` still times whole suites, on both backends from one file.
+never prices one. `calibrate.sh` times the same files.
 
 A case's seventh field names the work it times (`GasCases.Work`): an evaluation (`evaluate`), or a node's work on an
 input or a result: a program's text parsed and compiled (`parse-program`), its canonical form decoded and compiled
@@ -233,8 +234,10 @@ ran, into the table a price is decided from: one row per case of every confirmed
 name and a sha256 of its adjustment, program, baseline, data and work, with its backend, heap, run, job, process and CPU
 model, gas, charge and their ratio, interval and cross-check, baseline, probe and collection shares, accepted rounds,
 and each condition of `ratios.py`'s convergence the process fails (`Condition`). Its `gaps` table reconciles every
-run against its plan: a planned job or process without a confirmed file is an error, and the command exits 1, unless
-`--excuse <run>/<job>[/<process>]` names it; an excuse that names nothing is refused.
+run against its plan: a planned job or process without a confirmed file, a complete file it does not confirm, or a
+capacity job without its check's outcome is an error, and the command exits 1, unless
+`--excuse <run>/<job>[/<process>]` names it; an excuse that names nothing is refused. `--confirm` likewise fails a job
+with a complete process file it did not plan.
 
 Hosted runners are shared virtual machines of varying CPU models, not a quiet machine. Their results hold only as
 ratios to the anchor measured in the same process, interleaved round by round, over many independent jobs.
