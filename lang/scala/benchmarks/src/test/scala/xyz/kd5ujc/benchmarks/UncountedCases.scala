@@ -21,8 +21,8 @@ import GasCases.{GasCase, op, pair, prefixed, prefixedMap, word}
  *   - map lookups with varying keys (`get`, `has`, and `var` of a computed path `[m, key]`) in maps of 2^16 and 2^20
  *     keys, beside one key looked up again and again;
  *   - map expressions (`element`): short keys, many keys and keys sharing a long prefix, written in order and shuffled;
- *   - rounding (`floor`, `ceil`, `round`, `round_half_up`) of a rational whose numerator is twice as wide as its
- *     denominator, of either sign;
+ *   - rounding (`floor`, `ceil`, `round`, `round_half_up`) of a rational whose 4096-bit numerator is divided by a
+ *     denominator of 1024, 2048 or 4094 bits, of either sign;
  *   - `*` of a wide integer and a rational: consecutive Jacobsthal numbers ([[IoCases.jacobsthal]]), the binary gcd's
  *     worst case, and consecutive Fibonacci numbers ([[IoCases.fibonacci]]), Euclid's, so whichever gcd a node runs
  *     meets its own; and an unstructured integer by `1/5^1763`;
@@ -265,16 +265,23 @@ object UncountedCases {
 
   // ---------------------------------------------------------------- arithmetic and text
 
+  /** The powers of 5 the rounding rows divide by: 1024, 2048 and 4094 bits, each within the 4096-bit bound on a part. */
+  private val Fives: List[Int] = List(441, 882, 1763)
+
   /**
-   * Each rounding of `±n/5^882`, `n` an unstructured 4096-bit number: a quotient of 2048 bits, which a division takes
-   * quadratic time over, against a charge linear in the operand.
+   * Each rounding of `±n/5^k`, `n` an unstructured 4096-bit number, over each power of [[Fives]]: quotients of about
+   * 3072, 2048 and 2 bits. A division's time grows with the quotient's width and the denominator's, against a charge
+   * linear in the operand's weight; with the numerator fixed, the three widths tell one from the other. The rational
+   * is the data's, so the baseline only reads it.
    */
   private val rounding: List[GasCase] = {
-    val (n, fives) = (coprimeTo10(word(4096, 21)), BigInt(5).pow(882))
+    val n = coprimeTo10(word(4096, 21))
     for {
       o            <- List(Op.Floor, Op.Ceil, Op.Round, Op.RoundHalfUp)
+      k            <- Fives
+      fives         = BigInt(5).pow(k)
       (sign, part) <- List("+" -> n, "-" -> -n)
-    } yield op(s"${sign}4096-bit numerator over 5^882 (2048 bits)", o, rat(part, fives))
+    } yield op(s"${sign}4096-bit numerator over 5^$k (${fives.bitLength} bits)", o, rat(part, fives))
   }
 
   /**

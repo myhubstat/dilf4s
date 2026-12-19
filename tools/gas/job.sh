@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# One calibration job: one shape (a token, shape.py: a deduplication input or a suite of named cases), one backend, on
-# one machine, from a bundle (bundle.sh). It records the machine (environment.txt, cpu-model, libc), checks the shape's
+# One calibration job: one shape (a token, shape.py: a deduplication input, a suite of named cases or `rest`, the cases
+# no suite names), one backend, on one machine, from a bundle (bundle.sh). It records the machine (environment.txt, cpu-model, libc), checks the shape's
 # exact outcomes, and then either measures `processes` processes (measure) or stops there (capacity: whether the JVM
 # evaluates the shape in its heap at all). Each command's exit
 # status and wall time go to status.tsv, the pinned CPU's /proc/stat line before and after each process to stat.tsv,
 # and the JVM's collections to *.gc. A process that fails or times out keeps its output as *.incomplete: it is evidence,
 # never a timing. A check that exits nonzero or lacks its exact rows (status.tsv `check-exact` 1) measures nothing, and
 # fails a measuring job (a capacity job records it as its result); so do no completed process, a refused analysis and
-# a failed `campaign.py --confirm`. cases.tsv is the cases file, and expected-outcomes the outcome the check must print
-# for each of its lines (`shape.py --outcomes`), which the check's rows are held to. ratios.py's table of the complete
+# a failed `campaign.py --confirm`. cases.tsv is the cases file, the shape's cases this backend times (a suite's but
+# those shape.py's EXCLUDED declares it cannot price), and expected-outcomes the outcome the check must print for each
+# of its lines (`shape.py --outcomes`), which the check's rows are held to. ratios.py's table of the complete
 # processes is summary.tsv; `outcome` is a line for people, which no tool reads.
 #
 # usage: tools/gas/job.sh <bundle> <out> <measure|capacity> <jvm|rust> <shape> <rounds> <processes> <heap GiB>
@@ -85,8 +86,8 @@ run() {
   return "$status"
 }
 
-python3 "$here/shape.py" "$bundle/all-cases.tsv" "$out/cases.tsv" "$shape"
-python3 "$here/shape.py" --outcomes "$shape" > "$out/expected-outcomes"
+python3 "$here/shape.py" "$bundle/all-cases.tsv" "$out/cases.tsv" "$shape" "$backend"
+python3 "$here/shape.py" --outcomes "$shape" "$backend" > "$out/expected-outcomes"
 
 # the check asserts the exact dedup outcome (first occurrences for unique, true for intersect) and that every other work
 # completes, and prints one row per case: its exact name, in order, a whole-number charge and the outcome its shape

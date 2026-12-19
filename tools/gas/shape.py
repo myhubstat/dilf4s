@@ -6,22 +6,35 @@ A shape is written as a token. `dedup:<kind>:<count>:<order>:<op>` is one unique
 is a compact recipe both harnesses generate (`DedupInputs`): the baseline is one `a0` lookup, and `repeated` unique
 looks up `a2` (its exact first occurrences) instead. `suite:<name>` is a fixed list of named cases of the export
 (`SUITES`), each by its exact name, timed one after another in each process, in that order: every name must occur in
-the export exactly once. Each case names the outcome its job's check must print for it (`--outcomes`, one line per line
-of the cases file): `ok`, or `false` for a case whose answer is false by design (a comparison with a near-copy).
+the export exactly once. `rest` is the export's cases no suite names (`REST`, each by its exact name; the export must
+hold exactly these besides the suites' and the units). Each case names the outcome its job's check must print for it
+(`--outcomes`, one line per line of the cases file): `ok`, or `false` for a case whose answer is false by design (a
+comparison with a near-copy, a pairing check of points that do not pair).
 
-`--partition` writes the whole export a group at a time, for `calibrate.sh`: each suite's cases file, then `rest`'s,
-the export's cases no suite names, each in `<out dir>/<group>/cases.tsv`, and prints the groups, one a line. With a
-filter, `|`-separated substrings (the Rust harness's), each group's file holds only the cases whose names contain one,
-and a group with none is left out; a filter no case's name meets is refused (`NoMatchingCases`).
+A job times its shape on one backend, which may not time every case of a suite: `EXCLUDED` declares, per suite and
+backend, the cases that backend's timing cannot price whatever its rounds (`Unmeasurable`: a baseline whose work
+dwarfs the case's, or a net at or below zero). A job's cases file leaves them out, so they are never timed, and
+`campaign.py` lists each with its reason wherever it accounts for the suite's cases.
 
-usage: shape.py <all cases> <out cases> <shape> | shape.py --outcomes <shape> | shape.py --verify <all cases> |
-  shape.py --partition <all cases> <out dir> [substrings] | shape.py --selftest
+`--partition` writes the whole export a group at a time, for `calibrate.sh`: each suite's cases file, every case of
+the suite, then `rest`'s, each in `<out dir>/<group>/cases.tsv`, and prints the groups, one a line. With a filter,
+`|`-separated substrings (the Rust harness's), each group's file holds only the cases whose names contain one, and a
+group with none is left out; a filter no case's name meets is refused (`NoMatchingCases`).
+
+usage: shape.py <all cases> <out cases> <shape> <backend> | shape.py --outcomes <shape> <backend> |
+  shape.py --verify <all cases> | shape.py --partition <all cases> <out dir> [substrings] | shape.py --selftest
 """
 import enum
 import json
 import os
 import sys
 from dataclasses import dataclass
+
+
+class Backend(enum.Enum):
+    """A node harness a job times its shape with."""
+    JVM = 'jvm'
+    RUST = 'rust'
 
 
 class Kind(enum.Enum):
@@ -246,6 +259,8 @@ MAP_EXPRESSIONS = ((2, 1, 'in reverse order', 4096), (64, 1, 'in a shuffled orde
                    (60, 4096, 'in a shuffled order', 256), (60, 4096, 'in order', 256),
                    (7, 32768, 'in reverse order', 256), (2, 131000, 'in reverse order', 256))
 ROUNDINGS = ('floor', 'ceil', 'round', 'round_half_up')
+# the denominators a 4096-bit numerator is rounded over: powers of 5, by exponent and width in bits
+FIVES = ((441, 1024), (882, 2048), (1763, 4094))
 # consecutive integers whose gcd takes a gcd's most steps: the binary gcd's (Jacobsthal) and Euclid's (Fibonacci)
 CONSECUTIVE = ('Jacobsthal', 'Fibonacci')
 CONSECUTIVE_BITS = (1024, 2048, 4095)
@@ -477,9 +492,11 @@ SUITES = {
     Suite.MAP_EXPRESSIONS: ok((Case('node: 1000 literals in an array, against 10', 'literal', Work.EVALUATE),
                                Case('node: if with 100 untaken branches, against 1', 'element', Work.EVALUATE),
                                *(Case(map_expression(*e), 'element', Work.EVALUATE) for e in MAP_EXPRESSIONS))),
-    # rounding a numerator twice as wide as its denominator, of either sign, after the balanced 2000-bit rows
+    # rounding a 4096-bit numerator over a 1024-, 2048- or 4094-bit denominator, of either sign, after the balanced
+    # 2000-bit rows (whose baseline divides: `EXCLUDED`)
     Suite.ROUNDING: evaluated(*((o, 'a 2000-bit rational') for o in ROUNDINGS),
-                              *((o, f'{sign}4096-bit numerator over 5^882 (2048 bits)') for o in ROUNDINGS for sign in '+-')),
+                              *((o, f'{sign}4096-bit numerator over 5^{k} ({bits} bits)')
+                                for o in ROUNDINGS for k, bits in FIVES for sign in '+-')),
     # `*` of a wide integer and a reciprocal, after the 2000-bit products
     Suite.PRODUCTS: evaluated(('*', '2000-bit integers'), ('*', '2000-bit rationals'),
                               *(('*', f'a {bits}-bit {kind} integer by 1 over the {kind} below it')
@@ -498,6 +515,109 @@ SUITES = {
 # `layout-proofs` those committing level-built trees, `payload` those committing a long text; between them every such
 # case of the export (`verify`)
 PROOF_SUITES = (Suite.PROOFS, Suite.LAYOUT_PROOFS, Suite.PAYLOAD)
+
+
+class Unmeasurable(enum.Enum):
+    """Why a backend's timing cannot price a case of a suite, whatever its rounds, and so what it would meet: the
+    protocol's tests, not the case's work, decide each round (`ratios.py`)."""
+    # its baseline's work is many times its own (a baseline that divides two 2000-bit parts around a rounding of a few
+    # microseconds: 18 to 78 times the net), so a round's baselines never agree within 5% of the net, and no round is
+    # accepted; one accepted by chance prices noise
+    DOMINANT_BASELINE = 'dominant-baseline'
+    # its baseline costs at least what its program does, so its net is at or below zero: no round is accepted, and one
+    # whose baselines happened to tie would refuse the whole process (`NonpositiveCost`)
+    NONPOSITIVE_NET = 'nonpositive-net'
+
+
+# the cases of a suite a backend's job does not time (`Named.expected`), by suite and backend, each with why: the four
+# balanced 2000-bit roundings (whose baseline divides) and the single `let` (whose baseline reads more than its program)
+# on both, and on Rust the 65,536 lookups of one key, whose baseline (building `[m, key]`) costs Rust more than the hot
+# lookup: the JVM prices it. Exactly these (`selftest`)
+EXCLUDED = {
+    **{(Suite.ROUNDING, b): {f'{o}: a 2000-bit rational': Unmeasurable.DOMINANT_BASELINE for o in ROUNDINGS}
+       for b in Backend},
+    **{(Suite.BINDINGS, b): {'let: one binding': Unmeasurable.NONPOSITIVE_NET} for b in Backend},
+    (Suite.LOOKUPS, Backend.RUST): {
+        f'get: 65,536 lookups of one key in {LOOKUP_MAPS[-1]} keys, 1-character prefix': Unmeasurable.NONPOSITIVE_NET},
+}
+
+# the export's cases no suite names (`rest`), in its order (`GasCases`), each `(group, description)` or `(group,
+# description, outcome)`: `verify` holds an export to exactly these and the suites' cases. Those whose value is false
+# print false: a negation of a truthy value, a comparison or search that does not hold, a pairing check whose product is
+# not one and a Poseidon Merkle proof of arbitrary siblings
+INTEGER_WIDTHS = (64, 4000)
+RATIONAL_WIDTHS = (256, 1000, 2000)
+# `GasCases.maps`: a map of 2^20 keys updated and read by its last key, then maps of `keys` keys sharing a
+# `prefix`-character prefix, each by its first, last and absent keys; `GasCases.lookups`: reads of a key of such maps
+UPDATES = (('get', 'first'), ('get', 'last'), ('has', 'last'), ('set', 'absent'), ('set', 'last'), ('unset', 'last'))
+MAP_SHAPES = ((8, 1), (8000, 1), (8, 4096), (128, 4096), (1024, 4096), (8, 65536), (64, 65536))
+READ_SHAPES = ((8, 1), (8000, 1), (1048576, 1), (8, 4096), (1024, 4096), (64, 65536))
+HASHES = ('sha256', 'sha3_256', 'keccak256', 'blake2b256')
+FALSE = Outcome.FALSE
+
+
+def data_reads(keys, prefix):
+    """`GasCases.lookups`' rows over a map of `keys` keys sharing a `prefix`-character prefix: a static path and
+    `missing`, and below 8001 keys also a computed path and `missing_some`."""
+    where = f'{keys} keys, {prefix}-character prefix'
+    static, missing = ('var', f'a static key, {where}'), ('missing', f'one key, {where}')
+    if keys > 8000:
+        return static, missing
+    return static, ('var', f'a computed key, {where}'), missing, ('missing_some', f'one key, {where}')
+
+
+REST = (Expected(Case('node: map over 1000 elements, against 10', 'callbackRun', Work.EVALUATE), Outcome.OK),) + evaluated(
+    *((o, f'size {n}', *((FALSE,) if o == '!' else ())) for o in ('!', '!!', 'typeof', 'exists') for n in (1, 8000)),
+    ('if', 'three conditions'), ('and', 'four values'), ('or', 'four values'), ('default', 'two values'),
+    *((o, f'{n}-bit integers', *((FALSE,) if o in ('<', '<=', '==', '===') else ()))
+      for o in ('+', '-', '/', '%', 'min', 'max', '<', '<=', '>', '>=', '==', '!=', '===', '!==') for n in INTEGER_WIDTHS),
+    ('*', '64-bit integers'),
+    *((o, f'{n}-bit rationals', *((FALSE,) if o == '<' else ()))
+      for o in ('+', '-', '*', '/', '%', '<', 'min', 'max') for n in RATIONAL_WIDTHS if (o, n) != ('*', 2000)),
+    ('abs', 'a 256-bit rational'), ('abs', 'a 2000-bit rational'), *((o, 'a 256-bit rational') for o in (
+        'round', 'round_half_up', 'floor', 'ceil')),
+    *(('pow', p) for p in ('a 64-bit integer to the 2nd', 'a 64-bit integer to the 60th', 'a 64-bit integer to the -60th',
+                           '3 to the 999th', 'a 4-bit integer to the 999th', '1.5 to the 999th',
+                           'a 4-bit rational to the -999th')),
+    ('==', 'equal 64,000-character texts'), ('===', 'equal 64,000-character texts'),
+    ('<', 'equal 64,000-character texts', FALSE),
+    *(('+', f'a spread of {w}') for w in ('10,000 ones', '10,000 64-bit integers', '1000 1000-bit rationals',
+                                          '5000 ones, 5000 halves')),
+    ('*', 'a spread of 10,000 ones'),
+    *((o, f'a spread of {w}') for o in ('min', 'max') for w in ('10,000 64-bit integers', '5000 ones, 5000 halves')),
+    *((o, 'a spread of 10,000 empty arrays') for o in ('cat', 'merge', 'exists', 'typeof')),
+    *((o, f'size {n}') for o in ('length', 'lower', 'upper') for n in (16, 64000)), ('trim', 'size 16'),
+    *((o, f'size {n}') for o in ('substr', 'startsWith', 'endsWith', 'split') for n in (16, 64000)),
+    ('in', 'substring, size 16', FALSE), ('in', "substring, a ^32000 b in a^64000 (KMP's worst)", FALSE),
+    ('in', 'bytes, a 32,000-byte needle in 64,000', FALSE), ('in', 'array membership, 4', FALSE),
+    ('cat', '4 texts'), ('cat', '4000 texts'), ('cat', '2 texts of 32,000'), ('join', '4 texts'), ('join', '8000 texts'),
+    ('cat', '4 64-bit integers'), ('cat', '200 4000-bit integers'),
+    *((o, f'20 {w}') for w in ('64-bit integers', '4000-bit integers', '× 1/2^4000', '× 1/5^1700') for o in ('cat', 'join')),
+    ('unique', 'size 4'), *((o, f'size {n}') for o in ('reverse', 'count', 'keys', 'values', 'entries') for n in (4, 8000)),
+    ('merge', 'size 4, twice'), ('merge', 'size 4000, twice'), ('intersect', 'size 4, twice'),
+    ('merge', 'maps of 4, twice'), ('merge', 'maps of 8000, twice'), ('slice', 'size 4'), ('slice', 'size 8000'),
+    ('flatten', '2 of 4'), ('flatten', '2000 of 4'),
+    *((o, f'{n} texts with a {p}-character prefix') for o in ('unique', 'intersect') for n, p in (
+        (4096, 1), (4096, 1024), (8, 1024))),
+    ('merge', '4096 keys with a 1024-character prefix'), ('map', '4 elements, a literal body'),
+    *((o, f'{n} elements, a literal body') for o in ('filter', 'all', 'some', 'none', 'find', 'reduce') for n in (4, 4000)),
+    *((o, f'1048576 keys, 1-character prefix, the {which}') for o, which in UPDATES[1:] if o != 'has'),
+    *((o, f'{keys} keys, {prefix}-character prefix, the {which}') for keys, prefix in MAP_SHAPES for o, which in UPDATES),
+    *(r for keys, prefix in READ_SHAPES for r in data_reads(keys, prefix)),
+    ('hex', 'size 32'), ('hex', 'size 64000'), ('unhex', 'hex text of 32 bytes'), ('unhex', 'hex text of 32000 bytes'),
+    ('hex_to_int', 'hex text of 8 bytes'), ('hex_to_int', 'hex text of 512 bytes'), ('bytes_to_int', 'size 8'),
+    ('bytes_to_int', 'size 512'), ('int_to_bytes', '64 bits to 8 bytes'), ('int_to_bytes', '4000 bits to 512 bytes'),
+    *((h, f'size {n}') for h in HASHES for n in (32, 64000)),
+    *((o, f'{n}-byte message') for n in (18, 64000) for o in ('secp256k1_verify', 'bls_verify')),
+    ('bip340_verify', '32-byte message'), ('ecrecover', 'recovers a key'),
+    *(('bls_aggregate_verify', f'{k} keys, {n}-byte message') for k, n in ((1, 18), (8, 18), (64, 18), (8, 64000))),
+    *(('ecvrf_verify', f'valid, {w}') for w in ('counter 0', '64,000-byte alpha', '12 counters fail first',
+                                                '64,000-byte alpha, 10 counters fail first')),
+    *(('sigma_verify', w) for w in ('dlog', 'dhtuple', 'and of 8 dlogs', '4 of 8 dlogs')),
+    ('schnorr_verify', '18-byte message'), ('schnorr_verify', '64,000-byte message'), ('groth16_verify', 'SP1 proof'),
+    ('bn254_add', 'two points'), ('bn254_mul', 'a point and a scalar'), ('bn254_mul', 'G1 times a 250-bit scalar'),
+    *(('bn254_pairing', f'{n} pairs', FALSE) for n in (1, 2, 8, 64)), *(('poseidon', f'{n} inputs') for n in (1, 2, 4)),
+    *(('pmt_verify', f'{n} siblings', FALSE) for n in (8, 64, 256)))
 
 
 class ShapeError(Exception):
@@ -523,7 +643,19 @@ class NonBijective(ShapeError):
 
 @dataclass
 class MissingCase(ShapeError):
-    """A suite's case, or a unit, the export does not hold."""
+    """A suite's or `REST`'s case, or a unit, the export does not hold."""
+    name: str
+
+
+@dataclass
+class UnlistedCase(ShapeError):
+    """A case the export holds that no suite names and `REST` does not list."""
+    name: str
+
+
+@dataclass
+class UnknownBackend(ShapeError):
+    """A backend that is neither `jvm` nor `rust`."""
     name: str
 
 
@@ -559,6 +691,11 @@ class NoMatchingCases(ShapeError):
     substrings: 'Substrings'
 
 
+class Rest(enum.Enum):
+    """The group of the export's cases no suite names (`REST`; `partition`); its name is no suite's."""
+    REST = 'rest'
+
+
 @dataclass(frozen=True)
 class Dedup:
     """One unique/intersect host-input case."""
@@ -573,14 +710,22 @@ class Dedup:
     def token(self):
         return f'dedup:{self.kind.value}:{self.count}:{self.order.value}:{self.op.value}'
 
-    def cases(self):
-        """The names of the cases this shape times, in order: `shape.py` writes the one recipe case."""
-        return [e.case.name for e in self.expected()]
+    def case(self):
+        """The one recipe case `shape.py` writes for this shape."""
+        return Case(f'dedup/{self.render()}', self.op.value, Work.EVALUATE)
 
-    def expected(self):
-        """The cases this shape times, in order, each with its group, work and outcome: unique gives its first
-        occurrences, intersect true."""
-        return [Expected(Case(f'dedup/{self.render()}', self.op.value, Work.EVALUATE), Outcome.OK)]
+    def cases(self, backend):
+        """The names of the cases this shape's job on `backend` times, in order: its one case."""
+        return [e.case.name for e in self.expected(backend)]
+
+    def expected(self, backend):
+        """The cases this shape's job on `backend` times, in order, each with its group, work and outcome: unique gives
+        its first occurrences, intersect true. Every backend times it."""
+        return [Expected(self.case(), Outcome.OK)]
+
+    def excluded(self, backend):
+        """The cases of this shape `backend`'s job does not time, each with why: none."""
+        return []
 
 
 @dataclass(frozen=True)
@@ -594,11 +739,40 @@ class Named:
     def token(self):
         return f'suite:{self.suite.value}'
 
-    def cases(self):
-        return [e.case.name for e in self.expected()]
+    def cases(self, backend):
+        return [e.case.name for e in self.expected(backend)]
 
-    def expected(self):
-        return list(SUITES[self.suite])
+    def expected(self, backend):
+        """The suite's cases its job on `backend` times, in its order: every one but those `EXCLUDED` there."""
+        out = EXCLUDED.get((self.suite, backend), {})
+        return [e for e in SUITES[self.suite] if e.case.name not in out]
+
+    def excluded(self, backend):
+        """The suite's cases its job on `backend` does not time, in its order, each with why (`EXCLUDED`)."""
+        out = EXCLUDED.get((self.suite, backend), {})
+        return [(e, out[e.case.name]) for e in SUITES[self.suite] if e.case.name in out]
+
+
+@dataclass(frozen=True)
+class Remainder:
+    """The export's cases no suite names (`REST`), timed as one group: `calibrate.sh`'s `rest`, as a hosted job."""
+
+    def render(self):
+        return Rest.REST.value
+
+    def token(self):
+        return Rest.REST.value
+
+    def cases(self, backend):
+        return [e.case.name for e in self.expected(backend)]
+
+    def expected(self, backend):
+        """Every case of `REST`, in its order, on either backend."""
+        return list(REST)
+
+    def excluded(self, backend):
+        """The cases of `REST` `backend`'s job does not time, each with why: none."""
+        return []
 
 
 def checked(n):
@@ -618,9 +792,19 @@ def parse(token):
             return Dedup(Kind(fields[1]), checked(int(fields[2])), Order(fields[3]), Operation(fields[4]))
         if len(fields) == 2 and fields[0] == 'suite':
             return Named(Suite(fields[1]))
+        if fields == [Rest.REST.value]:
+            return Remainder()
     except ValueError as error:
         raise Malformed(str(token)[:64]) from error
     raise Malformed(str(token)[:64])
+
+
+def backend(name):
+    """A backend's name, typed."""
+    try:
+        return Backend(name)
+    except ValueError as error:
+        raise UnknownBackend(str(name)[:64]) from error
 
 
 def row(shape):
@@ -628,7 +812,7 @@ def row(shape):
     reads = [{'var': 'a0'}] if shape.op == Operation.UNIQUE else [{'var': 'a0'}, {'var': 'a1'}]
     baseline = {'var': 'a2' if shape.order == Order.REPEATED and shape.op == Operation.UNIQUE else 'a0'}
     compact = dict(separators=(',', ':'))
-    return '\t'.join([shape.cases()[0], shape.op.value, '0', json.dumps({shape.op.value: reads}, **compact),
+    return '\t'.join([shape.case().name, shape.op.value, '0', json.dumps({shape.op.value: reads}, **compact),
                       json.dumps(baseline, **compact), f'dedup:{shape.kind.value}:{shape.count}:{shape.order.value}',
                       'evaluate'])
 
@@ -654,21 +838,27 @@ def index(lines):
     return out
 
 
-def lines(all_cases, shape):
-    """The cases file's lines: the anchor, the reference, then the shape's cases, each the export's exactly as the
-    shape names it (its name, group and work)."""
-    units, by_name = checked_units(all_cases), index(all_cases[2:])
+def lines(all_cases, shape, backend):
+    """The cases file of `shape`'s job on `backend`: the anchor, the reference, then the cases it times there
+    (`expected`), each the export's exactly as the shape names it (its name, group and work)."""
     if isinstance(shape, Dedup):
+        units, _ = checked_units(all_cases), index(all_cases[2:])  # the export's lines checked as any shape's are
         return units + [row(shape)]
-    expected = [e.case for e in shape.expected()]
-    for case in expected:
-        if [c.name for c in expected].count(case.name) > 1:
+    return resolved(all_cases, [e.case for e in shape.expected(backend)])
+
+
+def resolved(all_cases, cases):
+    """The anchor, the reference, then each of `cases` as the export holds it, exactly as named (its name, group and
+    work), in order."""
+    units, by_name = checked_units(all_cases), index(all_cases[2:])
+    for case in cases:
+        if [c.name for c in cases].count(case.name) > 1:
             raise RepeatedCase(case.name[:64])
         if case.name not in by_name:
             raise MissingCase(case.name[:64])
         if identity(by_name[case.name]) != case:
             raise MismatchedCase(case.name[:64])
-    return units + [by_name[c.name] for c in expected]
+    return units + [by_name[c.name] for c in cases]
 
 
 def checked_units(all_cases):
@@ -691,16 +881,17 @@ def read_lines(path):
         return split_lines(f.read())
 
 
-def outcomes(shape):
-    """The outcome the check must print for each line of the shape's cases file: the anchor's, the reference's, then
-    each case's."""
-    return [e.outcome for e in UNITS + tuple(shape.expected())]
+def outcomes(shape, backend):
+    """The outcome the check must print for each line of the cases file of `shape`'s job on `backend`: the anchor's,
+    the reference's, then each case's."""
+    return [e.outcome for e in UNITS + tuple(shape.expected(backend))]
 
 
 def verify(all_cases):
     """The export, cheap checks first: its anchor and reference; every line after them a case (`MalformedLine`); every
-    suite resolved in it; and every case it holds of a Merkle or trie verification operation named by a suite that
-    holds them (`PROOF_SUITES`; `UncoveredCase`)."""
+    suite, and `REST`, resolved in it; every case it holds of a Merkle or trie verification operation named by a suite
+    that holds them (`PROOF_SUITES`; `UncoveredCase`); and every other case it holds listed in `REST` (`UnlistedCase`),
+    so its cases are exactly the suites' and `REST`'s."""
     checked_units(all_cases)
     cases = []
     for line in all_cases[2:]:
@@ -709,17 +900,17 @@ def verify(all_cases):
             raise MalformedLine(line.split('\t', 1)[0][:64])
         cases.append(case)
     for suite in Suite:
-        lines(all_cases, Named(suite))
+        resolved(all_cases, [e.case for e in SUITES[suite]])
+    resolved(all_cases, [e.case for e in REST])
     proofs, held = {p.value: p for p in Proof}, {e.case.name for s in PROOF_SUITES for e in SUITES[s]}
     for case in cases:
         proof = proofs.get(case.group)
         if proof is not None and case.name not in held:
             raise UncoveredCase(proof, case.name[:64])
-
-
-class Rest(enum.Enum):
-    """The group of the export's cases no suite names (`partition`); its name is no suite's."""
-    REST = 'rest'
+    listed = {e.case.name for s in Suite for e in SUITES[s]} | {e.case.name for e in REST}
+    for case in cases:
+        if case.name not in listed:
+            raise UnlistedCase(case.name[:64])
 
 
 @dataclass(frozen=True)
@@ -740,14 +931,15 @@ EVERY = Substrings(('',))
 
 
 def partition(all_cases, substrings=EVERY):
-    """The whole export a group at a time (a `Suite` or `Rest.REST`), each a cases file's lines: each suite's
-    ([lines]), then `rest`, the anchor, the reference and every case no suite names, in the export's order. A case that
-    two suites name is in both. Each group keeps only the cases `substrings` takes, and a group with none is left out;
-    when none is left, the filter is refused (`NoMatchingCases`)."""
+    """The whole export a group at a time (a `Suite` or `Rest.REST`), each a cases file's lines: each suite's, every
+    case it names ([resolved]: both backends time one file, so none is `EXCLUDED`), then `rest`, the anchor, the
+    reference and every case no suite names, in `REST`'s order, as a hosted `rest` job's file holds them (`verify`
+    holds the export to exactly those). A case that two suites name is in both. Each group keeps only the cases
+    `substrings` takes, and a group with none is left out; when none is left, the filter is refused
+    (`NoMatchingCases`)."""
     verify(all_cases)
-    named = {e.case.name for s in Suite for e in SUITES[s]}
-    groups = [(s, lines(all_cases, Named(s))) for s in Suite] + \
-        [(Rest.REST, all_cases[:2] + [line for line in all_cases[2:] if line.split('\t', 1)[0] not in named])]
+    groups = [(s, resolved(all_cases, [e.case for e in SUITES[s]])) for s in Suite] + \
+        [(Rest.REST, resolved(all_cases, [e.case for e in REST]))]
     taken = [(g, ls[:2] + [line for line in ls[2:] if substrings.takes(line.split('\t', 1)[0])]) for g, ls in groups]
     kept = [(g, ls) for g, ls in taken if len(ls) > 2]
     if not kept:
@@ -765,6 +957,15 @@ def selftest():
         assert parse(shape.token()) == shape, shape
     assert Dedup(Kind.SHORT, 5, Order.REPEATED, Operation.UNIQUE).render() == 'short-5-repeated-unique'
     assert Named(Suite.FRAMES).render() == 'suite-frames'
+    assert parse('rest') == Remainder() and (Remainder().token(), Remainder().render()) == ('rest', 'rest')
+    assert [backend(b) for b in ('jvm', 'rust')] == [Backend.JVM, Backend.RUST]
+    for name in ('go', 'JVM', '', None):
+        try:
+            backend(name)
+        except ShapeError as error:
+            assert error == UnknownBackend(str(name)) and isinstance(error.__cause__, ValueError), repr(error)
+        else:
+            raise AssertionError(f'{name!r}: expected UnknownBackend')
     refusals = [('dedup:int:65536:permuted', Malformed('dedup:int:65536:permuted')),
                 ('dedup:int:0x10:permuted:unique', Malformed('dedup:int:0x10:permuted:unique')),
                 ('dedup:int:065536:permuted:unique', Malformed('dedup:int:065536:permuted:unique')),
@@ -772,6 +973,7 @@ def selftest():
                 ('dedup:int:104729:permuted:unique', NonBijective(104729)),
                 ('dedup:float:5:permuted:unique', Malformed('dedup:float:5:permuted:unique')),
                 ('suite:io', Malformed('suite:io')), ('suite:io-decode:x', Malformed('suite:io-decode:x')),
+                ('suite:rest', Malformed('suite:rest')), ('rest:1', Malformed('rest:1')), ('REST', Malformed('REST')),
                 ('', Malformed('')), (None, Malformed('None'))]
     for token, expected in refusals:
         try:
@@ -786,38 +988,105 @@ def selftest():
         '{"intersect":[{"var":"a0"},{"var":"a1"}]}', '{"var":"a0"}']
     def line(c):
         return f'{c.name}\t{c.group}\t0\tp\tb\tnull\t{c.work.value}'
-    # each case once, though a suite may share one with another (the depth-17 data trees: equality, walk-order)
+    # each case once, though a suite may share one with another (the depth-17 data trees: equality, walk-order), and
+    # REST's, the cases no suite names, one after the first suite case and the others after the second
     distinct = list({e.case.name: e.case for s in Suite for e in SUITES[s]}.values())
-    export = [line(ANCHOR), line(REFERENCE)] + [line(c) for c in distinct]
+    unnamed = [line(e.case) for e in REST]
+    export = [line(ANCHOR), line(REFERENCE), line(distinct[0])] + unnamed[:1] + [line(distinct[1])] + unnamed[1:] + \
+        [line(c) for c in distinct[2:]]
     verify(export)
-    # the whole export a group at a time: every suite, then the cases no suite names, each after the units
-    unnamed = [line(Case(f'+: unnamed {i}', '+', Work.EVALUATE)) for i in range(2)]
-    whole = export[:2] + unnamed[:1] + export[2:] + unnamed[1:]
-    groups = partition(whole)
+    # the whole export a group at a time: every suite, every case of it, then the cases no suite names, in the
+    # export's order, each after the units
+    groups = partition(export)
     assert [g for g, _ in groups] == list(Suite) + [Rest.REST], [g for g, _ in groups]
     assert groups[-1] == (Rest.REST, export[:2] + unnamed) and Rest.REST.value not in {s.value for s in Suite}
-    assert groups[:-1] == [(s, lines(whole, Named(s))) for s in Suite]
-    assert {x for _, ls in groups for x in ls[2:]} == set(whole[2:]) and all(ls[:2] == export[:2] for _, ls in groups)
+    assert groups[:-1] == [(s, export[:2] + [line(e.case) for e in SUITES[s]]) for s in Suite]
+    assert {x for _, ls in groups for x in ls[2:]} == set(export[2:]) and all(ls[:2] == export[:2] for _, ls in groups)
     # a filter keeps the cases whose names contain one of its parts, metacharacters literal, in each group holding one
-    pairs = 'map expression: 2 keys'
-    filtered = partition(whole, Substrings.parse(f'+: unnamed 1|{pairs}'))
+    pairs, sixty_four = 'map expression: 2 keys', 'pmt_verify: 64 siblings'
+    filtered = partition(export, Substrings.parse(f'{sixty_four}|{pairs}'))
     assert filtered == [(Suite.MAP_EXPRESSIONS, export[:2] + [line(e.case) for e in SUITES[Suite.MAP_EXPRESSIONS]
                                                                if pairs in e.case.name]),
-                        (Rest.REST, export[:2] + unnamed[1:])], filtered
-    assert len(filtered[0][1]) == 4 and len(lines(whole, Named(Suite.MAP_EXPRESSIONS))) > 4
-    assert partition(whole, Substrings.parse('')) == groups and partition(whole, Substrings.parse('x|')) == groups
-    for text, parts in (('no such case', ('no such case',)), ('^+: unnamed 1$|x y', ('^+: unnamed 1$', 'x y'))):
+                        (Rest.REST, export[:2] + [u for u in unnamed if sixty_four in u])], filtered
+    assert len(filtered[0][1]) == 4 and len(filtered[1][1]) == 3 and len(SUITES[Suite.MAP_EXPRESSIONS]) > 2
+    assert partition(export, Substrings.parse('')) == groups and partition(export, Substrings.parse('x|')) == groups
+    for text, parts in (('no such case', ('no such case',)), (f'^{sixty_four}$|x y', (f'^{sixty_four}$', 'x y'))):
         try:
-            partition(whole, Substrings.parse(text))
+            partition(export, Substrings.parse(text))
         except ShapeError as error:
             assert error == NoMatchingCases(Substrings(parts)), repr(error)
         else:
             raise AssertionError(f'{text}: expected NoMatchingCases')
     assert Substrings.parse('a|b|') == Substrings(('a', 'b', ''))
-    assert lines(export, Named(Suite.MAP_BOUND)) == export[:2] + [line(e.case) for e in SUITES[Suite.MAP_BOUND]]
-    assert lines(export, parse('dedup:int:5:permuted:unique')) == export[:2] + [row(parse('dedup:int:5:permuted:unique'))]
-    # a case expecting false resolves to its line as any other: the line holds no outcome, the check prints it
-    assert lines(export, Named(Suite.MEMBERSHIP)) == export[:2] + [line(e.case) for e in SUITES[Suite.MEMBERSHIP]]
+    for b in Backend:
+        assert lines(export, Named(Suite.MAP_BOUND), b) == export[:2] + [line(e.case) for e in SUITES[Suite.MAP_BOUND]]
+        assert lines(export, parse('dedup:int:5:permuted:unique'), b) == export[:2] + [
+            row(parse('dedup:int:5:permuted:unique'))]
+        # a case expecting false resolves to its line as any other: the line holds no outcome, the check prints it
+        assert lines(export, Named(Suite.MEMBERSHIP), b) == export[:2] + [line(e.case) for e in SUITES[Suite.MEMBERSHIP]]
+        # rest: every case of REST, in its order, on either backend, each with its outcome
+        assert lines(export, Remainder(), b) == export[:2] + unnamed
+        assert outcomes(Remainder(), b) == [Outcome.OK] * 2 + [e.outcome for e in REST]
+    # REST: exactly 288 cases, each once and none a suite's, all evaluations, these 25 printing false
+    assert len(REST) == 288 and len({e.case.name for e in REST}) == 288, len(REST)
+    assert not {e.case.name for e in REST} & {e.case.name for s in Suite for e in SUITES[s]}
+    assert all(e.case.work == Work.EVALUATE for e in REST)
+    assert [e.case.name for e in REST if e.outcome == Outcome.FALSE] == [
+        '!: size 1', '!: size 8000', '<: 64-bit integers', '<: 4000-bit integers', '<=: 64-bit integers',
+        '<=: 4000-bit integers', '==: 64-bit integers', '==: 4000-bit integers', '===: 64-bit integers',
+        '===: 4000-bit integers', '<: 256-bit rationals', '<: 1000-bit rationals', '<: 2000-bit rationals',
+        '<: equal 64,000-character texts', 'in: substring, size 16', "in: substring, a ^32000 b in a^64000 (KMP's worst)",
+        'in: bytes, a 32,000-byte needle in 64,000', 'in: array membership, 4', 'bn254_pairing: 1 pairs',
+        'bn254_pairing: 2 pairs', 'bn254_pairing: 8 pairs', 'bn254_pairing: 64 pairs', 'pmt_verify: 8 siblings',
+        'pmt_verify: 64 siblings', 'pmt_verify: 256 siblings']
+    assert (REST[0].case, REST[-1].case) == (Case('node: map over 1000 elements, against 10', 'callbackRun', Work.EVALUATE),
+                                             Case('pmt_verify: 256 siblings', 'pmt_verify', Work.EVALUATE))
+    # the map rows: every update and read of GasCases' maps but the largest map's first key, `has` and computed reads
+    assert [e.case.name for e in REST if e.case.name.startswith(('get: 1048576', 'has: 1048576', 'set: 1048576',
+                                                                     'unset: 1048576'))] == [
+        'get: 1048576 keys, 1-character prefix, the last', 'set: 1048576 keys, 1-character prefix, the absent',
+        'set: 1048576 keys, 1-character prefix, the last', 'unset: 1048576 keys, 1-character prefix, the last']
+    assert [e.case.name for e in REST if '1048576 keys' in e.case.name and e.case.group in ('var', 'missing',
+                                                                                            'missing_some')] == [
+        'var: a static key, 1048576 keys, 1-character prefix', 'missing: one key, 1048576 keys, 1-character prefix']
+    # the exclusions: exactly these, by suite and backend, each a case of its suite
+    assert {(s.value, b.value): {n: r.value for n, r in out.items()} for (s, b), out in EXCLUDED.items()} == {
+        **{('rounding', b): {f'{o}: a 2000-bit rational': 'dominant-baseline'
+                             for o in ('floor', 'ceil', 'round', 'round_half_up')} for b in ('jvm', 'rust')},
+        **{('bindings', b): {'let: one binding': 'nonpositive-net'} for b in ('jvm', 'rust')},
+        ('lookups', 'rust'): {'get: 65,536 lookups of one key in 1048576 keys, 1-character prefix': 'nonpositive-net'}}
+    assert sum(len(out) for out in EXCLUDED.values()) == 11
+    assert all(n in {e.case.name for e in SUITES[s]} for (s, _), out in EXCLUDED.items() for n in out)
+    # a job times its suite but the exclusions on its backend, in the suite's order, and accounts for each of them
+    rounded = [f'{o}: {sign}4096-bit numerator over 5^{k} ({bits} bits)'
+               for o in ('floor', 'ceil', 'round', 'round_half_up') for k, bits in ((441, 1024), (882, 2048), (1763, 4094))
+               for sign in '+-']
+    one_key = 'get: 65,536 lookups of one key in 1048576 keys, 1-character prefix'
+    for b in Backend:
+        assert Named(Suite.ROUNDING).cases(b) == rounded, Named(Suite.ROUNDING).cases(b)
+        assert [(e.case.name, why) for e, why in Named(Suite.ROUNDING).excluded(b)] == [
+            (f'{o}: a 2000-bit rational', Unmeasurable.DOMINANT_BASELINE) for o in ('floor', 'ceil', 'round', 'round_half_up')]
+        assert outcomes(Named(Suite.ROUNDING), b) == [Outcome.OK] * 26
+        assert lines(export, Named(Suite.ROUNDING), b) == export[:2] + [line(e.case) for e in SUITES[Suite.ROUNDING][4:]]
+        assert Named(Suite.BINDINGS).cases(b) == [
+            'node: 1000 var reads in an array, against 10', nested_lets(1), nested_lets(DEEPEST_LETS)]
+        assert [(e.case.name, why) for e, why in Named(Suite.BINDINGS).excluded(b)] == [
+            ('let: one binding', Unmeasurable.NONPOSITIVE_NET)]
+        assert Named(Suite.PATHS).cases(b) == [e.case.name for e in SUITES[Suite.PATHS]]
+        assert Named(Suite.PATHS).excluded(b) == [] and Remainder().excluded(b) == []
+        assert parse('dedup:int:5:permuted:unique').excluded(b) == []
+    assert Named(Suite.LOOKUPS).cases(Backend.JVM) == [e.case.name for e in SUITES[Suite.LOOKUPS]]
+    assert Named(Suite.LOOKUPS).excluded(Backend.JVM) == []
+    assert Named(Suite.LOOKUPS).cases(Backend.RUST) == [e.case.name for e in SUITES[Suite.LOOKUPS]][:-1]
+    assert [(e.case.name, why) for e, why in Named(Suite.LOOKUPS).excluded(Backend.RUST)] == [
+        (one_key, Unmeasurable.NONPOSITIVE_NET)]
+    assert lines(export, Named(Suite.LOOKUPS), Backend.RUST) == lines(export, Named(Suite.LOOKUPS), Backend.JVM)[:-1]
+    # every suite's cases, on every backend: its timed ones and its excluded ones, exactly once each
+    for s in Suite:
+        for b in Backend:
+            shape = Named(s)
+            assert sorted(shape.cases(b) + [e.case.name for e, _ in shape.excluded(b)]) == \
+                sorted(e.case.name for e in SUITES[s]), (s, b)
     assert [s for s in Suite for e in SUITES[s] if e.case.name == 'in: array membership, 8000'] == [Suite.MEMBERSHIP]
     assert [s for s in Suite for e in SUITES[s] if e.case.name == '==: data binary trees of depth 17, unshared'] == [
         Suite.EQUALITY, Suite.WALK_ORDER]
@@ -884,10 +1153,10 @@ def selftest():
     assert [[s for s in Suite for e in SUITES[s] if e.case.name == n] for n in committed] == [[Suite.LAYOUT_PROOFS]] * 8
     assert [e.case.group for e in SUITES[Suite.LAYOUT_PROOFS]] == ['==', '==='] + [
         p.value for p in (Proof.MERKLE, Proof.TRIE, Proof.TRIE_PREFIX, Proof.TRIE_RANGE)] * 2
-    assert outcomes(Named(Suite.LAYOUT_PROOFS)) == [Outcome.OK] * 12
+    assert outcomes(Named(Suite.LAYOUT_PROOFS), Backend.JVM) == [Outcome.OK] * 12
     assert {p: [e.case.group for e in SUITES[Suite.PROOFS]].count(p.value) for p in Proof} == {
         Proof.MERKLE: 2, Proof.MERKLE_CONSISTENCY: 2, Proof.TRIE: 7, Proof.TRIE_PREFIX: 7, Proof.TRIE_RANGE: 7}
-    assert outcomes(Named(Suite.PROOFS)) == [Outcome.OK] * 29
+    assert outcomes(Named(Suite.PROOFS), Backend.JVM) == [Outcome.OK] * 29
     # nodes against payload units, by exact name after the flat rows: each gathered array's four operations, shuffled
     # then in order, small integers, 64-bit integers, then texts; each payload's four operations, then its two commitments; the shared flat maps,
     # then the keyed maps' four operations
@@ -930,7 +1199,7 @@ def selftest():
         ['==', 'in', 'unique', 'intersect', 'unique', 'intersect'] * 2 + [Proof.MERKLE.value, Proof.TRIE.value]
     assert [e.case.group for e in SUITES[Suite.KEYED_MAPS]] == ['==', '===', '==', 'unique', '==', 'in', 'unique', 'intersect']
     # the units and every case print ok, but the level-built map trees' `in` against near-copies, false
-    assert [o.value for s in (Suite.GATHERED, Suite.PAYLOAD, Suite.KEYED_MAPS) for o in outcomes(Named(s))] == \
+    assert [o.value for s in (Suite.GATHERED, Suite.PAYLOAD, Suite.KEYED_MAPS) for o in outcomes(Named(s), Backend.JVM)] == \
         ['ok'] * 29 + ['false', 'ok', 'false'] + ['ok'] * 26 + ['ok'] * 10
     # UncountedCases' suites: each exactly its rows, in order, after the export's rows they are charged beside
     uncounted = {
@@ -974,8 +1243,8 @@ def selftest():
                 '2 keys sharing a 131000-character prefix, in reverse order, 256 times'))],
         Suite.ROUNDING: [
             *((f'{o}: a 2000-bit rational', o) for o in ('floor', 'ceil', 'round', 'round_half_up')),
-            *((f'{o}: {sign}4096-bit numerator over 5^882 (2048 bits)', o)
-              for o in ('floor', 'ceil', 'round', 'round_half_up') for sign in '+-')],
+            *((f'{o}: {sign}4096-bit numerator over {over}', o) for o in ('floor', 'ceil', 'round', 'round_half_up')
+              for over in ('5^441 (1024 bits)', '5^882 (2048 bits)', '5^1763 (4094 bits)') for sign in '+-')],
         Suite.PRODUCTS: [
             ('*: 2000-bit integers', '*'), ('*: 2000-bit rationals', '*'),
             ('*: a 1024-bit Jacobsthal integer by 1 over the Jacobsthal below it', '*'),
@@ -1004,10 +1273,17 @@ def selftest():
     # export; a case of another operation does not, though its group holds or extends a proof operation's name
     stray = Case('trie_range_verify: the middle 4096 of 8192 entries, 32-byte keys, from the data', 'trie_range_verify',
                  Work.EVALUATE)
-    verify(export + [line(Case('sha256: 8 bytes', 'sha256', Work.EVALUATE)),
-                     line(Case('entries: a selftest map', 'entries', Work.EVALUATE)),
-                     line(Case('pmt_verify: a selftest path', 'pmt_verify', Work.EVALUATE)),
-                     line(Case('merkle_verify_batch: a selftest batch', 'merkle_verify_batch', Work.EVALUATE))])
+    # (it is refused only as a case REST does not list)
+    for other in (Case('sha256: 8 bytes', 'sha256', Work.EVALUATE), Case('entries: a selftest map', 'entries', Work.EVALUATE),
+                  Case('pmt_verify: a selftest path', 'pmt_verify', Work.EVALUATE),
+                  Case('merkle_verify_batch: a selftest batch', 'merkle_verify_batch', Work.EVALUATE)):
+        for at in (2, len(export)):
+            try:
+                verify(export[:at] + [line(other)] + export[at:])
+            except ShapeError as error:
+                assert error == UnlistedCase(other.name), repr(error)
+            else:
+                raise AssertionError(f'{other.name}: expected UnlistedCase')
     # a refusal previews a name in its first 64 characters
     named = last.name[:64]
     refused = [(export[:-1], MissingCase(named)), (export + export[-1:], RepeatedCase(named)),
@@ -1028,7 +1304,16 @@ def selftest():
                (export + [line(stray), line(Case('sha256: a selftest line', 'sha256', Work.EVALUATE)).rsplit('\t', 1)[0]],
                 MalformedLine('sha256: a selftest line')),
                # the units are checked before any line's shape
-               ([export[1], export[0]] + export[2:] + [line(stray).rsplit('\t', 1)[0]], MismatchedCase(ANCHOR.name))]
+               ([export[1], export[0]] + export[2:] + [line(stray).rsplit('\t', 1)[0]], MismatchedCase(ANCHOR.name)),
+               # REST's cases, each exactly as listed, and no other case no suite names
+               ([x for x in export if x != unnamed[3]], MissingCase(REST[3].case.name)),
+               ([x if x != unnamed[3] else line(Case(REST[3].case.name, '+', Work.EVALUATE)) for x in export],
+                MismatchedCase(REST[3].case.name)),
+               (export + unnamed[3:4], RepeatedCase(REST[3].case.name)),
+               (export + [line(Case('+: an unlisted sum', '+', Work.EVALUATE))], UnlistedCase('+: an unlisted sum')),
+               # a stray proof case is uncovered before it is unlisted
+               (export + [line(Case('+: an unlisted sum', '+', Work.EVALUATE)), line(stray)],
+                UncoveredCase(Proof.TRIE_RANGE, stray.name[:64]))]
     for broken, expected in refused:
         for checks in (verify, partition):
             try:
@@ -1039,13 +1324,13 @@ def selftest():
                 raise AssertionError(f'{checks.__name__}: expected {expected!r}')
     # resolving one suite alone, a case it names that is not seven fields is a mismatch
     try:
-        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.BINDINGS))
+        lines(export[:-1] + [line(last).rsplit('\t', 1)[0]], Named(Suite.BINDINGS), Backend.RUST)
     except ShapeError as error:
         assert error == MismatchedCase(named), repr(error)
     else:
         raise AssertionError('expected MismatchedCase')
     assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27, 30, 24,
-                                               8, 14, 7, 12, 12, 9, 6, 4], [
+                                               8, 14, 7, 12, 28, 9, 6, 4], [
         len(SUITES[s]) for s in Suite]
     assert all(len({e.case.name for e in SUITES[s]}) == len(SUITES[s]) for s in Suite)
     # the cases whose answer is false by design, each an evaluation (other work prints ok once it completes)
@@ -1065,12 +1350,12 @@ def selftest():
                          'copies differing in the last leaf, 256 times' for how in ('in a shuffled order', 'in order')]}, falses
     assert all(e.case.work == Work.EVALUATE for s in Suite for e in SUITES[s] if e.outcome == Outcome.FALSE)
     assert [copies(k) for k in SWEEP] == ['1 copy', '2 copies', '4 copies', '8 copies', '16 copies']
-    assert [o.value for o in outcomes(Named(Suite.DEDUP_NESTED))] == ['ok'] * 14 + ['false'] + ['ok'] * 5
-    assert outcomes(parse('dedup:int:5:permuted:intersect')) == [Outcome.OK] * 3
+    assert [o.value for o in outcomes(Named(Suite.DEDUP_NESTED), Backend.JVM)] == ['ok'] * 14 + ['false'] + ['ok'] * 5
+    assert outcomes(parse('dedup:int:5:permuted:intersect'), Backend.JVM) == [Outcome.OK] * 3
     assert identity(line(last)) == last and identity(line(last).rsplit('\t', 1)[0]) is None
     assert identity(line(last).rsplit('\t', 1)[0] + '\tencode') is None
     assert [e.case.work for e in SUITES[Suite.IO_EXPONENT]] == [Work.PARSE_PROGRAM] * 5 + [Work.PARSE_DATA]
-    assert Dedup(Kind.INT, 5, Order.PERMUTED, Operation.INTERSECT).expected() == [
+    assert Dedup(Kind.INT, 5, Order.PERMUTED, Operation.INTERSECT).expected(Backend.RUST) == [
         Expected(Case('dedup/int-5-permuted-intersect', 'intersect', Work.EVALUATE), Outcome.OK)]
     print('selftest ok')
 
@@ -1080,12 +1365,13 @@ def main(args):
         selftest()
         return
     try:
-        if len(args) == 2 and args[0] == '--outcomes':
-            print(''.join(o.value + '\n' for o in outcomes(parse(args[1]))), end='')
+        if len(args) == 3 and args[0] == '--outcomes':
+            print(''.join(o.value + '\n' for o in outcomes(parse(args[1]), backend(args[2]))), end='')
             return
         if len(args) == 2 and args[0] == '--verify':
             verify(read_lines(args[1]))
-            print(f'every suite resolves: {", ".join(f"{s.value} {len(SUITES[s])}" for s in Suite)}')
+            print(f'every suite resolves: {", ".join(f"{s.value} {len(SUITES[s])}" for s in Suite)}; '
+                  f'{Rest.REST.value} {len(REST)}')
             return
         if len(args) in (3, 4) and args[0] == '--partition':
             groups = partition(read_lines(args[1]), Substrings.parse((args[3:] or [''])[0]))
@@ -1095,10 +1381,10 @@ def main(args):
                     f.write(''.join(line + '\n' for line in out))
             print(''.join(group.value + '\n' for group, _ in groups), end='')
             return
-        if len(args) != 3:
+        if len(args) != 4:
             sys.exit(__doc__.split('usage: ')[1])
-        shape = parse(args[2])
-        out = lines(read_lines(args[0]), shape)
+        shape, on = parse(args[2]), backend(args[3])
+        out = lines(read_lines(args[0]), shape, on)
     except ShapeError as error:
         sys.exit(f'refused: {error!r}')
     with open(args[1], 'w') as f:

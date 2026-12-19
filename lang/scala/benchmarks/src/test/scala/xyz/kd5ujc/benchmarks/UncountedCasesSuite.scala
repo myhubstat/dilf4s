@@ -83,14 +83,17 @@ object UncountedCasesSuite extends SimpleIOSuite {
   private def rounded(f: (BigInt, BigInt) => BigInt): Value = data =>
     field(data, "a0").collect { case CRational(r) => integer(f(r.numerator, r.denominator)) }
 
-  /** Each rounding operation's group, its charge on a rational of 4096 over 2048 bits, and its value. */
-  private val roundings: List[(String, Long, (BigInt, BigInt) => BigInt)] = List(
-    ("floor", 844L, floor),
-    ("ceil", 844L, (n, d) => -floor(-n, d)),
+  /**
+   * Each rounding operation's group, its charges on a rational of a 4096-bit numerator over 1024, 2048 and 4094 bits
+   * (`UncountedCases.Fives`' order), and its value.
+   */
+  private val roundings: List[(String, List[Long], (BigInt, BigInt) => BigInt)] = List(
+    ("floor", List(716L, 844L, 1092L), floor),
+    ("ceil", List(716L, 844L, 1092L), (n, d) => -floor(-n, d)),
     // half to even
     (
       "round",
-      844L,
+      List(716L, 844L, 1092L),
       (n, d) => {
         val q = floor(n, d)
         (2 * (n - q * d)).compare(d) match {
@@ -101,7 +104,7 @@ object UncountedCasesSuite extends SimpleIOSuite {
       }
     ),
     // half away from zero
-    ("round_half_up", 924L, (n, d) => floor(2 * n.abs + d, 2 * d) * n.signum)
+    ("round_half_up", List(796L, 924L, 1172L), (n, d) => floor(2 * n.abs + d, 2 * d) * n.signum)
   )
 
   /** `a0 × (1/a1)` for integers, or `a0 × a1` for an integer and a rational, from the data. */
@@ -217,8 +220,12 @@ object UncountedCasesSuite extends SimpleIOSuite {
       ("7 keys sharing a 32768-character prefix, in reverse order, 256 times", 37632L, mapOf(7, 32768)),
       ("2 keys sharing a 131000-character prefix, in reverse order, 256 times", 10752L, mapOf(2, 131000))
     ).map((n, charge, v) => (s"map expression: $n", "element", 0L, charge, v, one))
-    val rounding = roundings.flatMap { (o, charge, f) =>
-      List("+", "-").map(sign => (s"$o: ${sign}4096-bit numerator over 5^882 (2048 bits)", o, 21L, charge, rounded(f), reads(1)))
+    val rounding = roundings.flatMap { (o, charges, f) =>
+      List((441, 1024), (882, 2048), (1763, 4094)).zip(charges).flatMap { case ((k, bits), charge) =>
+        List("+", "-").map(sign =>
+          (s"$o: ${sign}4096-bit numerator over 5^$k ($bits bits)", o, 21L, charge, rounded(f), reads(1))
+        )
+      }
     }
     // the consecutive pairs' baseline reads `a0` and evaluates `1/a1`
     val reciprocal: Value = data =>
@@ -280,8 +287,8 @@ object UncountedCasesSuite extends SimpleIOSuite {
         .map { rows =>
           val got = rows.sequence
           expect
-            .same(51, UncountedCases.all.size)
-            .and(expect.same(List.fill(51)(Work.Evaluate), UncountedCases.all.map(_.work)))
+            .same(67, UncountedCases.all.size)
+            .and(expect.same(List.fill(67)(Work.Evaluate), UncountedCases.all.map(_.work)))
             .and(
               expect.same(
                 Right(expected.map((n, g, a, charge, _, _) => (n, g, a, charge, Shown.Ok, Shown.Ok))),

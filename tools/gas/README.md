@@ -92,7 +92,9 @@ maps 1024 times (computed by integer indexes, text indexes or text keys), a comp
 (241 and 10,000 segments: the conversion alone), 1024 computed paths into 8 or 1024 chains (cold), and static paths
 whose every segment searches a map of 1024 or 16,384 keys. `lookups` makes 65,536 `get`, `has` and computed `var`
 lookups of keys drawn at random from maps of 2^16 and 2^20 keys, and 65,536 `get`s of one key in the larger. `rounding`
-rounds `±n/5^882` for a 4096-bit `n` four ways; `products` multiplies 1024- to 4095-bit Jacobsthal and Fibonacci
+rounds `±n/5^k` for a 4096-bit `n` four ways, over `5^441`, `5^882` and `5^1763` (1024-, 2048- and 4094-bit
+denominators: quotients of about 3072, 2048 and 2 bits against one numerator, so a formula in the quotient's width
+can be told from one in the denominator's); `products` multiplies 1024- to 4095-bit Jacobsthal and Fibonacci
 integers by the reciprocal of the one below (the binary gcd's and Euclid's worst cases), and a 4095-bit integer by
 `1/5^1763`; `trim` removes runs of spaces, tabs, U+00A0 and U+3000; `map-expressions` evaluates map expressions of 2
 to 1024 short keys and of keys sharing a 250- to 131,000-character prefix, written shuffled or reversed and, as
@@ -101,10 +103,23 @@ once in a `map` body over 1024 elements under one `let` and under 125, the deepe
 `paths` suite's control `node: a 32-segment path, against 2` reads 31 levels down its data's `deep` (before 2026-12-17
 it read a key the data does not hold, so both its reads ended at the first segment).
 `shape.py --verify` checks that every suite's names are in an export, each once, that every line after the anchor and
-the reference is a case, and that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
-holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them). Each suite case names the outcome its check must
-print (`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by design, as a needle's against
-its near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
+the reference is a case, that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
+holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them), and that `REST` lists exactly the export's cases
+no suite names, each with its group, work and outcome: an export case in neither is refused (`UnlistedCase`), so a new
+export row is placed in a suite or in `REST` before any campaign runs. Each suite or `rest` case names the outcome its
+check must print (`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by design, as a
+needle's against its near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
+
+Some suite cases cannot be priced on a backend by the protocol at all, and `shape.py`'s `EXCLUDED` declares each, by
+suite and backend, with a typed reason (`Unmeasurable`): the four `rounding` rows of `a 2000-bit rational` on both
+backends (`dominant-baseline`: the baseline divides the same rational, so its work dwarfs the case's and no round is
+accepted), `let: one binding` of `bindings` on both (`nonpositive-net`: the case costs no more than its baseline, so no
+round is accepted, and a tie would be a nonpositive cost), and on Rust the 65,536 `get`s of one key in 2^20 keys of
+`lookups` (`nonpositive-net`). A job never times an excluded case: its cases file (`shape.py <all> <out> <shape>
+<backend>`) holds the suite's other cases, in order, so `ratios.py` never reads one and no round is dropped to price
+it. `campaign.py --confirm` lists each excluded case as excused with its reason, refuses a process file that holds
+one, and still fails on any other case without an accepted round; the summary lists them in its `excluded` table and
+never prices one. `calibrate.sh` still times whole suites, on both backends from one file.
 
 A case's seventh field names the work it times (`GasCases.Work`): an evaluation (`evaluate`), or a node's work on an
 input or a result: a program's text parsed and compiled (`parse-program`), its canonical form decoded and compiled
@@ -194,7 +209,13 @@ reversed and permuted inputs, and separately assess duplicate-heavy inputs befor
 `.github/workflows/gas-calibration.yml` runs a campaign when a branch named `calibration/<name>` is pushed, and never
 otherwise. `plan.py` expands that branch's `campaign.json` into independent jobs: `measure` groups (backends × kinds ×
 counts × orders × operations, `jobs` runner VMs each, `processes` processes of `rounds` rounds, JVM `heap` GiB),
-`suites` groups (backends × suites, with the same fields) and `capacity` groups (one JVM check per operation and heap).
+`suites` groups (backends × suites, with the same fields), `rest` groups (each backend's job times `REST`, the 288
+export cases no suite names, with the same fields) and `capacity` groups (one JVM check per operation and heap). A
+`rest` process at 201 rounds took about 15 minutes on the JVM and 10 on Rust locally, so 2 processes a job leave each
+well inside its timeout (`(330 - 40) × 60 / processes` seconds). A plan may set `max-parallel`, a positive count of at
+most 256, which the measuring jobs' strategy applies, so a campaign leaves runner slots to other work; without it every
+job may start at once. `plan.py` refuses a field the plan or a group of its kind does not take, so a misspelt
+optional field is never read as absent.
 A measuring group's `pricing` is `required` (the default: confirmation needs a price for every case in every planned
 process) or `indicative`, for runs outside the reference configuration such as the JVM's layout cases at 12 GiB: there
 a case with no accepted round in a process is listed in `confirm.tsv` as excused, and the job still confirms; a missing
@@ -206,6 +227,14 @@ listed as missing rather than left out. `campaign.py` prices a process only when
 process that exited 0 after an exact check, with the job's backend, rounds, case and checked charges, the full JVM
 configuration for its heap, and protocol `gross 3` (`--gross-2` and `--gross-1` admit files of the earlier
 protocols, flagged).
+
+`campaign.py --decisions` combines one or more downloaded runs, each a directory of job directories with the plan it
+ran, into the table a price is decided from: one row per case of every confirmed process, unrounded, keyed by the case's
+name and a sha256 of its adjustment, program, baseline, data and work, with its backend, heap, run, job, process and CPU
+model, gas, charge and their ratio, interval and cross-check, baseline, probe and collection shares, accepted rounds,
+and each condition of `ratios.py`'s convergence the process fails (`Condition`). Its `gaps` table reconciles every
+run against its plan: a planned job or process without a confirmed file is an error, and the command exits 1, unless
+`--excuse <run>/<job>[/<process>]` names it; an excuse that names nothing is refused.
 
 Hosted runners are shared virtual machines of varying CPU models, not a quiet machine. Their results hold only as
 ratios to the anchor measured in the same process, interleaved round by round, over many independent jobs.

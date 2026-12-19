@@ -36,7 +36,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     )
 
   test(
-    "the export holds exactly 621 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
+    "the export holds exactly 637 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
     "the 32-segment path walks 31 levels of its data, against 1"
   ) {
     // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads, 1 + 1024
@@ -72,7 +72,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           }
         }
         expect
-          .same(621, cases.size)
+          .same(637, cases.size)
           .and(expect.same(List(Right(List(Right(deep(1)), Right(deep(31))))), path))
           .and(expect.same((257027L, 262144L), (chains.size, tree.size)))
           .and(

@@ -103,6 +103,7 @@ MIN_ROUNDS = 15
 MIGRATION = 0.10
 BASELINE = 0.05
 SHARE = 0.05
+CONVERGED = 0.05  # the widest interval half-width and cross-check of a converged case
 OCCURRENCES = ('anchor1', 'anchor2', 'case1', 'case2', 'reference')
 BATCHES = ('program', 'baseline1', 'baseline2')
 G_FIELDS = {p: 4 + 2 + len(OCCURRENCES) * len(BATCHES) * 3 + (1 if p.counts_rounds else 0) for p in Protocol}
@@ -153,6 +154,42 @@ class CleanReason(enum.Enum):
     """Why a case is flagged `clean`."""
     ABOVE = 'above'  # a cluster's clean baseline above the lowest usual lower baseline of the unit's occurrences there
     UNVERIFIED = 'unverified'  # a cluster with rounds but fewer than CLEAN_QUORUM matched collection-free clean batches
+
+
+class Condition(enum.Enum):
+    """A condition of convergence one process's reading of a case fails (`conditions`), in the order it is checked: the
+    spec's interval and cross-check within 5% (`CONVERGED`), and the tool's accepted rounds, baseline and collection
+    shares within 5% (`SHARE`) and verified clean levels."""
+    NO_ACCEPTED = 'no-accepted'  # no accepted round: no interval or cross-check to judge
+    INTERVAL = 'interval'  # a cluster's interval half-width above CONVERGED, or a cluster too small for one
+    CROSS = 'cross'  # a cluster's cross-check above CONVERGED
+    BASELINE = 'baseline'  # baselines that disagree, or both above the clean level, in more than SHARE of its rounds
+    COLLECTIONS = 'collections'  # a collection outside the case's program batches in more than SHARE of its rounds
+    CLEAN_ABOVE = 'clean-above'  # a clean baseline above its rounds' usual level (`CleanReason.ABOVE`)
+    CLEAN_UNVERIFIED = 'clean-unverified'  # too few clean batches to verify a cluster (`CleanReason.UNVERIFIED`)
+
+
+def conditions(result):
+    """The conditions of convergence that one process's result for a case (`process`) fails, in `Condition`'s order:
+    none when that process converged on it. A case converges over processes (`backend`, `Flag.UNCONVERGED`) when no
+    process fails one."""
+    out = []
+    if result['ratio'] is None:
+        out.append(Condition.NO_ACCEPTED)
+    else:
+        if result['half'] > CONVERGED:
+            out.append(Condition.INTERVAL)
+        if result['cross'] > CONVERGED:
+            out.append(Condition.CROSS)
+    if result['baseline_share'] > SHARE:
+        out.append(Condition.BASELINE)
+    if result['collection_share'] > SHARE:
+        out.append(Condition.COLLECTIONS)
+    if CleanReason.ABOVE in result['clean']:
+        out.append(Condition.CLEAN_ABOVE)
+    if CleanReason.UNVERIFIED in result['clean']:
+        out.append(Condition.CLEAN_UNVERIFIED)
+    return out
 
 
 def flag_label(flag, result):
@@ -884,7 +921,9 @@ def backend(paths):
         half = max(p['half'] for p in per)
         cross = max(p['cross'] for p in priced)
         spread = (max(ratios) - min(ratios)) / abs(m) if len(ratios) > 1 else None
-        if half > 0.05 or cross > 0.05 or {Flag.BASELINE, Flag.COLLECTIONS, Flag.CLEAN, Flag.NO_ACCEPTED} & set(flags):
+        # converged only where every process converged (`conditions`): the widest interval and cross-check of the
+        # priced processes, and no process unpriced, nor with shares or clean levels out of bounds
+        if any(conditions(p) for p in per):
             flags.append(Flag.UNCONVERGED)
         if spread is not None and spread > 0.05:
             flags.append(Flag.SPREAD)
@@ -1499,6 +1538,27 @@ def selftest():
             assert error == MixedConfigurations(frozenset({'-Xms4g', '-Xms12g'})), repr(error)
         else:
             raise AssertionError('expected mixed configurations')
+    # one process's conditions of convergence: each failing one by itself, at its bound and past it, then all at once
+    priced = dict(ratio=2.0, half=CONVERGED, cross=CONVERGED, baseline_share=SHARE, collection_share=SHARE,
+                  clean=frozenset())
+    assert conditions(priced) == []
+    for key, condition in (('half', Condition.INTERVAL), ('cross', Condition.CROSS),
+                           ('baseline_share', Condition.BASELINE), ('collection_share', Condition.COLLECTIONS)):
+        assert conditions(dict(priced, **{key: 0.0500001})) == [condition], key
+    assert conditions(dict(priced, half=float('inf'))) == [Condition.INTERVAL]
+    assert conditions(dict(priced, clean=frozenset({CleanReason.UNVERIFIED}))) == [Condition.CLEAN_UNVERIFIED]
+    assert conditions(dict(priced, clean=frozenset({CleanReason.ABOVE}))) == [Condition.CLEAN_ABOVE]
+    assert conditions(dict(priced, half=1.0, cross=1.0, baseline_share=1.0, collection_share=1.0,
+                           clean=frozenset(CleanReason))) == [
+        Condition.INTERVAL, Condition.CROSS, Condition.BASELINE, Condition.COLLECTIONS, Condition.CLEAN_ABOVE,
+        Condition.CLEAN_UNVERIFIED]
+    # an unpriced process has no interval or cross-check to judge: its shares and clean levels still count
+    unpriced_ = dict(priced, ratio=None, half=float('inf'), cross=float('inf'))
+    assert conditions(unpriced_) == [Condition.NO_ACCEPTED]
+    assert conditions(dict(unpriced_, baseline_share=0.5, clean=frozenset({CleanReason.UNVERIFIED}))) == [
+        Condition.NO_ACCEPTED, Condition.BASELINE, Condition.CLEAN_UNVERIFIED]
+    assert [c.value for c in Condition] == ['no-accepted', 'interval', 'cross', 'baseline', 'collections', 'clean-above',
+                                            'clean-unverified']
     print('selftest ok')
 
 

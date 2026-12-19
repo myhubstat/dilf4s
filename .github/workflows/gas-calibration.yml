@@ -16,21 +16,26 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      max-parallel: ${{ steps.plan.outputs.max-parallel }}
     steps:
       - uses: actions/checkout@v4
       # the measuring jobs pick their runner by its label and pass their counts to job.sh: the plan is refused unless
-      # plan.py printed one line, `matrix=` and an array whose every label is a hosted image allowed here (as measure's
-      # runs-on) and every count an integer. jq writes the output itself, its own rendering of what it checked
+      # plan.py printed two lines, `matrix=` and an array whose every label is a hosted image allowed here (as measure's
+      # runs-on) and every count an integer, then `max-parallel=` and a whole number from 1 to 256 (plan.py's MAX_JOBS:
+      # the plan's own cap, or its job count). jq writes the outputs itself, its own rendering of what it checked
       - id: plan
         env:
           RUNNERS: '["ubuntu-latest", "ubuntu-24.04"]'
         run: |
           python3 tools/gas/plan.py tools/gas/campaign.json > "$RUNNER_TEMP/plan"
           jq -R -s -e -r --argjson runners "$RUNNERS" \
-            'rtrimstr("\n") | split("\n") | select(length == 1) | .[0] | select(startswith("matrix=")) | ltrimstr("matrix=")
-              | fromjson | select(type == "array" and length > 0 and all(.[]; (.runner | IN($runners[]))
-                and ([.rounds, .processes, .heap, .job] | all(type == "number" and . == floor))))
-              | "matrix=" + tojson' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
+            'rtrimstr("\n") | split("\n") | select(length == 2)
+              | (.[0] | select(startswith("matrix=")) | ltrimstr("matrix=") | fromjson
+                | select(type == "array" and length > 0 and all(.[]; (.runner | IN($runners[]))
+                  and ([.rounds, .processes, .heap, .job] | all(type == "number" and . == floor))))) as $matrix
+              | (.[1] | select(test("^max-parallel=[1-9][0-9]{0,2}$")) | ltrimstr("max-parallel=") | tonumber
+                | select(. <= 256)) as $cap
+              | "matrix=" + ($matrix | tojson), "max-parallel=" + ($cap | tojson)' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
 
   # built on the oldest runner image a plan names, so its Rust harness runs against either image's glibc
   bundle:
@@ -80,6 +85,9 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
+      # the plan's cap on its jobs running at once (campaign.json's `max-parallel`), so a campaign can leave runner
+      # slots to other work; without one, its job count, which caps nothing
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max-parallel) }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.id }}
