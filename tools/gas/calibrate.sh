@@ -24,6 +24,12 @@ rusts=${3:-3}
 rounds=${4:-101}
 filter=${5:-}
 cpu=${CPU:-0}
+# the counts and rounds as decimal integers, checked before the out dir is claimed: a count is at least 0, one of them
+# at least 1, and rounds at least 1
+for count in "$jvms" "$rusts"; do
+  [[ $count =~ ^(0|[1-9][0-9]{0,3})$ ]] || { echo "calibrate.sh: a process count is 0 to 9999: $count" >&2; exit 2; }
+done
+[[ $rounds =~ ^[1-9][0-9]{0,5}$ ]] || { echo "calibrate.sh: rounds are 1 to 999999: $rounds" >&2; exit 2; }
 ((jvms > 0 || rusts > 0)) || { echo "calibrate.sh: no process to run on either backend" >&2; exit 2; }
 reference=(-Xms4g -Xmx4g -XX:+UseSerialGC -XX:+AlwaysPreTouch)
 

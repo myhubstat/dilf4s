@@ -277,9 +277,9 @@ object UncountedCases {
   private val rounding: List[GasCase] = {
     val n = coprimeTo10(word(4096, 21))
     for {
-      o            <- List(Op.Floor, Op.Ceil, Op.Round, Op.RoundHalfUp)
-      k            <- Fives
-      fives         = BigInt(5).pow(k)
+      o <- List(Op.Floor, Op.Ceil, Op.Round, Op.RoundHalfUp)
+      k <- Fives
+      fives = BigInt(5).pow(k)
       (sign, part) <- List("+" -> n, "-" -> -n)
     } yield op(s"${sign}4096-bit numerator over 5^$k (${fives.bitLength} bits)", o, rat(part, fives))
   }

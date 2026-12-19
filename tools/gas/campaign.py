@@ -204,12 +204,13 @@ class Job:
 
 
 def read(job_dir, name):
-    path = os.path.join(job_dir, name)
-    if not os.path.exists(path):
-        raise MissingRecord(os.path.basename(job_dir), name)
+    """A job record's text: a record that does not exist is `MissingRecord`, and one the system will not open or that
+    is not UTF-8 `UnreadableRecord`, each with its cause; never a lookup that hides why it failed."""
     try:
-        with open(path, encoding='utf-8') as f:
+        with open(os.path.join(job_dir, name), encoding='utf-8') as f:
             return f.read()
+    except FileNotFoundError as error:
+        raise MissingRecord(os.path.basename(job_dir), name) from error
     except (OSError, UnicodeDecodeError) as error:
         raise UnreadableRecord(os.path.basename(job_dir), name) from error
 
@@ -339,7 +340,6 @@ def table(name, header, rows):
     print()
 
 
-ENGINES = {plan.Backend.JVM: ratios.Engine.JVM, plan.Backend.RUST: ratios.Engine.RUST}
 
 
 @dataclass(frozen=True)
@@ -439,7 +439,7 @@ def vouched(j, path, protocols):
         return error
     if raw.protocol not in protocols:
         return NotConfirmed(path, Unconfirmed.PROTOCOL)
-    if raw.engine != ENGINES[j.backend]:
+    if raw.engine != ratios.ENGINES[j.backend]:
         return NotConfirmed(path, Unconfirmed.BACKEND)
     if raw.rounds_declared != j.rounds:
         return NotConfirmed(path, Unconfirmed.ROUNDS)
@@ -630,17 +630,25 @@ def read_jobs(root, planned, entries=None):
     """A run's job directories (its `entries`, else `run_entries`): the jobs each recorded by one directory, the
     directories whose record is refused (name, refusal), and the id of each directory recording a job another
     directory records too (neither read)."""
-    jobs, unread = [], []
+    recorded, unread = [], []
     for d in run_entries(root) if entries is None else entries:
         if os.path.isdir(d):
             try:
                 j = job(d, planned)
-                process_files(j)  # a directory that cannot be listed is refused here, as a record is
-                jobs.append(j)
             except CampaignError as error:
                 unread.append((os.path.basename(d), error))
-    duplicates = {j.id for j in jobs if sum(k.id == j.id for k in jobs) > 1}
-    return [j for j in jobs if j.id not in duplicates], unread, [j.id for j in jobs if j.id in duplicates]
+                continue
+            # a directory that cannot be listed is refused here, as a record is, under the job its record names
+            try:
+                process_files(j)
+                recorded.append((j, None))
+            except UnreadableListing as error:
+                recorded.append((j, error))
+    # a job two directories record is duplicated whether or not each can be listed: neither is read
+    duplicates = {j.id for j, _ in recorded if sum(k.id == j.id for k, _ in recorded) > 1}
+    unread += [(j.id, e) for j, e in recorded if e is not None and j.id not in duplicates]
+    return ([j for j, e in recorded if e is None and j.id not in duplicates], unread,
+            [j.id for j, _ in recorded if j.id in duplicates])
 
 
 def excluded_rows(jobs, planned):
@@ -921,17 +929,18 @@ def decisions(runs, excuses=(), admitted=()):
     before anything is printed."""
     # each run is a readable directory, and one directory once however it is spelt, before any job is read; its
     # entries are read once, here, and its name is its directory's
-    seen, listed = {}, []
+    seen, listed, names = {}, [], []
     for d, _ in runs:
         listed.append(run_entries(d))
         try:
             st = os.stat(d)
+            # the directory the system opened, its links and `..` resolved in order, never lexically
+            names.append(os.path.basename(os.path.realpath(d, strict=True)))
         except OSError as error:
             raise UnreadableRun(d) from error
         if (st.st_dev, st.st_ino) in seen:
             raise AliasedRun(seen[(st.st_dev, st.st_ino)], d)
         seen[(st.st_dev, st.st_ino)] = d
-    names = [os.path.basename(os.path.abspath(d)) for d, _ in runs]
     for n in names:
         if names.count(n) > 1:
             raise DuplicateRun(n)
@@ -1425,11 +1434,26 @@ def selftest():
                 else:
                     raise AssertionError(f'{second}: expected {expected!r}')
         os.remove(os.path.join(root, 'run-link'))
+        # two runs reached through links and `..` are named by the directories the system opens, never lexically
+        for run in ('run-x', 'run-y'):
+            os.makedirs(os.path.join(root, 'hops', run, 'sub'))
+            os.symlink(os.path.join(root, 'hops', run, 'sub'), os.path.join(root, f'hop-{run}'))
+        _, hopped = decided([(os.path.join(root, f'hop-{run}', '..'), campaign_path) for run in ('run-x', 'run-y')])
+        assert [g[:4] for g in hopped['gaps'][1]] == [
+            [run, i, '-', gap] for run in ('run-x', 'run-y')
+            for i, gap in (('sub', 'unreadable-job'), (j1['id'], 'missing-job'), (j2['id'], 'missing-job'),
+                           (cap['id'], 'missing-job'))], hopped['gaps']
+        for run in ('run-x', 'run-y'):
+            os.remove(os.path.join(root, f'hop-{run}'))
         # a job directory that cannot be listed is its planned job's unreadable gap, its cause kept; --confirm refuses it
         # (root lists any directory, so there is nothing to deny it)
+        # (an artifact renamed: its record names its planned job, which is its one gap). A job directory the system will
+        # not search is refused at its first record, with that cause, never read as one missing it
         if os.geteuid() != 0:
-            hidden = run_job('run-e', j1, (1, 2))
+            hidden = run_job('run-e', j1, (1, 2), name='renamed')
+            unsearched = run_job('run-e', j2, (1, 2))
             os.chmod(hidden, 0o311)
+            os.chmod(unsearched, 0o611)
             status, unlisted = decided([(os.path.join(root, 'run-e'), campaign_path)])
             _, e_unread, _ = read_jobs(os.path.join(root, 'run-e'), {p['id']: p for p in (j1, j2, cap)})
             try:
@@ -1437,13 +1461,28 @@ def selftest():
             except UnreadableListing as error:
                 refused_listing = error
             os.chmod(hidden, 0o755)
+            os.chmod(unsearched, 0o755)
             assert status == 1 and unlisted['decisions'][1] == [] and unlisted['gaps'][1] == [
-                ['run-e', j1['id'], '-', 'unreadable-job', repr(UnreadableListing(f'gas-{j1["id"]}')), 'no'],
-                ['run-e', j2['id'], '-', 'missing-job', '-', 'no'], ['run-e', cap['id'], '-', 'missing-job', '-', 'no']], \
-                unlisted
-            assert isinstance(e_unread[0][1].__cause__, PermissionError), repr(e_unread)
-            assert refused_listing == UnreadableListing(f'gas-{j1["id"]}') and \
+                ['run-e', j2['id'], '-', 'unreadable-job', repr(UnreadableRecord(f'gas-{j2["id"]}', 'job.json')), 'no'],
+                ['run-e', j1['id'], '-', 'unreadable-job', repr(UnreadableListing('renamed')), 'no'],
+                ['run-e', cap['id'], '-', 'missing-job', '-', 'no']], unlisted
+            assert [type(e.__cause__) for _, e in e_unread] == [PermissionError, PermissionError], repr(e_unread)
+            assert refused_listing == UnreadableListing('renamed') and \
                 isinstance(refused_listing.__cause__, PermissionError), repr(refused_listing)
+        # a job two directories record is duplicated even when one of them cannot be listed: neither is read
+        if os.geteuid() != 0:
+            run_job('run-f', j1, (1, 2))
+            twin = run_job('run-f', j1, (1, 2), name='twin')
+            os.chmod(twin, 0o311)
+            f_jobs, f_unread, f_duplicated = read_jobs(os.path.join(root, 'run-f'), {p['id']: p for p in (j1, j2, cap)})
+            os.chmod(twin, 0o755)
+            assert (f_jobs, f_unread, f_duplicated) == ([], [], [j1['id']] * 2), (f_jobs, f_unread, f_duplicated)
+        try:
+            read(os.path.join(root, 'run-a', 'gas-unread'), 'job.json')
+        except MissingRecord as error:
+            assert error == MissingRecord('gas-unread', 'job.json') and isinstance(error.__cause__, FileNotFoundError)
+        else:
+            raise AssertionError('expected a missing record')
         # a run directory is a path, not a pattern: `run[a]` reads its own jobs, never a sibling `runa`'s
         os.makedirs(os.path.join(root, 'run[a]'))
         shutil.copytree(os.path.join(root, 'run-a', f'gas-{j1["id"]}'), os.path.join(root, 'runa', f'gas-{j1["id"]}'))

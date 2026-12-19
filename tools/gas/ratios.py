@@ -1814,6 +1814,7 @@ def selftest():
 
 
 OPTIONS = {'--gross-1': Protocol.GROSS_1, '--gross-2': Protocol.GROSS_2}  # the earlier protocols, admitted by name
+GROUP = '--group'  # the directory is a partition group's (`group_dirs`), its backends joined (`Coverage.DECLARED`)
 
 
 def admissions(args):
@@ -1826,9 +1827,10 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--selftest']:
         selftest()
     else:
-        admitted, args = admissions(sys.argv[1:])
-        grouped = args[:1] == ['--group']
-        args = args[1:] if grouped else args
+        # the leading options in any order: the protocols they admit, and whether the directory is a group's
+        leading = list(itertools.takewhile(lambda a: a in OPTIONS or a == GROUP, sys.argv[1:]))
+        admitted, _ = admissions([a for a in leading if a in OPTIONS])
+        grouped, args = GROUP in leading, sys.argv[1 + len(leading):]
         if not args or len(args) > 2:
             sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--group] <dir> [regex] | ratios.py --selftest')
         try:
