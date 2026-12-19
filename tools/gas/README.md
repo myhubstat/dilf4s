@@ -10,7 +10,8 @@ Its output directory must not exist, and one run claims it, so no other run's fi
 group's files, so both harnesses time the same cases; a file with none is not run, and a filter no case meets is
 refused before the Rust build. `<out>/<group>/<backend>` holds the group's cases file, raw rounds and GC logs on that
 backend, and `<out>/groups` lists them as `<group>/<backend>`. `<out>/<group>/summary.tsv` is the group's table
-(`ratios.py --group`): both backends joined by name, a case both time named alike and priced at the higher, and the
+(`ratios.py --group`): both backends joined by name, a case both time named alike, listed alike in both cases files
+(`MixedListings` otherwise) and priced at the higher, and the
 cases only one times exactly those `EXCLUDED` declares the other excludes; with a backend given no process, the other's
 alone (`--group --only-jvm` or `--only-rust`). Either way each backend's processes time every case its cases file
 lists, in its order. One JVM process given every case

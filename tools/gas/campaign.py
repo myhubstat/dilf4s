@@ -206,6 +206,7 @@ class Job:
     statuses: dict  # Label -> (exit status, seconds)
     steal: float  # the largest share of the pinned CPU's time stolen during a process, or NaN
     snapshots: frozenset  # processes with both /proc/stat snapshots of the pinned CPU
+    entries: tuple  # the names in its directory, listed once (`listing`), sorted
 
 
 def read(job_dir, name):
@@ -327,9 +328,21 @@ def job_records(job_dir, r):
     pinned = re.search(r' cpu=(\d+)', read(job_dir, 'environment.txt'))
     if not pinned:
         raise MalformedRecord(os.path.basename(job_dir), 'environment.txt', 2)
-    return Job(job_dir, r.id, r.mode, r.backend, r.shape, r.heap, r.rounds, r.processes, r.pricing,
-               read(job_dir, 'cpu-model').strip(), read(job_dir, 'libc').strip(), statuses(job_dir, r.backend),
+    records = (read(job_dir, 'cpu-model').strip(), read(job_dir, 'libc').strip(), statuses(job_dir, r.backend),
                *steal(job_dir, f'cpu{pinned.group(1)}'))
+    # its directory listed once, after its records: every command reads its process files from this listing
+    return Job(job_dir, r.id, r.mode, r.backend, r.shape, r.heap, r.rounds, r.processes, r.pricing, *records,
+               listing(job_dir))
+
+
+def listing(job_dir):
+    """The sorted names in a job's directory: one that cannot be listed is refused (`UnreadableListing`), never read as
+    one without files."""
+    try:
+        with os.scandir(job_dir) as entries:
+            return tuple(sorted(e.name for e in entries))
+    except OSError as error:
+        raise UnreadableListing(os.path.basename(job_dir)) from error
 
 
 def collections(gc_log):
@@ -380,12 +393,12 @@ def table(name, header, rows):
 @dataclass(frozen=True)
 class Checked:
     """A case as its job's check vouched for it: its identity and adjustment from `cases.tsv`, its charge and outcome from
-    the check, and its line's hash (`case_hash`), from the same reading."""
+    the check, and its line, from the same reading (hashed only once every check holds, `Measured.hashes`)."""
     case: shapes.Case
     adjust: int
     charge: int
     outcome: shapes.Outcome
-    hash: str
+    line: str
 
 
 def case_line(line):
@@ -413,8 +426,7 @@ def check_rows(j):
             len(f) != 3 or f[0] != c.name or f[2] not in outcomes or not re.fullmatch(r'-?[0-9]{1,19}', f[1])
             for f, (c, _) in zip(rows, named)):
         return None
-    return [Checked(c, adjust, int(f[1]), outcomes[f[2]], case_hash(line))
-            for f, (c, adjust), line in zip(rows, named, lines)]
+    return [Checked(c, adjust, int(f[1]), outcomes[f[2]], line) for f, (c, adjust), line in zip(rows, named, lines)]
 
 
 def reference_label(heap):
@@ -432,7 +444,7 @@ class Refused:
 class Measured:
     """A process file `verdict` prices: its result as `ratios.process` returns it (its anchor, per case, protocol),
     from the one reading every check was made on, and the hash of each line of the cases file its job's check was
-    confirmed against (`Checked.hash`), in its order."""
+    confirmed against (`case_hash` of each `Checked.line`), in its order."""
     result: tuple
     hashes: tuple
 
@@ -516,15 +528,16 @@ def vouched(j, path, protocols):
         return Refused(HeapMismatch(path, j.heap, (raw.configuration or '')[:64]))
     # the statistics last, once every identity is confirmed, of the reading they were confirmed on
     try:
-        return Measured(ratios.priced(path, raw), tuple(c.hash for c in checked))
+        result = ratios.priced(path, raw)
     except ratios.AnalysisError as error:
         return Refused(error)
+    return Measured(result, tuple(case_hash(c.line) for c in checked))
 
 
 def missing_processes(j):
     """Planned processes with neither a complete file nor an incomplete one."""
     return [f'{j.backend.value}-{i}' for i in range(1, j.processes + 1)
-            if not any(os.path.exists(os.path.join(j.path, f'{j.backend.value}-{i}.{ext}')) for ext in ('tsv', 'incomplete'))]
+            if not any(f'{j.backend.value}-{i}.{ext}' in j.entries for ext in ('tsv', 'incomplete'))]
 
 
 PROCESS_FILE = re.compile('(' + '|'.join(re.escape(b.value) for b in plan.Backend) + r')-([0-9]+)\.tsv')
@@ -537,14 +550,10 @@ def process_file(path):
 
 
 def process_files(j):
-    """Every file of a job's directory named as any backend's process file, by backend, number and name: a file of
-    another backend than the job's, or in a capacity job, is one, which `refusal` refuses. A directory that cannot be
-    listed is refused (`UnreadableListing`), never read as one without files."""
-    try:
-        with os.scandir(j.path) as entries:
-            named = [(process_file(e.name), os.path.join(j.path, e.name)) for e in entries]
-    except OSError as error:
-        raise UnreadableListing(os.path.basename(j.path)) from error
+    """Every file of a job's directory, as it was listed (`Job.entries`), named as any backend's process file, by
+    backend, number and name: a file of another backend than the job's, or in a capacity job, is one, which `refusal`
+    refuses."""
+    named = [(process_file(name), os.path.join(j.path, name)) for name in j.entries]
     order = list(plan.Backend)
     return [p for f, p in sorted(((f, p) for f, p in named if f is not None),
                                  key=lambda fp: (order.index(fp[0][0]), int(fp[0][1]), fp[1]))]
@@ -710,9 +719,7 @@ def read_jobs(root, planned, entries=None):
             continue
         # once its job.json names the job, any later refusal, of a record or of its listing, is the job's
         try:
-            j = job_records(d, r)
-            process_files(j)
-            jobs.append(j)
+            jobs.append(job_records(d, r))
         except CampaignError as error:
             unread.append((r.id, error))
     return jobs, unread, duplicated
@@ -816,8 +823,9 @@ def confirm(job_dir):
     planned = [os.path.join(j.path, f'{j.backend.value}-{i}.tsv') for i in range(1, j.processes + 1)]
     # a complete file of no planned process (an alias, or a process past the plan) is refused (`Unconfirmed.NAME`,
     # `Unconfirmed.UNPLANNED`), and fails the job as a refused planned one does
-    for path in planned + [p for p in process_files(j) if p not in planned]:
-        if not os.path.exists(path):
+    files = process_files(j)
+    for path in planned + [p for p in files if p not in planned]:
+        if path not in files:
             problems.append((path, Unpriced.NO_FILE))
             continue
         match verdict(j, path):
@@ -1230,7 +1238,7 @@ def selftest():
         os.makedirs(once)
         lone = job(write(os.path.join(once, 'good')), {spec['id']: spec})
         lone_file = os.path.join(lone.path, 'jvm-1.tsv')
-        calls, real_load, real_priced = [], ratios.load, ratios.priced
+        calls, real_load, real_priced, real_listing = [], ratios.load, ratios.priced, listing
 
         def counted_load(path):
             calls.append(('load', path))
@@ -1239,7 +1247,11 @@ def selftest():
         def counted_priced(path, raw):
             calls.append(('priced', path))
             return real_priced(path, raw)
-        ratios.load, ratios.priced = counted_load, counted_priced
+
+        def counted_listing(job_dir):
+            calls.append(('listing', job_dir))
+            return real_listing(job_dir)
+        ratios.load, ratios.priced, globals()['listing'] = counted_load, counted_priced, counted_listing
         try:
             readings = []
             for command in (lambda: confirm(lone.path), lambda: main(once),
@@ -1249,8 +1261,9 @@ def selftest():
                     command()
                 readings.append(list(calls))
         finally:
-            ratios.load, ratios.priced = real_load, real_priced
-        assert readings == [[('load', lone_file), ('priced', lone_file)]] * 3, readings
+            ratios.load, ratios.priced, globals()['listing'] = real_load, real_priced, real_listing
+        # (its directory listed once too, when the job is read)
+        assert readings == [[('listing', lone.path), ('load', lone_file), ('priced', lone_file)]] * 3, readings
         # the summary's tables are of the files its jobs listed once: a file that arrives or leaves after the verdicts
         # neither fails them nor changes a row
         lone_listed = {lone.path: process_files(lone)}
@@ -1795,9 +1808,40 @@ def selftest():
         assert printed.getvalue().splitlines()[:2] == [f'{past}\tNotConfirmed(path={past}, reason=unplanned)',
                                                        f'{other}\tNotConfirmed(path={other}, reason=backend)'], \
             printed.getvalue()
+        # (a job's process files are those of its listing, made when it is read)
+        assert [os.path.basename(p) for p in process_files(extra)] == ['jvm-1.tsv']
+        extra = dataclasses.replace(extra, entries=listing(extra.path))
         assert [os.path.basename(p) for p in process_files(extra)] == ['jvm-1.tsv', 'jvm-2.tsv', 'rust-1.tsv']
         assert [process_file(p) for p in ('jvm-12.tsv', 'x/rust-01.tsv', 'jvm-check.tsv', 'go-1.tsv', 'jvm-1.gc')] == [
             (plan.Backend.JVM, '12'), (plan.Backend.RUST, '01'), None, None, None]
+        # a case line is hashed only once every check holds: a wrong outcome is refused with none hashed
+        hashed, real_hash = [], case_hash
+
+        def counted_hash(line):
+            hashed.append(line)
+            return real_hash(line)
+        outcome_log = os.path.join(extra.path, 'jvm-check.log')
+        with open(outcome_log) as f:
+            logged = f.read()
+        rows = logged.splitlines(keepends=True)
+        assert rows[2].split('\t')[2] == 'ok\n', rows[2]
+        with open(outcome_log, 'w') as f:
+            f.write(''.join(rows[:2] + [rows[2].replace('\tok\n', '\tfalse\n')] + rows[3:]))
+        globals()['case_hash'] = counted_hash
+        try:
+            wrong = refusal(extra, os.path.join(extra.path, 'jvm-1.tsv'))
+        finally:
+            globals()['case_hash'] = real_hash
+        assert (wrong, hashed) == (NotConfirmed(os.path.join(extra.path, 'jvm-1.tsv'), Unconfirmed.OUTCOME), []), \
+            (wrong, hashed)
+        with open(outcome_log, 'w') as f:
+            f.write(logged)
+        globals()['case_hash'] = counted_hash
+        try:
+            right = verdict(extra, os.path.join(extra.path, 'jvm-1.tsv'))
+        finally:
+            globals()['case_hash'] = real_hash
+        assert type(right) is Measured and len(hashed) == len(right.hashes) == len(rows), (right, hashed)
         # cheap checks first: a file's name, plan, exit and snapshots before the check's rows and cases file are read
         damage(os.path.join(extra.path, 'cases.tsv'))
         assert refusal(extra, past) == NotConfirmed(past, Unconfirmed.UNPLANNED)

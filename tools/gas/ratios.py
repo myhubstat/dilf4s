@@ -76,7 +76,8 @@ charge is beside it.
 
 `--group <dir>` reads a partition group's directory (`shape.py --partition`: `<group>/jvm` and `<group>/rust`, each
 timing that group's cases but those its backend excludes) and joins the backends by name: a case both time must be
-named alike, and the cases only one times must be exactly those `shape.py`'s EXCLUDED declares the other excludes.
+named alike and listed alike in both cases files (`MixedListings`), and the cases only one times must be exactly those
+`shape.py`'s EXCLUDED declares the other excludes.
 `--only-jvm` or `--only-rust` with it reads that backend's directory alone, when the other ran no process. Each
 backend's processes must time every case its cases file lists, in its order.
 
@@ -513,6 +514,14 @@ class MissingCaseList(AnalysisError):
 
 
 @dataclass
+class MixedListings(AnalysisError):
+    """A case two backends' cases files list under one name with different lines (its group, adjustment, program,
+    baseline, data or work): never one case, though their process files name it alike. The cases files, by backend."""
+    name: str
+    listings: frozenset  # (backend, cases file) pairs
+
+
+@dataclass
 class UnreadableCaseList(AnalysisError):
     """A partition group's cases file that cannot be read as text (its `OSError` or `UnicodeDecodeError` is the
     cause)."""
@@ -607,19 +616,25 @@ class Raw:
 
 @dataclass(frozen=True)
 class Declared:
-    """What a raw file declares, without its rounds (`joined` checks every file's before pricing any, and each again
-    when it prices it): its engine, protocol, configuration, anchor's charge and cases (`Raw.meta`), and the order its
-    `C` rows declare them in."""
+    """Everything a raw file declares, without its rounds and clean batches (`joined` checks every file's before pricing
+    any, and each again when it prices it): its engine, protocol, configuration, the anchor's and the reference's
+    charges, its declared cases and rounds, the units' batch sizes, its cases (`Raw.meta`) and the order its `C` rows
+    declare them in, and its warm-up."""
     engine: Engine
     protocol: Protocol
     configuration: object  # str, or None
     anchor: int
+    reference: int
+    rounds_declared: int
+    sizes: dict
     meta: dict
     order: tuple
+    warm_up: object
 
     @staticmethod
     def of(raw):
-        return Declared(raw.engine, raw.protocol, raw.configuration, raw.anchor, raw.meta, tuple(raw.meta))
+        return Declared(raw.engine, raw.protocol, raw.configuration, raw.anchor, raw.reference, raw.rounds_declared,
+                        raw.sizes, raw.meta, tuple(raw.meta), raw.warm_up)
 
 
 @dataclass(frozen=True)
@@ -1243,11 +1258,12 @@ def process_paths(d, b):
 
 
 def listed_cases(d):
-    """The case names a partition group's backend directory's cases file lists (`shape.py --partition`: the two units,
-    then its cases), or `MissingCaseList` when it has none."""
+    """The cases a partition group's backend directory's cases file lists (`shape.py --partition`: the two units, then
+    its cases), each name with its whole line (its group, adjustment, program, baseline, data and work), or
+    `MissingCaseList` when it has none."""
     path = os.path.join(d, 'cases.tsv')
     try:
-        return [line.split('\t', 1)[0] for line in shapes.read_lines(path)[2:]]
+        return {line.split('\t', 1)[0]: line for line in shapes.read_lines(path)[2:]}
     except FileNotFoundError as error:
         raise MissingCaseList(path) from error
     except (OSError, UnicodeDecodeError) as error:
@@ -1295,7 +1311,8 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     and charge, else `MixedBackends`). Each case must be timed by exactly the backends `coverage` requires but those that
     exclude it (`excluded`, (name, backend) pairs, else `OneSided`). In a `Coverage.DECLARED` group, each backend with a
     cases file must time exactly its cases (`CaseList`), each process in its order, as its `C` rows declare them
-    (`CaseOrder`), and a group with no files is refused (`EmptyGroup`)."""
+    (`CaseOrder`), a backend with files must have one (`MissingCaseList`), a name two cases files list must have one
+    line in both (`MixedListings`), and a group with no files is refused (`EmptyGroup`)."""
     # each file's declarations alone, never its rounds: every file is read once here and once more when priced
     files = {}  # backend -> [(path, Declared)]
     for b, d in dirs.items():
@@ -1375,14 +1392,16 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
         case Coverage.DECLARED:
             # each backend times its own cases file's cases, all of them, and each process in its order: no case
             # dropped from both, and none timed out of turn
+            listings = {}  # backend -> {name: line}
             for b, d in dirs.items():
                 # a backend the filter left no case runs no process, and its directory may have no cases file
                 try:
-                    wanted, got = listed_cases(d), measured.get(b, [])
+                    listings[b] = listed_cases(d)
                 except MissingCaseList:
                     if b in files:
                         raise
                     continue
+                wanted, got = list(listings[b]), measured.get(b, [])
                 if set(got) != set(wanted) or len(got) != len(wanted):
                     raise CaseList(d, tuple(n for n in wanted if n not in got), tuple(n for n in got if n not in wanted))
                 for p, raw in files.get(b, []):
@@ -1390,6 +1409,11 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                     if timed != list(wanted):
                         at = next(i for i, (x, y) in enumerate(zip(wanted, timed)) if x != y)
                         raise CaseOrder(d, p, at, wanted[at], timed[at])
+            # a name both list is one case: the same program, baseline, data and work in each
+            for name in names:
+                lines = {b: listing[name] for b, listing in listings.items() if name in listing}
+                if len(set(lines.values())) > 1:
+                    raise MixedListings(name, frozenset((b, os.path.join(dirs[b], 'cases.tsv')) for b in lines))
         case Coverage.OBSERVED:
             pass
     # only now are rounds priced, a file at a time, each from a reading that declares what its first one did
@@ -1860,7 +1884,8 @@ def selftest():
                 f.write(''.join(f'{n}\tunit\n' for n in ('anchor', 'reference')) + ''.join(f'{n}\tg\n' for n in names))
         listing(jvm, ['a', 'b', one_sided])
         listing(rust, ['a', 'b'])
-        assert [listed_cases(dirs[b]) for b in (jvm, rust)] == [['a', 'b', one_sided], ['a', 'b']]
+        assert [list(listed_cases(dirs[b])) for b in (jvm, rust)] == [['a', 'b', one_sided], ['a', 'b']]
+        assert listed_cases(dirs[rust]) == {'a': 'a\tg', 'b': 'b\tg'}
         anchors, _, results = joined(dirs, (), excluded, Coverage.DECLARED)
         assert list(anchors) == [jvm, rust] and list(results) == ['a', 'b', one_sided], (anchors, list(results))
         assert [set(e) for e in results.values()] == [{jvm, rust}, {jvm, rust}, {jvm}], results
@@ -1870,6 +1895,26 @@ def selftest():
         assert table[0][27:29] == ['worst', 'worst/charged'] and [r[0] for r in table[1:]] == ['a', 'b', one_sided]
         assert [(r[3], r[15], r[27]) for r in table[1:]] == [('12000', '12000', '12000')] * 2 + [('12000', '-', '12000')], \
             table
+        # a name both cases files list is one case only when its lines agree: a baseline replaced in one is refused
+        # before any round is priced (here Rust's, which cannot be)
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'], case_cost=-100.0)
+        with open(f'{group}/rust/cases.tsv', 'w') as f:
+            f.write('anchor\tunit\nreference\tunit\na\tg\t0\tp\tanother baseline\tnull\tevaluate\nb\tg\n')
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except MixedListings as error:
+            assert error == MixedListings('a', frozenset({(jvm, f'{group}/jvm/cases.tsv'),
+                                                          (rust, f'{group}/rust/cases.tsv')})), repr(error)
+        else:
+            raise AssertionError('expected mixed listings')
+        listing(rust, ['a', 'b'])
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except NonpositiveCost as error:
+            assert error.path == f'{group}/rust/rust-1.tsv', repr(error)
+        else:
+            raise AssertionError('expected the Rust file unpriceable')
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'])
         # a group's directory however spelt, from inside it too, and as the system resolves it: `hop/..` is where `hop`
         # leads up from, never the decoy group a lexical `..` would name
         here = os.getcwd()
@@ -2392,24 +2437,26 @@ def selftest():
         # a file whose declarations change once checked is refused when it is priced, never priced as it now reads
         with open(two, 'w') as f:
             f.write('# configuration -Xms4g\n' + header(20) + valid)
-        real_load, loads = load, []
+        real_load = load
+        for changed in (dict(anchor=12000), dict(reference=2000), dict(rounds_declared=21), dict(configuration='-Xms8g'),
+                        dict(sizes={Unit.ANCHOR: (8, 512), Unit.REFERENCE: (64, 512)}),
+                        dict(warm_up=WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9 + 1, 180000))):
+            loads = []
 
-        def changing(name):
-            loads.append(name)
-            raw = real_load(name)
-            if name == two and loads.count(two) == 2:
-                return replace(raw, anchor=12000)
-            return raw
-        globals()['load'] = changing
-        try:
-            analyse(configured)
-        except ChangedFile as error:
-            assert error == ChangedFile(two), repr(error)
-        else:
-            raise AssertionError('expected a changed file')
-        finally:
-            globals()['load'] = real_load
-        assert loads == [one, two, one, two], loads
+            def changing(name):
+                loads.append(name)
+                raw = real_load(name)
+                return replace(raw, **changed) if name == two and loads.count(two) == 2 else raw
+            globals()['load'] = changing
+            try:
+                analyse(configured)
+            except ChangedFile as error:
+                assert error == ChangedFile(two), (changed, repr(error))
+            else:
+                raise AssertionError(f'{changed}: expected a changed file')
+            finally:
+                globals()['load'] = real_load
+            assert loads == [one, two, one, two], loads
         for name in (one, two):
             os.remove(name)
         os.rmdir(configured)
