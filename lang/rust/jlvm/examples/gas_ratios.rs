@@ -7,7 +7,9 @@
 //! takes the net and requires the two baselines to agree. The probe is a fixed xorshift64 chain, the core's speed
 //! during the round. After sizing a case and before its first round, [`CLEAN_BATCHES`] batches of each unit's baseline
 //! alone, each row after a probe, are its clean baselines: work that both baselines of an occurrence carry in most
-//! rounds cannot move them.
+//! rounds cannot move them. Before the first case, the process warms up ([`Bench::warm_up`]): a probe and an anchor
+//! occurrence per step until the probe's level settles, so the first case's rounds meet the probe at the speed the
+//! last case's do; only how the warm-up ended is printed.
 //!
 //! A case's seventh field names what it times (`GasCases.Work`): an evaluation, or a node's work on an evaluation's
 //! inputs (a program's text or canonical form parsed or decoded and compiled, the data's encoding or text read) or on
@@ -66,14 +68,83 @@ const OPS: GasSchedule = {
     s
 };
 /// The raw format `ratios.py` reads (`GasRatios.Protocol`).
-const PROTOCOL: &str = "gross 3";
+const PROTOCOL: &str = "gross 4";
 /// Clean baseline batches of each unit before a case's first round (`GasRatios.CleanBatches`).
 const CLEAN_BATCHES: usize = 15;
 /// Untimed probes before a case's clean rows, so their probes run at the speed the rounds' do (`GasRatios.ProbeWarmup`).
 const PROBE_WARMUP: usize = 1024;
+/// Steps of the process's warm-up (a probe and an anchor occurrence each) judged at a time by their median probe
+/// (`GasRatios.WarmUpWindow`).
+const WARM_UP_WINDOW: usize = 1024;
+/// The warm-up's floor, in windows (`GasRatios.WarmUpFloor`).
+const WARM_UP_FLOOR: usize = 16;
+/// The windows each side of the stability test (`GasRatios.WarmUpWindows`).
+const WARM_UP_WINDOWS: usize = 4;
+/// How far the last windows' level may move from the level of the ones before (`GasRatios.WarmUpTolerance`).
+const WARM_UP_TOLERANCE: f64 = 0.01;
+/// The warm-up's cap in nanoseconds (`GasRatios.WarmUpCap`).
+const WARM_UP_CAP: u128 = 120_000_000_000;
 /// The encoding ceiling, `2^31 - 9` bytes, within which a result is measured and encoded as the result charge measures
 /// it.
 const MAX_ENCODED_BYTES: usize = dilf4s_core::cbor::MAX_ENCODED_BYTES;
+
+/// How a process's warm-up ended (its `W` row, `GasRatios.Settling`): its probe settled after the floor, or the cap came
+/// first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Settling {
+    Settled,
+    Capped,
+}
+
+impl Settling {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Settled => "settled",
+            Self::Capped => "capped",
+        }
+    }
+}
+
+/// A process's warm-up (`GasRatios.WarmedUp`): how it ended, its steps, its nanoseconds and the level its last windows
+/// reached.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WarmedUp {
+    settling: Settling,
+    steps: usize,
+    nanos: u128,
+    level: f64,
+}
+
+impl WarmedUp {
+    fn row(&self) -> String {
+        format!("W\t{}\t{}\t{}\t{:.1}", self.settling.label(), self.steps, self.nanos, self.level)
+    }
+}
+
+/// A median: the upper of the middle two of an even count (`GasRatios.level`).
+fn level(xs: &[f64]) -> f64 {
+    let mut sorted = xs.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
+}
+
+/// Whether a warm-up whose windows had these levels is done after `elapsed` ns, and how (`GasRatios.settling`):
+/// settled once it has run [`WARM_UP_FLOOR`] windows and the level of its last [`WARM_UP_WINDOWS`] is within
+/// [`WARM_UP_TOLERANCE`] of the level of the ones before; capped once [`WARM_UP_CAP`] has passed without that; still
+/// warming (None) otherwise.
+fn settling(levels: &[f64], elapsed: u128) -> Option<Settling> {
+    let stable = levels.len() >= WARM_UP_FLOOR && levels.len() >= 2 * WARM_UP_WINDOWS && {
+        let (before, last) = levels[levels.len() - 2 * WARM_UP_WINDOWS..].split_at(WARM_UP_WINDOWS);
+        (level(last) / level(before) - 1.0).abs() <= WARM_UP_TOLERANCE
+    };
+    if stable {
+        Some(Settling::Settled)
+    } else if elapsed >= WARM_UP_CAP {
+        Some(Settling::Capped)
+    } else {
+        None
+    }
+}
 
 /// What a case times (`GasCases.Work`), from its seventh field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -548,6 +619,29 @@ impl Bench {
         format!("{p:.1}\t{batches}\t0")
     }
 
+    /// Before a process's first case: windows of [`WARM_UP_WINDOW`] steps, each a probe and then an anchor occurrence
+    /// timed as a round times it, until [`settling`] says the warm-up is done (`GasRatios.warmUntilSettled`). Nothing
+    /// it times is recorded but its `W` row.
+    fn warm_up(&self, a: &Timed<'_>) -> WarmedUp {
+        let start = Instant::now();
+        let mut levels = Vec::new();
+        loop {
+            let probes: Vec<f64> = (0..WARM_UP_WINDOW)
+                .map(|_| {
+                    let p = Self::probe();
+                    core::hint::black_box(self.occurrence(a));
+                    p
+                })
+                .collect();
+            levels.push(level(&probes));
+            let elapsed = start.elapsed().as_nanos();
+            if let Some(settling) = settling(&levels, elapsed) {
+                let last = &levels[levels.len().saturating_sub(WARM_UP_WINDOWS)..];
+                return WarmedUp { settling, steps: levels.len() * WARM_UP_WINDOW, nanos: elapsed, level: level(last) };
+            }
+        }
+    }
+
     fn occurrence(&self, t: &Timed<'_>) -> Occurrence {
         Occurrence {
             program: self.batch(t.c, &t.c.program, t.n),
@@ -637,7 +731,9 @@ fn measure(b: &Bench, cases: &[Case], rounds: usize, filter: &str) -> Result<(),
         .collect();
     println!("# backend Rust; {} cases; {rounds} rounds; probe {PROBE_STEPS} steps", chosen.len());
     println!(
-        "# protocol {PROTOCOL}; target {TARGET:.0} ns; {CLEAN_BATCHES} clean baselines per unit after {PROBE_WARMUP} probes before each case's rounds; program, baseline, baseline per occurrence; settle {SETTLE_BYTES}-byte allocation after every batch"
+        "# protocol {PROTOCOL}; target {TARGET:.0} ns; warm-up of a probe and an anchor occurrence per step, in windows of {WARM_UP_WINDOW}, for at least {WARM_UP_FLOOR} windows and until the median probe of the last {WARM_UP_WINDOWS} windows is within {:.0}% of the {WARM_UP_WINDOWS} before, at most {:.0} s; {CLEAN_BATCHES} clean baselines per unit after {PROBE_WARMUP} probes before each case's rounds; program, baseline, baseline per occurrence; settle {SETTLE_BYTES}-byte allocation after every batch",
+        WARM_UP_TOLERANCE * 100.0,
+        WARM_UP_CAP as f64 / 1e9
     );
     let (anchor_gas, reference_gas) = (b.charged(anchor)?, b.charged(reference)?);
     // every unit's and chosen case's work completes before anything is timed: a refused task would time its refusal
@@ -653,6 +749,8 @@ fn measure(b: &Bench, cases: &[Case], rounds: usize, filter: &str) -> Result<(),
     let r = b.timed(reference);
     println!("U\tanchor\t{}\t{}", a.n, a.n_base);
     println!("U\treference\t{}\t{}", r.n, r.n_base);
+    // after both units are sized, before the first case: its rounds meet the probe at the speed it keeps
+    println!("{}", b.warm_up(&a).row());
     let mut state: u64 = 0x2545_f491_4f6c_dd1d;
     for (i, c) in chosen {
         // the charge evaluates the case outside any batch: before sizing, whose batches settle what it leaves
@@ -1035,6 +1133,36 @@ mod tests {
                 _ => None,
             },
         }
+    }
+
+    /// `GasRatiosReferenceSuite`'s warm-up test, value for value.
+    #[test]
+    fn the_warm_up_settles_after_its_floor_once_its_last_windows_level_holds_and_is_capped_otherwise() {
+        const CAP: u128 = WARM_UP_CAP;
+        let steady = |tail: &[f64]| [vec![100.0; 12], tail.to_vec()].concat();
+        assert_eq!(
+            (WARM_UP_WINDOW, WARM_UP_FLOOR, WARM_UP_WINDOWS, WARM_UP_TOLERANCE, CAP, PROTOCOL),
+            (1024, 16, 4, 0.01, 120_000_000_000, "gross 4")
+        );
+        assert_eq!(level(&[4.0, 1.0, 3.0, 2.0]), 3.0);
+        assert_eq!(level(&[3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(settling(&[100.0; 15], 0), None);
+        assert_eq!(settling(&[100.0; 15], CAP), Some(Settling::Capped));
+        assert_eq!(settling(&[100.0; 16], 0), Some(Settling::Settled));
+        assert_eq!(settling(&steady(&[100.9; 4]), 0), Some(Settling::Settled));
+        assert_eq!(settling(&steady(&[99.1; 4]), 0), Some(Settling::Settled));
+        assert_eq!(settling(&steady(&[101.5; 4]), 0), None);
+        assert_eq!(settling(&steady(&[98.5; 4]), 0), None);
+        assert_eq!(settling(&steady(&[100.0, 130.0, 100.0, 100.0]), 0), Some(Settling::Settled));
+        assert_eq!(settling(&steady(&[100.0, 130.0, 130.0, 100.0]), 0), None);
+        assert_eq!(settling(&steady(&[98.5; 4]), CAP - 1), None);
+        assert_eq!(settling(&steady(&[98.5; 4]), CAP), Some(Settling::Capped));
+        assert_eq!(settling(&[100.0; 16], CAP), Some(Settling::Settled));
+        assert_eq!([Settling::Settled, Settling::Capped].map(Settling::label), ["settled", "capped"]);
+        let settled = WarmedUp { settling: Settling::Settled, steps: 16384, nanos: 16_123_456_789, level: 221_612.34 };
+        assert_eq!(settled.row(), "W\tsettled\t16384\t16123456789\t221612.3");
+        let capped = WarmedUp { settling: Settling::Capped, steps: 122_880, nanos: 120_000_000_001, level: 229_000.0 };
+        assert_eq!(capped.row(), "W\tcapped\t122880\t120000000001\t229000.0");
     }
 
     #[test]

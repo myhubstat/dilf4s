@@ -288,6 +288,38 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("12g"))), GasRatios.Heap.parse("12g")))
   }
 
+  pureTest("the process's warm-up settles after its floor once its last windows' level holds, and is capped otherwise") {
+    import GasRatios.{settling, level, Settling, WarmedUp}
+    val Cap = GasRatios.WarmUpCap
+    val steady = Vector.fill(12)(100.0)
+    expect
+      .same(
+        (1024, 16, 4, 0.01, 120_000_000_000L, "gross 4"),
+        (GasRatios.WarmUpWindow, GasRatios.WarmUpFloor, GasRatios.WarmUpWindows, GasRatios.WarmUpTolerance, Cap, GasRatios.Protocol)
+      )
+      .and(expect.same(3.0, level(Vector(4.0, 1.0, 3.0, 2.0))))
+      .and(expect.same(2.0, level(Vector(3.0, 1.0, 2.0))))
+      // before the floor: still warming, however steady, until the cap
+      .and(expect.same(None, settling(Vector.fill(15)(100.0), 0L)))
+      .and(expect.same(Some(Settling.Capped), settling(Vector.fill(15)(100.0), Cap)))
+      .and(expect.same(Some(Settling.Settled), settling(Vector.fill(16)(100.0), 0L)))
+      // the last four windows' level within 1% of the four before's, either way
+      .and(expect.same(Some(Settling.Settled), settling(steady ++ Vector.fill(4)(100.9), 0L)))
+      .and(expect.same(Some(Settling.Settled), settling(steady ++ Vector.fill(4)(99.1), 0L)))
+      .and(expect.same(None, settling(steady ++ Vector.fill(4)(101.5), 0L)))
+      .and(expect.same(None, settling(steady ++ Vector.fill(4)(98.5), 0L)))
+      // one slow window of the last four does not move their level; two do
+      .and(expect.same(Some(Settling.Settled), settling(steady ++ Vector(100.0, 130.0, 100.0, 100.0), 0L)))
+      .and(expect.same(None, settling(steady ++ Vector(100.0, 130.0, 130.0, 100.0), 0L)))
+      // a level still moving at the cap is capped; one that holds there is settled
+      .and(expect.same(None, settling(steady ++ Vector.fill(4)(98.5), Cap - 1)))
+      .and(expect.same(Some(Settling.Capped), settling(steady ++ Vector.fill(4)(98.5), Cap)))
+      .and(expect.same(Some(Settling.Settled), settling(Vector.fill(16)(100.0), Cap)))
+      .and(expect.same(List("settled", "capped"), Settling.values.toList.map(_.label)))
+      .and(expect.same("W\tsettled\t16384\t16123456789\t221612.3", WarmedUp(Settling.Settled, 16384, 16123456789L, 221612.34).row))
+      .and(expect.same("W\tcapped\t122880\t120000000001\t229000.0", WarmedUp(Settling.Capped, 122880, 120000000001L, 229000.0).row))
+  }
+
   pureTest("a warm-up argument is chosen or mixed, refused with its exact text otherwise") {
     expect
       .same(Right(GasRatios.WarmUp.Chosen), GasRatios.WarmUp.parse("chosen"))

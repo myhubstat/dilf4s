@@ -161,13 +161,23 @@ as a capacity limit, never a timing result.
 
 ## Raw rounds
 
-Both harnesses print protocol `gross 3`. After sizing a case, and before its first round, each times 15 clean
+Both harnesses print protocol `gross 4`. Before the first case, after sizing the anchor and the reference, each process
+warms up and records only how (its `W` row: `settled` or `capped`, its steps, its nanoseconds and the median probe its
+last windows reached). Each step is a probe and an anchor occurrence, its program once and its baseline twice, timed as
+a round times them, and the steps are judged in windows of 1024 by their median probe. The warm-up runs at least 16
+windows (16,384 probes) and settles once the median of its last 4 windows' levels is within 1% of the median of the 4
+before; a probe still moving after 120 s is recorded as `capped`. A capped process is flagged, not refused: every one
+of its cases fails the `warm-up` condition, so none converges, but its rounds stay priced and readable. On the local
+JVM rounding run of `gross 3`, which had no warm-up, the probe stepped from 258 to 229 and then to 222 µs over the
+first four cases (about 5,500 probes, 15-20 s, when HotSpot compiled it at the speed it keeps), so every round of the
+first three cases was rejected by its probe against the process's later speed; the floor runs three times as many
+probes before the first case. After sizing a case, and before its first round, each times 15 clean
 rows: a probe, then a batch of the anchor's, the case's and the reference's baselines, alone and in turn, at each
 unit's baseline batch size, then the JVM's collections over the whole row (Rust 0). Then each occurrence of the anchor, the case and the reference in a round times its program once and then its
 baseline twice, and prints all three gross batches (nanoseconds per evaluation), each with the work deferred past it
-and the JVM's collections inside it, and then the collections over the whole round. Earlier runs printed `gross 2`,
-without the clean batches, or `gross 1`, without the round's count either: `ratios.py` and `campaign.py` read them
-only under `--gross-2` or `--gross-1`, and flag their rows.
+and the JVM's collections inside it, and then the collections over the whole round. Earlier runs printed `gross 3`,
+without the warm-up, `gross 2`, without the clean batches either, or `gross 1`, without the round's count either:
+`ratios.py` and `campaign.py` read them only under `--gross-3`, `--gross-2` or `--gross-1`, and flag their rows.
 
 The system allocator defers work: glibc keeps freed small blocks in fastbins and consolidates them only when a later
 request needs it, so a case that frees millions of small keys left that work to whichever batch next asked for a large
@@ -194,7 +204,8 @@ outside them, and none of its batches counts) is flagged `clean=unverified`, and
 tolerance (clean batches that carried work of their own) `clean=above`; either leaves the case unconverged. A round
 rejected by its probes is judged against the nearest cluster's level, so it cannot join a minority mode with baselines
 that carry work of their own. Both harnesses run 1024 untimed probes before each case's clean rows, so the probe has
-reached the speed it keeps in the rounds (HotSpot compiles it fully after about 300 calls). Longer batches alone do
+reached the speed it keeps in the rounds after the case's sizing (HotSpot first compiles it after about 300 calls; the
+process's warm-up covers the later step). Longer batches alone do
 not fix deferred work, they only dilute it.
 
 ## Analysis
@@ -228,8 +239,8 @@ job fails when its check, every process, its analysis or `campaign.py --confirm`
 is its result); the summary job runs `campaign.py` over all of them and the plan, so a job without an artifact is
 listed as missing rather than left out. `campaign.py` prices a process only when its job vouches for it: a planned
 process that exited 0 after an exact check, with the job's backend, rounds, case and checked charges, the full JVM
-configuration for its heap, and protocol `gross 3` (`--gross-2` and `--gross-1` admit files of the earlier
-protocols, flagged).
+configuration for its heap, and protocol `gross 4` (`--gross-3`, `--gross-2` and `--gross-1` admit files of the
+earlier protocols, flagged).
 
 `campaign.py --decisions` combines one or more downloaded runs, each a directory of job directories with the plan it
 ran, into the table a price is decided from: one row per case of every confirmed process, unrounded, keyed by the case's

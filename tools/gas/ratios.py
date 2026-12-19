@@ -4,8 +4,10 @@
 Reads the raw rounds that GasRatios (JVM) and gas_ratios (Rust) print, one file per process, named
 `<backend>-<n>.tsv` (backend `jvm` or `rust`), and prints one row per case.
 
-Raw format (protocol `gross 3`): the header declares the cases and rounds, `U` rows give the anchor's and the
-reference's batch sizes, `C` rows a case's, then `B` rows its clean baselines, and each `G` row one round: its two
+Raw format (protocol `gross 4`): the header declares the cases and rounds, `U` rows give the anchor's and the
+reference's batch sizes, one `W` row the process's warm-up before its first case (how it ended, `settled` or `capped`,
+its steps, its nanoseconds and the median probe of its last windows), `C` rows a case's, then `B` rows its clean
+baselines, and each `G` row one round: its two
 probes, then the occurrences anchor1, anchor2, case1, case2 and reference in that order, then the collections over the
 whole round. An occurrence is three gross batches, its program and then its baseline twice, each as nanoseconds per
 evaluation, the settle after it (nanoseconds in all: the allocator's deferred work, which the Rust harness forces and
@@ -14,9 +16,10 @@ A case's `CLEAN_BATCHES` `B` rows follow its sizing and a probe warm-up, and pre
 probe, then the anchor's, the case's and the reference's baseline timed once, alone, at that unit's baseline batch
 size, as gross batches, then the collections over the whole row (the JVM's, read before its probe and after its last
 batch; Rust 0). Every declared
-case must have exactly its declared rounds and its clean batches, each numbered in order. Protocol `gross 2` has no
-`B` rows, and `gross 1` neither the round's collection count; both are read only when admitted (`--gross-1`,
-`--gross-2`), and their rows are flagged.
+case must have exactly its declared rounds and its clean batches, each numbered in order. Protocol `gross 3` has no
+`W` row, `gross 2` no `B` rows either, and `gross 1` neither the round's collection count; each is read only when
+admitted (`--gross-1`, `--gross-2`, `--gross-3`), and its rows are flagged. A process whose warm-up was capped (its probe
+still moving at the cap) has every case fail `Condition.WARM_UP`: flagged `warm-up` and unconverged, never refused.
 
 - an occurrence's cost per evaluation is program + settle / n less the mean of its baselines, each + settle / n_base:
   deferred work is charged to the batch that left it, never to the next one;
@@ -71,7 +74,7 @@ charge is beside it.
 timing that group's cases but those its backend excludes) and joins the backends by name: a case both time must be
 named alike, and the cases only one times must be exactly those `shape.py`'s EXCLUDED declares the other excludes.
 
-usage: ratios.py [--gross-1] [--gross-2] [--group] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
+usage: ratios.py [--gross-1] [--gross-2] [--gross-3] [--group] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
 """
 import enum
 import fnmatch
@@ -89,24 +92,31 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # its sibling mo
 import shape as shapes  # noqa: E402
 
 class Protocol(enum.Enum):
-    """The raw format: gross 2 lacks the clean baselines, so a unit's baseline level is learned from the rounds it
-    judges, and gross 1 also lacks the round's own collection count, so collections between batches are unknown."""
+    """The raw format: gross 3 lacks the process's warm-up, so its first cases may be timed while the probe still
+    moves; gross 2 also lacks the clean baselines, so a unit's baseline level is learned from the rounds it judges, and
+    gross 1 also lacks the round's own collection count, so collections between batches are unknown."""
     GROSS_1 = 'gross 1'
     GROSS_2 = 'gross 2'
     GROSS_3 = 'gross 3'
+    GROSS_4 = 'gross 4'
 
     @property
     def counts_rounds(self):
         """Whether a `G` row ends with the collections over its whole round."""
-        return self in (Protocol.GROSS_2, Protocol.GROSS_3)
+        return self in (Protocol.GROSS_2, Protocol.GROSS_3, Protocol.GROSS_4)
 
     @property
     def clean_baselines(self):
         """Whether each case's `B` rows record its units' clean baselines before its first round."""
-        return self == Protocol.GROSS_3
+        return self in (Protocol.GROSS_3, Protocol.GROSS_4)
+
+    @property
+    def warms_up(self):
+        """Whether the process records its warm-up (`W`) before its first case."""
+        return self == Protocol.GROSS_4
 
 
-PROTOCOL = Protocol.GROSS_3
+PROTOCOL = Protocol.GROSS_4
 MIN_ROUNDS = 15
 MIGRATION = 0.10
 BASELINE = 0.05
@@ -151,11 +161,30 @@ class Flag(enum.Enum):
     COLLECTIONS = 'collections'
     NO_ACCEPTED = 'no-accepted'
     CLEAN = 'clean'  # a cluster whose clean baselines are above its rounds' usual ones, or too few to verify it
+    WARM_UP = 'warm-up'  # a process whose warm-up reached its cap before the probe settled (`Settling.CAPPED`)
     GROSS_1 = 'gross-1'  # an earlier protocol, read only when admitted
     GROSS_2 = 'gross-2'
+    GROSS_3 = 'gross-3'
 
 
-LEGACY = {Protocol.GROSS_1: Flag.GROSS_1, Protocol.GROSS_2: Flag.GROSS_2}  # the earlier protocols and their flags
+# the earlier protocols and their flags
+LEGACY = {Protocol.GROSS_1: Flag.GROSS_1, Protocol.GROSS_2: Flag.GROSS_2, Protocol.GROSS_3: Flag.GROSS_3}
+
+
+class Settling(enum.Enum):
+    """How a process's warm-up ended (its `W` row): the probe's level settled after the floor, or the cap came first."""
+    SETTLED = 'settled'
+    CAPPED = 'capped'
+
+
+@dataclass(frozen=True)
+class WarmUp:
+    """A `W` row (protocol gross 4): how the warm-up before the process's first case ended, its steps (each a probe and
+    an anchor occurrence), its nanoseconds and the median probe of its last window."""
+    settling: Settling
+    steps: int
+    nanos: int
+    level: float
 
 
 class CleanReason(enum.Enum):
@@ -175,6 +204,7 @@ class Condition(enum.Enum):
     COLLECTIONS = 'collections'  # a collection outside the case's program batches in more than SHARE of its rounds
     CLEAN_ABOVE = 'clean-above'  # a clean baseline above its rounds' usual level (`CleanReason.ABOVE`)
     CLEAN_UNVERIFIED = 'clean-unverified'  # too few clean batches to verify a cluster (`CleanReason.UNVERIFIED`)
+    WARM_UP = 'warm-up'  # the process's warm-up reached its cap before the probe settled (`Settling.CAPPED`)
 
 
 def conditions(result):
@@ -197,6 +227,9 @@ def conditions(result):
         out.append(Condition.CLEAN_ABOVE)
     if CleanReason.UNVERIFIED in result['clean']:
         out.append(Condition.CLEAN_UNVERIFIED)
+    # a process's own warm-up: an earlier protocol's has none to judge (its files are flagged with their protocol)
+    if result['warm_up'] is not None and result['warm_up'].settling == Settling.CAPPED:
+        out.append(Condition.WARM_UP)
     return out
 
 
@@ -227,6 +260,7 @@ class Declaration(enum.Enum):
     PROTOCOL = 'protocol'
     BACKEND = 'backend'
     ANCHOR = 'anchor'
+    WARM_UP = 'warm-up'
 
 
 class AnalysisError(Exception):
@@ -274,6 +308,19 @@ class MissingUnit(AnalysisError):
 
 
 @dataclass
+class MissingWarmUp(AnalysisError):
+    """A gross 4 file without its `W` row."""
+    path: str
+
+
+@dataclass
+class LateWarmUp(AnalysisError):
+    """A `W` row after a case's row, or before a unit's: the warm-up runs on the sized anchor, before the first case."""
+    path: str
+    line: int
+
+
+@dataclass
 class UnknownCase(AnalysisError):
     path: str
     line: int
@@ -301,7 +348,7 @@ class RoundCoverage(AnalysisError):
 
 @dataclass
 class CleanCoverage(AnalysisError):
-    """A case's `B` rows (protocol gross 3) are not exactly clean batches 0 .. CLEAN_BATCHES - 1 in order, all before its
+    """A case's `B` rows (protocol gross 3 on) are not exactly clean batches 0 .. CLEAN_BATCHES - 1 in order, all before its
     first round: `unexpected` is the first batch id out of place (its first 32 characters), or None when batches are
     missing at the end."""
     path: str
@@ -487,7 +534,8 @@ class Raw:
     sizes: dict  # Unit -> (n, n_base)
     meta: dict = field(default_factory=dict)  # case index -> dict(name, group, charged, n, n_base)
     rounds: dict = field(default_factory=lambda: defaultdict(list))  # case index -> [Round]
-    clean: dict = field(default_factory=lambda: defaultdict(list))  # case index -> [Clean] (gross 3)
+    clean: dict = field(default_factory=lambda: defaultdict(list))  # case index -> [Clean] (gross 3 on)
+    warm_up: object = None  # the process's WarmUp (gross 4), or None for an earlier protocol
 
 
 @dataclass(frozen=True)
@@ -592,6 +640,20 @@ def parse_batch(path, line_number, name, columns, invalid):
     return Batch(per_eval, settle, collections)
 
 
+W_FIELDS = 5
+
+
+def parse_warm_up(path, line_number, f):
+    """A `W` row: how the warm-up ended, its steps, its nanoseconds and its last window's median probe."""
+    if len(f) != W_FIELDS or f[1] not in {s.value for s in Settling}:
+        raise MalformedRow(path, line_number, len(f))
+    level = number(path, line_number, 'warm-up.level', f[4])
+    if not math.isfinite(level) or level <= 0:
+        raise InvalidTiming(path, line_number, ('warm-up.level',))
+    return WarmUp(Settling(f[1]), integer(path, line_number, len(f), f[2]),
+                  integer(path, line_number, len(f), f[3], low=0), level)
+
+
 def parse_clean(path, line_number, f):
     """A `B` row: its probe and its clean baseline batches, by unit."""
     if len(f) != B_FIELDS:
@@ -638,7 +700,7 @@ def parse_round(path, line_number, f, protocol):
 
 def load(path):
     protocol, anchor, reference, configuration, declared, engine, sizes, meta = None, None, None, None, None, None, {}, {}
-    rounds, clean = defaultdict(list), defaultdict(list)
+    rounds, clean, warm_up = defaultdict(list), defaultdict(list), None
     for line_number, line in enumerate(open(path), start=1):
         text = line.rstrip('\n')
         f = text.split('\t')
@@ -677,7 +739,16 @@ def load(path):
             if Unit(f[1]) in sizes:
                 raise Duplicate(path, line_number, Declaration.UNIT)
             sizes[Unit(f[1])] = (integer(path, line_number, len(f), f[2]), integer(path, line_number, len(f), f[3]))
+        elif f[0] == 'W' and protocol.warms_up:
+            if warm_up is not None:
+                raise Duplicate(path, line_number, Declaration.WARM_UP)
+            # after both units are sized, before the first case
+            if meta or not {Unit.ANCHOR, Unit.REFERENCE} <= set(sizes):
+                raise LateWarmUp(path, line_number)
+            warm_up = parse_warm_up(path, line_number, f)
         elif f[0] == 'C':
+            if protocol.warms_up and warm_up is None:
+                raise LateWarmUp(path, line_number)
             if len(f) != 7 or not re.fullmatch(r'[0-9]{1,9}', f[1]):
                 raise MalformedRow(path, line_number, len(f))
             if f[1] in meta:
@@ -722,7 +793,9 @@ def load(path):
     for idx in meta:
         if protocol.clean_baselines and len(clean[idx]) != CLEAN_BATCHES:
             raise CleanCoverage(path, idx, len(clean[idx]), None)
-    return Raw(path, engine, protocol, anchor, reference, configuration, declared[1], sizes, meta, rounds, clean)
+    if protocol.warms_up and warm_up is None:
+        raise MissingWarmUp(path)
+    return Raw(path, engine, protocol, anchor, reference, configuration, declared[1], sizes, meta, rounds, clean, warm_up)
 
 
 def configuration(path):
@@ -746,6 +819,7 @@ def configurations(paths):
 def unpriced(raw, idx, rejected, baseline, foreign, clean, flags):
     rs = raw.rounds[idx]
     return dict(meta=raw.meta[idx], rejected=rejected, rounds_total=len(rs), collections=(0, 0, 0), clean=clean,
+                warm_up=raw.warm_up,
                 baseline_share=baseline / len(rs) if rs else 0.0, collection_share=foreign / len(rs) if rs else 0.0,
                 ratio=None, top_half=float('inf'), half=float('inf'), cross=float('inf'), clusters={}, rounds={}, accepted=0,
                 x_ns=float('nan'), a_ns=float('nan'), settle=float('nan'), flags=flags)
@@ -944,7 +1018,7 @@ def process(path):
         accepted = [c for k, c in per.items() if k != Cluster.REJECTED]
         # the widest interval and cross-check of any cluster: an undersampled cluster makes the whole case unconverged
         out[idx] = dict(meta=raw.meta[idx], rejected=rejected, rounds_total=len(rs), collections=tuple(collections),
-                        clean=frozenset(reasons),
+                        clean=frozenset(reasons), warm_up=raw.warm_up,
                         baseline_share=baseline_disagreements / len(rs), collection_share=foreign_collections / len(rs),
                         ratio=top['ratio'], top_half=top['half'], half=max(c['half'] for c in per.values()),
                         cross=max(c['cross'] for c in per.values()),
@@ -983,6 +1057,8 @@ def backend(paths):
         clean = frozenset(r for p in per for r in p['clean'])
         if clean:
             flags.append(Flag.CLEAN)
+        if any(Condition.WARM_UP in conditions(p) for p in per):
+            flags.append(Flag.WARM_UP)
         rejected = {reason: sum(p['rejected'][reason] for p in per) for reason in Rejection}
         collections = tuple(sum(p['collections'][k] for p in per) for k in range(3))
         common = dict(meta=per[0]['meta'], procs=len(per), priced=len(priced), rejected=rejected, collections=collections,
@@ -1213,9 +1289,11 @@ def clean_rows(index, batch=(300.0, 0.0, 0), units=None, probe=180000):
     return ''.join(b_row(index, k, (batch,) * 3 if units is None else units(k), probe) for k in range(CLEAN_BATCHES))
 
 
-def header(rounds, cases=1, protocol=PROTOCOL):
+def header(rounds, cases=1, protocol=PROTOCOL, settling=Settling.SETTLED):
+    """A raw file's header and unit rows, then its warm-up's `W` row when the protocol records one."""
     return (f'# backend JVM selftest; {cases} cases; {rounds} rounds; probe 1 steps\n# protocol {protocol.value}; selftest\n'
-            f'# anchor 6000; reference 1000\nU\tanchor\t4\t512\nU\treference\t64\t512\n')
+            f'# anchor 6000; reference 1000\nU\tanchor\t4\t512\nU\treference\t64\t512\n'
+            + (f'W\t{settling.value}\t4096\t10000000000\t180000.0\n' if protocol.warms_up else ''))
 
 
 def selftest():
@@ -1755,39 +1833,42 @@ def selftest():
                 for invalid in ('0', '-1', 'nan', 'inf', '-inf'):
                     occ = [list(map(list, o)) for o in good]
                     occ[i][j][0] = invalid
-                    refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, (f'{occurrence_name}.{batch}',)))
+                    refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, (f'{occurrence_name}.{batch}',)))
                 occ = [list(map(list, o)) for o in good]
                 occ[i][j][1] = '-1'
-                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, (f'{occurrence_name}.{batch}.settle',)))
+                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, (f'{occurrence_name}.{batch}.settle',)))
                 occ[i][j][1] = '0'
                 occ[i][j][2] = 'x'
-                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, (f'{occurrence_name}.{batch}.collections',)))
+                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, (f'{occurrence_name}.{batch}.collections',)))
         occ = [list(map(list, o)) for o in good]
         occ[2][0][0] = 'x'
-        error = refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, ('case1.program',)))
+        error = refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, ('case1.program',)))
         assert isinstance(error.__cause__, ValueError), f'the conversion is retained: {error.__cause__!r}'
         for invalid in ('0', 'nan'):
             row = g_row(2, 0, 100, good).split('\t')
             row[4] = invalid
-            refused(case + '\t'.join(row), InvalidTiming(path, 7, ('probe1',)))
-        refused(case + g_row(2, 0, 100, good).rstrip('\n') + '\t1\n', MalformedRow(path, 7, G_FIELDS[PROTOCOL] + 1))
-        refused(case + g_row(2, 0, 100, good, protocol=Protocol.GROSS_1), MalformedRow(path, 7, G_FIELDS[Protocol.GROSS_1]))
+            refused(case + '\t'.join(row), InvalidTiming(path, 8, ('probe1',)))
+        refused(case + g_row(2, 0, 100, good).rstrip('\n') + '\t1\n', MalformedRow(path, 8, G_FIELDS[PROTOCOL] + 1))
+        refused(case + g_row(2, 0, 100, good, protocol=Protocol.GROSS_1), MalformedRow(path, 8, G_FIELDS[Protocol.GROSS_1]))
         refused(case + g_row(2, 0, 100, good).rstrip('\n')[:-1] + '\u00b2\n',
-                InvalidTiming(path, 7, ('round.collections',)))
+                InvalidTiming(path, 8, ('round.collections',)))
         occ = [list(map(list, o)) for o in good]
         occ[0][0][2] = 2
-        refused(case + g_row(2, 0, 100, occ, between=-1), InvalidTiming(path, 7, ('round.collections',)))
-        refused(case + case + g_row(2, 0, 100, good), Duplicate(path, 7, Declaration.CASE))
-        refused('C\tfoo\tcase\tg\t6000\t1\t512\n', MalformedRow(path, 6, 7))
-        refused(case + g_row(2, 0, 100, good), Duplicate(path, 6, Declaration.UNIT), head=header(1) + 'U\tanchor\t4\t512\n')
+        refused(case + g_row(2, 0, 100, occ, between=-1), InvalidTiming(path, 8, ('round.collections',)))
+        refused(case + case + g_row(2, 0, 100, good), Duplicate(path, 8, Declaration.CASE))
+        refused('C\tfoo\tcase\tg\t6000\t1\t512\n', MalformedRow(path, 7, 7))
+        refused(case + g_row(2, 0, 100, good), Duplicate(path, 7, Declaration.UNIT), head=header(1) + 'U\tanchor\t4\t512\n')
         refused(case + g_row(2, 0, 100, good), Duplicate(path, 3, Declaration.PROTOCOL),
                 head=header(1).replace('# anchor', f'# protocol {PROTOCOL.value}\n# anchor'))
-        refused(case + g_row(3, 0, 100, good), UnknownCase(path, 7, '3'))
-        refused(case.replace('6000', 'x') + g_row(2, 0, 100, good), MalformedRow(path, 6, 7))
-        refused(case.replace('\t512', '\t0') + g_row(2, 0, 100, good), MalformedRow(path, 6, 7))
+        refused(case + g_row(3, 0, 100, good), UnknownCase(path, 8, '3'))
+        refused(case.replace('6000', 'x') + g_row(2, 0, 100, good), MalformedRow(path, 7, 7))
+        refused(case.replace('\t512', '\t0') + g_row(2, 0, 100, good), MalformedRow(path, 7, 7))
         refused('', UnknownProtocol(path, 'gross 0'), head=header(1).replace(PROTOCOL.value, 'gross 0'))
         refused(case + g_row(2, 0, 100, good), UnknownProtocol(path, None), head=header(1).replace(f'# protocol {PROTOCOL.value}; selftest\n', ''))
-        refused(case + g_row(2, 0, 100, good), MissingUnit(path, Unit.REFERENCE), head=header(1).replace('U\treference\t64\t512\n', ''))
+        # a unit's row missing: in gross 4 the warm-up's row then comes before the units are sized; earlier, the unit
+        refused(case + g_row(2, 0, 100, good), LateWarmUp(path, 5), head=header(1).replace('U\treference\t64\t512\n', ''))
+        refused(case + clean_rows(2) + g_row(2, 0, 100, good), MissingUnit(path, Unit.REFERENCE),
+                head=header(1, protocol=Protocol.GROSS_3).replace('U\treference\t64\t512\n', ''))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 3), head=header(1).replace('# anchor 6000', '# anchor x'))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 3), head=header(1).replace('# anchor 6000', '# anchor 0'))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 1), head=header(1).replace('1 rounds', 'some rounds'))
@@ -1803,7 +1884,7 @@ def selftest():
         refused(case + g_row(2, 0, 100, good), CaseCoverage(path, 2, 1), cases=2)
         # and exactly its clean batches, in order, before its first round (protocol gross 3), each a valid gross batch
         clean = ((300.0, 0.0, 0),) * 3
-        cleaned, first = case + clean_rows(2, probe=100), 7 + CLEAN_BATCHES  # with its clean batches; its first round
+        cleaned, first = case + clean_rows(2, probe=100), 8 + CLEAN_BATCHES  # with its clean batches; its first round
         refused(case + g_row(2, 0, 100, good), CleanCoverage(path, '2', 0, None))
         refused(case + clean_rows(2)[:-len(b_row(2, CLEAN_BATCHES - 1, clean))] + g_row(2, 0, 100, good),
                 CleanCoverage(path, '2', CLEAN_BATCHES - 1, None))
@@ -1812,27 +1893,27 @@ def selftest():
                 CleanCoverage(path, '2', CLEAN_BATCHES, str(CLEAN_BATCHES)))
         refused(case + b_row(2, 1, clean), CleanCoverage(path, '2', 0, '1'))
         refused(case + b_row(2, 0, clean) * 2, CleanCoverage(path, '2', 1, '0'))
-        refused(case + b_row(3, 0, clean), UnknownCase(path, 7, '3'))
-        refused(case + b_row(2, 0, clean).rstrip('\n') + '\t1\n', MalformedRow(path, 7, B_FIELDS + 1))
-        refused(case + 'B\t2\n', MalformedRow(path, 7, 2))
+        refused(case + b_row(3, 0, clean), UnknownCase(path, 8, '3'))
+        refused(case + b_row(2, 0, clean).rstrip('\n') + '\t1\n', MalformedRow(path, 8, B_FIELDS + 1))
+        refused(case + 'B\t2\n', MalformedRow(path, 8, 2))
         refused(case + b_row(2, 0, clean), MalformedRow(path, 7, B_FIELDS), head=header(1, protocol=Protocol.GROSS_2))
         for i, unit in enumerate(Unit):
             for column, invalid, suffix in ((0, '0', ''), (0, 'nan', ''), (1, '-1', '.settle'), (2, 'x', '.collections')):
                 batches = [list(b) for b in clean]
                 batches[i][column] = invalid
-                refused(case + b_row(2, 0, batches), InvalidTiming(path, 7, (f'baseline.{unit.value}{suffix}',)))
+                refused(case + b_row(2, 0, batches), InvalidTiming(path, 8, (f'baseline.{unit.value}{suffix}',)))
         for invalid in ('0', '-1', 'inf'):
-            refused(case + b_row(2, 0, clean, probe=invalid), InvalidTiming(path, 7, ('baseline.probe',)))
+            refused(case + b_row(2, 0, clean, probe=invalid), InvalidTiming(path, 8, ('baseline.probe',)))
         # a row's collections are at least those of its batches
         counted = ((300.0, 0.0, 2), (300.0, 0.0, 0), (300.0, 0.0, 0))
         for total in ('1', 'x', '-1'):
             row = b_row(2, 0, counted).rstrip('\n').split('\t')
             row[-1] = total
-            refused(case + '\t'.join(row) + '\n', InvalidTiming(path, 7, ('row.collections',)))
+            refused(case + '\t'.join(row) + '\n', InvalidTiming(path, 8, ('row.collections',)))
         # finite fields whose clean cost overflows: 1e308 + 1e308 / 1 over the case's one baseline evaluation
         huge_clean = clean_rows(2, units=lambda k: ((300.0, 0.0, 0), (1e308, 1e308, 0) if k == 3 else (300.0, 0.0, 0),
                                                     (300.0, 0.0, 0)), probe=100)
-        refused(case.replace('\t512\n', '\t1\n') + huge_clean + g_row(2, 0, 100, good), NonfiniteCost(path, 10))
+        refused(case.replace('\t512\n', '\t1\n') + huge_clean + g_row(2, 0, 100, good), NonfiniteCost(path, 11))
         # a round's probe time that overflows is refused, never classified, in every protocol
         refused(cleaned + g_row(2, 0, 1e308, good), NonfiniteCost(path, first))
         refused(case + g_row(2, 0, 1e308, good, protocol=Protocol.GROSS_2), NonfiniteCost(path, 7),
@@ -1845,11 +1926,59 @@ def selftest():
                                   for k in range(3)), NonpositiveCost(path, first, ('case1', 'case2')), rounds=3)
         huge = [occurrence(30000.0)] * 2 + [occurrence(1e308, settle=1e308)] * 2 + [occurrence(5000.0)]
         refused(cleaned + g_row(2, 0, 100, huge), NonfiniteCost(path, first))
-        refused(case + g_row(2, 0, 100, good).replace('\tAXA\t', '\tAXB\t'), MalformedRow(path, 7, G_FIELDS[PROTOCOL]))
+        refused(case + g_row(2, 0, 100, good).replace('\tAXA\t', '\tAXB\t'), MalformedRow(path, 8, G_FIELDS[PROTOCOL]))
         occ = [list(map(list, o)) for o in good]
         occ[0][0][0] = '1' * 33
-        refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, ('anchor1.program',)))
+        refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, ('anchor1.program',)))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 1), head=header(1).replace('JVM selftest', 'selftest'))
+        # the warm-up's `W` row (gross 4): exactly one, after both units, before the first case; read exactly
+        body = cleaned + g_row(2, 0, 100, good)
+        w_row = 'W\tsettled\t4096\t10000000000\t180000.0\n'
+        assert header(1).endswith('U\treference\t64\t512\n' + w_row)
+        with open(path, 'w') as f:
+            f.write(header(1) + body)
+        assert load(path).warm_up == WarmUp(Settling.SETTLED, 4096, 10 ** 10, 180000.0)
+        no_w = header(1).replace(w_row, '')
+        refused(body, LateWarmUp(path, 6), head=no_w)
+        refused(body.replace('\nG\t', '\n' + w_row + 'G\t', 1), LateWarmUp(path, 6), head=no_w)
+        refused(body, Duplicate(path, 7, Declaration.WARM_UP), head=header(1) + w_row)
+        refused(body, LateWarmUp(path, 5), head=no_w.replace('U\treference\t64\t512\n', w_row + 'U\treference\t64\t512\n'))
+        refused('', MissingWarmUp(path), head=no_w.replace('1 cases', '0 cases'), rounds=1, cases=0)
+        for row, expected in (('W\tsettling\t4096\t10000000000\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t4096\t10000000000\n', MalformedRow(path, 6, 4)),
+                              ('W\tsettled\t0\t10000000000\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t4096\t-1\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t4096\t10000000000\t0\n', InvalidTiming(path, 6, ('warm-up.level',))),
+                              ('W\tsettled\t4096\t10000000000\tnan\n', InvalidTiming(path, 6, ('warm-up.level',)))):
+            refused(body, expected, head=no_w + row)
+        # an earlier protocol has no warm-up: a `W` row there is no row of its
+        refused(body, MalformedRow(path, 6, 5), head=header(1, protocol=Protocol.GROSS_3) + w_row)
+        # a capped warm-up prices the process's cases but leaves every one unconverged and flagged
+        write(path, shaped([(180000, 2)] * 20))
+        with open(path) as f:
+            capped_text = f.read().replace('W\tsettled\t', 'W\tcapped\t')
+        with open(path, 'w') as f:
+            f.write(capped_text)
+        c = process(path)[1]['2']
+        assert c['ratio'] is not None and conditions(c) == [Condition.WARM_UP], (c['ratio'], conditions(c))
+        assert backend([path])[1]['2']['flags'] == [Flag.PROCESSES, Flag.WARM_UP, Flag.UNCONVERGED], \
+            backend([path])[1]['2']['flags']
+        # gross 3, the protocol before the warm-up, is read only when admitted, and its cases flagged with it
+        os.makedirs(f'{d}/gross3')
+        write(f'{d}/gross3/jvm-1.tsv', shaped([(180000, 2)] * 20), protocol=Protocol.GROSS_3)
+        with open(f'{d}/gross3/jvm-1.tsv') as f:
+            gross3 = '# configuration selftest\n' + f.read()
+        with open(f'{d}/gross3/jvm-1.tsv', 'w') as f:
+            f.write(gross3)
+        try:
+            analyse(f'{d}/gross3')
+        except Unadmitted as error:
+            assert error == Unadmitted(f'{d}/gross3/jvm-1.tsv', Protocol.GROSS_3), repr(error)
+        else:
+            raise AssertionError('expected gross 3 unadmitted')
+        assert analyse(f'{d}/gross3', (Protocol.GROSS_3,))[2]['case'][shapes.Backend.JVM]['flags'] == [
+            Flag.PROCESSES, Flag.GROSS_3]
+        assert admissions(['--gross-3', '--gross-1', 'x']) == ((Protocol.GROSS_3, Protocol.GROSS_1), ['x'])
         negative = [occurrence(30000.0)] * 4 + [occurrence(5000.0)]
         rows = ''.join(g_row(2, k, 100, negative) for k in range(5))
         rows += g_row(2, 5, 100, [occurrence(30000.0)] * 4 + [((250.0, 0.0, 0), (300.0, 0.0, 0), (300.0, 0.0, 0))])
@@ -1866,8 +1995,9 @@ def selftest():
         else:
             raise AssertionError('expected mixed configurations')
     # one process's conditions of convergence: each failing one by itself, at its bound and past it, then all at once
+    settled = WarmUp(Settling.SETTLED, 4096, 10 ** 10, 180000.0)
     priced = dict(ratio=2.0, half=CONVERGED, cross=CONVERGED, baseline_share=SHARE, collection_share=SHARE,
-                  clean=frozenset())
+                  clean=frozenset(), warm_up=settled)
     assert conditions(priced) == []
     for key, condition in (('half', Condition.INTERVAL), ('cross', Condition.CROSS),
                            ('baseline_share', Condition.BASELINE), ('collection_share', Condition.COLLECTIONS)):
@@ -1875,21 +2005,26 @@ def selftest():
     assert conditions(dict(priced, half=float('inf'))) == [Condition.INTERVAL]
     assert conditions(dict(priced, clean=frozenset({CleanReason.UNVERIFIED}))) == [Condition.CLEAN_UNVERIFIED]
     assert conditions(dict(priced, clean=frozenset({CleanReason.ABOVE}))) == [Condition.CLEAN_ABOVE]
+    # a capped warm-up fails its process's every case; an earlier protocol's file has no warm-up to judge
+    capped = WarmUp(Settling.CAPPED, 122880, 120 * 10 ** 9, 181000.0)
+    assert conditions(dict(priced, warm_up=capped)) == [Condition.WARM_UP]
+    assert conditions(dict(priced, warm_up=None)) == []
     assert conditions(dict(priced, half=1.0, cross=1.0, baseline_share=1.0, collection_share=1.0,
-                           clean=frozenset(CleanReason))) == [
+                           clean=frozenset(CleanReason), warm_up=capped)) == [
         Condition.INTERVAL, Condition.CROSS, Condition.BASELINE, Condition.COLLECTIONS, Condition.CLEAN_ABOVE,
-        Condition.CLEAN_UNVERIFIED]
+        Condition.CLEAN_UNVERIFIED, Condition.WARM_UP]
     # an unpriced process has no interval or cross-check to judge: its shares and clean levels still count
     unpriced_ = dict(priced, ratio=None, half=float('inf'), cross=float('inf'))
     assert conditions(unpriced_) == [Condition.NO_ACCEPTED]
     assert conditions(dict(unpriced_, baseline_share=0.5, clean=frozenset({CleanReason.UNVERIFIED}))) == [
         Condition.NO_ACCEPTED, Condition.BASELINE, Condition.CLEAN_UNVERIFIED]
     assert [c.value for c in Condition] == ['no-accepted', 'interval', 'cross', 'baseline', 'collections', 'clean-above',
-                                            'clean-unverified']
+                                            'clean-unverified', 'warm-up']
     print('selftest ok')
 
 
-OPTIONS = {'--gross-1': Protocol.GROSS_1, '--gross-2': Protocol.GROSS_2}  # the earlier protocols, admitted by name
+# the earlier protocols, admitted by name
+OPTIONS = {'--gross-1': Protocol.GROSS_1, '--gross-2': Protocol.GROSS_2, '--gross-3': Protocol.GROSS_3}
 GROUP = '--group'  # the directory is a partition group's (`group_dirs`), its backends joined (`Coverage.DECLARED`)
 
 
@@ -1908,7 +2043,7 @@ if __name__ == '__main__':
         admitted, _ = admissions([a for a in leading if a in OPTIONS])
         grouped, args = GROUP in leading, sys.argv[1 + len(leading):]
         if not args or len(args) > 2:
-            sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--group] <dir> [regex] | ratios.py --selftest')
+            sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--gross-3] [--group] <dir> [regex] | ratios.py --selftest')
         try:
             if grouped:
                 dirs, excluded = group_dirs(args[0])

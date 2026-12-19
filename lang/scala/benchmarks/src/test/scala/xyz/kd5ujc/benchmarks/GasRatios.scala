@@ -40,7 +40,9 @@ import GasCases.{GasCase, Work}
  * the round, so rounds on a throttled or migrated core can be rejected, and rounds on performance and efficiency
  * cores told apart. After sizing a case and before its first round, [[CleanBatches]] batches of each unit's baseline
  * alone, each row after a probe, are its clean baselines: work that both baselines of an occurrence carry in most
- * rounds cannot move them.
+ * rounds cannot move them. Before the first case, the process warms up (`warmUntilSettled`): a probe and an anchor
+ * occurrence per step until the probe's level settles, so the first case's rounds meet the probe at the speed the last
+ * case's do; only how the warm-up ended is printed.
  *
  * The harness prints raw rounds; `tools/gas/ratios.py` does the statistics (nets, baseline agreement, probe
  * rejection, clustering by core speed, medians with bootstrap intervals, the cross-check against the reference,
@@ -109,17 +111,69 @@ object GasRatios extends IOApp {
   val Target: Double = 2.5e5
 
   /** The raw format `ratios.py` reads (`PROTOCOL` in `gas_ratios.rs`). */
-  val Protocol: String = "gross 3"
+  val Protocol: String = "gross 4"
 
   /** Clean baseline batches of each unit before a case's first round (`CLEAN_BATCHES` in `gas_ratios.rs`). */
   val CleanBatches: Int = 15
 
   /**
    * Untimed probes before a case's clean rows (`PROBE_WARMUP` in `gas_ratios.rs`), so the clean rows' probes run at the
-   * speed the rounds' do: HotSpot compiles the probe fully only after a few hundred calls (about 300 on the local run,
-   * where 256 left the clean rows' probes 6-50% slow).
+   * speed the rounds' do after the case's sizing: HotSpot first compiles the probe after a few hundred calls (about 300
+   * on the local run, where 256 left the clean rows' probes 6-50% slow); the process's warm-up ([[WarmUpFloor]]) covers
+   * its later step.
    */
   val ProbeWarmup: Int = 1024
+
+  /**
+   * The process's warm-up before its first case (`WARM_UP_*` in `gas_ratios.rs`): steps of a probe and an anchor
+   * occurrence, judged a window of this many steps at a time by the window's median probe ([[level]]).
+   */
+  val WarmUpWindow: Int = 1024
+
+  /**
+   * The warm-up's floor, in windows: HotSpot compiled the probe at the speed it keeps only after about 5,500 calls on
+   * the local run (its level stepped from 258 to 229 and then to 222 µs over the first four cases, 15-20 s), so the
+   * warm-up calls it three times that often, about 16 s, before it may settle.
+   */
+  val WarmUpFloor: Int = 16
+
+  /** The windows each side of the stability test ([[settling]]). */
+  val WarmUpWindows: Int = 4
+
+  /** How far the last [[WarmUpWindows]] windows' level may move from the level of the ones before. */
+  val WarmUpTolerance: Double = 0.01
+
+  /** The warm-up's cap (ns): a probe that has not settled by then is recorded as capped, and `ratios.py` flags the process. */
+  val WarmUpCap: Long = 120_000_000_000L
+
+  /** How a process's warm-up ended (its `W` row): its probe settled after the floor, or the cap came first. */
+  enum Settling(val label: String) {
+    case Settled extends Settling("settled")
+    case Capped extends Settling("capped")
+  }
+
+  /** A process's warm-up: how it ended, its steps, its nanoseconds and the level its last windows reached. */
+  final case class WarmedUp(settling: Settling, steps: Long, nanos: Long, level: Double) {
+    def row: String = f"W\t${settling.label}\t$steps\t$nanos\t$level%.1f"
+  }
+
+  /** A median: the upper of the middle two of an even count (`level` in `gas_ratios.rs`). */
+  private[benchmarks] def level(xs: Vector[Double]): Double = xs.sorted.apply(xs.size / 2)
+
+  /**
+   * Whether a warm-up whose windows had these levels (each its probes' [[level]]) is done after `elapsed` ns, and how
+   * (`settling` in `gas_ratios.rs`): settled once it has run [[WarmUpFloor]] windows and the level of its last
+   * [[WarmUpWindows]] is within [[WarmUpTolerance]] of the level of the ones before (a level of window levels, so one
+   * slow window cannot hold it back); capped once [[WarmUpCap]] has passed without that; still warming (None) otherwise.
+   */
+  private[benchmarks] def settling(levels: Vector[Double], elapsed: Long): Option[Settling] = {
+    val (before, last) = levels.takeRight(2 * WarmUpWindows).splitAt(WarmUpWindows)
+    val stable = levels.size >= WarmUpFloor && last.size == WarmUpWindows && {
+      val moved = level(last) / level(before) - 1
+      moved.abs <= WarmUpTolerance
+    }
+    Option.when(stable)(Settling.Settled).orElse(Option.when(elapsed >= WarmUpCap)(Settling.Capped))
+  }
 
   /**
    * The JVM configuration prices are derived under (docs/specs/jlvm.md §7): one CPU, a fixed 4 GiB heap touched in
@@ -612,6 +666,25 @@ object GasRatios extends IOApp {
       c1 <- b.collectors.count
     } yield (f"$p%.1f" :: bs.map(_.columns) ::: List((c1 - c0).toString)).mkString("\t")
 
+  /**
+   * Before a process's first case: windows of [[WarmUpWindow]] steps, each a probe and then an anchor occurrence timed
+   * as a round times it, until [[settling]] says the warm-up is done. Nothing it times is recorded but its `W` row.
+   */
+  private def warmUntilSettled(b: Bench, a: Timed): IO[WarmedUp] =
+    IO.monotonic.flatMap { start =>
+      def go(levels: Vector[Double]): IO[WarmedUp] =
+        (probe <* a.occurrence(b)).replicateA(WarmUpWindow).flatMap { probes =>
+          IO.monotonic.flatMap { now =>
+            val ls = levels :+ level(probes.toVector)
+            val elapsed = (now - start).toNanos
+            settling(ls, elapsed).fold(go(ls)) { s =>
+              IO.pure(WarmedUp(s, ls.size.toLong * WarmUpWindow, elapsed, level(ls.takeRight(WarmUpWindows))))
+            }
+          }
+        }
+      go(Vector.empty)
+    }
+
   private def unit(b: Bench, c: Prepared): IO[Timed] =
     (size(b, c, c.program, Target), size(b, c, c.baseline, Target)).mapN(Timed(c, _, _))
 
@@ -769,7 +842,7 @@ object GasRatios extends IOApp {
           _ <- IO.println(s"# configuration ${configuration.label}")
           _ <- IO.println(s"# warm-up ${warmUp.label}; ${mix.size} mixed cases first")
           _ <- IO.println(
-            f"# protocol $Protocol; target $Target%.0f ns; $CleanBatches clean baselines per unit after $ProbeWarmup probes before each case's rounds; program, baseline, baseline per occurrence; no settle, collections counted per batch"
+            f"# protocol $Protocol; target $Target%.0f ns; warm-up of a probe and an anchor occurrence per step, in windows of $WarmUpWindow, for at least $WarmUpFloor windows and until the median probe of the last $WarmUpWindows windows is within ${WarmUpTolerance * 100}%.0f%% of the $WarmUpWindows before, at most ${WarmUpCap / 1e9}%.0f s; $CleanBatches clean baselines per unit after $ProbeWarmup probes before each case's rounds; program, baseline, baseline per occurrence; no settle, collections counted per batch"
           )
           // the anchor's charge first, and the reference's only once the anchor's holds (as gas_ratios.rs's `?`)
           charges <- anchor.charged(jlvm).flatMap(a => reference.charged(jlvm).map((a, _))).leftMap(Failure(_)).liftTo[IO]
@@ -786,6 +859,9 @@ object GasRatios extends IOApp {
               a <- unit(b, anchor)
               r <- unit(b, reference)
               _ <- IO.println(s"U\tanchor\t${a.n}\t${a.nBase}") *> IO.println(s"U\treference\t${r.n}\t${r.nBase}")
+              // after both units are sized, before the first case: its rounds meet the probe at the speed it keeps
+              w <- warmUntilSettled(b, a)
+              _ <- IO.println(w.row)
               _ <- chosen.foldLeftM(0x2545f4914f6cdd1dL) { case (seed, (c, i)) => measure(b, a, r, i, c, rounds, seed) }
               _ <- sink.get.flatMap(s => IO.println(f"# sink ${s.total}%016x"))
             } yield ()).evalOn(ec)

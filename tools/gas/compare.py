@@ -17,7 +17,8 @@ from dataclasses import dataclass
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # its sibling modules, also under python -I
 from ratios import CleanReason, Flag, flag_label  # noqa: E402
 
-KEPT = {Flag.UNCONVERGED, Flag.SPREAD, Flag.BASELINE, Flag.COLLECTIONS, Flag.CLEAN, Flag.NO_ACCEPTED, Flag.GROSS_1, Flag.GROSS_2}
+KEPT = {Flag.UNCONVERGED, Flag.SPREAD, Flag.BASELINE, Flag.COLLECTIONS, Flag.CLEAN, Flag.NO_ACCEPTED, Flag.WARM_UP,
+        Flag.GROSS_1, Flag.GROSS_2, Flag.GROSS_3}
 
 
 class Result(enum.Enum):

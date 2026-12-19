@@ -16,10 +16,12 @@ over jobs with two or more processes) and between jobs (the spread of the job me
 interval and cross-check, rejected rounds (migration/probe/baseline/collection), and ratios.py's flags. `excluded`:
 the cases each measured shape and backend never times (shape.py's `EXCLUDED`), with why; no row of `measure` names one.
 
-Every priced process must be protocol `gross 3`, whose clean baselines, recorded before a case's first round, set each
-unit's baseline level independently of the rounds judged against it. `--gross-2` admits files of the earlier protocol
-that learns that level from the rounds themselves, and `--gross-1` those of the one before, which also lacks the
-round's collection count (collections between batches); their rows are flagged `gross-2` and `gross-1`.
+Every priced process must be protocol `gross 4`, which records the process's warm-up before its first case (its `W`
+row), and whose clean baselines, recorded before a case's first round, set each unit's baseline level independently of
+the rounds judged against it. `--gross-3` admits files of the protocol before the warm-up, `--gross-2` those of the one
+that learns the baseline level from the rounds themselves, and `--gross-1` those of the one before that, which also
+lacks the round's collection count (collections between batches); their rows are flagged `gross-3`, `gross-2` and
+`gross-1`.
 
 `--confirm <job directory>` applies the same confirmation to one job and exits 1 unless every planned process is
 priced (job.sh's last step). A job whose group is `"pricing": "indicative"` instead lists its cases with no accepted
@@ -39,12 +41,13 @@ its file's stem, `jvm-2`; an unreadable directory naming no planned job by its n
 refused. `excluded` lists every planned measuring job's excluded cases, and `identities` a name with more than one
 identity or an identity under more than one name. Run and job directories are paths, never patterns.
 
-usage: campaign.py [--gross-1] [--gross-2] <directory of job directories> [campaign.json]
+usage: campaign.py [--gross-1] [--gross-2] [--gross-3] <directory of job directories> [campaign.json]
        | campaign.py --confirm <job directory>
-       | campaign.py --decisions [--gross-1] [--gross-2] [--excuse <run>/<job>[/<process>]]...
+       | campaign.py --decisions [--gross-1] [--gross-2] [--gross-3] [--excuse <run>/<job>[/<process>]]...
                      <run directory> <campaign.json> [<run directory> <campaign.json>]...
        | campaign.py --selftest
 """
+import dataclasses
 import enum
 import hashlib
 import json
@@ -666,7 +669,7 @@ def excluded_rows(jobs, planned):
 def main(root, campaign=None, admitted=()):
     planned = planned_jobs(campaign) if campaign else None
     jobs, refused_records, duplicated = read_jobs(root, planned)
-    unread = [[d, repr(e)] for d, e in refused_records] + [[i, 'duplicate job'] for i in duplicated]
+    unread = [[d, cell(e)] for d, e in refused_records] + [[i, 'duplicate job'] for i in duplicated]
     # a planned job some directory records, readable or not, is no missing artifact: its refusal is its one row
     seen = {j.id for j in jobs} | set(duplicated) | {artifact_job(d, planned or {}) or d for d, _ in refused_records}
     missing = [[i, 'no artifact'] for i in (planned or {}) if i not in seen]
@@ -676,7 +679,7 @@ def main(root, campaign=None, admitted=()):
     accepted = (ratios.PROTOCOL,) + tuple(admitted)
     refused = {p: e for j in jobs for p in process_files(j) if (e := refusal(j, p, accepted)) is not None}
     protocols = {p: ratios.load(p).protocol for j in jobs for p in process_files(j) if p not in refused}
-    table('refused processes', ['file', 'refusal'], [[os.path.relpath(p, root), repr(e)] for p, e in refused.items()])
+    table('refused processes', ['file', 'refusal'], [[os.path.relpath(p, root), cell(e)] for p, e in refused.items()])
     table('jobs', ['id', 'cpu', 'libc', 'statuses', 'max steal %'],
           [[j.id, j.cpu, j.libc, ' '.join(f'{k.render(j.backend)}:{Status.of(v[0]).value}/{v[1]:.0f}s'
                                           for k, v in j.statuses.items()),
@@ -716,6 +719,27 @@ def unpriced(j, results):
             return names, False
 
 
+def cell(x):
+    """A value as one TSV cell, for people to read: an enum by its value; a record (a typed error, refusal or gap
+    cause) by its type and its fields, each so rendered; a sequence by its items, a set's sorted; text with its
+    backslashes, tabs and line breaks escaped, so the cell stays one. Every table the tools write renders its values so,
+    and no tool reads a cell back."""
+    match x:
+        case enum.Enum():
+            return cell(x.value)
+        case _ if dataclasses.is_dataclass(x) and not isinstance(x, type):
+            return f'{type(x).__name__}(' + ', '.join(f'{f.name}={cell(getattr(x, f.name))}'
+                                                      for f in dataclasses.fields(x)) + ')'
+        case tuple() | list():
+            return '[' + ', '.join(cell(i) for i in x) + ']'
+        case set() | frozenset():
+            return '{' + ', '.join(sorted(cell(i) for i in x)) + '}'
+        case str():
+            return x.replace('\\', '\\\\').replace('\t', '\\t').replace('\n', '\\n').replace('\r', '\\r')
+        case _:
+            return str(x)
+
+
 def confirm(job_dir):
     """One job's confirmation: 0 when every planned process has a complete, vouched-for file with a price for each of
     its cases, else 1, with each process that does not and why. An indicative job's cases with no accepted round are
@@ -740,11 +764,11 @@ def confirm(job_dir):
             else:
                 excused += listed
     for where, what in problems:
-        print(f'{where}\t{what!r}')
+        print(f'{where}\t{cell(what)}')
     for where, what in excused:
-        print(f'{where}\t{what!r}\t{Excused.INDICATIVE.value}')
+        print(f'{where}\t{cell(what)}\t{Excused.INDICATIVE.value}')
     for e, why in j.shape.excluded(j.backend):
-        print(f'{j.path}\t{e.case.name}\t{why!r}\t{Excused.EXCLUDED.value}')
+        print(f'{j.path}\t{e.case.name}\t{cell(why)}\t{Excused.EXCLUDED.value}')
     return 1 if problems or j.processes < 1 else 0
 
 
@@ -958,7 +982,7 @@ def decisions(runs, excuses=(), admitted=()):
     excused = [any(e.covers(g) for e in excuses) for g in gaps]
     table('decisions', DECISIONS, rows)
     table('gaps', ['run', 'job', 'process', 'gap', 'cause', 'excused'],
-          [[g.run, g.job, '-' if g.process is None else g.process, g.gap.value, '-' if g.cause is None else repr(g.cause),
+          [[g.run, g.job, '-' if g.process is None else g.process, g.gap.value, '-' if g.cause is None else cell(g.cause),
             'yes' if x else 'no']
            for g, x in zip(gaps, excused)])
     table('excluded', ['run', 'job', 'backend', 'case', 'reason'], excluded)
@@ -1012,6 +1036,14 @@ def selftest():
             with open(os.path.join(d, name), 'w') as f:
                 f.write(text)
         return d
+
+    # a cell renders values, never reprs: an enum by its value, a record by its type and fields, nested values alike
+    assert [cell(x) for x in (Unpriced.NO_ACCEPTED_ROUND, shapes.Unmeasurable.NONPOSITIVE_NET, 4, 'a\tb\nc\rd\\',
+                              NotConfirmed('/r/jvm-1.tsv', Unconfirmed.CHARGE), UnpricedCases(('x: 1', 'y')),
+                              frozenset({Gap.MISSING_JOB, Gap.DUPLICATE_JOB}))] == [
+        'no-accepted-round', 'nonpositive-net', '4', 'a\\tb\\nc\\rd\\\\',
+        'NotConfirmed(path=/r/jvm-1.tsv, reason=charge)', 'UnpricedCases(names=[x: 1, y])',
+        '{duplicate-job, missing-job}']
 
     root = tempfile.mkdtemp()
     try:
@@ -1070,6 +1102,17 @@ def selftest():
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
         rows = measure_rows([j], {}, {os.path.join(j.path, 'jvm-1.tsv'): ratios.PROTOCOL})
         assert [(r[8], r[16], r[20]) for r in rows] == [('12000', 'inf', 0)], rows
+        # a warm-up that reached its cap is flagged, never refused: its process confirms, priced, and each of its cases
+        # fails the warm-up condition, so none converges
+        capped = good_text.replace('W\tsettled\t', 'W\tcapped\t')
+        assert capped != good_text
+        j = job(write(os.path.join(root, 'capped'), extra={'jvm-1.tsv': capped}))
+        assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert confirm(j.path) == 0, 'a capped warm-up confirms'
+        rows = process_rows('run', j, 'jvm-1', ratios.process(os.path.join(j.path, 'jvm-1.tsv')))
+        assert [(r[10], r[20], dict(zip(DECISIONS[21:], r[21:]))) for r in rows] == [
+            ('12000.0', 'no', {c.value: int(c == ratios.Condition.WARM_UP) for c in ratios.Condition})], rows
         # a process file whose number is not written canonically is an alias, refused and never priced again
         j = job(write(os.path.join(root, 'alias'), extra={'jvm-01.tsv': good_text, 'jvm-001.tsv': good_text}))
         refused = {p: e for p in process_files(j) if (e := refusal(j, p)) is not None}
@@ -1192,24 +1235,24 @@ def selftest():
             assert confirm(s.path) == 0
             # one case without an accepted round leaves the job unconfirmed, naming that case
             assert confirm(suite_job('suite-unpriced', suite_text(broken=(1,))).path) == 1
-        assert printed.getvalue().endswith(f'jvm-1.tsv\t{names[1]}\t<Unpriced.NO_ACCEPTED_ROUND: \'no-accepted-round\'>\n'), \
+        assert printed.getvalue().endswith(f'jvm-1.tsv\t{names[1]}\tno-accepted-round\n'), \
             printed.getvalue()
         # an indicative job excuses that case, and lists it; it does not excuse a planned process with no file
         loose = dict(suite, pricing='indicative')
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             assert confirm(suite_job('suite-indicative', suite_text(broken=(1,)), spec=loose).path) == 0
         assert printed.getvalue() == (f'{os.path.join(root, "suite-indicative", "jvm-1.tsv")}\t{names[1]}'
-                                      f'\t<Unpriced.NO_ACCEPTED_ROUND: \'no-accepted-round\'>\tindicative\n'), printed.getvalue()
+                                      f'\tno-accepted-round\tindicative\n'), printed.getvalue()
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             assert confirm(suite_job('suite-indicative-half', spec=dict(loose, processes=2)).path) == 1
         assert printed.getvalue() == (f'{os.path.join(root, "suite-indicative-half", "jvm-2.tsv")}'
-                                      f'\t<Unpriced.NO_FILE: \'no-file\'>\n'), printed.getvalue()
+                                      f'\tno-file\n'), printed.getvalue()
         # nor a present file that is refused: its cases out of the planned order
         refused = suite_job('suite-indicative-refused', suite_text(order=(1, 0, 2)), spec=loose).path
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             assert confirm(refused) == 1
         refused_file = os.path.join(refused, 'jvm-1.tsv')
-        assert printed.getvalue() == f'{refused_file}\t{NotConfirmed(refused_file, Unconfirmed.CASES)!r}\n', \
+        assert printed.getvalue() == f'{refused_file}\tNotConfirmed(path={refused_file}, reason=cases)\n', \
             printed.getvalue()
         # a recorded pricing must be the planned one, and one it names; an earlier job.json without one was held to
         # every price, so it matches a plan of required jobs and no other
@@ -1250,7 +1293,7 @@ def selftest():
         assert refusal(b, os.path.join(b.path, 'jvm-1.tsv')) is None
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             assert confirm(b.path) == 0
-        assert printed.getvalue() == (f'{b.path}\tlet: one binding\t<Unmeasurable.NONPOSITIVE_NET: \'nonpositive-net\'>'
+        assert printed.getvalue() == (f'{b.path}\tlet: one binding\tnonpositive-net'
                                       f'\texcluded\n'), printed.getvalue()
         every = [(e.case.name, e.case.group) for e in shapes.SUITES[shapes.Suite.BINDINGS]]
         whole = job(write(os.path.join(root, 'bindings-whole'), spec=bindings, check=(6000, 1000) + (6000,) * 4,
@@ -1340,7 +1383,7 @@ def selftest():
         assert status == 1 and list(sections) == ['decisions', 'gaps', 'excluded', 'identities'], (status, sections)
         header, rows = sections['decisions']
         assert header == DECISIONS and header[21:] == ['no-accepted', 'interval', 'cross', 'baseline', 'collections',
-                                                       'clean-above', 'clean-unverified'], header
+                                                       'clean-above', 'clean-unverified', 'warm-up'], header
         # each case identified by its line's adjustment, program, baseline, data and work, so the case run-b edited is
         # another case under the same name
         unedited = hashlib.sha256(b'[0,"p","b","null","evaluate"]').hexdigest()
@@ -1352,27 +1395,27 @@ def selftest():
             for run, i, stem in (('run-a', j1['id'], 'jvm-1'), ('run-a', j1['id'], 'jvm-2'), ('run-a', j2['id'], 'jvm-1'),
                                  ('run-b', j1['id'], 'jvm-1')) for n in timed], rows
         # unrounded: a priced case's gas, charge and ratio, interval, cross-check and shares; an unpriced one's conditions
-        assert rows[0] == [timed[0], unedited, 'jvm', '4', 'run-a', j1['id'], 'jvm-1', 'model', 'required', 'gross 3',
-                           '6000.0', '6000', '1.0', '0.0', '0.0', '0.0', '0.0', '0.0', '20', '20', 'yes'] + ['0'] * 7, rows[0]
-        assert rows[1] == [timed[1], unedited, 'jvm', '4', 'run-a', j1['id'], 'jvm-1', 'model', 'required', 'gross 3',
+        assert rows[0] == [timed[0], unedited, 'jvm', '4', 'run-a', j1['id'], 'jvm-1', 'model', 'required', 'gross 4',
+                           '6000.0', '6000', '1.0', '0.0', '0.0', '0.0', '0.0', '0.0', '20', '20', 'yes'] + ['0'] * 8, rows[0]
+        assert rows[1] == [timed[1], unedited, 'jvm', '4', 'run-a', j1['id'], 'jvm-1', 'model', 'required', 'gross 4',
                            '-', '6000', '-', '-', '-', '1.0', '0.0', '0.0', '0', '20', 'no',
-                           '1', '0', '0', '1', '0', '0', '0'], rows[1]
+                           '1', '0', '0', '1', '0', '0', '0', '0'], rows[1]
         assert [r[20] for r in rows] == ['yes', 'no', 'yes'] * 2 + ['yes'] * 6, [r[20] for r in rows]
         unplanned_cause = NotConfirmed(unplanned, Unconfirmed.UNPLANNED)
         # a required job's confirmed file with an unpriced case is a gap, as `--confirm` fails it; its rows are kept
         unpriced_cause = UnpricedCases((timed[1],))
-        gaps = [['run-a', 'gas-unread', '-', 'unreadable-job', repr(MissingRecord('gas-unread', 'job.json')), 'no'],
-                ['run-a', j1['id'], 'jvm-1', 'unpriced-process', repr(unpriced_cause), 'no'],
-                ['run-a', j1['id'], 'jvm-2', 'unpriced-process', repr(unpriced_cause), 'no'],
-                ['run-a', j1['id'], 'rust-1', 'refused-process', repr(NotConfirmed(foreign, Unconfirmed.BACKEND)), 'no'],
+        gaps = [['run-a', 'gas-unread', '-', 'unreadable-job', cell(MissingRecord('gas-unread', 'job.json')), 'no'],
+                ['run-a', j1['id'], 'jvm-1', 'unpriced-process', cell(unpriced_cause), 'no'],
+                ['run-a', j1['id'], 'jvm-2', 'unpriced-process', cell(unpriced_cause), 'no'],
+                ['run-a', j1['id'], 'rust-1', 'refused-process', cell(NotConfirmed(foreign, Unconfirmed.BACKEND)), 'no'],
                 ['run-a', j2['id'], 'jvm-2', 'missing-process', '-', 'no'],
-                ['run-a', j2['id'], 'jvm-3', 'refused-process', repr(unplanned_cause), 'no'],
-                ['run-a', cap['id'], 'jvm-1', 'refused-process', repr(NotConfirmed(stray, Unconfirmed.CAPACITY)), 'no'],
+                ['run-a', j2['id'], 'jvm-3', 'refused-process', cell(unplanned_cause), 'no'],
+                ['run-a', cap['id'], 'jvm-1', 'refused-process', cell(NotConfirmed(stray, Unconfirmed.CAPACITY)), 'no'],
                 ['run-b', j2['id'], '-', 'missing-job', '-', 'no'],
-                ['run-b', j1['id'], 'jvm-2', 'refused-process', repr(UnreadableFile(damaged)), 'no'],
+                ['run-b', j1['id'], 'jvm-2', 'refused-process', cell(UnreadableFile(damaged)), 'no'],
                 ['run-b', cap['id'], '-', 'no-capacity-result', '-', 'no'],
                 # an artifact whose record is refused is its planned job's one gap, with the refusal
-                ['run-c', j2['id'], '-', 'unreadable-job', repr(UnreadableRecord(f'gas-{j2["id"]}', 'status.tsv')), 'no'],
+                ['run-c', j2['id'], '-', 'unreadable-job', cell(UnreadableRecord(f'gas-{j2["id"]}', 'status.tsv')), 'no'],
                 ['run-c', j1['id'], '-', 'duplicate-job', '-', 'no'], ['run-c', cap['id'], '-', 'missing-job', '-', 'no']]
         assert sections['gaps'] == (['run', 'job', 'process', 'gap', 'cause', 'excused'], gaps), sections['gaps']
         # every planned measuring job's excluded cases, whether its artifact was read or not
@@ -1467,8 +1510,8 @@ def selftest():
             os.chmod(hidden, 0o755)
             os.chmod(unsearched, 0o755)
             assert status == 1 and unlisted['decisions'][1] == [] and unlisted['gaps'][1] == [
-                ['run-e', j2['id'], '-', 'unreadable-job', repr(UnreadableRecord(f'gas-{j2["id"]}', 'job.json')), 'no'],
-                ['run-e', j1['id'], '-', 'unreadable-job', repr(UnreadableListing('renamed')), 'no'],
+                ['run-e', j2['id'], '-', 'unreadable-job', cell(UnreadableRecord(f'gas-{j2["id"]}', 'job.json')), 'no'],
+                ['run-e', j1['id'], '-', 'unreadable-job', cell(UnreadableListing('renamed')), 'no'],
                 ['run-e', cap['id'], '-', 'missing-job', '-', 'no']], unlisted
             assert [type(e.__cause__) for _, e in e_unread] == [PermissionError, PermissionError], repr(e_unread)
             # the summary accounts for them alike: each refused once, never also a missing artifact
@@ -1481,8 +1524,8 @@ def selftest():
             summary = printed.getvalue().split('## missing jobs\n', 1)[1].split('\n\n', 1)[0].splitlines()
             j2_dir = f'gas-{j2["id"]}'
             assert summary == ['job\tmissing', f'{cap["id"]}\tno artifact',
-                               f'{j2_dir}\t{UnreadableRecord(j2_dir, "job.json")!r}',
-                               f'{j1["id"]}\t{UnreadableListing("renamed")!r}'], summary
+                               f'{j2_dir}\tUnreadableRecord(job={j2_dir}, record=job.json)',
+                               f'{j1["id"]}\tUnreadableListing(job=renamed)'], summary
             # a run the system lists but will not search is refused, never read as one without jobs
             os.chmod(os.path.join(root, 'run-e'), 0o611)
             try:
@@ -1538,8 +1581,8 @@ def selftest():
                 shutil.copy(os.path.join(extra.path, 'jvm-1.tsv'), os.path.join(extra.path, name))
             assert confirm(extra.path) == 1
         past, other = os.path.join(extra.path, 'jvm-2.tsv'), os.path.join(extra.path, 'rust-1.tsv')
-        assert printed.getvalue().splitlines()[:2] == [f'{past}\t{NotConfirmed(past, Unconfirmed.UNPLANNED)!r}',
-                                                       f'{other}\t{NotConfirmed(other, Unconfirmed.BACKEND)!r}'], \
+        assert printed.getvalue().splitlines()[:2] == [f'{past}\tNotConfirmed(path={past}, reason=unplanned)',
+                                                       f'{other}\tNotConfirmed(path={other}, reason=backend)'], \
             printed.getvalue()
         assert [os.path.basename(p) for p in process_files(extra)] == ['jvm-1.tsv', 'jvm-2.tsv', 'rust-1.tsv']
         assert [process_file(p) for p in ('jvm-12.tsv', 'x/rust-01.tsv', 'jvm-check.tsv', 'go-1.tsv', 'jvm-1.gc')] == [
@@ -1581,14 +1624,14 @@ if __name__ == '__main__':
         try:
             parsed = decision_args(args)
             if parsed is None:
-                sys.exit('usage: campaign.py --decisions [--gross-1] [--gross-2] [--excuse <run>/<job>[/<process>]]... '
+                sys.exit('usage: campaign.py --decisions [--gross-1] [--gross-2] [--gross-3] [--excuse <run>/<job>[/<process>]]... '
                          '<run directory> <campaign.json> [<run directory> <campaign.json>]...')
             sys.exit(decisions(parsed[1], parsed[0], admitted))
         except (CampaignError, ratios.AnalysisError, plan.PlanError) as error:
             sys.exit(f'refused: {error!r}')
     admitted, args = ratios.admissions(sys.argv[1:])
     if not args:
-        sys.exit('usage: campaign.py [--gross-1] [--gross-2] <directory> [campaign.json] | --confirm <job> | --selftest')
+        sys.exit('usage: campaign.py [--gross-1] [--gross-2] [--gross-3] <directory> [campaign.json] | --confirm <job> | --selftest')
     try:
         main(args[0], args[1] if len(args) > 1 else None, admitted)
     except (CampaignError, ratios.AnalysisError, plan.PlanError) as error:
