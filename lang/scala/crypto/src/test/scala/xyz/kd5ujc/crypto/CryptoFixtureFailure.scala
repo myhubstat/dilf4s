@@ -36,6 +36,15 @@ private[crypto] enum FixtureInvariant {
   case ZkPoint(expected: Either[ZkError, scodec.bits.ByteVector], actual: Either[ZkError, scodec.bits.ByteVector])
   case ZkPairing(expected: Either[ZkError, Boolean], actual: Either[ZkError, Boolean])
   case Groth16(expected: Either[Groth16Error, Unit], actual: Either[Groth16Error, Unit])
+
+  /** A Groth16 key point the reference must hold as a typed point is the identity: the row is one it cannot run. */
+  case Groth16KeyIdentity(point: xyz.kd5ujc.models.crypto_errors.Groth16KeyPoint, index: Option[Long])
+
+  /** A key the reference cannot hold, refused by the spec's key order otherwise than the row says, or not at all. */
+  case Groth16KeyOrder(
+    expected: xyz.kd5ujc.models.crypto_errors.Groth16Error,
+    actual:   Option[xyz.kd5ujc.models.crypto_errors.Groth16Error]
+  )
   case GethRows(corpus: xyz.kd5ujc.crypto.zk.ZkFixtures.GethCorpus, actual: Int)
   case GethPartialPair(width: Long)
   case GethHex(corpus: xyz.kd5ujc.crypto.zk.ZkFixtures.GethCorpus, row: Int, field: xyz.kd5ujc.crypto.zk.ZkFixtures.GethField)

@@ -1,4 +1,4 @@
-//! `shared/vectors/zk_jlvm_v4.json` (docs/specs/zk-jlvm.md): each call's statement, computed from its texts by this
+//! `shared/vectors/zk_jlvm_v5.json` (docs/specs/zk-jlvm.md): each call's statement, computed from its texts by this
 //! crate's `proved::statement`, is the file's, and its public values are that statement's canonical CBOR;
 //! `proved::check_statement` accepts each call's public values and refuses each field changed, naming it; each real SP1 Groth16
 //! proof the file pins verifies under the guest's key, by the Rust SDK's verifier and through the JLVM's
@@ -35,7 +35,7 @@ use dilf4s_jlvm::{Config, Jlvm, JlvmError, Native, decode, parse, parse_value};
 use dilf4s_proofs::zk::groth16;
 
 fn load() -> ZkJlvmVectors {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/zk_jlvm_v4.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shared/vectors/zk_jlvm_v5.json");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     ZkJlvmVectors::from_value(&json::parse(&text).unwrap()).unwrap()
 }
@@ -70,7 +70,7 @@ fn as_hex(s: &ZkJlvmStatement) -> ZkJlvmStatementHex {
 }
 
 /// The file's calls, by name, in its order.
-const CALLS: [&str; 8] = [
+const CALLS: [&str; 10] = [
     "contract multisig_wallet: 2 of 3 owners sign",
     "contract multisig_wallet: an unrecoverable signature is an error",
     "contract erc721: mint with too little gas",
@@ -78,14 +78,16 @@ const CALLS: [&str; 8] = [
     "contract vesting: release at 1333",
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
-    "metakit gas vector 203",
+    "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+    "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    "dilf4s input charges: a program that does not compile uses its input charges",
 ];
 
 #[test]
 fn each_statement_is_its_calls_and_the_public_values_are_its_encoding() {
     let v = load();
     let jlvm = Jlvm::new(Native::new().unwrap());
-    assert_eq!(v.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), CALLS, "zk_jlvm_v4.json's calls");
+    assert_eq!(v.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), CALLS, "zk_jlvm_v5.json's calls");
     for c in &v.calls {
         let s = proved::statement(&jlvm, &call(c)).unwrap();
         assert_eq!(as_hex(&s), c.statement, "{}: the statement", c.name);
@@ -160,7 +162,7 @@ fn check_statement_accepts_each_calls_public_values_and_refuses_each_field_chang
             refused += 1;
         }
     }
-    assert_eq!(refused, 64, "8 calls, each with its 8 fields changed in turn");
+    assert_eq!(refused, 80, "10 calls, each with its 8 fields changed in turn");
 }
 
 /// The order `check_statement` compares the fields in: those the call alone gives, the cheapest first, then those its
@@ -304,6 +306,43 @@ fn each_calls_program_read_from_its_canonical_form_has_the_statements_identity()
         assert_eq!(decoded, parsed, "{}: the program", c.name);
         assert_eq!(hex::encode(&decoded.id(HashAlgorithm::Sha256).unwrap()), c.statement.program, "{}", c.name);
     }
+}
+
+/// The file's `programVKey` and a call's `proofBytes` are SP1's 32-byte key and 356-byte proof in the schema: a value of
+/// any other width does not decode, refused whole at its path by its length, before any reader takes it as bytes.
+#[test]
+fn the_program_key_and_a_proof_are_their_widths_in_the_schema() {
+    use dilf4s_core::error::PathSegment;
+    let v = load();
+    let text = json::render_within(&v.to_value().unwrap(), usize::MAX).unwrap();
+    let decoded = |from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        ZkJlvmVectors::from_value(&json::parse(&text.replacen(from, to, 1)).unwrap())
+    };
+    let key = |path: Vec<PathSegment>, actual: usize, width: u32| DecodeFailure {
+        path,
+        reason: DecodeReason::TextLength { actual: u64::try_from(actual).unwrap(), lower: width, upper: Some(width) },
+    };
+    let at = |k: &str| PathSegment::Key { key: Preview::of(k) };
+    let committed = format!(r#""programVKey":"{}""#, v.program_vkey);
+    for digits in [2, 62, 66] {
+        assert_eq!(
+            decoded(&committed, &format!(r#""programVKey":"{}""#, "0".repeat(digits))),
+            Err(key(vec![at("programVKey")], digits, 64)),
+            "a key of {digits} hex digits"
+        );
+    }
+    let proof = v.calls[0].proof_bytes.clone().expect("the first call's proof");
+    let committed = format!(r#""proofBytes":"{proof}""#);
+    for changed in [format!("{proof}00"), proof[..710].to_owned()] {
+        assert_eq!(
+            decoded(&committed, &format!(r#""proofBytes":"{changed}""#)),
+            Err(key(vec![at("calls"), PathSegment::Index { index: 0 }, at("proofBytes")], changed.len(), 712)),
+            "a proof of {} hex digits",
+            changed.len()
+        );
+    }
+    assert_eq!(ZkJlvmVectors::from_value(&json::parse(&text).unwrap()), Ok(v), "the file as committed");
 }
 
 fn run(jlvm: &Jlvm<Native>, vkey: &str, public: &str, proof: &str) -> Result<Value, JlvmError> {

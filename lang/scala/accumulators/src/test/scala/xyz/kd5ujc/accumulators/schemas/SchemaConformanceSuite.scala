@@ -72,8 +72,8 @@ object SchemaConformanceSuite extends SimpleIOSuite {
       )
   }
 
-  pureTest("every trie proof in trie_v3.json round-trips byte-identically and stays valid for the domain decoder") {
-    val fixtures = json("shared", "vectors", "trie_v3.json").hcursor.downField("fixtures").as[List[Json]].toOption.get
+  pureTest("every trie proof in trie_v4.json round-trips byte-identically and stays valid for the domain decoder") {
+    val fixtures = json("shared", "vectors", "trie_v4.json").hcursor.downField("fixtures").as[List[Json]].toOption.get
     val proofs = fixtures.map(f => ByteVector.fromValidHex(f.hcursor.downField("proof").get[String]("cbor").toOption.get))
     expect(proofs.nonEmpty, "trie fixtures present")
       .and(proofs.foldMap(b => expect.same(Right(b), roundTrip(TrieProof.codec, b))))

@@ -108,7 +108,7 @@ class Gen {
 
 describe("streamed hashing equals the buffered path", { timeout: 60_000 }, () => {
   it("for every canonical vector", () => {
-    const vectors = loadVectors("canonical_encoding_v3.json", models.canonicalVectors.CanonicalVectors);
+    const vectors = loadVectors("canonical_encoding_v4.json", models.canonicalVectors.CanonicalVectors);
     let n = 0;
     for (const c of vectors.json) {
       if (!("cbor" in c)) continue;

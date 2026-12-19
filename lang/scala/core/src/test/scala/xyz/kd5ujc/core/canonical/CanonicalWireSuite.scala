@@ -18,7 +18,7 @@ import weaver.SimpleIOSuite
 
 /**
  * The reference's native codec errors as their wire views (conformance.md section 6): each projection case by case, a
- * decode failure's path bounded as the wire holds it, and every refusal row of `canonical_encoding_v3.json` read back
+ * decode failure's path bounded as the wire holds it, and every refusal row of `canonical_encoding_v4.json` read back
  * through the generated codec as exactly the reference's own refusal, projected.
  */
 object CanonicalWireSuite extends SimpleIOSuite {
@@ -102,7 +102,7 @@ object CanonicalWireSuite extends SimpleIOSuite {
   }
 
   private val vectors: IO[CanonicalVectors] =
-    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "canonical_encoding_v3.json")), UTF_8))
+    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "canonical_encoding_v4.json")), UTF_8))
       .flatMap(text => CanonicalJson.parse(text).flatMap(CanonicalVectors.codec.decoder.decode(_)).leftMap(ReadFailure(_)).liftTo[IO])
 
   test("every refusal row reads back as the reference's own refusal, whole") {
@@ -182,7 +182,7 @@ object CanonicalWireSuite extends SimpleIOSuite {
       val accepted = (integerRows ++ nullRows).count(_ == CanonicalTypedMapOutcome.Accepted)
       (json ++ cbor ++ render ++ limits ++ typedMaps).foldLeft(
         expect.same(
-          (67, 80, 3, 28, 11, 3, 2),
+          (67, 87, 3, 28, 11, 3, 2),
           (json.size, cbor.size, render.size, limits.size, integerRows.size, nullRows.size, accepted)
         )
       )(_ and _)

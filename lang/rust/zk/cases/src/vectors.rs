@@ -33,7 +33,7 @@ use dilf4s_core::generated::sigma_vectors::{SigmaCase, SigmaKind, SigmaPropositi
 use dilf4s_core::generated::signing_vectors::{EcrecoverRecovered, SigningScheme, SigningVectors, VerificationResult};
 use dilf4s_core::generated::vrf_vectors::{VrfResult, VrfVectors};
 use dilf4s_core::generated::zk_jlvm::{ZkJlvmCause, ZkJlvmError};
-use dilf4s_core::generated::zk_vectors::{ZkBoolResult, ZkGroth16Result, ZkPointResult, ZkVectors};
+use dilf4s_core::generated::zk_vectors::{ZkBoolResult, ZkGroth16Result, ZkPointResult, ZkVectors, ZkWord};
 use dilf4s_core::hash::{HashAlgorithm, HashError, Hasher as _, Sha256};
 use dilf4s_core::{CanonicalError, DecodeFailure, Preview, Value, cbor, hex, json};
 use dilf4s_proofs::poseidon::merkle::{PoseidonMerkleError, PoseidonMerkleProof};
@@ -107,11 +107,11 @@ pub enum VectorError {
     Encode(cbor::TooLarge),
     /// A committed secp256k1 key that has no address.
     Address(CryptoError),
-    /// No `jlvm_v4.json` row has this error kind (the coverage gate, conformance.md section 6).
+    /// No `jlvm_v5.json` row has this error kind (the coverage gate, conformance.md section 6).
     UncoveredKind(JlvmErrorKind),
-    /// No `jlvm_v4.json` row has an error whose `op` is `var`.
+    /// No `jlvm_v5.json` row has an error whose `op` is `var`.
     UncoveredVar,
-    /// A picked `jlvm_v4.json` row past the file's end.
+    /// A picked `jlvm_v5.json` row past the file's end.
     NoRow(usize),
     /// A refusal or view a row expects that its family's codec does not encode, so it cannot be compared with what
     /// crosses the guest's boundary.
@@ -121,6 +121,9 @@ pub enum VectorError {
     Program(Box<dilf4s_jlvm::JlvmError>),
     /// A program's canonical form that is not the generated `jlvm-program`.
     ProgramForm(Box<DecodeFailure>),
+    /// A `groth16` row's public input that is not a 32-byte word: its width. A file that fits its schema has none (its
+    /// `zk-word` is 64 hex digits); the conversion to a word stays a refusal rather than a panic.
+    InputWidth(usize),
 }
 
 /// The failure a row expects: its family's refusal, through the codec it crosses the boundary in.
@@ -149,12 +152,13 @@ impl fmt::Display for VectorError {
             Self::PoseidonProof(e) => write!(f, "a Poseidon Merkle proof of poseidon_v1.json: {e}"),
             Self::Encode(e) => write!(f, "a vector's value: {e}"),
             Self::Address(e) => write!(f, "a committed secp256k1 key has no address: {e}"),
-            Self::UncoveredKind(k) => write!(f, "jlvm_v4.json: no row has error {k}"),
-            Self::UncoveredVar => f.write_str("jlvm_v4.json: no row has op var"),
-            Self::NoRow(i) => write!(f, "jlvm_v4.json: no row {i}"),
+            Self::UncoveredKind(k) => write!(f, "jlvm_v5.json: no row has error {k}"),
+            Self::UncoveredVar => f.write_str("jlvm_v5.json: no row has op var"),
+            Self::NoRow(i) => write!(f, "jlvm_v5.json: no row {i}"),
             Self::Unencodable(e) => write!(f, "a row's expected outcome: {e}"),
             Self::Program(e) => write!(f, "a value row's program: {e}"),
             Self::ProgramForm(e) => write!(f, "a program's canonical form: {e}"),
+            Self::InputWidth(n) => write!(f, "zk_v3.json: a groth16 row's input of {n} bytes is no 32-byte word"),
         }
     }
 }
@@ -181,7 +185,8 @@ impl core::error::Error for VectorError {
             | Self::SigmaOutcomes { .. }
             | Self::UncoveredKind(_)
             | Self::UncoveredVar
-            | Self::NoRow(_) => None,
+            | Self::NoRow(_)
+            | Self::InputWidth(_) => None,
         }
     }
 }
@@ -600,9 +605,10 @@ fn zk_point(r: &ZkPointResult) -> Result<Expect, VectorError> {
     })
 }
 
-/// Every BN254 addition, multiplication and pairing case and every SP1 Groth16 case of `zk_v2.json`, refusals whole.
+/// Every BN254 addition, multiplication and pairing case, every SP1 Groth16 case and every Groth16 case under a key given
+/// as its points (the `groth16` rows) of `zk_v3.json`, refusals whole.
 pub fn bn254() -> Result<Vec<Named>, VectorError> {
-    let v: ZkVectors = load("zk_v2.json")?;
+    let v: ZkVectors = load("zk_v3.json")?;
     let mut out = Vec::new();
     for c in &v.add {
         let case = Case::Bn254Add { a: bytes(&c.a)?, b: bytes(&c.b)? };
@@ -632,6 +638,26 @@ pub fn bn254() -> Result<Vec<Named>, VectorError> {
             proof: bytes(&c.proof_bytes)?,
         };
         out.push(named(format!("sp1Groth16 {}", c.name), case, expect));
+    }
+    for c in &v.groth16 {
+        let expect = match &c.result {
+            ZkGroth16Result::Verified => Expect::Output(Output::Unit),
+            ZkGroth16Result::ZkGroth16Failure(f) => refused(f.error.clone())?,
+        };
+        let word = |x: &ZkWord| {
+            let b = bytes(x)?;
+            <[u8; 32]>::try_from(b.as_slice()).map_err(|_| VectorError::InputWidth(b.len()))
+        };
+        let case = Case::Groth16 {
+            alpha: bytes(&c.key.alpha)?,
+            beta: bytes(&c.key.beta)?,
+            gamma: bytes(&c.key.gamma)?,
+            delta: bytes(&c.key.delta)?,
+            ic: c.key.ic.iter().map(|p| bytes(p)).collect::<Result<_, _>>()?,
+            proof: bytes(&c.proof)?,
+            inputs: c.inputs.iter().map(word).collect::<Result<_, _>>()?,
+        };
+        out.push(named(format!("groth16 {}", c.name), case, expect));
     }
     Ok(out)
 }
@@ -674,10 +700,10 @@ pub fn poseidon() -> Result<Vec<Named>, VectorError> {
     Ok(out)
 }
 
-/// The `vrf_v2.json` cases of one suite: every committed proof, with its `beta`, then, when `rejections` is set,
+/// The `vrf_v3.json` cases of one suite: every committed proof, with its `beta`, then, when `rejections` is set,
 /// every rejection row with the whole refusal it records (or any output, for its valid row).
 pub fn vrf(id: SuiteId, rejections: bool) -> Result<Vec<Named>, VectorError> {
-    let v: VrfVectors = load("vrf_v2.json")?;
+    let v: VrfVectors = load("vrf_v3.json")?;
     let mut out = Vec::new();
     for s in &v.suites {
         if suite(&s.suite)? != id {
@@ -787,7 +813,7 @@ fn root_op(program: &str) -> Result<Option<JlvmOp>, VectorError> {
     })
 }
 
-/// What a `jlvm_v4.json` row shows of one operation, read exactly: from the typed site of the row's error, or from the
+/// What a `jlvm_v5.json` row shows of one operation, read exactly: from the typed site of the row's error, or from the
 /// operation at the root of its program and the value it returned. A row shows nothing of an operation called deeper
 /// down, which may not have run (a branch not taken), nor of one whose name is only text in the row. Ordered by the
 /// schema's order of its kinds and causes ([`Shows::rank`]).
@@ -884,7 +910,7 @@ fn sweep(c: &JlvmCase) -> bool {
     c.sweep.is_some()
 }
 
-/// A `jlvm_v4.json` row the guest runs.
+/// A `jlvm_v5.json` row the guest runs.
 #[derive(Debug, Clone)]
 pub struct JlvmRow {
     /// What it shows, of which operation ([`shows`]).
@@ -893,7 +919,7 @@ pub struct JlvmRow {
     pub named: Named,
 }
 
-/// The `jlvm_v4.json` rows the SP1 guest runs ([`jlvm`]), and what they show of each operation.
+/// The `jlvm_v5.json` rows the SP1 guest runs ([`jlvm`]), and what they show of each operation.
 #[derive(Debug, Clone)]
 pub struct JlvmSample {
     /// The rows, in file order.
@@ -934,7 +960,7 @@ struct Rows {
 /// - every row carrying warnings, including order, previews, deduplication and the cap;
 /// - the first row of each error kind, of the `var` site and of each cause ([`first_errors`]).
 pub fn jlvm(real: impl Fn(JlvmOp) -> usize) -> Result<JlvmSample, VectorError> {
-    let v: JlvmVectors = load("jlvm_v4.json")?;
+    let v: JlvmVectors = load("jlvm_v5.json")?;
     let shown = v.cases.iter().map(shows).collect::<Result<Vec<_>, VectorError>>()?;
     let mut groups: BTreeMap<&(JlvmOp, Shows), Rows> = BTreeMap::new();
     for (i, (c, s)) in v.cases.iter().zip(&shown).enumerate() {

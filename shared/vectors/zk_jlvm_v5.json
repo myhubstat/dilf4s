@@ -5,7 +5,7 @@
       "gasLimit": 16777216,
       "name": "contract multisig_wallet: 2 of 3 owners sign",
       "program": "{\"let\":[[[\"s\",{\"var\":\"state\"}],[\"c\",{\"var\":\"call\"}]],{\"if\":[{\"!=\":[{\"var\":\"$c.method\"},\"execute\"]},{\"object\":{\"reject\":\"unknown method\"}},{\"!=\":[{\"typeof\":{\"var\":\"$s.wallet\"}},\"bytes\"]},{\"object\":{\"reject\":\"the wallet id is not bytes\"}},{\"or\":[{\"!=\":[{\"typeof\":{\"var\":\"$c.to\"}},\"bytes\"]},{\"!=\":[{\"length\":{\"var\":\"$c.to\"}},20]}]},{\"object\":{\"reject\":\"the destination is not a 20-byte address\"}},{\"!=\":[{\"typeof\":{\"var\":\"$c.data\"}},\"bytes\"]},{\"object\":{\"reject\":\"the call data is not bytes\"}},{\"let\":[[[\"payload\",{\"keccak256\":{\"cat\":[{\"keccak256\":\"dilf4s/example/multisig_wallet/execute/v1\"},{\"keccak256\":{\"var\":\"$s.wallet\"}},{\"int_to_bytes\":[{\"var\":\"$s.nonce\"},32]},{\"var\":\"$c.to\"},{\"int_to_bytes\":[{\"var\":\"$c.value\"},32]},{\"keccak256\":{\"var\":\"$c.data\"}}]}}],[\"digest\",{\"keccak256\":{\"cat\":[\"0x19457468657265756d205369676e6564204d6573736167653a0a3332\",{\"var\":\"$payload\"}]}}],[\"signers\",{\"unique\":{\"filter\":[{\"map\":[{\"var\":\"$c.signatures\"},{\"ecrecover\":[{\"var\":\"$digest\"},{\"var\":\"$current\"}]}]},{\"in\":[{\"var\":\"$current\"},{\"var\":\"$s.owners\"}]}]}}]],{\"if\":[{\">=\":[{\"count\":{\"var\":\"$signers\"}},{\"var\":\"$s.threshold\"}]},{\"state\":{\"set\":[{\"var\":\"$s\"},\"nonce\",{\"+\":[{\"var\":\"$s.nonce\"},1]}]},\"effects\":[{\"kind\":\"call\",\"to\":{\"var\":\"$c.to\"},\"value\":{\"var\":\"$c.value\"},\"data\":{\"var\":\"$c.data\"}}]},{\"object\":{\"reject\":\"too few distinct owners signed this transaction at this nonce\"}}]}]}]}]}",
-      "proofBytes": "4388a21c0000000000000000000000000000000000000000000000000000000000000000002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f2535200000000000000000000000000000000000000000000000000000000000000000b6a2fcdac49f1ff954fb0c9f206e5ccbcda0d7b94d8f3c7994f8e9effe3e92a07ac68a17331e085f4022a109dfe255a58c908e3f0eee16526032890087be0a80ed9cbc00ee46beaf688a3f70174006d810c12933b7cae4c00554ae5faf042b92610f188a7be51f8ad2183f13b755cf16e0507801ccfa76b4aac531250ee865d111c7248ccab91adffabd3abf1007abb316388ef69bfd4b2f09a23ff008d00ef1f2fb7942ac1022b0f2b8046ee09909197cc52b5ff24b134cb731bb718cf28291de582de79895d263d4857557dc45d8ac6028c06cb3cbdf4ee3bff226183cf6e1a3d9cfb83eca8fac3f7b62f63653d461330c559fb3f2bcd1acc206af9c81a66",
+      "proofBytes": "4388a21c0000000000000000000000000000000000000000000000000000000000000000002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f2535200000000000000000000000000000000000000000000000000000000000000000bb407ceeb236413aeaca9152e6c11737286331e48289b44de92814aaf47496925845f14e0815ed820286bae910537680f589a58f601557da230bd17a90d838d27841d9e3b5d2bcde0add65d2f4ca9778acedd7efc9dd7b5b91e75d7ed04440a2ef34659915966e672b5ccb3c352bf827f5616491ca533a74c72171390d7cf8320115c52e14fa70e4da63f14df7064d88707c22cbd61ec8747f806589ba0b80d1e57c60c510a581ea066873971450d8fa94cf6273495bbabb828f7231cc844c52c331712eaa27b6a93e72491d260daf8b2e698aa5f3dea2f841f3a9e39ebe5922670a2f235c97d3328fa76c3129f0c6372d6302f56878cdc1eed0220f7234876",
       "publicValues": "a965696e7075745820bee109701d176165a4d8ddee2bfe239098d6ccf6f54c14cc6788313d09c78fd567676173557365641a0005f3da676f7574636f6d65a166726573756c745820bd3fa270960aaeb44a7c661e8866595dacbd7ef3b497f5af4687cead48404b086770726f6772616d5820d693070b54ec7f86af66cf066875c46f67dd1ddecfaf81ca7df99286c38c70156776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741a01000000686c616e677561676501687363686564756c6503",
       "statement": {
         "bindings": "e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575",
@@ -144,16 +144,16 @@
       }
     },
     {
-      "data": "{}",
+      "data": "null",
       "gasLimit": 16777216,
-      "name": "metakit gas vector 203",
-      "program": "{\"sigma_verify\":[{\"type\":\"dlog\",\"pk\":\"0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31\"},{\"type\":\"dlog\",\"e\":\"0xc96165908da06f904b1a9daac294f7da4130bf3ed75e21a94b6baaf90a6d9e\",\"z\":\"0x00f5311178e486968e899fc065809d9d77c44b1377ec18be8bd25be121546888\"},\"0x617574686f72697a65207369676d61\"]}",
-      "publicValues": "a965696e7075745820e98f7ddd87d54dfc6921d5396319e84f1a8c43042149a911bb72bd74b87cdfe867676173557365641a0001f95e676f7574636f6d65a3626f706c7369676d615f766572696679656361757365a1657369676d616c496e76616c6964506f696e74656572726f726643727970746f6770726f6772616d58204a2b85fd1d8b0800192df6357b360522b239e78836f01e00d46add450f38ccf76776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741a01000000686c616e677561676501687363686564756c6503",
+      "name": "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+      "program": "{\"sigma_verify\": [{\"type\": \"dlog\", \"pk\": \"0x14e2946f9ea29efcd6c8d3bc8ebce97aff2267495f19207d83a5a278b3d1b6750d6d60e75a6a4aef02b7c664972665bbdfa16ef85493ca2cc449eea611b9ed31\"}, \"0xc96165908da06f904b1a9daac294f7da4130bf3ed75e21a94b6baaf90a6d9e00f5311178e486968e899fc065809d9d77c44b1377ec18be8bd25be121546888\", \"0x617574686f72697a65207369676d61\"]}",
+      "publicValues": "a965696e707574582029b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b67767676173557365641a0001c2ff676f7574636f6d65a3626f706c7369676d615f766572696679656361757365a1657369676d616c496e76616c6964506f696e74656572726f726643727970746f6770726f6772616d5820f94454f48136371fa44226ae0ad371d1a4f0996323e3ae2f946e47cf9ee44a3b6776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741a01000000686c616e677561676501687363686564756c6503",
       "statement": {
         "bindings": "e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575",
         "gasLimit": 16777216,
-        "gasUsed": 129374,
-        "input": "e98f7ddd87d54dfc6921d5396319e84f1a8c43042149a911bb72bd74b87cdfe8",
+        "gasUsed": 115455,
+        "input": "29b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677",
         "language": 1,
         "outcome": {
           "cause": {
@@ -162,15 +162,53 @@
           "error": "Crypto",
           "op": "sigma_verify"
         },
-        "program": "4a2b85fd1d8b0800192df6357b360522b239e78836f01e00d46add450f38ccf7",
+        "program": "f94454f48136371fa44226ae0ad371d1a4f0996323e3ae2f946e47cf9ee44a3b",
+        "schedule": 3
+      }
+    },
+    {
+      "data": "null",
+      "gasLimit": 9007199254740992,
+      "name": "dilf4s gas limit: 2^53 is Limit, with no gas used",
+      "program": "{\"+\": [1, 2]}",
+      "publicValues": "a965696e707574582029b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677676761735573656400676f7574636f6d65a1656572726f72654c696d69746770726f6772616d58203ff51cb74a41329e58fefa9d0b5b0a881f05a931edd1c3d48318e27e1f54d0526776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741b0020000000000000686c616e677561676501687363686564756c6503",
+      "statement": {
+        "bindings": "e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575",
+        "gasLimit": 9007199254740992,
+        "gasUsed": 0,
+        "input": "29b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677",
+        "language": 1,
+        "outcome": {
+          "error": "Limit"
+        },
+        "program": "3ff51cb74a41329e58fefa9d0b5b0a881f05a931edd1c3d48318e27e1f54d052",
+        "schedule": 3
+      }
+    },
+    {
+      "data": "null",
+      "gasLimit": 16777216,
+      "name": "dilf4s input charges: a program that does not compile uses its input charges",
+      "program": "{\"let\":[[[\"x\",1],[\"x\",2]],1]}",
+      "publicValues": "a965696e707574582029b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b6776767617355736564193df1676f7574636f6d65a1656572726f72694d616c666f726d65646770726f6772616d58202010f503cf72e4dde8e7eeebf56fd786a99bd1d365a380bed37228684e8f45ef6776657273696f6e016862696e64696e67735820e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575686761734c696d69741a01000000686c616e677561676501687363686564756c6503",
+      "statement": {
+        "bindings": "e132f1bef5b9b0a0a5960ae256063cbf8bb2246ded70e4a8ac42a8efe733f575",
+        "gasLimit": 16777216,
+        "gasUsed": 15857,
+        "input": "29b11896e5a76b4284cefdc59e80e8fea8f0b571eaab42792575cf210554b677",
+        "language": 1,
+        "outcome": {
+          "error": "Malformed"
+        },
+        "program": "2010f503cf72e4dde8e7eeebf56fd786a99bd1d365a380bed37228684e8f45ef",
         "schedule": 3
       }
     }
   ],
   "circuit": "v6.1.0",
-  "elfSha256": "de0fdbde8ffc9560fe8e152d98b83efa62b82ff846e0ecfc62def4e6750ef41a",
-  "programVKey": "00987b018e99f596f2d12efefb6db5521b9138aec66fa0b3b12e50f96ac4bde6",
+  "elfSha256": "869dbdc465f060307abb7fbc465aef012922052557e4342e26da59aa6929d818",
+  "programVKey": "00151b34bcc8325bedcaf30b638049a998f0c907fa0a4653de741717b9152c88",
   "sp1": "v6.10.0",
   "spec": "docs/specs/zk-jlvm.md",
-  "version": 4
+  "version": 5
 }

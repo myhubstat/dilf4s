@@ -1,6 +1,6 @@
 {
   "spec" : "docs/specs/trie.md",
-  "version" : 3,
+  "version" : 4,
   "hash" : "SHA-256",
   "emptyRoot" : "fa45c59da4e14bf0042dfeadde89c591e0293e53e657d7eee6d42b6f0ed052a4",
   "nodeHashes" : {
@@ -654,6 +654,21 @@
           },
           {
             "from" : "62",
+            "until" : "ff",
+            "result" : "notCovered"
+          },
+          {
+            "from" : "62",
+            "until" : "62",
+            "result" : "notCovered"
+          },
+          {
+            "from" : "63",
+            "until" : "62",
+            "result" : "notCovered"
+          },
+          {
+            "from" : "ff00",
             "until" : "ff",
             "result" : "notCovered"
           }

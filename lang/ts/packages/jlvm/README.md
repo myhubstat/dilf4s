@@ -3,7 +3,7 @@
 The dilf4s JLVM in TypeScript: the strict, deterministic, gas-metered expression language of
 [`docs/specs/jlvm.md`](../../../../docs/specs/jlvm.md) (language version 1, gas schedule version 3), giving the same
 values, errors and gas as the Scala reference (`lang/scala/jlvm/`) and the Rust crate (`lang/rust/jlvm`). The conformance vectors
-`shared/vectors/jlvm_v4.json` are its gate.
+`shared/vectors/jlvm_v5.json` are its gate.
 
 ```ts
 import { Input, evaluate } from "@kd5ujc/dilf4s-jlvm";
@@ -80,9 +80,9 @@ shape checks carry none. Gas is charged before a handler runs, so a refusal's ga
 Every operation runs: a handler's only outcomes are a value and a `JlvmError`, so a stub does not compile, and the
 conformance test runs every case, skipping none.
 
-- `sigma_verify` decodes the proposition first (`sigma.Proposition.fromValue`), then checks the proof's and the
-  message's kinds, then verifies (`sigma.verify`); `schnorr_verify` is `sigma.verifyDlogBytes` on its three byte
-  strings.
+- `sigma_verify` checks that its proof, then its message, is bytes, then decodes the proposition
+  (`sigma.Proposition.fromValue`), then verifies (`sigma.verify`): cheap checks first (`conformance.md` section 5);
+  `schnorr_verify` is `sigma.verifyDlogBytes` on its three byte strings.
 - `groth16_verify` checks the key's width and the arguments' kinds, then verifies under SP1's verifying key (circuit
   v6.1.0), decoded and checked once when the module loads, as the Rust backend holds it. A `Malformed` refusal is a
   `Crypto` error caused by `Groth16`; a proof that SP1's framing rejects, that is invalid, or that fails the pairing
@@ -94,7 +94,7 @@ The package's tests are in `test/`:
 
 - `conformance.test.ts`: the vectors, the alias rows and the error-kind coverage.
 - `dispatch.test.ts`: one handler per operation, each running, and the spec's gas table.
-- `zk-jlvm.test.ts`: `shared/vectors/zk_jlvm_v4.json`: each call's statement and public values, and the pinned SP1
+- `zk-jlvm.test.ts`: `shared/vectors/zk_jlvm_v5.json`: each call's statement and public values, and the pinned SP1
   Groth16 proof through `groth16_verify`.
 - `crypto.test.ts`: the section 6 vectors rerun on arguments the machine built (maps and arrays from expressions).
 - `metering.test.ts`: the denial-of-service regressions.

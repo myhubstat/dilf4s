@@ -21,9 +21,9 @@ const GENERATED_RENDERED = 245;
 const GENERATED_KINDS = { array: 206, bool: 83, bytes: 80, int: 168, map: 245, null: 76, rational: 66, text: 76 };
 const VECTOR_FILES: readonly string[] = [
   "bloom_v1.json",
-  "canonical_encoding_v3.json",
+  "canonical_encoding_v4.json",
   "diagnostics_v1.json",
-  "jlvm_v4.json",
+  "jlvm_v5.json",
   "kes_v2.json",
   "merkle_v3.json",
   "poseidon_v1.json",
@@ -32,15 +32,15 @@ const VECTOR_FILES: readonly string[] = [
   "sigma_refusals_v3.json",
   "sigma_v1.json",
   "signing_v3.json",
-  "trie_v3.json",
+  "trie_v4.json",
   "versioned_trie_v3.json",
-  "vrf_v2.json",
-  "zk_jlvm_v4.json",
-  "zk_v2.json",
+  "vrf_v3.json",
+  "zk_jlvm_v5.json",
+  "zk_v3.json",
 ];
 const VECTOR_MODEL_ROWS = 11;
-const VECTOR_PARTS = 88746;
-const JLVM_VALUES = 9480;
+const VECTOR_PARTS = 89639;
+const JLVM_VALUES = 9512;
 const JLVM_REFUSED: readonly (readonly [string, CanonicalError])[] = [
   ["metakit ParityWave2Suite: string coercion accepts |scale| == 10000 (both bound edges) #2: data json", { kind: "JsonSyntax", offset: 0, reason: "expectedValue" }],
   ["metakit ParityWave2Suite: string coercion rejects |scale| == 10001 (one past the bound) #2: data json", { kind: "JsonSyntax", offset: 0, reason: "expectedValue" }],
@@ -84,8 +84,8 @@ const JLVM_REFUSED: readonly (readonly [string, CanonicalError])[] = [
   ["dilf4s gas limit: 2^53 is Limit before the program is read: an encoding cut short: program cbor", { kind: "UnexpectedEnd", offset: 35n }],
   ["dilf4s JSON exponent budget: a program past it is refused: program json", { bound: { exponents: 16778322, kind: "Exponents", limit: 16777216 }, kind: "InvalidNumber", length: 6, offset: 11740 }],
 ];
-const JLVM_PARTS = 58450;
-const JLVM_RENDERED = 72;
+const JLVM_PARTS = 58557;
+const JLVM_RENDERED = 74;
 
 const text = (s: string): V => expectOk(Value.text(s), "text");
 const arr = (vs: readonly V[]): V => expectOk(ArrayValue.of(vs), "an array");
@@ -276,7 +276,7 @@ describe("nodes", { timeout: 120_000 }, () => {
   it("is the reference count on every part of every shared vector file, read whole, and of the canonical-encoding rows", () => {
     const files = vectorFiles();
     expect(files, "the vector files read").toEqual(VECTOR_FILES);
-    const vectors = loadVectors("canonical_encoding_v3.json", models.canonicalVectors.CanonicalVectors);
+    const vectors = loadVectors("canonical_encoding_v4.json", models.canonicalVectors.CanonicalVectors);
     const rows = vectors.json.flatMap((c) => ("cbor" in c ? [c] : []));
     const roots: (readonly [string, V])[] = [
       ...files.map((f) => [f, expectOk(json.parse(readVectors(f)), `${f} parses`)] as const),
@@ -312,7 +312,7 @@ describe("nodes", { timeout: 120_000 }, () => {
   });
 
   it("is the reference count on every JLVM case's program, data and result, read as JSON and as CBOR alike", () => {
-    const cases = loadVectors("jlvm_v4.json", models.jlvmVectors.JlvmVectors).cases;
+    const cases = loadVectors("jlvm_v5.json", models.jlvmVectors.JlvmVectors).cases;
     const roots: (readonly [string, V])[] = [];
     const refused: (readonly [string, CanonicalError])[] = [];
     const disagreements: string[] = [];
@@ -354,7 +354,7 @@ describe("nodes", { timeout: 120_000 }, () => {
     expect(
       [cases.length, cases.filter((c) => c.programCbor !== undefined).length, roots.length, rendered],
       "cases, programs given as encodings, values read, JSON and CBOR of other values",
-    ).toEqual([3563, 8, JLVM_VALUES, JLVM_RENDERED]);
+    ).toEqual([3577, 8, JLVM_VALUES, JLVM_RENDERED]);
     expect(c.parts, "distinct parts checked").toBe(JLVM_PARTS);
   });
 

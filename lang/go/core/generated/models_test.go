@@ -41,9 +41,9 @@ func readVectors(t testing.TB, file string) string {
 func schemas() map[string]string {
 	return map[string]string{
 		"bloom_v1.json":              "bloom-vectors:bloom-vectors",
-		"canonical_encoding_v3.json": "canonical-vectors:canonical-vectors",
+		"canonical_encoding_v4.json": "canonical-vectors:canonical-vectors",
 		"diagnostics_v1.json":        "diagnostic-vectors:diagnostic-vectors",
-		"jlvm_v4.json":               "jlvm-vectors:jlvm-vectors",
+		"jlvm_v5.json":               "jlvm-vectors:jlvm-vectors",
 		"kes_v2.json":                "kes-vectors:kes-vectors",
 		"merkle_v3.json":             "merkle-vectors:merkle-vectors",
 		"poseidon_v1.json":           "poseidon-vectors:poseidon-vectors",
@@ -52,11 +52,11 @@ func schemas() map[string]string {
 		"sigma_refusals_v3.json":     "sigma-refusal-vectors:sigma-refusal-vectors",
 		"sigma_v1.json":              "sigma-vectors:sigma-vectors",
 		"signing_v3.json":            "signing-vectors:signing-vectors",
-		"trie_v3.json":               "trie-vectors:trie-vectors",
+		"trie_v4.json":               "trie-vectors:trie-vectors",
 		"versioned_trie_v3.json":     "versioned-trie-vectors:versioned-trie-vectors",
-		"vrf_v2.json":                "vrf-vectors:vrf-vectors",
-		"zk_jlvm_v4.json":            "zk-jlvm-vectors:zk-jlvm-vectors",
-		"zk_v2.json":                 "zk-vectors:zk-vectors",
+		"vrf_v3.json":                "vrf-vectors:vrf-vectors",
+		"zk_jlvm_v5.json":            "zk-jlvm-vectors:zk-jlvm-vectors",
+		"zk_v3.json":                 "zk-vectors:zk-vectors",
 	}
 }
 
@@ -397,7 +397,7 @@ func jlvmRecipe(t *testing.T, b jlvmvectors.BuiltValue) recipe {
 	return r
 }
 
-// The core rows of refusals_v3.json and jlvm_v4.json: every built value (conformance.md section 6) builds with core's
+// The core rows of refusals_v3.json and jlvm_v5.json: every built value (conformance.md section 6) builds with core's
 // one builder, with sharing, within the depth limit, its weight read from its cache, never by expanding it. The
 // verifier checks that refuse them are the proofs' and the JLVM's.
 func TestEveryBuiltValueBuilds(t *testing.T) {
@@ -431,7 +431,7 @@ func TestEveryBuiltValueBuilds(t *testing.T) {
 			refused++
 		}
 	}
-	value, err = core.ParseJSON(readVectors(t, "jlvm_v4.json"))
+	value, err = core.ParseJSON(readVectors(t, "jlvm_v5.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,8 +454,8 @@ func TestEveryBuiltValueBuilds(t *testing.T) {
 		got, want int
 	}{
 		{"refusals_v3.json values", refused, 194},
-		{"jlvm_v4.json bindings", bindings, 32},
-		{"jlvm_v4.json decodings", decodings, 37},
+		{"jlvm_v5.json bindings", bindings, 34},
+		{"jlvm_v5.json decodings", decodings, 37},
 	} {
 		if n.got != n.want {
 			t.Errorf("%d %s built, not %d", n.got, n.what, n.want)

@@ -47,9 +47,9 @@ type Check = fn(&Value) -> Result<Value, RoundTripFailure>;
 
 const SCHEMAS: [(&str, Check); 17] = [
     ("bloom_v1.json", round_trip::<bloom_vectors::BloomVectors>),
-    ("canonical_encoding_v3.json", round_trip::<canonical_vectors::CanonicalVectors>),
+    ("canonical_encoding_v4.json", round_trip::<canonical_vectors::CanonicalVectors>),
     ("diagnostics_v1.json", round_trip::<diagnostic_vectors::DiagnosticVectors>),
-    ("jlvm_v4.json", round_trip::<jlvm_vectors::JlvmVectors>),
+    ("jlvm_v5.json", round_trip::<jlvm_vectors::JlvmVectors>),
     ("kes_v2.json", round_trip::<kes_vectors::KesVectors>),
     ("merkle_v3.json", round_trip::<merkle_vectors::MerkleVectors>),
     ("poseidon_v1.json", round_trip::<poseidon_vectors::PoseidonVectors>),
@@ -58,11 +58,11 @@ const SCHEMAS: [(&str, Check); 17] = [
     ("sigma_refusals_v3.json", round_trip::<sigma_refusal_vectors::SigmaRefusalVectors>),
     ("sigma_v1.json", round_trip::<sigma_vectors::SigmaVectors>),
     ("signing_v3.json", round_trip::<signing_vectors::SigningVectors>),
-    ("trie_v3.json", round_trip::<trie_vectors::TrieVectors>),
+    ("trie_v4.json", round_trip::<trie_vectors::TrieVectors>),
     ("versioned_trie_v3.json", round_trip::<versioned_trie_vectors::VersionedTrieVectors>),
-    ("vrf_v2.json", round_trip::<vrf_vectors::VrfVectors>),
-    ("zk_jlvm_v4.json", round_trip::<zk_jlvm_vectors::ZkJlvmVectors>),
-    ("zk_v2.json", round_trip::<zk_vectors::ZkVectors>),
+    ("vrf_v3.json", round_trip::<vrf_vectors::VrfVectors>),
+    ("zk_jlvm_v5.json", round_trip::<zk_jlvm_vectors::ZkJlvmVectors>),
+    ("zk_v3.json", round_trip::<zk_vectors::ZkVectors>),
 ];
 
 #[test]

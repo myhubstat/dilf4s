@@ -526,7 +526,7 @@ public class SigningVectorsTest {
 
   @Test
   void vrf() throws IOException {
-    final Value.Map vrf = file("vrf_v2.json");
+    final Value.Map vrf = file("vrf_v3.json");
     final List<Value.Map> rejections = rows(vrf, "rejections");
     assertAll(Stream.concat(
       rows(vrf, "suites").stream().flatMap(s -> rows(s, "keys").stream().flatMap(k -> rows(k, "proofs").stream().map(p -> (Executable) () -> {
@@ -543,7 +543,7 @@ public class SigningVectorsTest {
         assertEquals(ErrorWire.row(r, "result"), ErrorWire.outcome(got, "valid", ErrorWire::vrf), str(r, "suite") + " " + str(r, "name"));
       })
     ));
-    assertEquals(33, rejections.size());
+    assertEquals(36, rejections.size());
   }
 
   @Test

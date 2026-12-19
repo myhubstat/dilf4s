@@ -116,6 +116,49 @@ impl c::Model for ZkFailure {
     }
 }
 
+/// `zk-groth16` (`shared/schemas/zk-vectors.cddl`).
+///
+/// Groth16 verification under a key a caller builds from its points (zk.md section 2): the key is built first, then the
+/// proof is verified for the inputs, each a 32-byte word (zk-word). A key point is as a caller may give it, of any
+/// width: a consumer passes each point's bytes to its key builder unchanged, and a row whose point is of the wrong width
+/// expects that point's Width refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZkGroth16 {
+    /// The `name` entry.
+    pub name: String,
+    /// The `key` entry.
+    pub key: ZkGroth16Key,
+    /// The `proof` entry.
+    pub proof: Hex,
+    /// The `inputs` entry.
+    pub inputs: Vec<ZkWord>,
+    /// The `result` entry.
+    pub result: ZkGroth16Result,
+}
+
+impl c::Model for ZkGroth16 {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("name", &c::Text, &self.name, inner)?,
+            c::field("key", &c::ModelOf::<ZkGroth16Key>::NEW, &self.key, inner)?,
+            c::field("proof", &HEX, &self.proof, inner)?,
+            c::field("inputs", &c::VecOf { element: ZK_WORD, min: 0, max: None }, &self.inputs, inner)?,
+            c::field("result", &c::ModelOf::<ZkGroth16Result>::NEW, &self.result, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["name", "key", "proof", "inputs", "result"])?;
+        let f0 = fields.required("name", &c::Text)?;
+        let f1 = fields.required("key", &c::ModelOf::<ZkGroth16Key>::NEW)?;
+        let f2 = fields.required("proof", &HEX)?;
+        let f3 = fields.required("inputs", &c::VecOf { element: ZK_WORD, min: 0, max: None })?;
+        let f4 = fields.required("result", &c::ModelOf::<ZkGroth16Result>::NEW)?;
+        Ok(Self { name: f0, key: f1, proof: f2, inputs: f3, result: f4 })
+    }
+}
+
 /// `zk-groth16-failure` (`shared/schemas/zk-vectors.cddl`).
 ///
 /// A Groth16 refusal, whole.
@@ -137,6 +180,47 @@ impl c::Model for ZkGroth16Failure {
         let fields = c::Fields::of(value, &["error"])?;
         let f0 = fields.required("error", &c::ModelOf::<super::crypto_errors::Groth16Error>::NEW)?;
         Ok(Self { error: f0 })
+    }
+}
+
+/// `zk-groth16-key` (`shared/schemas/zk-vectors.cddl`).
+///
+/// The key's points in the encodings of zk.md section 1 (64 bytes for alpha and each IC point, 128 for beta, gamma and
+/// delta), or of another width where the row expects a Width refusal: "ic" holds IC_0, then one point per public input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZkGroth16Key {
+    /// The `alpha` entry.
+    pub alpha: Hex,
+    /// The `beta` entry.
+    pub beta: Hex,
+    /// The `gamma` entry.
+    pub gamma: Hex,
+    /// The `delta` entry.
+    pub delta: Hex,
+    /// The `ic` entry.
+    pub ic: Vec<Hex>,
+}
+
+impl c::Model for ZkGroth16Key {
+    fn to_value_at(&self, at: c::Encoding<'_>) -> Result<c::Value, c::ToCborError> {
+        let inner = at.nested()?;
+        inner.record([
+            c::field("alpha", &HEX, &self.alpha, inner)?,
+            c::field("beta", &HEX, &self.beta, inner)?,
+            c::field("gamma", &HEX, &self.gamma, inner)?,
+            c::field("delta", &HEX, &self.delta, inner)?,
+            c::field("ic", &c::VecOf { element: HEX, min: 0, max: None }, &self.ic, inner)?,
+        ])
+    }
+
+    fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
+        let fields = c::Fields::of(value, &["alpha", "beta", "gamma", "delta", "ic"])?;
+        let f0 = fields.required("alpha", &HEX)?;
+        let f1 = fields.required("beta", &HEX)?;
+        let f2 = fields.required("gamma", &HEX)?;
+        let f3 = fields.required("delta", &HEX)?;
+        let f4 = fields.required("ic", &c::VecOf { element: HEX, min: 0, max: None })?;
+        Ok(Self { alpha: f0, beta: f1, gamma: f2, delta: f3, ic: f4 })
     }
 }
 
@@ -363,6 +447,8 @@ pub struct ZkVectors {
     pub pairing: Vec<ZkPairing>,
     /// The `sp1Groth16` entry.
     pub sp1_groth16: Vec<ZkSp1Groth16>,
+    /// The `groth16` entry.
+    pub groth16: Vec<ZkGroth16>,
 }
 
 impl c::Model for ZkVectors {
@@ -370,24 +456,36 @@ impl c::Model for ZkVectors {
         let inner = at.nested()?;
         inner.record([
             c::field("spec", &c::LiteralText("docs/specs/zk.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("source", &c::Text, &self.source, inner)?,
             c::field("add", &c::VecOf { element: c::ModelOf::<ZkAdd>::NEW, min: 0, max: None }, &self.add, inner)?,
             c::field("mul", &c::VecOf { element: c::ModelOf::<ZkMul>::NEW, min: 0, max: None }, &self.mul, inner)?,
             c::field("pairing", &c::VecOf { element: c::ModelOf::<ZkPairing>::NEW, min: 0, max: None }, &self.pairing, inner)?,
             c::field("sp1Groth16", &c::VecOf { element: c::ModelOf::<ZkSp1Groth16>::NEW, min: 0, max: None }, &self.sp1_groth16, inner)?,
+            c::field("groth16", &c::VecOf { element: c::ModelOf::<ZkGroth16>::NEW, min: 0, max: None }, &self.groth16, inner)?,
         ])
     }
 
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
-        let fields = c::Fields::of(value, &["spec", "version", "source", "add", "mul", "pairing", "sp1Groth16"])?;
+        let fields = c::Fields::of(value, &["spec", "version", "source", "add", "mul", "pairing", "sp1Groth16", "groth16"])?;
         fields.required("spec", &c::LiteralText("docs/specs/zk.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         let f2 = fields.required("source", &c::Text)?;
         let f3 = fields.required("add", &c::VecOf { element: c::ModelOf::<ZkAdd>::NEW, min: 0, max: None })?;
         let f4 = fields.required("mul", &c::VecOf { element: c::ModelOf::<ZkMul>::NEW, min: 0, max: None })?;
         let f5 = fields.required("pairing", &c::VecOf { element: c::ModelOf::<ZkPairing>::NEW, min: 0, max: None })?;
         let f6 = fields.required("sp1Groth16", &c::VecOf { element: c::ModelOf::<ZkSp1Groth16>::NEW, min: 0, max: None })?;
-        Ok(Self { source: f2, add: f3, mul: f4, pairing: f5, sp1_groth16: f6 })
+        let f7 = fields.required("groth16", &c::VecOf { element: c::ModelOf::<ZkGroth16>::NEW, min: 0, max: None })?;
+        Ok(Self { source: f2, add: f3, mul: f4, pairing: f5, sp1_groth16: f6, groth16: f7 })
     }
 }
+
+/// `zk-word` (`shared/schemas/zk-vectors.cddl`).
+///
+/// A public input as a verifier takes it: a 32-byte big-endian word, its 64 hex digits, whatever its value (one not
+/// below r is refused as InputNotInField if verification reaches the inputs' range, zk.md section 2 step 4). Its width
+/// is the schema's, so a consumer reads each input as a word, never as a number of another width.
+pub type ZkWord = String;
+
+/// The codec of [`ZkWord`].
+pub const ZK_WORD: c::SizedMatching = c::SizedMatching { pattern: c::TextPattern::Hex, lo: 64, hi: Some(64) };

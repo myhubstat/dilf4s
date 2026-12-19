@@ -1,7 +1,7 @@
 //! The dilf4s JLVM: a strict, deterministic, gas-metered expression language for ledgers, written in `JsonLogic`
 //! syntax (language version 1, gas schedule version 3).
 //!
-//! The normative specification is `docs/specs/jlvm.md`; the conformance vectors `shared/vectors/jlvm_v4.json` are part
+//! The normative specification is `docs/specs/jlvm.md`; the conformance vectors `shared/vectors/jlvm_v5.json` are part
 //! of it, and the Scala implementation (`lang/scala/jlvm/`) is the reference. A result is a function of the program, the input
 //! data, the host bindings, the gas limit, the language version and the gas schedule; an evaluation reports the gas it
 //! used whether it succeeds or fails.

@@ -605,7 +605,8 @@ impl Refusal for VrfError {
             | Self::InvalidGamma
             | Self::NonCanonicalScalar
             | Self::ChallengeMismatch
-            | Self::KeyMismatch => kind!(py, m, k),
+            | Self::KeyMismatch
+            | Self::ZeroNonce => kind!(py, m, k),
             Self::HashToCurveFailed { reason } => kind!(py, m, k, reason),
         }
     }
@@ -1446,7 +1447,9 @@ impl Refusal for JlvmCryptoCause {
 #[cfg(test)]
 #[allow(clippy::panic, reason = "unit tests fail with diagnostics")]
 mod tests {
-    use dilf4s_core::generated::crypto_errors::{CryptoError, CryptoKeyReason, KesError};
+    use std::sync::{Mutex, PoisonError};
+
+    use dilf4s_core::generated::crypto_errors::{CryptoError, CryptoKeyReason, KesError, VrfError};
     use dilf4s_signing::kes::KesRefusal;
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyList, PyModule};
@@ -1494,6 +1497,7 @@ mod tests {
 
     #[test]
     fn a_kes_leaf_refusal_is_the_leaf_signer_s_crypto_error_and_the_scheme_s_own_its_kes_error() {
+        let _one = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
         Python::initialize();
         Python::attach(|py| {
             sources(py).unwrap_or_else(|e| panic!("the dilf4s sources: {e}"));
@@ -1512,4 +1516,22 @@ mod tests {
             assert!(is_exactly(&own, "dilf4s.errors.kes", "Exhausted", &exhausted), "the scheme's own refusal");
         });
     }
+
+    #[test]
+    fn a_vrf_prover_s_zero_nonce_is_the_vrf_error_s_zero_nonce() {
+        let _one = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+        Python::initialize();
+        Python::attach(|py| {
+            sources(py).unwrap_or_else(|e| panic!("the dilf4s sources: {e}"));
+            let expected = built(py, "dilf4s.errors.vrf", "ZeroNonce", &[]);
+            assert!(
+                is_exactly(&python(py, &VrfError::ZeroNonce), "dilf4s.errors.vrf", "ZeroNonce", &expected),
+                "the prover's refusal, its own VRF kind"
+            );
+        });
+    }
+
+    /// One test at a time imports the `dilf4s` sources: two importing them at once can deadlock in Python's import
+    /// locks (`_DeadlockError`).
+    static SOURCES: Mutex<()> = Mutex::new(());
 }

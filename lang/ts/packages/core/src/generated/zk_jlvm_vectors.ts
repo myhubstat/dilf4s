@@ -16,7 +16,7 @@ export interface ZkJlvmCall {
   readonly gasLimit: bigint;
   readonly statement: ZkJlvmStatementHex;
   readonly publicValues: Hex;
-  readonly proofBytes?: Hex;
+  readonly proofBytes?: ZkJlvmSp1Proof;
 }
 
 export const ZkJlvmCall: c.Codec<ZkJlvmCall> = c.record<ZkJlvmCall>({
@@ -27,7 +27,7 @@ export const ZkJlvmCall: c.Codec<ZkJlvmCall> = c.record<ZkJlvmCall>({
   gasLimit: c.required("gasLimit", c.uint),
   statement: c.required("statement", c.defer(() => ZkJlvmStatementHex)),
   publicValues: c.required("publicValues", c.defer(() => Hex)),
-  proofBytes: c.optional("proofBytes", c.defer(() => Hex)),
+  proofBytes: c.optional("proofBytes", c.defer(() => ZkJlvmSp1Proof)),
 });
 
 /** `zk-jlvm-outcome-hex` (`shared/schemas/zk-jlvm-vectors.cddl`). */
@@ -38,6 +38,16 @@ export const ZkJlvmOutcomeHex: c.Codec<ZkJlvmOutcomeHex> = c.union<ZkJlvmOutcome
   c.alternative(c.defer(() => zkJlvm.ZkJlvmError), [["error"], ["cause", "error", "op"]], [["error"], ["cause", "error", "op"]]),
 ], []);
 
+/**
+ * `zk-jlvm-program-vkey` (`shared/schemas/zk-jlvm-vectors.cddl`).
+ *
+ * The guest's SP1 verifying-key hash, bytes32 (crypto.cddl `sp1-program-vkey`), as its 64 hex digits: its width is
+ * the schema's, so every consumer reads the same 32 bytes.
+ */
+export type ZkJlvmProgramVkey = string;
+
+export const ZkJlvmProgramVkey: c.Codec<ZkJlvmProgramVkey> = c.sizedMatching("([0-9a-f]{2})*", 64, 64);
+
 /** `zk-jlvm-result-hex` (`shared/schemas/zk-jlvm-vectors.cddl`). */
 export interface ZkJlvmResultHex {
   readonly result: Hex;
@@ -46,6 +56,16 @@ export interface ZkJlvmResultHex {
 export const ZkJlvmResultHex: c.Codec<ZkJlvmResultHex> = c.record<ZkJlvmResultHex>({
   result: c.required("result", c.defer(() => Hex)),
 });
+
+/**
+ * `zk-jlvm-sp1-proof` (`shared/schemas/zk-jlvm-vectors.cddl`).
+ *
+ * A call's SP1 Groth16 proof, 356 bytes (crypto.cddl `sp1-proof`), as its 712 hex digits: its width is the schema's,
+ * so every consumer reads the same 356 bytes.
+ */
+export type ZkJlvmSp1Proof = string;
+
+export const ZkJlvmSp1Proof: c.Codec<ZkJlvmSp1Proof> = c.sizedMatching("([0-9a-f]{2})*", 712, 712);
 
 /** `zk-jlvm-statement-hex` (`shared/schemas/zk-jlvm-vectors.cddl`). */
 export interface ZkJlvmStatementHex {
@@ -73,20 +93,20 @@ export const ZkJlvmStatementHex: c.Codec<ZkJlvmStatementHex> = c.record<ZkJlvmSt
 /** `zk-jlvm-vectors` (`shared/schemas/zk-jlvm-vectors.cddl`). */
 export interface ZkJlvmVectors {
   readonly spec: "docs/specs/zk-jlvm.md";
-  readonly version: 4n;
+  readonly version: 5n;
   readonly sp1: string;
   readonly circuit: string;
-  readonly programVKey: Hex;
+  readonly programVKey: ZkJlvmProgramVkey;
   readonly elfSha256: Hex;
   readonly calls: readonly ZkJlvmCall[];
 }
 
 export const ZkJlvmVectors: c.Codec<ZkJlvmVectors> = c.record<ZkJlvmVectors>({
   spec: c.required("spec", c.literalText("docs/specs/zk-jlvm.md")),
-  version: c.required("version", c.literalInt(4n)),
+  version: c.required("version", c.literalInt(5n)),
   sp1: c.required("sp1", c.text),
   circuit: c.required("circuit", c.text),
-  programVKey: c.required("programVKey", c.defer(() => Hex)),
+  programVKey: c.required("programVKey", c.defer(() => ZkJlvmProgramVkey)),
   elfSha256: c.required("elfSha256", c.defer(() => Hex)),
   calls: c.required("calls", c.vector(c.defer(() => ZkJlvmCall), 0, null)),
 });

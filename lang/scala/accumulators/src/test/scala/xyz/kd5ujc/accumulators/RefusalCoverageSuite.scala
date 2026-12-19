@@ -79,9 +79,9 @@ object RefusalCoverageSuite extends SimpleIOSuite {
       PoseidonMerkleErrorKind.values.toList,
       kinds[PoseidonMerkleError],
       Map(
-        PoseidonMerkleErrorKind.Depth            -> "building a tree, or a verifier's depth (jlvm_v4.json's pmt_verify rows)",
+        PoseidonMerkleErrorKind.Depth            -> "building a tree, or a verifier's depth (jlvm_v5.json's pmt_verify rows)",
         PoseidonMerkleErrorKind.OccupiedPosition -> "building a tree",
-        PoseidonMerkleErrorKind.DepthMismatch    -> "verifying at the verifier's depth (jlvm_v4.json's pmt_verify rows)"
+        PoseidonMerkleErrorKind.DepthMismatch    -> "verifying at the verifier's depth (jlvm_v5.json's pmt_verify rows)"
       )
     ),
     Family(FamilyName.StateKeys, StateKeyErrorKind.values.toList, kinds[StateKeyError], Map.empty)
@@ -126,14 +126,14 @@ object RefusalCoverageSuite extends SimpleIOSuite {
 
   /**
    * The kinds each family's rows pin: the refusal rows, a versioned trie's wrapped refusal (`Key`'s state-key kind,
-   * `Trie`'s trie kind), the `malformed` rows of merkle_v3.json and trie_v3.json, and versioned_trie_v3.json's state keys, bytes,
+   * `Trie`'s trie kind), the `malformed` rows of merkle_v3.json and trie_v4.json, and versioned_trie_v3.json's state keys, bytes,
    * namespaces and version errors.
    */
   val pinned: IO[Map[FamilyName, Set[Kind]]] =
     (
       load("refusals_v3.json", RefusalVectors.codec),
       load("merkle_v3.json", MerkleVectors.codec),
-      load("trie_v3.json", TrieVectors.codec),
+      load("trie_v4.json", TrieVectors.codec),
       load("versioned_trie_v3.json", VersionedTrieVectors.codec),
       refusals
     ).mapN { (r, merkle, trie, vt, rows) =>

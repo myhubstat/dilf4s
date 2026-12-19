@@ -29,7 +29,7 @@ pub struct ZkJlvmCall {
     /// The `publicValues` entry.
     pub public_values: Hex,
     /// The `proofBytes` entry.
-    pub proof_bytes: Option<Hex>,
+    pub proof_bytes: Option<ZkJlvmSp1Proof>,
 }
 
 impl c::Model for ZkJlvmCall {
@@ -43,7 +43,7 @@ impl c::Model for ZkJlvmCall {
             c::field("gasLimit", &c::UINT, &self.gas_limit, inner)?,
             c::field("statement", &c::ModelOf::<ZkJlvmStatementHex>::NEW, &self.statement, inner)?,
             c::field("publicValues", &HEX, &self.public_values, inner)?,
-            c::optional_field("proofBytes", &HEX, self.proof_bytes.as_ref(), inner)?,
+            c::optional_field("proofBytes", &ZK_JLVM_SP1_PROOF, self.proof_bytes.as_ref(), inner)?,
         ])
     }
 
@@ -56,7 +56,7 @@ impl c::Model for ZkJlvmCall {
         let f4 = fields.required("gasLimit", &c::UINT)?;
         let f5 = fields.required("statement", &c::ModelOf::<ZkJlvmStatementHex>::NEW)?;
         let f6 = fields.required("publicValues", &HEX)?;
-        let f7 = fields.optional("proofBytes", &HEX)?;
+        let f7 = fields.optional("proofBytes", &ZK_JLVM_SP1_PROOF)?;
         Ok(Self { name: f0, program: f1, data: f2, env: f3, gas_limit: f4, statement: f5, public_values: f6, proof_bytes: f7 })
     }
 }
@@ -86,6 +86,15 @@ impl c::Model for ZkJlvmOutcomeHex {
     }
 }
 
+/// `zk-jlvm-program-vkey` (`shared/schemas/zk-jlvm-vectors.cddl`).
+///
+/// The guest's SP1 verifying-key hash, bytes32 (crypto.cddl `sp1-program-vkey`), as its 64 hex digits: its width is
+/// the schema's, so every consumer reads the same 32 bytes.
+pub type ZkJlvmProgramVkey = String;
+
+/// The codec of [`ZkJlvmProgramVkey`].
+pub const ZK_JLVM_PROGRAM_VKEY: c::SizedMatching = c::SizedMatching { pattern: c::TextPattern::Hex, lo: 64, hi: Some(64) };
+
 /// `zk-jlvm-result-hex` (`shared/schemas/zk-jlvm-vectors.cddl`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZkJlvmResultHex {
@@ -107,6 +116,15 @@ impl c::Model for ZkJlvmResultHex {
         Ok(Self { result: f0 })
     }
 }
+
+/// `zk-jlvm-sp1-proof` (`shared/schemas/zk-jlvm-vectors.cddl`).
+///
+/// A call's SP1 Groth16 proof, 356 bytes (crypto.cddl `sp1-proof`), as its 712 hex digits: its width is the schema's,
+/// so every consumer reads the same 356 bytes.
+pub type ZkJlvmSp1Proof = String;
+
+/// The codec of [`ZkJlvmSp1Proof`].
+pub const ZK_JLVM_SP1_PROOF: c::SizedMatching = c::SizedMatching { pattern: c::TextPattern::Hex, lo: 712, hi: Some(712) };
 
 /// `zk-jlvm-statement-hex` (`shared/schemas/zk-jlvm-vectors.cddl`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,7 +184,7 @@ pub struct ZkJlvmVectors {
     /// The `circuit` entry.
     pub circuit: String,
     /// The `programVKey` entry.
-    pub program_vkey: Hex,
+    pub program_vkey: ZkJlvmProgramVkey,
     /// The `elfSha256` entry.
     pub elf_sha256: Hex,
     /// The `calls` entry.
@@ -178,10 +196,10 @@ impl c::Model for ZkJlvmVectors {
         let inner = at.nested()?;
         inner.record([
             c::field("spec", &c::LiteralText("docs/specs/zk-jlvm.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(4), &(), inner)?,
+            c::field("version", &c::LiteralInt(5), &(), inner)?,
             c::field("sp1", &c::Text, &self.sp1, inner)?,
             c::field("circuit", &c::Text, &self.circuit, inner)?,
-            c::field("programVKey", &HEX, &self.program_vkey, inner)?,
+            c::field("programVKey", &ZK_JLVM_PROGRAM_VKEY, &self.program_vkey, inner)?,
             c::field("elfSha256", &HEX, &self.elf_sha256, inner)?,
             c::field("calls", &c::VecOf { element: c::ModelOf::<ZkJlvmCall>::NEW, min: 0, max: None }, &self.calls, inner)?,
         ])
@@ -190,10 +208,10 @@ impl c::Model for ZkJlvmVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "sp1", "circuit", "programVKey", "elfSha256", "calls"])?;
         fields.required("spec", &c::LiteralText("docs/specs/zk-jlvm.md"))?;
-        fields.required("version", &c::LiteralInt(4))?;
+        fields.required("version", &c::LiteralInt(5))?;
         let f2 = fields.required("sp1", &c::Text)?;
         let f3 = fields.required("circuit", &c::Text)?;
-        let f4 = fields.required("programVKey", &HEX)?;
+        let f4 = fields.required("programVKey", &ZK_JLVM_PROGRAM_VKEY)?;
         let f5 = fields.required("elfSha256", &HEX)?;
         let f6 = fields.required("calls", &c::VecOf { element: c::ModelOf::<ZkJlvmCall>::NEW, min: 0, max: None })?;
         Ok(Self { sp1: f2, circuit: f3, program_vkey: f4, elf_sha256: f5, calls: f6 })

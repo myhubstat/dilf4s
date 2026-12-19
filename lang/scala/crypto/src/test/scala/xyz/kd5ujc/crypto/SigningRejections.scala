@@ -573,7 +573,9 @@ object SigningRejections {
       vrfRow[S]("key-identity", smallOrder.head, abc, pi, Some(VrfError.SmallOrderPublicKey)),
       vrfRow[S]("key-order-8", smallOrder(4), abc, pi, Some(VrfError.SmallOrderPublicKey)),
       vrfRow[S]("short-key", vk.take(31), abc, pi, Some(VrfError.Malformed(VrfError.Subject.PublicKey(suite), 32, 31))),
-      vrfRow[S]("short-proof", vk, abc, pi.take(79), Some(VrfError.Malformed(VrfError.Subject.Proof(suite), 80, 79)))
+      vrfRow[S]("short-proof", vk, abc, pi.take(79), Some(VrfError.Malformed(VrfError.Subject.Proof(suite), 80, 79))),
+      // the proof's width is measured before the key's (vrf.md §3)
+      vrfRow[S]("short-key-and-proof", vk.take(31), abc, pi.take(79), Some(VrfError.Malformed(VrfError.Subject.Proof(suite), 80, 79)))
     )
   }
 

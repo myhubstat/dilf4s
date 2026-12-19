@@ -726,7 +726,7 @@ object GasCases {
 
   /** groth16 and the BN254 family from the committed vectors: their inputs are fixed points and proofs. */
   private[benchmarks] def zk: IO[List[GasCase]] =
-    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "jlvm_v4.json")), UTF_8)).flatMap { s =>
+    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "jlvm_v5.json")), UTF_8)).flatMap { s =>
       // the programs of every committed vector that evaluates to a value other than false, decoded: such a vector that
       // does not decode fails the cases (a refused vector's program need not parse)
       IO.fromEither(

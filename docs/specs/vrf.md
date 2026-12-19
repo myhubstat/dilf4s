@@ -1,6 +1,6 @@
 # dilf4s verifiable random functions (v1)
 
-Status: normative. Conformance vectors: `shared/vectors/vrf_v2.json`. Reference vectors are in `docs/test-vectors/vrf/`:
+Status: normative. Conformance vectors: `shared/vectors/vrf_v3.json`. Reference vectors are in `docs/test-vectors/vrf/`:
 Refusals (their kinds, normative fields and the work allowed before them) follow `conformance.md`.
 
 - RFC 9381 Appendix B.3 and B.4;
@@ -21,7 +21,13 @@ There are three suites over edwards25519 with SHA-512. They are distinct types, 
 - **Keys:** `x = clamp(SHA-512(seed)[0:32])`, the RFC 8032 secret scalar. The verifying key is `Y = x·B`, 32 bytes.
 - **Proof:** `pi = Gamma (32) ‖ c (16) ‖ s (32)`, 80 bytes.
 - **Output:** `beta`, 64 bytes.
-- **Nonce:** `k = SHA-512(SHA-512(seed)[32:64] ‖ H) mod L`.
+- **Nonce:** `k = SHA-512(SHA-512(seed)[32:64] ‖ H) mod L`. **A zero nonce is refused.** When `k` is zero, every
+  prover refuses to prove, as `ZeroNonce` (`vrf-error`, `crypto-errors.cddl`), right after that reduction and before
+  `Gamma`, `k·B` or `k·H` is computed: the proof's `s` would be `c·x`, and `c` is in the proof, so the proof would give
+  the secret scalar `x` away. No input is known to reach it (SHA-512 of the nonce's input would have to be a multiple of
+  `L`, probability about 2^-252); each implementation tests the refusal through a nonce hash made to give zero. Neither
+  RFC 9381 nor draft-03 refuses it: the repository departs from them here, as its signers depart from RFC 8032
+  (`signing.md` §1.1).
 
 `beta` is only ever returned by proving or by a successful verification. Proof-to-hash is never exposed for an
 unverified proof.
@@ -80,3 +86,10 @@ comparisons in `docs/test-vectors/vrf/draft03-corpus` are normative test data.
 | Rejected: invalid `Gamma` | `Gamma` does not decode. |
 | Rejected: non-canonical scalar | `s ≥ L`. |
 | Rejected: challenge mismatch | The recomputed challenge differs from `c`. |
+| Refused to prove: zero nonce (`ZeroNonce`) | Proving only: the nonce `k` is zero (above). No input is known to reach it. |
+
+**Order.** Verification over raw encodings measures the proof's width (80 bytes), then the key's (32 bytes), then
+decodes the key (invalid, then small order), then `Gamma`, then checks `s < L`, then hashes to the curve and compares
+the challenge. A short key with a short proof is refused for the proof: the reverse of argument order, and of the
+JLVM's `ecvrf_verify`, which measures its arguments in their order. `vrf_v3.json`'s `short-key-and-proof` rows pin it,
+one per suite.

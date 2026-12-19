@@ -1,7 +1,7 @@
 //! The node count cached beside the weight ([`Value::nodes`]): equal to a count from its definition
 //! (`common::nodes`), never over the weight, and the weight less it is the payload; the same whichever constructor or
 //! reader built the value. Checked over generated values, edge values, and every value of
-//! `shared/vectors/canonical_encoding_v3.json`.
+//! `shared/vectors/canonical_encoding_v4.json`.
 
 #![allow(
     clippy::unwrap_used,
@@ -270,12 +270,12 @@ fn edge_values_count_as_their_definition() {
     assert_eq!(cases.len(), 24, "edge cases");
 }
 
-/// Every value `canonical_encoding_v3.json` holds: each accepted JSON row's value, parsed and decoded (the same value,
+/// Every value `canonical_encoding_v4.json` holds: each accepted JSON row's value, parsed and decoded (the same value,
 /// with the same count); each model row's and render refusal's decoded value; each limit row's value, built with shared
 /// parts; and each accepted typed map's output.
 #[test]
 fn canonical_vector_values_count_as_their_definition() {
-    let v: CanonicalVectors = load("canonical_encoding_v3.json");
+    let v: CanonicalVectors = load("canonical_encoding_v4.json");
     let mut checked = (0, 0, 0, 0, 0);
     for case in &v.json {
         if let CanonicalJsonCase::CanonicalJsonAccepted(c) = case {

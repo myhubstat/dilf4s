@@ -1,4 +1,4 @@
-"""`vrf_v2.json`, `kes_v2.json`, `sigma_v1.json`, `sigma_dilf4s_v2.json` and `sigma_refusals_v3.json` through the
+"""`vrf_v3.json`, `kes_v2.json`, `sigma_v1.json`, `sigma_dilf4s_v2.json` and `sigma_refusals_v3.json` through the
 Python API."""
 
 from enum import Enum
@@ -40,7 +40,7 @@ from tests.test_proofs_vectors import SMALL, Traced, in_own_tracer
 if TYPE_CHECKING:
     from dilf4s._native_types import Buffer
 
-VRF: Final = load("vrf_v2.json")
+VRF: Final = load("vrf_v3.json")
 KES: Final = load("kes_v2.json")
 SIGMA_REFUSALS: Final = load("sigma_refusals_v3.json")
 
@@ -78,7 +78,7 @@ def test_vrf_rejections() -> None:
         outcome = "valid" if isinstance(got, Ok) else refusal(got.error)
         return differs(f"{r['suite']} {r['name']}", "verdict", r["result"], outcome)
 
-    assert failures(VRF["rejections"], check) == 33
+    assert failures(VRF["rejections"], check) == 36
 
 
 def test_vrf_signing_key_decoding() -> None:
@@ -93,9 +93,10 @@ def test_vrf_signing_key_decoding() -> None:
 def test_every_vrf_error_kind_has_a_row() -> None:
     rejected = {row_kind(r["result"]) for r in VRF["rejections"]}
     decoded = {row_kind(c["result"]) for c in VRF["keyDecoding"]}
-    for k in get_args(vrf_errors.VrfErrorKind):
-        exempt = k == "HashToCurveFailed"
-        assert (k in rejected | decoded) != exempt, f"a row pins {k} exactly when it is not exempt"
+    # the exempt kinds by their generated classes, so a kind the schema drops cannot stay exempt here
+    exempt = {c.__dataclass_fields__["kind"].default for c in (vrf_errors.HashToCurveFailed, vrf_errors.ZeroNonce)}
+    unpinned = {k for k in get_args(vrf_errors.VrfErrorKind) if k not in rejected | decoded}
+    assert unpinned == exempt, "a row pins every kind but the exempt ones, and none of those"
     verification = {"Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar"}
     assert verification | {"ChallengeMismatch"} <= rejected, "verification refuses malformed input and rejects the rest"
     assert {"Malformed", "KeyMismatch"} <= decoded, "signing-key decoding refuses a wrong length and another key"

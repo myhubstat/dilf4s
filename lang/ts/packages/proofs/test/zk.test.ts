@@ -1,4 +1,4 @@
-// The BN254 group operations against zk_v2.json (zk.md section 1, EIP-196/197), as the Rust SDK's zk tests run them:
+// The BN254 group operations against zk_v3.json (zk.md section 1, EIP-196/197), as the Rust SDK's zk tests run them:
 // every add, mul and pairing row gives the row's point, verdict or whole refusal. Then the cases the rows leave implicit:
 // each coordinate's canonical check, the identities, scalars past r, and what is not bytes.
 import { runInNewContext } from "node:vm";
@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { zk } from "../src/index.js";
 import { bytes, hexOf, loadVectors, refusedArg } from "./vectors.js";
 
-const vectors = loadVectors("zk_v2.json", models.zkVectors.ZkVectors);
+const vectors = loadVectors("zk_v3.json", models.zkVectors.ZkVectors);
 
 type Got = { ok: true; value: Uint8Array | boolean } | { ok: false; error: { kind: string } };
 
@@ -29,7 +29,7 @@ const G1 = bytes(be32(1n) + be32(2n));
 const ZERO64 = new Uint8Array(64);
 const ZERO128 = new Uint8Array(128);
 
-describe("zk_v2.json", { timeout: 120_000 }, () => {
+describe("zk_v3.json", { timeout: 120_000 }, () => {
   it("every add row", () => {
     expect(vectors.add.length).toBe(21);
     for (const c of vectors.add) expect(outcome(zk.add(bytes(c.a), bytes(c.b))), c.name).toEqual(c.result);

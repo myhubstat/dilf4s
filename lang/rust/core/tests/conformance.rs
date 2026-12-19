@@ -1,4 +1,4 @@
-//! Every case of `shared/vectors/canonical_encoding_v3.json`, and the value commitments of `merkle_v3.json`.
+//! Every case of `shared/vectors/canonical_encoding_v4.json`, and the value commitments of `merkle_v3.json`.
 
 #![allow(
     clippy::unwrap_used,
@@ -89,7 +89,7 @@ fn same(what: &'static str, case: &str, expected: &str, actual: &str) -> Result<
 }
 
 fn vectors() -> (CanonicalVectors, DomainTag, HashAlgorithm) {
-    let v: CanonicalVectors = load("canonical_encoding_v3.json");
+    let v: CanonicalVectors = load("canonical_encoding_v4.json");
     let tag = DomainTag::new(&v.content_hash_tag).expect("content hash tag");
     let algorithm = HashAlgorithm::from_name(&v.content_hash_algorithm).expect("content hash algorithm");
     (v, tag, algorithm)
@@ -318,7 +318,7 @@ fn typed_maps() {
 fn cbor_rejections() {
     let (v, _, _) = vectors();
     let n = run(&v.cbor_rejections, |c| refused(&c.cbor, &c.error, cbor::decode(&bytes(&c.cbor)).err().as_ref()));
-    assert_eq!(n, 80, "CBOR refusals");
+    assert_eq!(n, 87, "CBOR refusals");
     eprintln!("cborRejections: {n} cases");
 }
 

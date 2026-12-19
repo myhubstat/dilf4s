@@ -21,22 +21,22 @@ object VectorSchemasSuite extends SimpleIOSuite {
 
   private val files: List[(String, Codec[?])] = List(
     "bloom_v1.json"              -> bloom_vectors.BloomVectors.codec,
-    "canonical_encoding_v3.json" -> canonical_vectors.CanonicalVectors.codec,
+    "canonical_encoding_v4.json" -> canonical_vectors.CanonicalVectors.codec,
     "diagnostics_v1.json"        -> diagnostic_vectors.DiagnosticVectors.codec,
     "merkle_v3.json"             -> merkle_vectors.MerkleVectors.codec,
-    "trie_v3.json"               -> trie_vectors.TrieVectors.codec,
+    "trie_v4.json"               -> trie_vectors.TrieVectors.codec,
     "poseidon_v1.json"           -> poseidon_vectors.PoseidonVectors.codec,
     "refusals_v3.json"           -> refusal_vectors.RefusalVectors.codec,
-    "jlvm_v4.json"               -> jlvm_vectors.JlvmVectors.codec,
+    "jlvm_v5.json"               -> jlvm_vectors.JlvmVectors.codec,
     "signing_v3.json"            -> signing_vectors.SigningVectors.codec,
-    "vrf_v2.json"                -> vrf_vectors.VrfVectors.codec,
+    "vrf_v3.json"                -> vrf_vectors.VrfVectors.codec,
     "kes_v2.json"                -> kes_vectors.KesVectors.codec,
     "sigma_v1.json"              -> sigma_vectors.SigmaVectors.codec,
     "sigma_dilf4s_v2.json"       -> sigma_dilf4s_vectors.SigmaDilf4sVectors.codec,
     "sigma_refusals_v3.json"     -> sigma_refusal_vectors.SigmaRefusalVectors.codec,
     "versioned_trie_v3.json"     -> versioned_trie_vectors.VersionedTrieVectors.codec,
-    "zk_jlvm_v4.json"            -> zk_jlvm_vectors.ZkJlvmVectors.codec,
-    "zk_v2.json"                 -> zk_vectors.ZkVectors.codec
+    "zk_jlvm_v5.json"            -> zk_jlvm_vectors.ZkJlvmVectors.codec,
+    "zk_v3.json"                 -> zk_vectors.ZkVectors.codec
   )
 
   private def lossless[A](codec: Codec[A], json: String): Either[Codec.Refusal | DecodeFailure | CanonicalJson.RenderError, Boolean] =

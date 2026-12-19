@@ -1,6 +1,6 @@
 {
   "spec" : "docs/specs/canonical-encoding.md",
-  "version" : 3,
+  "version" : 4,
   "contentHashTag" : "dilf4s/vectors/canonical/v1",
   "contentHashAlgorithm" : "SHA-256",
   "json" : [
@@ -2588,6 +2588,62 @@
         },
         "kind" : "Unsupported",
         "offset" : 0
+      }
+    },
+    {
+      "cbor" : "d81e82616101",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 3,
+        "reason" : "rationalNotInteger"
+      }
+    },
+    {
+      "cbor" : "d81e8201f5",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 4,
+        "reason" : "rationalNotInteger"
+      }
+    },
+    {
+      "cbor" : "d81e82d81e82010302",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 3,
+        "reason" : "rationalNotInteger"
+      }
+    },
+    {
+      "cbor" : "c240",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 0,
+        "reason" : "bignumLeadingZero"
+      }
+    },
+    {
+      "cbor" : "d81e820120",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 0,
+        "reason" : "rationalDenominator"
+      }
+    },
+    {
+      "cbor" : "d81e820002",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 0,
+        "reason" : "rationalNotReduced"
+      }
+    },
+    {
+      "cbor" : "d81e82180102",
+      "error" : {
+        "kind" : "NonCanonical",
+        "offset" : 3,
+        "reason" : "nonShortestArgument"
       }
     }
   ],

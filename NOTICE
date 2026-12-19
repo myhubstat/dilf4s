@@ -26,11 +26,11 @@ Other licences:
   lang/ts/packages/signing/src/wordlists/english.ts.
 - go-ethereum (https://github.com/ethereum/go-ethereum) precompile test vectors (core/vm/testdata/precompiles),
   LGPL-3.0 (LICENSES/LGPL-3.0.txt, which supplements LICENSES/GPL-3.0.txt): docs/test-vectors/zk/bn256Add.json,
-  bn256ScalarMul.json and bn256Pairing.json, and the rows of shared/vectors/zk_v2.json named "go-ethereum ..." that
+  bn256ScalarMul.json and bn256Pairing.json, and the rows of shared/vectors/zk_v3.json named "go-ethereum ..." that
   are made from them. Test data only: tests and the SP1 conformance host read them, and no published artifact holds
   them.
 - metakit (https://github.com/Constellation-Labs/metakit), Apache-2.0:
   JLVM conformance programs adapted from its json_logic tests and shared vectors
-  (lang/scala/jlvm/src/test/resources/vectors/jlvm_cases.json, shared/vectors/jlvm_v4.json,
+  (lang/scala/jlvm/src/test/resources/vectors/jlvm_cases.json, shared/vectors/jlvm_v5.json,
   lang/scala/jlvm/src/test/resources/vectors/jlvm_zk_from_metakit.json), and its SP1 Groth16 proofs
   (docs/test-vectors/zk/sp1-groth16-premium.json and sp1-groth16-shielded.json).

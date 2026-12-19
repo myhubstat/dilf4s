@@ -22,7 +22,7 @@ import xyz.kd5ujc.dilf4s.error.Preview;
 import xyz.kd5ujc.dilf4s.error.RenderError;
 import xyz.kd5ujc.dilf4s.error.SchemaReason;
 
-/** {@code shared/vectors/canonical_encoding_v3.json}, every section, through the Java API. */
+/** {@code shared/vectors/canonical_encoding_v4.json}, every section, through the Java API. */
 public class CanonicalVectorsTest {
 
   private static Value.Map vectors;
@@ -31,7 +31,7 @@ public class CanonicalVectorsTest {
 
   @BeforeAll
   static void load() throws IOException {
-    vectors = file("canonical_encoding_v3.json");
+    vectors = file("canonical_encoding_v4.json");
     contentAlgorithm = ok(Hashing.algorithm(str(vectors, "contentHashAlgorithm")), "the content hash algorithm");
     contentTag = ok(Hashing.domainTag(str(vectors, "contentHashTag")), "the content hash tag");
   }
@@ -286,7 +286,7 @@ public class CanonicalVectorsTest {
 
   @Test
   void cborRejections() {
-    check("cborRejections", 80, r -> () -> {
+    check("cborRejections", 87, r -> () -> {
       final CanonicalError e = err(Cbor.decode(hex(str(r, "cbor"))), str(r, "cbor"));
       assertEquals(get(r, "error"), ErrorWire.canonical(e), "the refusal of " + str(r, "cbor"));
     });

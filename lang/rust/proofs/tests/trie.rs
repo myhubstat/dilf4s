@@ -1,4 +1,4 @@
-//! `shared/vectors/trie_v3.json` (the prover byte for byte, and the verifiers), the JLVM-shaped verifiers, and
+//! `shared/vectors/trie_v4.json` (the prover byte for byte, and the verifiers), the JLVM-shaped verifiers, and
 //! malformed, invalid and uncovered proofs.
 
 #![allow(
@@ -110,7 +110,7 @@ fn tags_match_core() {
 
 #[test]
 fn node_hashes_and_empty_root() {
-    let v: TrieVectors = load("trie_v3.json");
+    let v: TrieVectors = load("trie_v4.json");
     let t = TrieHashing::<H>::new();
     assert_eq!(t.empty(), d(&v.empty_root));
     let leaf = &v.node_hashes.leaf;
@@ -123,7 +123,7 @@ fn node_hashes_and_empty_root() {
 
 #[test]
 fn fixtures() {
-    let v: TrieVectors = load("trie_v3.json");
+    let v: TrieVectors = load("trie_v4.json");
     let t = TrieHashing::<H>::new();
     let (mut lookups, mut prefixes, mut ranges, mut proved) = (0, 0, 0, 0);
     for f in &v.fixtures {
@@ -221,7 +221,10 @@ fn fixtures() {
         );
     }
     assert_eq!((v.fixtures.len(), proved), (8, 8), "fixtures, each proof produced byte for byte");
-    assert_eq!((lookups, prefixes, ranges), (29, 2, 18), "lookups, prefix listings and range listings");
+    assert_eq!((lookups, prefixes, ranges), (29, 2, 21), "lookups, prefix listings and range listings");
+    let not_covered = v.fixtures.iter().flat_map(|f| &f.proof.range_listings);
+    let not_covered = not_covered.filter(|r| matches!(r.result, TrieRangeResult::NotCovered)).count();
+    assert_eq!(not_covered, 7, "range listings not covered");
 }
 
 /// The proof the prover makes of `f`'s queries over `f`'s entries, as CBOR hex.
@@ -658,7 +661,7 @@ fn structural_checks() {
 
 #[test]
 fn tampered_vector_proofs_are_root_mismatches() {
-    let v: TrieVectors = load("trie_v3.json");
+    let v: TrieVectors = load("trie_v4.json");
     let t = TrieHashing::<H>::new();
     for f in &v.fixtures {
         let mode = mode_of(&f.mode);
@@ -792,7 +795,7 @@ const MALFORMED: [&str; 18] = [
 /// is exactly the one the row records whole, the reference's (`TrieVectors.scala`).
 #[test]
 fn malformed_vectors() {
-    let v: TrieVectors = load("trie_v3.json");
+    let v: TrieVectors = load("trie_v4.json");
     let t = TrieHashing::<H>::new();
     assert_eq!(
         v.malformed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),

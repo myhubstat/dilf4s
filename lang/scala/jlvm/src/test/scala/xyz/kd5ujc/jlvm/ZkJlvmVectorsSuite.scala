@@ -9,14 +9,14 @@ import cats.syntax.all._
 import scala.collection.immutable.TreeMap
 
 import xyz.kd5ujc.core.canonical.CanonicalValue._
-import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, DecodeFailure, DecodeReason, Preview, ValueKind}
+import xyz.kd5ujc.core.canonical._
 import xyz.kd5ujc.core.hash.DomainTag
 import xyz.kd5ujc.crypto.sigma.{Secp256k1Group, SigmaError}
-import xyz.kd5ujc.jlvm.JlvmError.{ArithmeticReason, CryptoReason, TypeReason}
+import xyz.kd5ujc.jlvm.JlvmError.{ArithmeticReason, CryptoReason, LimitReason, MalformedReason, TypeReason}
 import xyz.kd5ujc.jlvm.ProvedCall.{Field, Mismatch, NoStatement, Refusal, Undecodable}
 import xyz.kd5ujc.models.hash_errors.HashErrorKind
 import xyz.kd5ujc.models.jlvm_errors.{JlvmErrorKind, JlvmSite}
-import xyz.kd5ujc.models.{zk_jlvm => zk}
+import xyz.kd5ujc.models.{zk_jlvm => zk, zk_jlvm_vectors => vectors}
 
 import io.circe.syntax._
 import io.circe.{Decoder, Json}
@@ -24,7 +24,7 @@ import scodec.bits.ByteVector
 import weaver.{Expectations, IOSuite}
 
 /**
- * shared/vectors/zk_jlvm_v4.json (docs/specs/zk-jlvm.md) against the reference: each call's statement, computed from
+ * shared/vectors/zk_jlvm_v5.json (docs/specs/zk-jlvm.md) against the reference: each call's statement, computed from
  * its texts by [[ProvedCall.statement]], is the file's, and its public values are that statement's canonical CBOR
  * (through the generated codec); [[ProvedCall.checkStatement]] accepts each call's public values and refuses each field
  * changed, naming it, in its order. Each pinned SP1 Groth16 proof verifies through the JLVM's own `groth16_verify` under
@@ -62,21 +62,26 @@ object ZkJlvmVectorsSuite extends IOSuite {
   final case class File(programVKey: ByteVector, calls: List[Call])
 
   /**
-   * The file's byte fields read once, before any is indexed: the program key is 32 bytes and each call's public values
-   * are non-empty (the tests flip their last byte), or a [[FixtureShape]] names the call, by index, and the field.
+   * The file's byte fields read once, before any is indexed: the program key and each proof by their generated
+   * sized-pattern codecs (SP1's 32 and 356 bytes, their lengths before their digits, as every SDK's decoder reads them),
+   * and each call's public values as non-empty hex (the tests flip their last byte); or a [[FixtureShape]] names the
+   * call, by index, and the field.
    */
   def resolve(raw: RawFile): Either[FixtureShape, File] = {
     def hex(call: Option[Int], field: ZkJlvmField)(t: String) =
       FixtureHex.digits(t).toRight(FixtureShape.ZkJlvmHex(call, field))
+    def sized(call: Option[Int], field: ZkJlvmField, codec: Codec[String])(t: String) = {
+      val read: Either[CanonicalError | DecodeFailure, String] = CanonicalValue.text(t).flatMap(codec.decoder.decode)
+      read.leftMap(FixtureShape.ZkJlvmSchema(call, field, _)).flatMap(hex(call, field))
+    }
     for {
-      key <- hex(None, ZkJlvmField.ProgramVKey)(raw.programVKey)
-      _   <- Either.cond(key.size == 32L, (), FixtureShape.ZkJlvmWidth(ZkJlvmField.ProgramVKey, 32L, key.size))
+      key <- sized(None, ZkJlvmField.ProgramVKey, vectors.ZkJlvmProgramVkey.codec)(raw.programVKey)
       calls <- raw.calls.zipWithIndex.traverse {
         case (c, i) =>
           for {
             values <- hex(Some(i), ZkJlvmField.PublicValues)(c.publicValues)
             _      <- Either.cond(values.nonEmpty, (), FixtureShape.ZkJlvmEmpty(i, ZkJlvmField.PublicValues))
-            proof  <- c.proofBytes.traverse(hex(Some(i), ZkJlvmField.ProofBytes))
+            proof  <- c.proofBytes.traverse(sized(Some(i), ZkJlvmField.ProofBytes, vectors.ZkJlvmSp1Proof.codec))
           } yield Call(c.name, c.program, c.data, c.env, c.gasLimit, c.statement, values, proof)
       }
     } yield File(key, calls)
@@ -84,7 +89,7 @@ object ZkJlvmVectorsSuite extends IOSuite {
 
   type Res = (Jlvm, File)
 
-  private val path = Paths.get("shared", "vectors", "zk_jlvm_v4.json")
+  private val path = Paths.get("shared", "vectors", "zk_jlvm_v5.json")
 
   def sharedResource: Resource[IO, Res] =
     Resource.eval(
@@ -132,7 +137,9 @@ object ZkJlvmVectorsSuite extends IOSuite {
     "contract vesting: release at 1333",
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
-    "metakit gas vector 203"
+    "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+    "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    "dilf4s input charges: a program that does not compile uses its input charges"
   )
   private val provedNames = Vector("contract multisig_wallet: 2 of 3 owners sign")
 
@@ -144,18 +151,22 @@ object ZkJlvmVectorsSuite extends IOSuite {
     JlvmError.Type(Op.HexToInt, TypeReason.Expected(Vector(ValueKind.Bytes, ValueKind.Text), ValueKind.Int)),
     "metakit JsonLogicSpec: division by zero should throw error for integer division" ->
     JlvmError.Arithmetic(Op.Div, ArithmeticReason.DivisionByZero),
-    "metakit gas vector 203" -> JlvmError.Crypto(
+    "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes" -> JlvmError.Crypto(
       Op.SigmaVerify,
       CryptoReason.Refused(
         CryptoCause.Sigma(SigmaError.InvalidPoint(SigmaError.PointRole.PublicKey, Secp256k1Group.DecodeError.Width(33, 64L)))
       )
-    )
+    ),
+    "dilf4s gas limit: 2^53 is Limit, with no gas used" ->
+    JlvmError.Limit(LimitReason.GasRange(GasLimit.Max.requested + 1, GasLimit.Max.requested)),
+    "dilf4s input charges: a program that does not compile uses its input charges" ->
+    JlvmError.Malformed(MalformedReason.DuplicateBinding)
   )
 
   test("each statement is its call's, each refusal is exact, and the public values are its canonical CBOR") {
     case (jlvm, file) =>
       IO {
-        file.calls.foldLeft(expect.same(callNames, file.calls.map(_.name).toVector).and(expect.same(5, refusals.size))) { (acc, c) =>
+        file.calls.foldLeft(expect.same(callNames, file.calls.map(_.name).toVector).and(expect.same(7, refusals.size))) { (acc, c) =>
           val p = call(c)
           val s = right(ProvedCall.statement(jlvm, p))
           val refusal = jlvm.evaluate(p.program, p.data, p.env, Config(limit = GasLimit.of(c.gasLimit))).result.left.toOption
@@ -215,7 +226,7 @@ object ZkJlvmVectorsSuite extends IOSuite {
         val accepted = file.calls.foldLeft(success) { (acc, c) =>
           acc.and(expect.same(ProvedCall.decodeStatement(c.publicValues), ProvedCall.checkStatement(jlvm, call(c), c.publicValues)))
         }
-        checked.foldLeft(expect.same(64, checked.size).and(accepted)) {
+        checked.foldLeft(expect.same(80, checked.size).and(accepted)) {
           case (acc, (c, field)) =>
             val s = right(ProvedCall.decodeStatement(c.publicValues))
             val changed = mutated(s, field)
@@ -397,19 +408,34 @@ object ZkJlvmVectorsSuite extends IOSuite {
       IO {
         def call(values: String, proof: Option[String]) = RawCall("c", "{}", "{}", None, 1L, Json.Null, values, proof)
         val key = "00" * 32
+        def schema(call: Option[Int], field: ZkJlvmField, reason: DecodeReason) =
+          FixtureShape.ZkJlvmSchema(call, field, DecodeFailure(Nil, reason))
+        def length(actual: Long, width: Int) = DecodeReason.TextLength(actual, width, Some(width))
+        def digits(t:      String) = DecodeReason.PatternMismatch(TextPattern.Hex, Preview.of(t))
+        val (vk, proof) = (ZkJlvmField.ProgramVKey, ZkJlvmField.ProofBytes)
         val cases = Vector(
-          RawFile("zz", Nil)      -> FixtureShape.ZkJlvmHex(None, ZkJlvmField.ProgramVKey),
-          RawFile("00" * 31, Nil) -> FixtureShape.ZkJlvmWidth(ZkJlvmField.ProgramVKey, 32, 31),
-          // 63 digits, which scodec would read as 32 bytes, and upper case, are not fixture hex
-          RawFile("0" * 63, Nil)                               -> FixtureShape.ZkJlvmHex(None, ZkJlvmField.ProgramVKey),
-          RawFile("AB" * 32, Nil)                              -> FixtureShape.ZkJlvmHex(None, ZkJlvmField.ProgramVKey),
+          // a fixed-width field's length first, as its sized pattern reads it, then its digits
+          RawFile("zz", Nil)                                   -> schema(None, vk, length(2, 64)),
+          RawFile("00" * 31, Nil)                              -> schema(None, vk, length(62, 64)),
+          RawFile("0" * 63, Nil)                               -> schema(None, vk, length(63, 64)),
+          RawFile("zz" * 32, Nil)                              -> schema(None, vk, digits("zz" * 32)),
+          RawFile("AB" * 32, Nil)                              -> schema(None, vk, digits("AB" * 32)),
+          RawFile("\ud800", Nil)                               -> FixtureShape.ZkJlvmSchema(None, vk, CanonicalError.UnpairedSurrogate),
           RawFile(key, List(call("01", None), call("", None))) -> FixtureShape.ZkJlvmEmpty(1, ZkJlvmField.PublicValues),
           RawFile(key, List(call("0g", None)))                 -> FixtureShape.ZkJlvmHex(Some(0), ZkJlvmField.PublicValues),
-          RawFile(key, List(call("01", Some("zz"))))           -> FixtureShape.ZkJlvmHex(Some(0), ZkJlvmField.ProofBytes)
+          RawFile(key, List(call("01", Some("zz"))))           -> schema(Some(0), proof, length(2, 712)),
+          RawFile(key, List(call("01", Some("00" * 355))))     -> schema(Some(0), proof, length(710, 712)),
+          RawFile(key, List(call("01", Some("zz" * 356))))     -> schema(Some(0), proof, digits("zz" * 356))
         )
         cases
-          .foldLeft(expect.same(7, cases.size)) { case (acc, (raw, shape)) => acc.and(expect.same(Left(shape), resolve(raw))) }
+          .foldLeft(expect.same(11, cases.size)) { case (acc, (raw, shape)) => acc.and(expect.same(Left(shape), resolve(raw))) }
           .and(expect.same(Right(ByteVector.low(32)), resolve(RawFile(key, Nil)).map(_.programVKey)))
+          .and(
+            expect.same(
+              Right(List(Some(ByteVector.low(356)))),
+              resolve(RawFile(key, List(call("01", Some("00" * 356))))).map(_.calls.map(_.proofBytes))
+            )
+          )
       }
   }
 

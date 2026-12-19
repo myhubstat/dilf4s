@@ -1,6 +1,6 @@
 # dilf4s zero-knowledge verification (v1)
 
-Status: normative. Conformance vectors: `shared/vectors/zk_v2.json` (sections 1 and 2: the BN254 operations on
+Status: normative. Conformance vectors: `shared/vectors/zk_v3.json` (sections 1 and 2: the BN254 operations on
 exact-width bytes, and SP1 Groth16 with tamperings, each with its outcome) and `shared/vectors/poseidon_v1.json`
 (Poseidon in `core.hash`, the tree in `accumulators.poseidon`). Reference vectors are in `docs/test-vectors/zk/`:
 go-ethereum's EIP-196/197 precompile vectors, and two real SP1 v6.1.0 proofs.
@@ -22,7 +22,7 @@ BN254 is byte-compatible with the EVM precompiles (EIP-196/197).
 **Order.** An operation with several faults is refused for the first met: every argument's width first (addition's
 two points, multiplication's point then scalar, each pair's G1 then G2 point in order), then each point in the same
 order, whole: its coordinates below `p`, then on its curve, then for G2 in the subgroup. So a point off the curve
-beside an argument of the wrong width is refused for the width. `zk_v2.json` pins one such row per operation.
+beside an argument of the wrong width is refused for the width. `zk_v3.json` pins one such row per operation.
 
 ## 2. Groth16
 
@@ -50,16 +50,32 @@ A verifying key is `(α ∈ G1, β, γ, δ ∈ G2, IC ∈ G1^(n+1))`.
    then for `B` in the subgroup (invalid proof).
 
 So an `A` off the curve is an invalid proof even when a coordinate of `B` is `≥ p`, and a `B` off the twist even when
-a coordinate of `C` is. `zk_v2.json` pins those two pairs. Every width (the proof's, each input's, SP1's program key's
-and framed proof's, each BN254 argument's) is measured before its bytes are copied or read, so a refusal of a width
-costs nothing in proportion to the argument.
+a coordinate of `C` is. `zk_v3.json` pins those two pairs, a pair across each boundary from step 2 to step 5 (an
+identity before `A`'s coordinates, `A`'s coordinates before the inputs, an input outside `[0, r)` or the inputs'
+number before a point's malformed coordinate), and the inputs' number before an input's range. Every width (the
+proof's, each input's, SP1's program key's and framed proof's, each BN254 argument's) is measured before its bytes are
+copied or read, so a refusal of a width costs nothing in proportion to the argument.
 
-Each refusal carries its typed reason (`crypto-errors.cddl`), and `zk_v2.json` pins each whole: a BN254 refusal names
+Each refusal carries its typed reason (`crypto-errors.cddl`), and `zk_v3.json` pins each whole: a BN254 refusal names
 the encoding and its width, the coordinate not below `p` (`g1X` to `g2YReal`), or the group of a point off its curve,
 or the subgroup; a Groth16 refusal names the input and its width, `A`'s coordinate (step 3), the inputs' count, the
 first input outside `[0, r)` by its position, the identity among `A`, `B` and `C`, or the BN254 refusal met decoding a
-point (step 5), and SP1's framing as `selector`, `exitCode` or `vkRoot`. A verifying key a caller builds is refused for
-an identity point (`KeyIdentity`, an IC point by its position) or an empty `IC`.
+point (step 5), and SP1's framing as `selector`, `exitCode` or `vkRoot`.
+
+A verifying key a caller builds is checked before any proof or input is read, cheapest first: each point's width, in
+field order (64 bytes for `α`, 128 for `β`, `γ` and `δ`, then 64 for each `IC` point; `Width` names the first that
+differs, an `IC` point by its position); then that `IC` is not empty (`EmptyIc`); then the points in the order `α`,
+`β`, `γ`, `δ`, `IC₀`, `IC₁`, …, each decoded whole (§1) and then refused if it is the identity (`KeyIdentity`, an IC
+point by its position). The reference builds its keys from typed points, which hold neither a wrong width nor the
+identity, so a key point's `Width` and `KeyIdentity` are the other SDKs' alone. `zk_v3.json`'s `groth16` rows, which
+SP1's framing cannot reach, pin that order (a width before an empty `IC` and before an identity, the first width in
+field order, an empty `IC` before an identity, and the first identity by position) and the inputs' number beside the
+steps around it.
+
+**SP1's order.** `programVKey`'s width, then `proofBytes`'; then the framing, the selector, the exit code, then the VK
+root (`Rejected`, naming it); then the Groth16 order above, for the inputs the framing gives. So a wrong selector beside
+a non-zero exit code is refused for the selector, and a wrong VK root beside a fault of the proof for the root.
+`zk_v3.json`'s `sp1Groth16` rows pin each neighbouring pair.
 
 ### SP1 (`SP1VerifierGroth16.sol`, circuit v6.1.0)
 

@@ -65,7 +65,7 @@ func same[E any](got any, want E, enc func(E, core.Encoding) (core.Value, error)
 }
 
 func canonical(t testing.TB) canonicalvectors.CanonicalVectors {
-	return load(t, "canonical_encoding_v3.json", canonicalvectors.CanonicalVectorsCodec{})
+	return load(t, "canonical_encoding_v4.json", canonicalvectors.CanonicalVectorsCodec{})
 }
 
 func knownAlgorithm(t testing.TB, name string) core.HashAlgorithm {
@@ -403,8 +403,8 @@ func TestCommitmentLimits(t *testing.T) {
 
 func TestCanonicalRenderAndCBORRejections(t *testing.T) {
 	vectors := canonical(t)
-	if len(vectors.RenderRejections) != 3 || len(vectors.CborRejections) != 80 {
-		t.Fatalf("%d render and %d CBOR rejections, want exactly 3 and 80", len(vectors.RenderRejections), len(vectors.CborRejections))
+	if len(vectors.RenderRejections) != 3 || len(vectors.CborRejections) != 87 {
+		t.Fatalf("%d render and %d CBOR rejections, want exactly 3 and 87", len(vectors.RenderRejections), len(vectors.CborRejections))
 	}
 	for _, c := range vectors.RenderRejections {
 		value, err := core.Decode(fromHex(t, c.Cbor))

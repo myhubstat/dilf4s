@@ -410,7 +410,7 @@ export const CanonicalTypedNullMapsCase: c.Codec<CanonicalTypedNullMapsCase> = c
 /** `canonical-vectors` (`shared/schemas/canonical-vectors.cddl`). */
 export interface CanonicalVectors {
   readonly spec: "docs/specs/canonical-encoding.md";
-  readonly version: 3n;
+  readonly version: 4n;
   readonly contentHashTag: string;
   readonly contentHashAlgorithm: string;
   readonly json: readonly CanonicalJsonCase[];
@@ -429,7 +429,7 @@ export interface CanonicalVectors {
 
 export const CanonicalVectors: c.Codec<CanonicalVectors> = c.record<CanonicalVectors>({
   spec: c.required("spec", c.literalText("docs/specs/canonical-encoding.md")),
-  version: c.required("version", c.literalInt(3n)),
+  version: c.required("version", c.literalInt(4n)),
   contentHashTag: c.required("contentHashTag", c.text),
   contentHashAlgorithm: c.required("contentHashAlgorithm", c.text),
   json: c.required("json", c.vector(c.defer(() => CanonicalJsonCase), 0, null)),

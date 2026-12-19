@@ -1,4 +1,4 @@
-//! The conformance vectors `shared/vectors/jlvm_v4.json`, run as the reference's `JlvmVectors.run` runs them: parse the
+//! The conformance vectors `shared/vectors/jlvm_v5.json`, run as the reference's `JlvmVectors.run` runs them: parse the
 //! host bindings (the first failure is the outcome, with no gas), add the bindings built with shared parts (`built`,
 //! which no JSON text could carry), then evaluate the program and the data as given (text, or the canonical CBOR of
 //! `programCbor` and `dataCbor`) with the case's gas limit (the file's when absent), the latest schedule and the native
@@ -34,10 +34,10 @@ use dilf4s_jlvm::{
 };
 
 fn load() -> JlvmVectors {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../shared/vectors/jlvm_v4.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../shared/vectors/jlvm_v5.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let value = json::parse(&text).unwrap_or_else(|e| panic!("jlvm_v4.json is not canonical JSON: {e}"));
-    JlvmVectors::from_value(&value).unwrap_or_else(|e| panic!("jlvm_v4.json does not fit its schema: {e}"))
+    let value = json::parse(&text).unwrap_or_else(|e| panic!("jlvm_v5.json is not canonical JSON: {e}"));
+    JlvmVectors::from_value(&value).unwrap_or_else(|e| panic!("jlvm_v5.json does not fit its schema: {e}"))
 }
 
 /// A `built-value` binding, built with sharing.
@@ -156,7 +156,7 @@ fn mismatch(case: &JlvmCase, o: &Outcome) -> Option<(&'static str, String)> {
 #[test]
 fn conformance_vectors() {
     let vectors = load();
-    assert_eq!(vectors.cases.len(), 3563, "conformance corpus");
+    assert_eq!(vectors.cases.len(), 3577, "conformance corpus");
     // the operation sweep, by its typed field: each of the 94 operations on no arguments, and on 1 to 3 copies of a
     // sample of each of the 8 kinds
     let sweeps: Vec<&JlvmSweep> = vectors.cases.iter().filter_map(|c| c.sweep.as_ref()).collect();
@@ -231,10 +231,10 @@ fn error_rows(vectors: &JlvmVectors) -> (ErrorRows<'_>, ErrorRows<'_>) {
 fn every_jlvm_error_kind_has_a_row() {
     let vectors = load();
     let (cases, decodings) = error_rows(&vectors);
-    assert_eq!(cases.len(), 2369, "case error rows");
+    assert_eq!(cases.len(), 2381, "case error rows");
     assert_eq!(decodings.len(), 32, "decoding error rows");
     for k in JlvmErrorKind::ALL {
-        assert!(cases.iter().any(|(_, e)| e.kind() == k), "no jlvm_v4.json row has error {k:?}");
+        assert!(cases.iter().any(|(_, e)| e.kind() == k), "no jlvm_v5.json row has error {k:?}");
     }
     for (name, e) in cases.iter().chain(&decodings) {
         assert_eq!(has_site(e.kind()), e.site().is_some(), "{name}: {:?} with op {:?}", e.kind(), e.site());
@@ -474,7 +474,7 @@ fn every_form_of_an_input_is_charged_as_given() {
         ]),
         "the cases not compared, by why"
     );
-    assert_eq!(compared, 3448, "cases compared in every form");
+    assert_eq!(compared, 3462, "cases compared in every form");
 }
 
 /// Why a case is not compared in every form: it is given as CBOR, or its program, data, a binding or its limit is

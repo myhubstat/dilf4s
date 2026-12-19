@@ -44,8 +44,8 @@ const notBytes = (position: number): unknown => ({ ok: false, error: { kind: "Ty
 describe("SP1: publicValues is copied only once every check it cannot change has passed", () => {
   const { groth16 } = zk;
   const { sp1 } = groth16;
-  const [premium] = loadVectors("zk_v2.json", models.zkVectors.ZkVectors).sp1Groth16;
-  if (premium === undefined) throw new Error("zk_v2.json has sp1Groth16 rows");
+  const [premium] = loadVectors("zk_v3.json", models.zkVectors.ZkVectors).sp1Groth16;
+  if (premium === undefined) throw new Error("zk_v3.json has sp1Groth16 rows");
   const vk = expectOk(sp1.verifyingKey(), "SP1's verifying key");
   const [key, framed] = [bytes(premium.programVKey), bytes(premium.proofBytes)];
   const [P, R] = [bn254.fields.Fp.ORDER, bn254.fields.Fr.ORDER];

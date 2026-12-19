@@ -307,7 +307,7 @@ public class NeverThrowsTest {
   /** A sample of every class of the API with instance methods of its own (records aside: their accessors take nothing). */
   private static List<Object> samples() throws java.io.IOException {
     final Value.Map map = V.ok(Value.map(java.util.Map.of("a", Value.integer(1))), "map");
-    final Value.Map trie = V.file("trie_v3.json");
+    final Value.Map trie = V.file("trie_v4.json");
     final Value.Map fixture = V.rows(trie, "fixtures").get(0);
     final Trie.KeyMode mode = V.ok(Trie.fixed(2), "mode");
     final Value.Map versioned = V.file("versioned_trie_v3.json");

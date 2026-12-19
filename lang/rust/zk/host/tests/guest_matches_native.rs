@@ -234,13 +234,18 @@ async fn sigma() {
 #[tokio::test]
 async fn bn254_and_groth16() {
     let cases = vectors::bn254().unwrap();
-    // each section of zk_v2.json counted apart, by the case it becomes
+    // each section of zk_v3.json counted apart, by the case it becomes
     let count = |pick: fn(&Case) -> bool| cases.iter().filter(|n| pick(&n.case)).count();
     assert_eq!(count(|c| matches!(c, Case::Bn254Add { .. })), 21, "bn254: additions");
     assert_eq!(count(|c| matches!(c, Case::Bn254Mul { .. })), 24, "bn254: multiplications");
     assert_eq!(count(|c| matches!(c, Case::Bn254Pairing { .. })), 22, "bn254: pairings");
-    assert_eq!(count(|c| matches!(c, Case::Sp1Groth16 { .. })), 18, "bn254: SP1 Groth16 rows");
-    assert_eq!(cases.len(), 85, "bn254: every row is a case");
+    assert_eq!(count(|c| matches!(c, Case::Sp1Groth16 { .. })), 31, "bn254: SP1 Groth16 rows");
+    assert_eq!(
+        count(|c| matches!(c, Case::Groth16 { .. })),
+        17,
+        "bn254: groth16 rows under a key built from its points"
+    );
+    assert_eq!(cases.len(), 115, "bn254: every row of those sections is a case");
     check("bn254", cases, &[SyscallCode::BN254_FP_ADD, SyscallCode::BN254_FP_MUL, SyscallCode::BN254_FP2_MUL]).await;
 }
 
@@ -274,8 +279,11 @@ fn cycles(report: &ExecutionReport) -> u64 {
 /// committed proof (its run less an empty run's), and its `ED_ADD` calls.
 async fn vrf(suite: SuiteId) {
     let name = suite.name();
-    check(name, vectors::vrf(suite, true).unwrap(), &[SyscallCode::ED_ADD, SyscallCode::ED_DECOMPRESS]).await;
+    let cases = vectors::vrf(suite, true).unwrap();
+    assert_eq!(cases.len(), 21, "{name}: 9 committed proofs and 12 rejection rows");
+    check(name, cases, &[SyscallCode::ED_ADD, SyscallCode::ED_DECOMPRESS]).await;
     let proofs: Vec<_> = vectors::vrf(suite, false).unwrap().into_iter().map(|n| n.case).collect();
+    assert_eq!(proofs.len(), 9, "{name}: committed proofs");
     let (_, empty) = execute(&Request::Run(Vec::new())).await.unwrap();
     let (_, report) = execute(&Request::Run(proofs.clone())).await.unwrap();
     let n = u64::try_from(proofs.len()).unwrap();
@@ -570,7 +578,7 @@ async fn jlvm() {
 }
 
 /// Every operation of the closed list runs in the guest: with a value, with a negative verdict where it gives one, and
-/// with a refusal where it refuses (`gives`); with every outcome `jlvm_v4.json` has of it; and an operation said never
+/// with a refusal where it refuses (`gives`); with every outcome `jlvm_v5.json` has of it; and an operation said never
 /// to refuse has no refusal in the file.
 #[test]
 fn every_operation_runs_in_the_guest() {
@@ -588,7 +596,7 @@ fn every_operation_runs_in_the_guest() {
     assert!(failures.is_empty(), "{} failures:\n{failures:#?}", failures.len());
 }
 
-/// What the rows run in the guest lack of an operation, beside what it gives and what `jlvm_v4.json` shows of it.
+/// What the rows run in the guest lack of an operation, beside what it gives and what `jlvm_v5.json` shows of it.
 #[derive(Debug, PartialEq)]
 enum Uncovered {
     /// No row run in the guest returns a value.
@@ -597,9 +605,9 @@ enum Uncovered {
     NoNegativeVerdict,
     /// It refuses, and no row run in the guest refuses.
     NoRefusal,
-    /// It is said never to refuse, yet `jlvm_v4.json` has these refusals at its site.
+    /// It is said never to refuse, yet `jlvm_v5.json` has these refusals at its site.
     RefusesInFile { refusals: Vec<Shows> },
-    /// `jlvm_v4.json` shows this of it, and no row run in the guest does.
+    /// `jlvm_v5.json` shows this of it, and no row run in the guest does.
     Unrun(Shows),
 }
 
@@ -610,7 +618,7 @@ struct CoverageMiss {
     uncovered: Uncovered,
 }
 
-/// What the rows run in the guest (`run`) lack of `op`, given what it gives and what `jlvm_v4.json` shows of it
+/// What the rows run in the guest (`run`) lack of `op`, given what it gives and what `jlvm_v5.json` shows of it
 /// (`file`), each counted by what it shows.
 fn coverage(
     op: JlvmOp,
@@ -667,12 +675,12 @@ fn an_operation_the_guest_rows_miss_is_a_typed_miss() {
     );
 }
 
-/// The rows the guest runs of `jlvm_v4.json`, exactly (`README.md`, "The JLVM rows"): a row the picks gain or
+/// The rows the guest runs of `jlvm_v5.json`, exactly (`README.md`, "The JLVM rows"): a row the picks gain or
 /// lose shows here, and the README's count moves with this one.
 #[test]
 fn the_jlvm_sample_is_exact() {
     let sample = vectors::jlvm(real_inputs).unwrap();
-    assert_eq!(sample.rows.len(), 769, "the JLVM rows the guest runs");
+    assert_eq!(sample.rows.len(), 773, "the JLVM rows the guest runs");
 }
 
 /// A value that does not encode crosses SP1's public values with its codec's refusal whole, as that refusal's own
@@ -795,7 +803,7 @@ fn warning_expectations_reject_changed_contents_with_the_same_count() {
     }
 }
 
-/// A row as `jlvm_v4.json` has it, of the given program and data texts.
+/// A row as `jlvm_v5.json` has it, of the given program and data texts.
 fn row(program: &str, data: &str, outcome: JlvmOutcome) -> JlvmCase {
     JlvmCase {
         name: String::from("a row"),

@@ -262,7 +262,7 @@ export const TrieVariableMode: c.Codec<TrieVariableMode> = c.record<TrieVariable
 /** `trie-vectors` (`shared/schemas/trie-vectors.cddl`). */
 export interface TrieVectors {
   readonly spec: "docs/specs/trie.md";
-  readonly version: 3n;
+  readonly version: 4n;
   readonly hash: "SHA-256";
   readonly emptyRoot: Hex;
   readonly nodeHashes: TrieNodeHashes;
@@ -272,7 +272,7 @@ export interface TrieVectors {
 
 export const TrieVectors: c.Codec<TrieVectors> = c.record<TrieVectors>({
   spec: c.required("spec", c.literalText("docs/specs/trie.md")),
-  version: c.required("version", c.literalInt(3n)),
+  version: c.required("version", c.literalInt(4n)),
   hash: c.required("hash", c.literalText("SHA-256")),
   emptyRoot: c.required("emptyRoot", c.defer(() => Hex)),
   nodeHashes: c.required("nodeHashes", c.defer(() => TrieNodeHashes)),

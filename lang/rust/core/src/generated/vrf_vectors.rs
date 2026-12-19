@@ -283,7 +283,7 @@ impl c::Model for VrfVectors {
         let inner = at.nested()?;
         inner.record([
             c::field("spec", &c::LiteralText("docs/specs/vrf.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(2), &(), inner)?,
+            c::field("version", &c::LiteralInt(3), &(), inner)?,
             c::field("suites", &c::VecOf { element: c::ModelOf::<VrfSuite>::NEW, min: 0, max: None }, &self.suites, inner)?,
             c::field("rejections", &c::VecOf { element: c::ModelOf::<VrfRejection>::NEW, min: 0, max: None }, &self.rejections, inner)?,
             c::field("keyDecoding", &c::VecOf { element: c::ModelOf::<VrfKeyCase>::NEW, min: 0, max: None }, &self.key_decoding, inner)?,
@@ -293,7 +293,7 @@ impl c::Model for VrfVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "suites", "rejections", "keyDecoding"])?;
         fields.required("spec", &c::LiteralText("docs/specs/vrf.md"))?;
-        fields.required("version", &c::LiteralInt(2))?;
+        fields.required("version", &c::LiteralInt(3))?;
         let f2 = fields.required("suites", &c::VecOf { element: c::ModelOf::<VrfSuite>::NEW, min: 0, max: None })?;
         let f3 = fields.required("rejections", &c::VecOf { element: c::ModelOf::<VrfRejection>::NEW, min: 0, max: None })?;
         let f4 = fields.required("keyDecoding", &c::VecOf { element: c::ModelOf::<VrfKeyCase>::NEW, min: 0, max: None })?;

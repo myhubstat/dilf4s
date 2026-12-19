@@ -155,9 +155,9 @@ switch (parsed) {
 ## Tests
 
 `tools/sbt javaApi/test` runs the JUnit Jupiter suites (`sbt-jupiter-interface`), each in a fresh JVM of its own at a 1 MB
-thread stack, so no suite is warmed by another; `DeepInputTest` runs the deepest inputs first, cold. They read the shared vectors through this API: all of `canonical_encoding_v3.json` but its `typedMaps`, a typed
+thread stack, so no suite is warmed by another; `DeepInputTest` runs the deepest inputs first, cold. They read the shared vectors through this API: all of `canonical_encoding_v4.json` but its `typedMaps`, a typed
 text-keyed map's rows, which no entry point here takes (each is left out by exact name, its whole outcome asserted);
-all of `jlvm_v4.json`
+all of `jlvm_v5.json`
 (every case evaluated, with its exact outcome, gas and warnings; the aliases; the decodings); and the signing, VRF,
 KES, Merkle, trie, versioned trie, Poseidon and BN254/SP1 files. Of the sigma files they run every row:
 `sigma_v1.json`'s and `sigma_dilf4s_v2.json`'s 120 cases each, against the outcome each case's kind implies and against

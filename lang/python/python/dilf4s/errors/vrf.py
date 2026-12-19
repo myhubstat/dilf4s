@@ -2,7 +2,7 @@
 
 A VRF refusal (vrf.md section 3). Malformed is a wrong length (the proof's is checked before the key's); KeyMismatch a
 draft-03 signing key whose stored public key is not its seed's; HashToCurveFailed is hashing to the curve finding no
-point (for TAI, probability about 2^-256).
+point (for TAI, probability about 2^-256); ZeroNonce a prover's nonce of zero (probability about 2^-252).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ VrfErrorKind: TypeAlias = Literal[
     "ChallengeMismatch",
     "KeyMismatch",
     "HashToCurveFailed",
+    "ZeroNonce",
 ]
 
 
@@ -104,6 +105,17 @@ class HashToCurveFailed:
     kind: Literal["HashToCurveFailed"] = field(default="HashToCurveFailed", init=False)
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class ZeroNonce:
+    """A proof whose nonce k reduces to zero mod L (vrf.md): its s would be c times the secret scalar, and c is in the
+    proof, so the prover refuses it before anything is multiplied by k, as the signers refuse theirs (crypto-key-
+    reason's ZeroNonce). No input is known to reach it.
+    """
+
+    kind: Literal["ZeroNonce"] = field(default="ZeroNonce", init=False)
+
+
 VrfError: TypeAlias = (
     Malformed
     | InvalidPublicKey
@@ -113,6 +125,7 @@ VrfError: TypeAlias = (
     | ChallengeMismatch
     | KeyMismatch
     | HashToCurveFailed
+    | ZeroNonce
 )
 
 CLASSES: Final = (
@@ -124,5 +137,6 @@ CLASSES: Final = (
     ChallengeMismatch,
     KeyMismatch,
     HashToCurveFailed,
+    ZeroNonce,
 )
 """Every kind's class, in the order of the family's kinds: the binding finds a class by its kind's position."""

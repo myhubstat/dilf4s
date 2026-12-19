@@ -28,7 +28,7 @@ import xyz.kd5ujc.dilf4s.error.RenderError;
 import xyz.kd5ujc.dilf4s.error.ZkError;
 
 /**
- * {@code shared/vectors/jlvm_v4.json} through the Java API: every case evaluated by {@link Jlvm#evaluate} on the
+ * {@code shared/vectors/jlvm_v5.json} through the Java API: every case evaluated by {@link Jlvm#evaluate} on the
  * loaded backends, its outcome (the value's CBOR and JSON surface, or the refusal whole), gas and warnings exactly as
  * the vector has them; and every alias and decoding row, a refused one's error whole. The binding's BN254 engine is
  * gnark, whose own refusal ({@code Backend}) no row holds (conformance.md section 6): its one row is accounted for by
@@ -40,7 +40,7 @@ public class JlvmVectorsTest {
 
   @BeforeAll
   static void load() throws IOException {
-    vectors = file("jlvm_v4.json");
+    vectors = file("jlvm_v5.json");
   }
 
   @Test
@@ -212,7 +212,7 @@ public class JlvmVectorsTest {
   @Test
   void cases() {
     final List<Value.Map> rows = rows(vectors, "cases");
-    assertEquals(3563, rows.size(), "the cases");
+    assertEquals(3577, rows.size(), "the cases");
     assertEquals(
       GNARK.keySet(),
       rows.stream().map(c -> str(c, "name")).filter(GNARK::containsKey).collect(Collectors.toSet()),
@@ -266,9 +266,9 @@ public class JlvmVectorsTest {
       .count();
     final long built = rows.stream().filter(c -> c.get("built").isPresent()).count();
     assertAll(
-      () -> assertEquals(1194L, values, "the cases with a value"),
-      () -> assertEquals(116L, causes, "the cases with a Crypto cause"),
-      () -> assertEquals(31L, built, "the cases with built bindings"),
+      () -> assertEquals(1196L, values, "the cases with a value"),
+      () -> assertEquals(80L, causes, "the cases with a Crypto cause"),
+      () -> assertEquals(33L, built, "the cases with built bindings"),
       () -> assertTrue(rows.stream().filter(c -> c.get("built").isPresent()).flatMap(c -> map(get(c, "built")).entries().values().stream().map(V::built))
         .anyMatch(v -> v.weight() > (1L << 20)), "a built binding is far heavier than its description")
     );

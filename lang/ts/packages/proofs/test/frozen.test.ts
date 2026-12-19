@@ -73,8 +73,8 @@ const poseidonRoot = expectOk(poseidon.computeRoot(leaf, poseidonProof), "its ro
 const vt = expectOk(versioned.VersionedTrie.of("SHA-256", versioned.VersionKey.long), "a versioned trie");
 
 const sp1Key = expectOk(zk.groth16.sp1.verifyingKey(), "SP1's verifying key");
-const [sp1Row] = loadVectors("zk_v2.json", models.zkVectors.ZkVectors).sp1Groth16;
-if (sp1Row === undefined) throw new Error("zk_v2.json has sp1Groth16 rows");
+const [sp1Row] = loadVectors("zk_v3.json", models.zkVectors.ZkVectors).sp1Groth16;
+if (sp1Row === undefined) throw new Error("zk_v3.json has sp1Groth16 rows");
 const [programVKey, publicValues, proofBytes] = [bytes(sp1Row.programVKey), bytes(sp1Row.publicValues), bytes(sp1Row.proofBytes)];
 
 /** One instance of each class a caller is given, as the walk's further roots. */

@@ -842,12 +842,12 @@ def test_every_refusal_case_gives_its_whole_outcome() -> None:
 def test_every_kind_of_the_proof_families_has_a_row_or_is_exempt() -> None:
     """The gate of conformance.md section 6, read from the rows' whole errors: every kind has a row in
     `refusals_v3.json` (a versioned trie's wrapped Trie refusal among the trie's), the malformed sections of
-    `merkle_v3.json` and `trie_v3.json`, or `versioned_trie_v3.json`'s version errors, or is exempt; no exempt kind
+    `merkle_v3.json` and `trie_v4.json`, or `versioned_trie_v3.json`'s version errors, or is exempt; no exempt kind
     has one."""
     rows = [recorded(c["outcome"]) for c in REFUSALS["cases"]]
     version_errors = [wire(vt_errors.VersionedTrieError, r["outcome"]) for r in VECTORS["versionErrors"]]
     merkle_malformed = [wire(merkle_errors.MerkleError, r["error"]) for r in load("merkle_v3.json")["malformed"]]
-    trie_malformed = [wire(trie_errors.TrieError, r["error"]) for r in load("trie_v3.json")["malformed"]]
+    trie_malformed = [wire(trie_errors.TrieError, r["error"]) for r in load("trie_v4.json")["malformed"]]
     vt_rows = [e for e in rows + version_errors if isinstance(e, vt_errors.VersionedTrieError)]
     vts = {kind_of(e) for e in vt_rows}
     merkles = {kind_of(e) for e in rows + merkle_malformed if isinstance(e, merkle_errors.MerkleError)}
@@ -860,7 +860,7 @@ def test_every_kind_of_the_proof_families_has_a_row_or_is_exempt() -> None:
     assert set(get_args(merkle_errors.MerkleErrorKind)) == merkles, "every Merkle kind has a row"
     for k in get_args(trie_errors.TrieErrorKind):
         assert (k in tries) != (k in {"MissingNode", "InvalidNode"}), f"trie {k}: a row exactly when not exempt"
-    # DepthMismatch is a verifier's, which poseidon-proof (a decoding) never reaches: jlvm_v4.json's pmt_verify rows pin it
+    # DepthMismatch is a verifier's, which poseidon-proof (a decoding) never reaches: jlvm_v5.json's pmt_verify rows pin it
     exempt_poseidon = {"Depth", "OccupiedPosition", "DepthMismatch"}
     for k in get_args(pmt_errors.PoseidonMerkleErrorKind):
         assert (k in poseidons) != (k in exempt_poseidon), f"Poseidon {k}: a row exactly when not exempt"

@@ -73,24 +73,85 @@ impl VerifyingKey {
         delta: &[u8; G2_BYTES],
         ic: &[[u8; G1_BYTES]],
     ) -> Result<Self, Groth16Error> {
+        Self::of_points(alpha, beta, gamma, delta, ic)
+    }
+
+    /// A key from its points as bytes of any width (zk.md section 2): every point's width first, in field order (`alpha`,
+    /// `beta`, `gamma`, `delta`, then each IC point), each refused as `Malformed` `Width` naming it; then the checks of
+    /// [`VerifyingKey::from_bytes`], on the points as given: none is copied, and an IC point is read again only when its
+    /// turn to be decoded comes. A caller holding owned points passes them without collecting them first.
+    pub fn from_slices<P: AsRef<[u8]>>(
+        alpha: &[u8],
+        beta: &[u8],
+        gamma: &[u8],
+        delta: &[u8],
+        ic: &[P],
+    ) -> Result<Self, Groth16Error> {
+        measured(alpha, G1_BYTES, Groth16Subject::Alpha, None)?;
+        measured(beta, G2_BYTES, Groth16Subject::Beta, None)?;
+        measured(gamma, G2_BYTES, Groth16Subject::Gamma, None)?;
+        measured(delta, G2_BYTES, Groth16Subject::Delta, None)?;
+        (0u64..).zip(ic).try_for_each(|(i, p)| measured(p.as_ref(), G1_BYTES, Groth16Subject::Ic, Some(i)))?;
+        Self::of_points(
+            borrowed(alpha, Groth16Subject::Alpha, None)?,
+            borrowed(beta, Groth16Subject::Beta, None)?,
+            borrowed(gamma, Groth16Subject::Gamma, None)?,
+            borrowed(delta, Groth16Subject::Delta, None)?,
+            ic,
+        )
+    }
+
+    /// The key of points whose widths are known: the IC count (`EmptyIc`), then each point decoded and not the
+    /// identity, in field order. An IC point is borrowed when its turn comes, so nothing is read or copied for a point
+    /// after the first refusal.
+    fn of_points<T: AsRef<[u8]>>(
+        alpha: &[u8; G1_BYTES],
+        beta: &[u8; G2_BYTES],
+        gamma: &[u8; G2_BYTES],
+        delta: &[u8; G2_BYTES],
+        ic: &[T],
+    ) -> Result<Self, Groth16Error> {
         let (first, rest) = ic.split_first().ok_or(malformed(Groth16MalformedReason::EmptyIc))?;
-        Ok(Self {
-            alpha: finite_g1(alpha, Groth16KeyPoint::Alpha, None)?,
-            beta: finite_g2(beta, Groth16KeyPoint::Beta)?,
-            gamma: finite_g2(gamma, Groth16KeyPoint::Gamma)?,
-            delta: finite_g2(delta, Groth16KeyPoint::Delta)?,
-            ic0: finite_g1(first, Groth16KeyPoint::Ic, Some(0))?,
-            ic: (1u64..)
-                .zip(rest)
-                .map(|(i, p)| finite_g1(p, Groth16KeyPoint::Ic, Some(i)))
-                .collect::<Result<_, _>>()?,
-        })
+        let alpha = finite_g1(alpha, Groth16KeyPoint::Alpha, None)?;
+        let beta = finite_g2(beta, Groth16KeyPoint::Beta)?;
+        let gamma = finite_g2(gamma, Groth16KeyPoint::Gamma)?;
+        let delta = finite_g2(delta, Groth16KeyPoint::Delta)?;
+        let ic0 = ic_point(first, 0).and_then(|p| finite_g1(p, Groth16KeyPoint::Ic, Some(0)))?;
+        let ic = (1u64..)
+            .zip(rest)
+            .map(|(i, p)| ic_point(p, i).and_then(|p| finite_g1(p, Groth16KeyPoint::Ic, Some(i))))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { alpha, beta, gamma, delta, ic0, ic })
     }
 
     /// The number of public inputs a proof under this key takes.
     pub fn public_inputs(&self) -> usize {
         self.ic.len()
     }
+}
+
+/// `Malformed` `Width`: a key's point `subject` (an IC point at `index`) is `actual` bytes where it is `expected`.
+fn key_width(subject: Groth16Subject, index: Option<u64>, expected: usize, actual: usize) -> Groth16Error {
+    malformed(Groth16MalformedReason::Width { subject, index, expected: width(expected), actual: width(actual) })
+}
+
+/// A key's point `subject` (an IC point at `index`) measured, its length alone: `expected` bytes, or refused.
+fn measured(bytes: &[u8], expected: usize, subject: Groth16Subject, index: Option<u64>) -> Result<(), Groth16Error> {
+    if bytes.len() == expected { Ok(()) } else { Err(key_width(subject, index, expected, bytes.len())) }
+}
+
+/// A key's point `subject` (an IC point at `index`) of exactly `N` bytes, borrowed as an array: nothing is copied.
+fn borrowed<const N: usize>(
+    bytes: &[u8],
+    subject: Groth16Subject,
+    index: Option<u64>,
+) -> Result<&[u8; N], Groth16Error> {
+    <&[u8; N]>::try_from(bytes).map_err(|_| key_width(subject, index, N, bytes.len()))
+}
+
+/// IC point `index`, given as its encoding or as bytes whose width was measured: borrowed as the encoding.
+fn ic_point<P: AsRef<[u8]>>(p: &P, index: u64) -> Result<&[u8; G1_BYTES], Groth16Error> {
+    borrowed(p.as_ref(), Groth16Subject::Ic, Some(index))
 }
 
 /// A key's G1 point `point` (an IC point at `index`), valid and not the identity.

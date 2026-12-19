@@ -11,7 +11,7 @@ The JLVM is a strict, metered, total expression language for ledgers, written in
 or a typed refusal, with the gas used) is a function of exactly the program, the input data, the host bindings, the gas
 limit, the language version and the gas-schedule version (`jlvm.md`, introduction). Scala is the reference
 implementation; Rust and TypeScript implement it independently; Java binds Scala and Python binds Rust. The shared
-vectors (`shared/vectors/jlvm_v4.json`) pin every value, refusal and gas amount across them.
+vectors (`shared/vectors/jlvm_v5.json`) pin every value, refusal and gas amount across them.
 
 A program is a JSON expression:
 

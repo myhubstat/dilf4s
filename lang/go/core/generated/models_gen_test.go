@@ -559,7 +559,9 @@ func models() []modelCodec {
 		model("zk-jlvm-vectors:hex", zkjlvmvectors.DecodeHex, zkjlvmvectors.EncodeHex),
 		model("zk-jlvm-vectors:zk-jlvm-call", zkjlvmvectors.DecodeZkJlvmCall, zkjlvmvectors.EncodeZkJlvmCall),
 		model("zk-jlvm-vectors:zk-jlvm-outcome-hex", zkjlvmvectors.DecodeZkJlvmOutcomeHex, zkjlvmvectors.EncodeZkJlvmOutcomeHex),
+		model("zk-jlvm-vectors:zk-jlvm-program-vkey", zkjlvmvectors.DecodeZkJlvmProgramVkey, zkjlvmvectors.EncodeZkJlvmProgramVkey),
 		model("zk-jlvm-vectors:zk-jlvm-result-hex", zkjlvmvectors.DecodeZkJlvmResultHex, zkjlvmvectors.EncodeZkJlvmResultHex),
+		model("zk-jlvm-vectors:zk-jlvm-sp1-proof", zkjlvmvectors.DecodeZkJlvmSp1Proof, zkjlvmvectors.EncodeZkJlvmSp1Proof),
 		model("zk-jlvm-vectors:zk-jlvm-statement-hex", zkjlvmvectors.DecodeZkJlvmStatementHex, zkjlvmvectors.EncodeZkJlvmStatementHex),
 		model("zk-jlvm-vectors:zk-jlvm-vectors", zkjlvmvectors.DecodeZkJlvmVectors, zkjlvmvectors.EncodeZkJlvmVectors),
 		model("zk-vectors:hex", zkvectors.DecodeHex, zkvectors.EncodeHex),
@@ -567,7 +569,9 @@ func models() []modelCodec {
 		model("zk-vectors:zk-bool", zkvectors.DecodeZkBool, zkvectors.EncodeZkBool),
 		model("zk-vectors:zk-bool-result", zkvectors.DecodeZkBoolResult, zkvectors.EncodeZkBoolResult),
 		model("zk-vectors:zk-failure", zkvectors.DecodeZkFailure, zkvectors.EncodeZkFailure),
+		model("zk-vectors:zk-groth16", zkvectors.DecodeZkGroth16, zkvectors.EncodeZkGroth16),
 		model("zk-vectors:zk-groth16-failure", zkvectors.DecodeZkGroth16Failure, zkvectors.EncodeZkGroth16Failure),
+		model("zk-vectors:zk-groth16-key", zkvectors.DecodeZkGroth16Key, zkvectors.EncodeZkGroth16Key),
 		model("zk-vectors:zk-groth16-result", zkvectors.DecodeZkGroth16Result, zkvectors.EncodeZkGroth16Result),
 		model("zk-vectors:zk-mul", zkvectors.DecodeZkMul, zkvectors.EncodeZkMul),
 		model("zk-vectors:zk-pair", zkvectors.DecodeZkPair, zkvectors.EncodeZkPair),
@@ -576,5 +580,6 @@ func models() []modelCodec {
 		model("zk-vectors:zk-point-result", zkvectors.DecodeZkPointResult, zkvectors.EncodeZkPointResult),
 		model("zk-vectors:zk-sp1-groth16", zkvectors.DecodeZkSp1Groth16, zkvectors.EncodeZkSp1Groth16),
 		model("zk-vectors:zk-vectors", zkvectors.DecodeZkVectors, zkvectors.EncodeZkVectors),
+		model("zk-vectors:zk-word", zkvectors.DecodeZkWord, zkvectors.EncodeZkWord),
 	}
 }

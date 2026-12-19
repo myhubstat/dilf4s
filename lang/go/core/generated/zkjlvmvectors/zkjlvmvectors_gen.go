@@ -61,7 +61,7 @@ type ZkJlvmCall struct {
 	PublicValues Hex
 
 	// ProofBytes is the `proofBytes` entry.
-	ProofBytes core.Optional[Hex]
+	ProofBytes core.Optional[ZkJlvmSp1Proof]
 }
 
 // EncodeZkJlvmCall is the canonical value of x, encoded at at.
@@ -98,7 +98,7 @@ func EncodeZkJlvmCall(x ZkJlvmCall, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f7, err := core.EncodeOptional(x.ProofBytes, inner, HexCodec{})
+	f7, err := core.EncodeOptional(x.ProofBytes, inner, ZkJlvmSp1ProofCodec{})
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -139,7 +139,7 @@ func DecodeZkJlvmCall(v core.Value) (ZkJlvmCall, error) {
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
-	f7, err := core.OptionalField(f, "proofBytes", HexCodec{})
+	f7, err := core.OptionalField(f, "proofBytes", ZkJlvmSp1ProofCodec{})
 	if err != nil {
 		return ZkJlvmCall{}, err
 	}
@@ -239,6 +239,38 @@ func (ZkJlvmOutcomeHexCodec) Decode(v core.Value) (ZkJlvmOutcomeHex, error) {
 // IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
 func (c *ZkJlvmOutcomeHexCodec) IsNil() bool { return c == nil }
 
+// ZkJlvmProgramVkey is `zk-jlvm-program-vkey` (shared/schemas/zk-jlvm-vectors.cddl).
+//
+// The guest's SP1 verifying-key hash, bytes32 (crypto.cddl `sp1-program-vkey`), as its 64 hex digits: its width is
+// the schema's, so every consumer reads the same 32 bytes.
+type ZkJlvmProgramVkey = string
+
+// EncodeZkJlvmProgramVkey is the canonical value of x, encoded at at.
+func EncodeZkJlvmProgramVkey(x ZkJlvmProgramVkey, at core.Encoding) (core.Value, error) {
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 64, Hi: core.Some(64)}.Encode(x, at)
+}
+
+// DecodeZkJlvmProgramVkey is the ZkJlvmProgramVkey of v.
+func DecodeZkJlvmProgramVkey(v core.Value) (ZkJlvmProgramVkey, error) {
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 64, Hi: core.Some(64)}.Decode(v)
+}
+
+// ZkJlvmProgramVkeyCodec is ZkJlvmProgramVkey's codec (EncodeZkJlvmProgramVkey, DecodeZkJlvmProgramVkey), as composites and entry points take it.
+type ZkJlvmProgramVkeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmProgramVkey.
+func (ZkJlvmProgramVkeyCodec) Encode(x ZkJlvmProgramVkey, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmProgramVkey(x, at)
+}
+
+// Decode is DecodeZkJlvmProgramVkey.
+func (ZkJlvmProgramVkeyCodec) Decode(v core.Value) (ZkJlvmProgramVkey, error) {
+	return DecodeZkJlvmProgramVkey(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmProgramVkeyCodec) IsNil() bool { return c == nil }
+
 // ZkJlvmResultHex is `zk-jlvm-result-hex` (shared/schemas/zk-jlvm-vectors.cddl).
 type ZkJlvmResultHex struct {
 	// Result is the `result` entry.
@@ -286,6 +318,38 @@ func (ZkJlvmResultHexCodec) Decode(v core.Value) (ZkJlvmResultHex, error) {
 
 // IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
 func (c *ZkJlvmResultHexCodec) IsNil() bool { return c == nil }
+
+// ZkJlvmSp1Proof is `zk-jlvm-sp1-proof` (shared/schemas/zk-jlvm-vectors.cddl).
+//
+// A call's SP1 Groth16 proof, 356 bytes (crypto.cddl `sp1-proof`), as its 712 hex digits: its width is the schema's,
+// so every consumer reads the same 356 bytes.
+type ZkJlvmSp1Proof = string
+
+// EncodeZkJlvmSp1Proof is the canonical value of x, encoded at at.
+func EncodeZkJlvmSp1Proof(x ZkJlvmSp1Proof, at core.Encoding) (core.Value, error) {
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 712, Hi: core.Some(712)}.Encode(x, at)
+}
+
+// DecodeZkJlvmSp1Proof is the ZkJlvmSp1Proof of v.
+func DecodeZkJlvmSp1Proof(v core.Value) (ZkJlvmSp1Proof, error) {
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 712, Hi: core.Some(712)}.Decode(v)
+}
+
+// ZkJlvmSp1ProofCodec is ZkJlvmSp1Proof's codec (EncodeZkJlvmSp1Proof, DecodeZkJlvmSp1Proof), as composites and entry points take it.
+type ZkJlvmSp1ProofCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkJlvmSp1Proof.
+func (ZkJlvmSp1ProofCodec) Encode(x ZkJlvmSp1Proof, at core.Encoding) (core.Value, error) {
+	return EncodeZkJlvmSp1Proof(x, at)
+}
+
+// Decode is DecodeZkJlvmSp1Proof.
+func (ZkJlvmSp1ProofCodec) Decode(v core.Value) (ZkJlvmSp1Proof, error) {
+	return DecodeZkJlvmSp1Proof(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkJlvmSp1ProofCodec) IsNil() bool { return c == nil }
 
 // ZkJlvmStatementHex is `zk-jlvm-statement-hex` (shared/schemas/zk-jlvm-vectors.cddl).
 type ZkJlvmStatementHex struct {
@@ -421,7 +485,7 @@ type ZkJlvmVectors struct {
 	Circuit string
 
 	// ProgramVKey is the `programVKey` entry.
-	ProgramVKey Hex
+	ProgramVKey ZkJlvmProgramVkey
 
 	// ElfSha256 is the `elfSha256` entry.
 	ElfSha256 Hex
@@ -440,7 +504,7 @@ func EncodeZkJlvmVectors(x ZkJlvmVectors, at core.Encoding) (core.Value, error) 
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeLiteralInt(4, inner)
+	f1, err := core.EncodeLiteralInt(5, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -452,7 +516,7 @@ func EncodeZkJlvmVectors(x ZkJlvmVectors, at core.Encoding) (core.Value, error) 
 	if err != nil {
 		return core.Value{}, err
 	}
-	f4, err := EncodeHex(x.ProgramVKey, inner)
+	f4, err := EncodeZkJlvmProgramVkey(x.ProgramVKey, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -476,7 +540,7 @@ func DecodeZkJlvmVectors(v core.Value) (ZkJlvmVectors, error) {
 	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/zk-jlvm.md"}); err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 4}); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 5}); err != nil {
 		return ZkJlvmVectors{}, err
 	}
 	f2, err := core.Required(f, "sp1", core.TextCodec{})
@@ -487,7 +551,7 @@ func DecodeZkJlvmVectors(v core.Value) (ZkJlvmVectors, error) {
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}
-	f4, err := core.Required(f, "programVKey", HexCodec{})
+	f4, err := core.Required(f, "programVKey", ZkJlvmProgramVkeyCodec{})
 	if err != nil {
 		return ZkJlvmVectors{}, err
 	}

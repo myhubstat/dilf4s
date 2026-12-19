@@ -1,4 +1,4 @@
-"""`shared/vectors/zk_jlvm_v4.json` (docs/specs/zk-jlvm.md) through `dilf4s.jlvm`, as the reference's
+"""`shared/vectors/zk_jlvm_v5.json` (docs/specs/zk-jlvm.md) through `dilf4s.jlvm`, as the reference's
 `ZkJlvmVectorsSuite` runs it: each call's statement is the file's, `check_statement` accepts each call's public values
 and refuses each field changed, naming it, in its order, and a call the guest cannot read, or public values that are not
 a statement, are refused with their typed case."""
@@ -54,7 +54,7 @@ from dilf4s.jlvm import (
 from .support import Json, argument, load, ok, untyped
 from .support import mismatch as type_mismatch
 
-FILE: Final = load("zk_jlvm_v4.json")
+FILE: Final = load("zk_jlvm_v5.json")
 
 CALLS: Final = (
     "contract multisig_wallet: 2 of 3 owners sign",
@@ -64,7 +64,9 @@ CALLS: Final = (
     "contract vesting: release at 1333",
     "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
     "metakit JsonLogicSpec: division by zero should throw error for integer division",
-    "metakit gas vector 203",
+    "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+    "dilf4s gas limit: 2^53 is Limit, with no gas used",
+    "dilf4s input charges: a program that does not compile uses its input charges",
 )
 
 FIELDS: Final[tuple[StatementField, ...]] = (
@@ -254,7 +256,7 @@ def test_check_statement_accepts_each_calls_public_values_and_refuses_each_field
             committed = ok(jlvm.decode_statement(changed), f)
             assert check(c, changed) == Err(StatementMismatch(mismatch(s, committed, f))), f"{c.name}: {f} changed"
             refused += 1
-    assert refused == 64, "8 calls, each with its 8 fields changed in turn"
+    assert refused == 80, "10 calls, each with its 8 fields changed in turn"
 
 
 def test_check_statement_refuses_the_first_field_in_its_order_that_differs() -> None:

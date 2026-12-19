@@ -92,7 +92,10 @@ export type PathRefusal = models.cryptoErrors.PathRefusal;
 /** A derivation path `parsePath` refuses: the rule, and the segment (and its digits) where the rule names them. */
 export type InvalidPath = Extract<KeyError, { readonly kind: "InvalidPath" }>;
 
-/** A VRF failure. `Malformed` is a wrong length; every other kind is a rejection (the JLVM's `{valid: false}`). */
+/**
+ * A VRF failure. `Malformed` is a wrong length; `ZeroNonce` is a prover's nonce of zero, which no input is known to
+ * reach; every other kind is a rejection (the JLVM's `{valid: false}`).
+ */
 export type VrfError = models.cryptoErrors.VrfError;
 
 /** A KES failure. */

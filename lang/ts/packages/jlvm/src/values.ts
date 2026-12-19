@@ -231,15 +231,22 @@ export function compareNumbers(a: Num, b: Num): number {
 
 /** Text compares by Unicode code point; numbers numerically; anything else cannot be ordered. */
 export function compare(op: JlvmOp, a: Value, b: Value): Out<number> {
+  const refused = comparable(op, a, b);
+  if (refused !== undefined) return bad(refused);
   if (a.kind === "text" && b.kind === "text") return good(compareCodePoints(a.value, b.value));
+  return isNumber(a) && isNumber(b) ? good(compareNumbers(a, b)) : bad(typeError(op, { kind: "Ordering", left: a.kind, right: b.kind }));
+}
+
+/** What {@link compare} checks before it compares: both text, or both numbers within the bound, first then second. */
+export function comparable(op: JlvmOp, a: Value, b: Value): JlvmError | undefined {
+  if (a.kind === "text" && b.kind === "text") return undefined;
   if (isNumber(a) && isNumber(b)) {
     const x = numeric(op, a);
-    if (!x.ok) return x;
+    if (!x.ok) return x.error;
     const y = numeric(op, b);
-    if (!y.ok) return y;
-    return good(compareNumbers(x.value, y.value));
+    return y.ok ? undefined : y.error;
   }
-  return bad(typeError(op, { kind: "Ordering", left: a.kind, right: b.kind }));
+  return typeError(op, { kind: "Ordering", left: a.kind, right: b.kind });
 }
 
 // ---- text

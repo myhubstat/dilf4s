@@ -226,7 +226,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       .and(expect.same(charged(65536L), shown("65,536 rationals 1/3")))
   }
 
-  test("the BN254, Poseidon and Merkle path cases take their fixtures from the committed jlvm_v4.json: exactly these") {
+  test("the BN254, Poseidon and Merkle path cases take their fixtures from the committed jlvm_v5.json: exactly these") {
     // the export reads the committed vectors' outcomes, so a change in their format fails here, not in a campaign's bundle
     GasCases.zk.map { cases =>
       expect.same(

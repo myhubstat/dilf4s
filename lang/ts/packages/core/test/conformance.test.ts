@@ -31,7 +31,7 @@ import {
 } from "../src/index.js";
 import { expectOk, loadVectors, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("canonical_encoding_v3.json", models.canonicalVectors.CanonicalVectors);
+const vectors = loadVectors("canonical_encoding_v4.json", models.canonicalVectors.CanonicalVectors);
 const stateKeys = loadVectors("versioned_trie_v3.json", models.versionedTrieVectors.VersionedTrieVectors);
 
 const merkle = loadVectors("merkle_v3.json", models.merkleVectors.MerkleVectors);
@@ -39,14 +39,14 @@ const tag = expectOk(DomainTag.of(vectors.contentHashTag), "the content hash tag
 const contentAlgorithm = known(vectors.contentHashAlgorithm);
 const bytes = (hex: string): Uint8Array => expectOk(fromHex(hex), "hex");
 
-describe("canonical_encoding_v3.json", () => {
+describe("canonical_encoding_v4.json", () => {
   const accepted = vectors.json.flatMap((c) => ("cbor" in c ? [c] : []));
   const rejected = vectors.json.flatMap((c) => ("error" in c ? [c] : []));
 
   test("the refusal corpus has exactly the rows each table below runs: none dropped, none added unseen", () => {
     expect(rejected, "JSON refusals").toHaveLength(67);
     expect(accepted, "JSON accepted").toHaveLength(71);
-    expect(vectors.cborRejections, "CBOR refusals").toHaveLength(80);
+    expect(vectors.cborRejections, "CBOR refusals").toHaveLength(87);
     expect(vectors.renderRejections, "render refusals").toHaveLength(3);
     expect(vectors.limits, "limit rows").toHaveLength(28);
     expect(vectors.typedMaps, "typed map rows").toHaveLength(14);

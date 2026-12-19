@@ -28,7 +28,7 @@ import { bytes, expectErr, expectOk, hexOf, loadVectors, required, valueOf } fro
 type Rec = models.trie.TrieRecord;
 
 const T = expectOk(trie.TrieHashing.of("SHA-256"), "TrieHashing.of");
-const vectors = loadVectors("trie_v3.json", models.trieVectors.TrieVectors);
+const vectors = loadVectors("trie_v4.json", models.trieVectors.TrieVectors);
 
 const modeOf = (m: models.trieVectors.TrieMode): trie.KeyMode => expectOk("fixed" in m ? trie.KeyMode.fixed(Number(m.fixed)) : trie.KeyMode.variable(Number(m.variable)), "mode");
 const wireMode = (mode: trie.KeyMode): models.proofsErrors.TrieKeyMode => (mode.kind === "fixed" ? { kind: "Fixed", bytes: mode.bytes } : { kind: "Variable", maxBytes: mode.bytes });
@@ -194,7 +194,7 @@ describe("trie verification checks the whole structure before it hashes a node",
     expect(Object.fromEntries([...tally].sort(([a], [b]) => a.localeCompare(b)))).toStrictEqual({ BranchDepth: 5, BranchValue: 203, LeafEnd: 32, verified: 160 });
   });
 
-  it("trie_v3.json: each fixture hashes each node once, and each row the mode refuses hashes none", () => {
+  it("trie_v4.json: each fixture hashes each node once, and each row the mode refuses hashes none", () => {
     const fixtures = vectors.fixtures.map((f) => [f.name, modeOf(f.mode), f.root, f.proof.cbor] as const);
     expect(fixtures.map(([name]) => name)).toStrictEqual(["fixed-2", "fixed-2-prefix", "variable-3", "variable-3-prefix", "fixed-2-range", "variable-3-range", "variable-3-everything", "fixed-2-twins"]);
     for (const [name, mode, root, cbor] of fixtures) {

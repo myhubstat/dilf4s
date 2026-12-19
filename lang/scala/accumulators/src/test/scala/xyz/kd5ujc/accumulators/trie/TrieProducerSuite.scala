@@ -35,7 +35,7 @@ object TrieProducerSuite extends SimpleIOSuite {
   private val T = TrieHashing[Sha256]
   private def valueOf(s: String): Digest[Sha256] = T.value(ByteVector(s.getBytes(UTF_8)))
 
-  /** trie_v3.json's `fixed-2-twins`: the subtrees under `0` and under `1` are identical, hashes included. */
+  /** trie_v4.json's `fixed-2-twins`: the subtrees under `0` and under `1` are identical, hashes included. */
   private val twins: Either[TrieError, Trie[Sha256]] =
     KeyMode
       .fixed(2)

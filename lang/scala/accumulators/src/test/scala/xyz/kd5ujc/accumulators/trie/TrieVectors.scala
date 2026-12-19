@@ -19,7 +19,7 @@ import weaver.SimpleIOSuite
 /** Conformance vectors for docs/specs/trie.md: roots, encoded proofs, and the answers each proof must give. */
 object TrieVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "trie_v3.json")
+  val path: Path = Paths.get("shared", "vectors", "trie_v4.json")
 
   private val T = TrieHashing[Sha256]
 
@@ -256,7 +256,7 @@ object TrieVectors {
     val variable3 = orDie(KeyMode.variable(3))
     Json.obj(
       "spec"      -> "docs/specs/trie.md".asJson,
-      "version"   -> 3.asJson,
+      "version"   -> 4.asJson,
       "hash"      -> "SHA-256".asJson,
       "emptyRoot" -> T.empty.hex.asJson,
       "nodeHashes" -> Json.obj(
@@ -303,7 +303,17 @@ object TrieVectors {
           Nil,
           List(hex"61", hex"6162", hex"ff"),
           ranges = List(hex"61" -> Some(hex"6163"), hex"" -> Some(hex"00")),
-          rangeProbes = List(hex"6162" -> Some(hex"616263"), hex"61" -> None, hex"62" -> Some(hex"ff"))
+          // the last three are empty (`from >= until`), each with a stub on a path that prefixes `from` and properly
+          // prefixes `until` (62's leaf, stubbed at its first 7 bits, and the subtree of keys whose first bit is 1): not
+          // covered, as every verifier's overlap test walks a subtree whose path is a prefix of both bounds
+          rangeProbes = List(
+            hex"6162" -> Some(hex"616263"),
+            hex"61"   -> None,
+            hex"62"   -> Some(hex"ff"),
+            hex"62"   -> Some(hex"62"),
+            hex"63"   -> Some(hex"62"),
+            hex"ff00" -> Some(hex"ff")
+          )
         ),
         fixture(
           "variable-3-everything",

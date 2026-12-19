@@ -27,7 +27,7 @@ import weaver.IOSuite
  */
 object JlvmVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "jlvm_v4.json")
+  val path: Path = Paths.get("shared", "vectors", "jlvm_v5.json")
   val parseRefusalsPath: Path = Paths.get("shared", "vectors", "jlvm_parse_refusals_v3.tsv")
 
   def renderParseRefusals(in: Inputs): String =
@@ -165,7 +165,7 @@ object JlvmVectors {
   /** An error's view as JSON, through its generated codec. */
   def wire(e: JlvmError): Json = views.JlvmError.codec.encode(view(e)).flatMap(CanonicalCirce.toCirce).fixture
 
-  /** A committed error as `zk_jlvm_v4.json` writes it: `{"error": kind, "op": site, "cause": {family: kind}}`. */
+  /** A committed error as `zk_jlvm_v5.json` writes it: `{"error": kind, "op": site, "cause": {family: kind}}`. */
   def committedJson(c: zkModel.ZkJlvmError): Json =
     Json.fromFields(
       List("error" -> c.error.wire.asJson) ++ c.op.map(s => "op" -> s.wire.asJson) ++ c.cause.map(x => "cause" -> committedCause(x))
@@ -355,7 +355,7 @@ object JlvmVectors {
     Json
       .obj(
         "spec"     -> "docs/specs/jlvm.md".asJson,
-        "version"  -> 4.asJson,
+        "version"  -> 5.asJson,
         "language" -> Program.Version.asJson,
         "schedule" -> GasSchedule.Latest.version.asJson,
         "gasLimit" -> GasLimit.Default.amount.value.asJson,
@@ -428,7 +428,7 @@ object JlvmVectorsSuite extends IOSuite {
                 }
               )
             expect.same(name -> Some(warnings), name -> actual)
-        }.and(expect.same(3563, in.cases.size))
+        }.and(expect.same(3577, in.cases.size))
       }
   }
 
@@ -844,7 +844,7 @@ object JlvmVectorsSuite extends IOSuite {
         val rough = scanned.collect { case (name, (_, r)) if r > 0 => name }
         val seen = scanned.map(_._2._1).sum
         expect
-          .same(96, seen)
+          .same(98, seen)
           .and(expect(rough.isEmpty, s"${rough.size} outcomes hold a rope: ${rough.take(5).mkString("; ")}"))
       }
   }

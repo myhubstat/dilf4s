@@ -1099,30 +1099,31 @@ fn lookup_paths(op: Op, args: &[Value]) -> &[Value] {
 
 /// `missing` and `missing_some`: which data paths are absent, as `absent` says.
 fn lookups(op: Op, args: &[Value], absent: impl Fn(&[String]) -> bool) -> Result<Value, JlvmError> {
-    let keys = |ks: &[Value]| -> Result<Vec<String>, JlvmError> {
+    // every key's kind before any is read, and the keys shared, not copied
+    fn keys(op: Op, ks: &[Value]) -> Result<Vec<&Text>, JlvmError> {
         let list = match ks {
             [Value::Array(inner)] => inner.items(),
             other => other,
         };
         list.iter()
             .map(|k| match k {
-                Value::Text(t) => Ok(String::from(t.as_str())),
+                Value::Text(t) => Ok(t),
                 other => Err(JlvmError::expected(op, Role::Key, &[ValueKind::Text], other)),
             })
             .collect()
-    };
-    let missing = |ks: Vec<String>| -> Vec<Value> {
+    }
+    let missing = |ks: Vec<&Text>| -> Vec<Value> {
         ks.into_iter()
             .filter(|k| if k.is_empty() { absent(&[]) } else { absent(&VarRef::segments(k)) })
-            .map(Value::text)
+            .map(|k| Value::Text(k.clone()))
             .collect()
     };
     match op {
-        Op::Missing => values::array(op, missing(keys(args)?)),
+        Op::Missing => values::array(op, missing(keys(op, args)?)),
         Op::MissingSome => match args {
             [min, ks @ Value::Array(_)] => {
                 let n = values::integer(op, min)?.clone();
-                let all = keys(core::slice::from_ref(ks))?;
+                let all = keys(op, core::slice::from_ref(ks))?;
                 let total = len_u64(all.len());
                 let gone = missing(all);
                 let present = total.saturating_sub(len_u64(gone.len()));

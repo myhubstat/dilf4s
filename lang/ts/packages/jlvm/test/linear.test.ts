@@ -12,7 +12,7 @@ import { compile } from "../src/node.js";
 import { data as readData, dataBytes, given, Meter, program as readProgram, programBytes, type GivenData, type GivenProgram } from "../src/reading.js";
 import { built, expected, expectOk, loadVectors, readBindings, refused as refusalOf } from "./vectors.js";
 
-const vectors = loadVectors("jlvm_v4.json", models.jlvmVectors.JlvmVectors);
+const vectors = loadVectors("jlvm_v5.json", models.jlvmVectors.JlvmVectors);
 
 const int = (n: number): V => expectOk(Value.int(BigInt(n)), "an integer");
 
@@ -80,7 +80,7 @@ describe("steps are linear in gas", { timeout: 600_000 }, () => {
       worst = Math.max(worst, r.steps / Math.max(runGas, 1));
       checked++;
     }
-    expect(checked, "evaluated cases").toBe(3315);
+    expect(checked, "evaluated cases").toBe(3329);
     expect(refused, "cases refused before their run").toBe(248);
     expect(checked + refused).toBe(vectors.cases.length);
     expect(worst).toBeLessThan(1);

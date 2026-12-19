@@ -30,7 +30,8 @@ object VrfKesZkErrorAdapterSuite extends FunSuite {
       VrfError.ChallengeMismatch   -> new JVrf.ChallengeMismatch(),
       VrfError.KeyMismatch         -> new JVrf.KeyMismatch(),
       VrfError.HashToCurveFailed(VrfError.HashToCurveReason.CountersExhausted) ->
-      new JVrf.HashToCurveFailed(new JVrf.HashToCurveReason.CountersExhausted())
+      new JVrf.HashToCurveFailed(new JVrf.HashToCurveReason.CountersExhausted()),
+      VrfError.ZeroNonce -> new JVrf.ZeroNonce()
     )
     // the decoder's failure is retained as the cause, never rendered
     val decoderFailure = new IllegalArgumentException("not a point")

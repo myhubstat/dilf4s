@@ -1,25 +1,39 @@
 /**
  * A zero nonce: its signature (the identity as `R`, the challenge times the secret scalar as `S`) gives the secret
  * scalar away, so Ed25519's and ristretto255's signers and KES's leaves refuse it, typed, before anything is
- * multiplied. SHA-512 is made to give zero for exactly a nonce's input, which no input is known to reach. And a message
- * is signed as it was when signing began, whatever the host's generator (which blinds the multiplications) does to it
- * meanwhile.
+ * multiplied; a VRF proof's `s` would be `c x`, with `c` in the proof, so the VRF provers refuse it too. SHA-512 is
+ * made to give zero for exactly a nonce's input, which no input is known to reach. And a message is signed as it was
+ * when signing began, whatever the host's generator (which blinds the multiplications) does to it meanwhile.
  */
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 
-/** The input SHA-512 gives zero for, when set. */
-const state = vi.hoisted((): { zeroFor: ((x: Uint8Array) => boolean) | undefined } => ({ zeroFor: undefined }));
+/** The input SHA-512 gives zero for, when set, or `gives` (64 bytes) when that is set too. */
+const state = vi.hoisted((): { zeroFor: ((x: Uint8Array) => boolean) | undefined; gives: Uint8Array | undefined } => ({ zeroFor: undefined, gives: undefined }));
 
 vi.mock(import("@noble/hashes/sha2.js"), async (original) => {
   const m = await original();
-  const sha512 = Object.assign((x: Uint8Array): Uint8Array => (state.zeroFor?.(x) === true ? new Uint8Array(64) : m.sha512(x)), m.sha512);
+  const sha512 = Object.assign((x: Uint8Array): Uint8Array => (state.zeroFor?.(x) === true ? (state.gives?.slice() ?? new Uint8Array(64)) : m.sha512(x)), m.sha512);
   return { ...m, sha512 };
 });
 
 import { ed25519 as noble } from "@noble/curves/ed25519.js";
+import { sha512 } from "@noble/hashes/sha2.js";
 import type { Result } from "@kd5ujc/dilf4s-core";
 
-import { CardanoSumKes, ed25519, ed25519Bip32, KesProduct, KesSum, ristretto255Schnorr, taggedSchnorr } from "../src/index.js";
+import {
+  CardanoSumKes,
+  ecvrfDraft03,
+  ecvrfEll2,
+  ecvrfTai,
+  ed25519,
+  ed25519Bip32,
+  KesProduct,
+  KesSum,
+  ristretto255Schnorr,
+  taggedSchnorr,
+  type Vrf,
+  type VrfSuiteName,
+} from "../src/index.js";
 
 /** The value `r` holds, which must be one. */
 function okOf<T>(r: Result<T, unknown>, what: string): T {
@@ -42,11 +56,13 @@ const ed25519Nonce = (x: Uint8Array): boolean => framed(x, new Uint8Array(0), 32
 const HN = new TextEncoder().encode("FROST-RISTRETTO255-SHA512-v1hedged-nonce-v1");
 const ristrettoNonce = (x: Uint8Array): boolean => framed(x, HN, 64, message);
 
-/** `f` with SHA-512 giving zero for the nonce input `isNonce` recognises, and SHA-512 as it is after. */
-function withZeroNonce<T>(isNonce: (x: Uint8Array) => boolean, f: () => T): T {
+/** `f` with SHA-512 giving zero (or `gives`) for the nonce input `isNonce` recognises, and SHA-512 as it is after. */
+function withZeroNonce<T>(isNonce: (x: Uint8Array) => boolean, f: () => T, gives?: Uint8Array): T {
   state.zeroFor = isNonce;
+  state.gives = gives;
   onTestFinished(() => {
     state.zeroFor = undefined;
+    state.gives = undefined;
   });
   return f();
 }
@@ -140,5 +156,57 @@ describe("the message signed", () => {
     const { signed, asked } = signedWhileChanging(original.slice(), (m) => taggedSchnorr.signRandom(pair.signing, m));
     expect(asked, "the generator was asked while signing").toBeGreaterThan(0);
     expect(taggedSchnorr.verify(pair.verifying, original, okOf(signed, "signed")), "it verifies over the message as it began").toStrictEqual({ ok: true, value: true });
+  });
+});
+
+describe("a VRF prover's zero nonce", () => {
+  const VRF_ZERO_NONCE = { ok: false, error: { kind: "ZeroNonce" } };
+  /** L, little-endian in 64 bytes: not zero, but zero once reduced mod L, as the prover reduces its nonce. */
+  const order = Uint8Array.from([0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, ...new Array<number>(15).fill(0), 0x10, ...new Array<number>(32).fill(0)]);
+  const one = Uint8Array.from([1, ...new Array<number>(63).fill(0)]);
+  const other = new TextEncoder().encode("another alpha");
+
+  /**
+   * `suite`'s prover refuses a nonce reducing to zero (zero, or L) given for exactly the nonce's input, its seed's nonce
+   * prefix then H's encoding (recorded from an honest proof); a nonce of one proves and verifies; another alpha, whose
+   * nonce is another input, proves as without the seam.
+   */
+  function refusesOnlyZero<S extends VrfSuiteName>(suite: Vrf<S>): void {
+    const pair = okOf(suite.fromSeed(seed), "a key pair");
+    // the honest proofs, before SHA-512 is replaced
+    const honest = okOf(suite.prove(pair.signing, message), "proved");
+    const expected = okOf(suite.prove(pair.signing, other), "proved");
+    const prefix = sha512(seed).subarray(32);
+    const inputs: Uint8Array[] = [];
+    const recorded = withZeroNonce(
+      (x) => {
+        if (framed(x, prefix, 32, new Uint8Array(0))) inputs.push(x.slice());
+        return false;
+      },
+      () => okOf(suite.prove(pair.signing, message), "proved"),
+    );
+    expect(inputs.length, "one nonce, hashed once").toBe(1);
+    expect([recorded.proof.bytes, recorded.output.bytes], "recording it changes nothing").toEqual([honest.proof.bytes, honest.output.bytes]);
+    const nonce = inputs[0] ?? new Uint8Array(0);
+    const isNonce = (x: Uint8Array): boolean => x.length === nonce.length && x.every((b, i) => b === nonce[i]);
+    expect(withZeroNonce(isNonce, () => suite.prove(pair.signing, message)), "zero: its proof would give the key away").toStrictEqual(VRF_ZERO_NONCE);
+    expect(withZeroNonce(isNonce, () => suite.prove(pair.signing, message), order), "L, zero once reduced").toStrictEqual(VRF_ZERO_NONCE);
+    const byOne = okOf(withZeroNonce(isNonce, () => suite.prove(pair.signing, message), one), "a nonce of one proves");
+    expect(okOf(suite.verify(pair.verifying, message, byOne.proof), "it verifies").bytes, "to the output proved").toEqual(byOne.output.bytes);
+    expect(byOne.output.bytes, "the output does not depend on the nonce").toEqual(honest.output.bytes);
+    const another = okOf(withZeroNonce(isNonce, () => suite.prove(pair.signing, other)), "another alpha's nonce is another input");
+    expect([another.proof.bytes, another.output.bytes], "proved as without the seam").toEqual([expected.proof.bytes, expected.output.bytes]);
+  }
+
+  test("TAI refuses a nonce reducing to zero as ZeroNonce, typed, and proves any other", () => {
+    refusesOnlyZero(ecvrfTai);
+  });
+
+  test("ELL2 refuses it the same way", () => {
+    refusesOnlyZero(ecvrfEll2);
+  });
+
+  test("draft-03 refuses it the same way", () => {
+    refusesOnlyZero(ecvrfDraft03);
   });
 });

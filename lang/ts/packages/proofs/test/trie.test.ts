@@ -6,7 +6,7 @@ import { MAX_PROOF_WEIGHT, trie } from "../src/index.js";
 import { TRIE } from "../src/trie-internal.js";
 import { boolValue, bytes, bytesValue, expectErr, expectOk, int, loadVectors, valueOf, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("trie_v3.json", models.trieVectors.TrieVectors);
+const vectors = loadVectors("trie_v4.json", models.trieVectors.TrieVectors);
 const T = expectOk(trie.TrieHashing.of("SHA-256"), "TrieHashing.of");
 
 const modeOf = (m: models.trieVectors.TrieMode): trie.KeyMode =>
@@ -37,7 +37,7 @@ const verifiedOf = (mode: trie.KeyMode, root: Uint8Array, proof: trie.TrieProof)
   return v;
 };
 
-describe("trie_v3.json", () => {
+describe("trie_v4.json", () => {
   it("the empty root", () => {
     expect(hexOf(T.empty)).toBe(vectors.emptyRoot);
   });
@@ -61,6 +61,8 @@ describe("trie_v3.json", () => {
       "variable-3-everything",
       "fixed-2-twins",
     ]);
+    const ranges = vectors.fixtures.flatMap((f) => f.proof.rangeListings);
+    expect([ranges.length, ranges.filter((r) => r.result === "notCovered").length], "range listings, and those not covered").toEqual([21, 7]);
   });
 
   describe.each(vectors.fixtures.map((f) => [f.name, f] as const))("%s", (_, f) => {
@@ -334,7 +336,7 @@ describe("JLVM trie operations", () => {
   });
 });
 
-describe("trie_v3.json malformed proofs", () => {
+describe("trie_v4.json malformed proofs", () => {
   it("has 18 rows", () => {
     expect(vectors.malformed.length, "the rows").toBe(18);
   });

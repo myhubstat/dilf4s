@@ -179,10 +179,6 @@ impl CryptoBackend for Native {
         sigma::verify_dlog_bytes(key, message, proof).map_err(fail)
     }
 
-    fn sigma_proposition(&self, proposition: &Value) -> R<()> {
-        sigma::Proposition::from_value(proposition).map(drop).map_err(fail)
-    }
-
     fn sigma_verify(&self, proposition: &Value, proof: &[u8], message: &[u8]) -> R<bool> {
         sigma::verify_value(proposition, proof, message).map_err(fail)
     }

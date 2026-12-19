@@ -1,4 +1,4 @@
-"""`merkle_v3.json`, `trie_v3.json`, `poseidon_v1.json`, `zk_v2.json` and `zk_jlvm_v4.json` through the Python API."""
+"""`merkle_v3.json`, `trie_v4.json`, `poseidon_v1.json`, `zk_v3.json` and `zk_jlvm_v5.json` through the Python API."""
 
 import os
 import subprocess
@@ -62,6 +62,7 @@ from dilf4s.proofs import (
     bn254_add,
     bn254_mul,
     bn254_pairing,
+    groth16_verify,
     merkle_check_consistency,
     merkle_check_inclusion,
     merkle_consistency_proof,
@@ -542,7 +543,7 @@ def test_merkle_paths_break_rfc_9162_by_their_reasons() -> None:
 
 # ------------------------------------------------------------------------------------------------ tries
 
-TRIE: Final = load("trie_v3.json")
+TRIE: Final = load("trie_v4.json")
 # the fixtures whose proofs hold a stub that a range row reaches
 STUBBED_FIXTURES: Final = ["fixed-2-range", "variable-3-range", "fixed-2-twins"]
 T: Final = ok(TrieHashing.of("SHA-256"), "trie hashing")
@@ -689,7 +690,9 @@ def test_a_checked_trie_proof_answers_the_same_every_time() -> None:
                 listed = ok(checked.range(start, until), "range")
                 assert listed == expected, f"{f['name']}: range from {start.hex()}, turn {turn}"
             assert ok(checked.encode(), "encode") == proof, f"{f['name']}: encode, turn {turn}"
-    assert queries == {"lookups": 29, "prefixListings": 2, "rangeListings": 18}
+    assert queries == {"lookups": 29, "prefixListings": 2, "rangeListings": 21}
+    listings = [row for f in TRIE["fixtures"] for row in f["proof"]["rangeListings"]]
+    assert sum(row["result"] == "notCovered" for row in listings) == 7, "range listings not covered"
 
 
 def bounds_of(row: Json) -> tuple[bytes, bytes | None]:
@@ -859,7 +862,7 @@ TRIE_MALFORMED: Final = (
     "variable-leaf-too-long",
     "variable-branch-value-unaligned",
 )
-"""The `malformed` rows of `trie_v3.json`, by name, in order."""
+"""The `malformed` rows of `trie_v4.json`, by name, in order."""
 
 
 def test_trie_malformed_rows() -> None:
@@ -1123,7 +1126,7 @@ def test_poseidon_malformed_proofs() -> None:
 
 # ------------------------------------------------------------------------------------------------ BN254, Groth16, SP1
 
-ZK: Final = load("zk_v2.json")
+ZK: Final = load("zk_v3.json")
 
 
 def point_result(r: Ok[bytes] | Err[object]) -> Json:
@@ -1144,7 +1147,7 @@ def test_bn254_add_mul_and_pairing() -> None:
 
 
 def test_sp1_groth16() -> None:
-    assert len(ZK["sp1Groth16"]) == 18
+    assert len(ZK["sp1Groth16"]) == 31
     vk = ok(Groth16VerifyingKey.sp1(), "the SP1 verifying key")
     assert vk.public_inputs == 5
     for c in ZK["sp1Groth16"]:
@@ -1152,6 +1155,18 @@ def test_sp1_groth16() -> None:
         outcome = "verified" if got == Ok(None) else refusal(err(got, c["name"]))
         assert outcome == c["result"], c["name"]
     assert ok(sp1_hash_public_values(b"any public values"), "hash")[0] & 0xE0 == 0, "below 2**253"
+
+
+def test_groth16_under_a_key_built_from_its_points() -> None:
+    assert len(ZK["groth16"]) == 17
+    for c in ZK["groth16"]:
+        k = c["key"]
+        alpha, beta, gamma, delta = (bytes.fromhex(k[f]) for f in ("alpha", "beta", "gamma", "delta"))
+        key = Groth16VerifyingKey.from_bytes(alpha, beta, gamma, delta, [bytes.fromhex(p) for p in k["ic"]])
+        inputs = [bytes.fromhex(x) for x in c["inputs"]]
+        got = groth16_verify(key.value, bytes.fromhex(c["proof"]), inputs) if isinstance(key, Ok) else key
+        outcome = "verified" if got == Ok(None) else refusal(err(got, c["name"]))
+        assert outcome == c["result"], c["name"]
 
 
 def test_every_zk_error_kind_has_a_row() -> None:
@@ -1191,9 +1206,9 @@ def test_a_groth16_key_with_an_identity_point_is_refused() -> None:
     )
 
 
-# ------------------------------------------------------------------------------------------------ zk_jlvm_v4.json
+# ------------------------------------------------------------------------------------------------ zk_jlvm_v5.json
 
-ZK_JLVM: Final = load("zk_jlvm_v4.json")
+ZK_JLVM: Final = load("zk_jlvm_v5.json")
 
 
 def commitment_digest(tag: str, v: Value) -> str:
@@ -1229,7 +1244,7 @@ def statement_of(call: Json) -> Json:
 
 
 def test_each_statement_is_its_call_and_the_public_values_its_encoding() -> None:
-    assert len(ZK_JLVM["calls"]) == 8, "zk_jlvm_v4.json call coverage"
+    assert len(ZK_JLVM["calls"]) == 10, "zk_jlvm_v5.json call coverage"
     for c in ZK_JLVM["calls"]:
         expected = dict(c["statement"])
         if "error" in expected["outcome"]:

@@ -14,7 +14,7 @@ import weaver.SimpleIOSuite
 /** Conformance vectors for docs/specs/vrf.md: every suite over the shared seeds and messages. */
 object VrfVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "vrf_v2.json")
+  val path: Path = Paths.get("shared", "vectors", "vrf_v3.json")
 
   private def suite[S](implicit V: Vrf[S]): Json =
     Json.obj(
@@ -37,7 +37,7 @@ object VrfVectors {
     Json
       .obj(
         "spec"        -> "docs/specs/vrf.md".asJson,
-        "version"     -> 2.asJson,
+        "version"     -> 3.asJson,
         "suites"      -> List(suite[EcVrfTai], suite[EcVrfEll2], suite[EcVrfDraft03]).asJson,
         "rejections"  -> xyz.kd5ujc.crypto.SigningRejections.vrf.asJson,
         "keyDecoding" -> xyz.kd5ujc.crypto.SigningRejections.vrfKeyDecoding.asJson

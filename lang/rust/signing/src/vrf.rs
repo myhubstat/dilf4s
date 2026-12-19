@@ -41,7 +41,7 @@ impl SuiteId {
     /// Every suite.
     pub const ALL: [Self; 3] = [Self::Tai, Self::Ell2, Self::Draft03];
 
-    /// The suite's name, as `vrf_v2.json` spells it.
+    /// The suite's name, as `vrf_v3.json` spells it.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Tai => "ECVRF-EDWARDS25519-SHA512-TAI",
@@ -536,7 +536,7 @@ mod signing {
     use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
     use super::{Output, Proof, Suite, SuiteId, VerifyingKey, challenge, encode, hash_to_curve, output};
-    use crate::ed25519::expand;
+    use crate::ed25519::{NonceHash, expand};
     use crate::error::{VrfError, VrfSubject};
     use crate::util::sha512;
 
@@ -591,16 +591,30 @@ mod signing {
         }
 
         /// The proof and output for `alpha`. Secret scalars meet only constant-time operations; hash-to-curve sees
-        /// public inputs only.
+        /// public inputs only. A nonce `k` of zero is refused (`ZeroNonce`) right after its reduction, before
+        /// `Gamma`, `k B` or `k H` is computed: its proof's `s` would be `c x`, and `c` is in the proof, so it would
+        /// give the secret scalar away. No input is known to reach it.
         pub fn prove(&self, alpha: &[u8]) -> Result<(Proof<S>, Output<S>), VrfError> {
+            self.prove_with(sha512, alpha)
+        }
+
+        /// [`Self::prove`] with `nonce_hash` in SHA-512's place for the nonce: the seam a test makes give zero.
+        pub(crate) fn prove_with(
+            &self,
+            nonce_hash: NonceHash,
+            alpha: &[u8],
+        ) -> Result<(Proof<S>, Output<S>), VrfError> {
             let suite = S::ID;
             let (x, prefix) = expand(&self.seed);
             let h = hash_to_curve(suite, &self.public, alpha)?;
             let hb = encode(&h);
+            let wide = Zeroizing::new(nonce_hash(&[&*prefix, &hb]));
+            let k = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&wide));
+            if *k == Scalar::ZERO {
+                return Err(VrfError::ZeroNonce);
+            }
             let gamma = h * *x;
             let gb = encode(&gamma);
-            let wide = Zeroizing::new(sha512(&[&*prefix, &hb]));
-            let k = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&wide));
             let c = challenge(suite, &self.public, &hb, &gb, &encode(&EdwardsPoint::mul_base(&k)), &encode(&(h * *k)));
             // c x is as secret as x: held, as k is, until s = k + c x is formed
             let cx = Zeroizing::new(super::scalar16(&c) * *x);
@@ -709,5 +723,38 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "sign"))]
+mod zero_nonce {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+
+    use super::{Draft03, Ell2, Suite, Tai, from_seed, verify};
+    use crate::ed25519::NonceHash;
+    use crate::error::VrfError;
+    use crate::util::sha512;
+    use crate::util::zero_nonce::{one, order, zero};
+
+    const ALPHA: &[u8] = b"a nonce of zero";
+
+    /// A nonce hash that reduces to zero mod L (zero, or L itself) is refused as `ZeroNonce`, exactly; a nonce of one
+    /// proves, and its proof verifies to the output proved; with SHA-512 the seam is the prover, byte for byte.
+    fn refuses_only_zero<S: Suite>() {
+        let (key, verifying) = from_seed::<S>(&[9; 32]).unwrap();
+        let hashes: [NonceHash; 2] = [zero, order];
+        for hash in hashes {
+            assert_eq!(key.prove_with(hash, ALPHA), Err(VrfError::ZeroNonce), "{}", S::ID.name());
+        }
+        let (proof, output) = key.prove_with(one, ALPHA).unwrap();
+        assert_eq!(verify(&verifying, ALPHA, &proof), Ok(output), "{}: a nonce of one", S::ID.name());
+        assert_eq!(key.prove_with(sha512, ALPHA), key.prove(ALPHA), "{}: the seam with SHA-512", S::ID.name());
+    }
+
+    #[test]
+    fn every_suite_s_prover_refuses_a_nonce_reducing_to_zero_and_only_that() {
+        refuses_only_zero::<Tai>();
+        refuses_only_zero::<Ell2>();
+        refuses_only_zero::<Draft03>();
     }
 }

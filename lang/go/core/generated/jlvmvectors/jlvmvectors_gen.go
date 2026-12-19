@@ -983,7 +983,7 @@ func EncodeJlvmVectors(x JlvmVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeLiteralInt(4, inner)
+	f1, err := core.EncodeLiteralInt(5, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -1027,7 +1027,7 @@ func DecodeJlvmVectors(v core.Value) (JlvmVectors, error) {
 	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/jlvm.md"}); err != nil {
 		return JlvmVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 4}); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 5}); err != nil {
 		return JlvmVectors{}, err
 	}
 	if _, err := core.Required(f, "language", core.LiteralInt{Lit: 1}); err != nil {

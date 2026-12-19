@@ -53,13 +53,13 @@ function walk(v: Value): Value[] {
 }
 
 /** How many values {@link vectorValues} gives: exact, so a vector change that adds or drops values updates it. */
-const VECTOR_VALUES = 3236;
+const VECTOR_VALUES = 3278;
 
 /** Every value in the canonical-encoding vectors (accepted JSON, model CBOR, the file itself), and every part of each. */
 function vectorValues(): Value[] {
-  const vectors = loadVectors("canonical_encoding_v3.json", models.canonicalVectors.CanonicalVectors);
+  const vectors = loadVectors("canonical_encoding_v4.json", models.canonicalVectors.CanonicalVectors);
   const roots = [
-    expectOk(json.parse(readVectors("canonical_encoding_v3.json")), "the vector file"),
+    expectOk(json.parse(readVectors("canonical_encoding_v4.json")), "the vector file"),
     ...vectors.json.flatMap((c) => ("cbor" in c ? [expectOk(cbor.decode(bytes(c.cbor)), "decodes")] : [])),
     ...vectors.model.map((c) => expectOk(cbor.decode(bytes(c.cbor)), "decodes")),
     ...vectors.renderRejections.map((c) => expectOk(cbor.decode(bytes(c.cbor)), "decodes")),

@@ -39,7 +39,7 @@ final class TrieErrorTest {
 
   @Test
   void checkRefusesATrustedRootOfAnotherWidthFirst() throws IOException {
-    final Value.Map fixture = named(rows(file("trie_v3.json"), "fixtures"), "fixed-2");
+    final Value.Map fixture = named(rows(file("trie_v4.json"), "fixtures"), "fixed-2");
     final Trie.KeyMode mode = ok(Trie.fixed(2), "fixed");
     final String root = str(fixture, "root");
     final Value proof = cbor(str(map(get(fixture, "proof")), "cbor"));
@@ -365,7 +365,7 @@ final class TrieErrorTest {
 
   @Test
   void checkRefusesARootOfAnotherWidthBeforeTheProof() throws IOException {
-    final List<Value.Map> malformed = rows(file("trie_v3.json"), "malformed");
+    final List<Value.Map> malformed = rows(file("trie_v4.json"), "malformed");
     final Value.Map undecodable = named(malformed, "trailing-record");
     final Value.Map unstructured = named(malformed, "fixed-leaf-too-short");
     final byte[] wide = new byte[33];

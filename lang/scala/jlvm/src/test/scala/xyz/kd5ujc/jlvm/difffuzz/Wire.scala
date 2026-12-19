@@ -36,7 +36,7 @@ object WireError {
 /**
  * One case of a differential batch: a program (its JSON surface text, or a canonical form's CBOR read by `decode`), the
  * input data and host bindings as JSON surface text, host bindings built with shared parts (`built-value` recipes,
- * `jlvm-vectors.cddl`), and the gas limit (the default, 2^24, when absent). It is a `jlvm_v4.json` input case, plus the
+ * `jlvm-vectors.cddl`), and the gas limit (the default, 2^24, when absent). It is a `jlvm_v5.json` input case, plus the
  * canonical-bytes mode.
  */
 /**
@@ -135,7 +135,7 @@ object FuzzCase {
     }
 
   /**
-   * The case as a `jlvm_v4.json` input row (`jlvm-vectors.cddl` `jlvm-case`, without its outcome), with `form` (hex)
+   * The case as a `jlvm_v5.json` input row (`jlvm-vectors.cddl` `jlvm-case`, without its outcome), with `form` (hex)
    * in place of `program` for a canonical form: what a finding is written as, and what `--replay` reads.
    */
   def row(c: FuzzCase): Json =
@@ -153,7 +153,7 @@ object FuzzCase {
     )
 
   /**
-   * A `jlvm_v4.json` case, or a finding row, as a case; extra fields (an outcome, gas) are ignored. A vector row's
+   * A `jlvm_v5.json` case, or a finding row, as a case; extra fields (an outcome, gas) are ignored. A vector row's
    * `programCbor` is its program as given, a canonical form, in place of its text.
    */
   def fromRow(c: HCursor): Either[WireError, FuzzCase] =

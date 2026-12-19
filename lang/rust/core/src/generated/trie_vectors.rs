@@ -620,7 +620,7 @@ impl c::Model for TrieVectors {
         let inner = at.nested()?;
         inner.record([
             c::field("spec", &c::LiteralText("docs/specs/trie.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(3), &(), inner)?,
+            c::field("version", &c::LiteralInt(4), &(), inner)?,
             c::field("hash", &c::LiteralText("SHA-256"), &(), inner)?,
             c::field("emptyRoot", &HEX, &self.empty_root, inner)?,
             c::field("nodeHashes", &c::ModelOf::<TrieNodeHashes>::NEW, &self.node_hashes, inner)?,
@@ -632,7 +632,7 @@ impl c::Model for TrieVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "hash", "emptyRoot", "nodeHashes", "fixtures", "malformed"])?;
         fields.required("spec", &c::LiteralText("docs/specs/trie.md"))?;
-        fields.required("version", &c::LiteralInt(3))?;
+        fields.required("version", &c::LiteralInt(4))?;
         fields.required("hash", &c::LiteralText("SHA-256"))?;
         let f3 = fields.required("emptyRoot", &HEX)?;
         let f4 = fields.required("nodeHashes", &c::ModelOf::<TrieNodeHashes>::NEW)?;

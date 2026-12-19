@@ -903,7 +903,7 @@ impl c::Model for CanonicalVectors {
         let inner = at.nested()?;
         inner.record([
             c::field("spec", &c::LiteralText("docs/specs/canonical-encoding.md"), &(), inner)?,
-            c::field("version", &c::LiteralInt(3), &(), inner)?,
+            c::field("version", &c::LiteralInt(4), &(), inner)?,
             c::field("contentHashTag", &c::Text, &self.content_hash_tag, inner)?,
             c::field("contentHashAlgorithm", &c::Text, &self.content_hash_algorithm, inner)?,
             c::field("json", &c::VecOf { element: c::ModelOf::<CanonicalJsonCase>::NEW, min: 0, max: None }, &self.json, inner)?,
@@ -924,7 +924,7 @@ impl c::Model for CanonicalVectors {
     fn from_value(value: &c::Value) -> Result<Self, c::DecodeFailure> {
         let fields = c::Fields::of(value, &["spec", "version", "contentHashTag", "contentHashAlgorithm", "json", "model", "renderRejections", "limits", "typedMaps", "cborRejections", "taggedHash", "digests", "domainTags", "algorithms", "digestHex", "expansions"])?;
         fields.required("spec", &c::LiteralText("docs/specs/canonical-encoding.md"))?;
-        fields.required("version", &c::LiteralInt(3))?;
+        fields.required("version", &c::LiteralInt(4))?;
         let f2 = fields.required("contentHashTag", &c::Text)?;
         let f3 = fields.required("contentHashAlgorithm", &c::Text)?;
         let f4 = fields.required("json", &c::VecOf { element: c::ModelOf::<CanonicalJsonCase>::NEW, min: 0, max: None })?;

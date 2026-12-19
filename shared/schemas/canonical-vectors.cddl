@@ -1,10 +1,10 @@
-; Schema of shared/vectors/canonical_encoding_v3.json (conformance vectors for docs/specs/canonical-encoding.md).
+; Schema of shared/vectors/canonical_encoding_v4.json (conformance vectors for docs/specs/canonical-encoding.md).
 ;# import hash-errors as errors
 ;# import codec-errors as codec
 
 canonical-vectors = {
   "spec": "docs/specs/canonical-encoding.md",
-  "version": 3,
+  "version": 4,
   "contentHashTag": text,
   "contentHashAlgorithm": text,
   "json": [* canonical-json-case],

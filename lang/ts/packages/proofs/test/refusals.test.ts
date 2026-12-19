@@ -351,7 +351,7 @@ describe("refusals_v3.json", { timeout: 120_000 }, () => {
  * The gate of conformance.md section 6, total over each family's generated kinds: a `Record` keyed by the kind union,
  * so a kind added to the schema does not compile until it is listed, as pinned by a row or exempt (a kind no input
  * reaches through an SDK's verifier). The rows are refusals_v3.json's (each of its check's family), with the refusal a
- * versioned trie's `Trie` or `Key` wraps; the `malformed` rows of merkle_v3.json and trie_v3.json; and
+ * versioned trie's `Trie` or `Key` wraps; the `malformed` rows of merkle_v3.json and trie_v4.json; and
  * versioned_trie_v3.json's version errors and state key outcomes. Every kind is read from a row's whole error.
  */
 describe("every kind of the proof families has a row, or is exempt", () => {
@@ -395,7 +395,7 @@ describe("every kind of the proof families has a row, or is exempt", () => {
     Position: "row",
     Depth: "exempt",
     OccupiedPosition: "exempt",
-    // only verifying reaches it, which no refusals_v3.json row does: jlvm_v4.json's pmt_verify rows pin it
+    // only verifying reaches it, which no refusals_v3.json row does: jlvm_v5.json's pmt_verify rows pin it
     DepthMismatch: "exempt",
     Encoding: "row",
   };
@@ -410,7 +410,7 @@ describe("every kind of the proof families has a row, or is exempt", () => {
   };
   const vtv = loadVectors("versioned_trie_v3.json", models.versionedTrieVectors.VersionedTrieVectors);
   const merkleRows = loadVectors("merkle_v3.json", models.merkleVectors.MerkleVectors).malformed.map((r) => r.error.kind);
-  const trieRows = loadVectors("trie_v3.json", models.trieVectors.TrieVectors).malformed.map((r) => r.error.kind);
+  const trieRows = loadVectors("trie_v4.json", models.trieVectors.TrieVectors).malformed.map((r) => r.error.kind);
   const versionRows = vtv.versionErrors.map((r) => r.outcome.kind);
   const stateKeyRows = [...vtv.stateKeys, ...vtv.stateKeyBytes, ...vtv.namespaces].flatMap((r) => (r.outcome === "accepted" ? [] : [r.outcome.error.kind]));
 

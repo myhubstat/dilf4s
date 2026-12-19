@@ -54,6 +54,30 @@ export const ZkFailure: c.Codec<ZkFailure> = c.record<ZkFailure>({
 });
 
 /**
+ * `zk-groth16` (`shared/schemas/zk-vectors.cddl`).
+ *
+ * Groth16 verification under a key a caller builds from its points (zk.md section 2): the key is built first, then the
+ * proof is verified for the inputs, each a 32-byte word (zk-word). A key point is as a caller may give it, of any
+ * width: a consumer passes each point's bytes to its key builder unchanged, and a row whose point is of the wrong width
+ * expects that point's Width refusal.
+ */
+export interface ZkGroth16 {
+  readonly name: string;
+  readonly key: ZkGroth16Key;
+  readonly proof: Hex;
+  readonly inputs: readonly ZkWord[];
+  readonly result: ZkGroth16Result;
+}
+
+export const ZkGroth16: c.Codec<ZkGroth16> = c.record<ZkGroth16>({
+  name: c.required("name", c.text),
+  key: c.required("key", c.defer(() => ZkGroth16Key)),
+  proof: c.required("proof", c.defer(() => Hex)),
+  inputs: c.required("inputs", c.vector(c.defer(() => ZkWord), 0, null)),
+  result: c.required("result", c.defer(() => ZkGroth16Result)),
+});
+
+/**
  * `zk-groth16-failure` (`shared/schemas/zk-vectors.cddl`).
  *
  * A Groth16 refusal, whole.
@@ -64,6 +88,28 @@ export interface ZkGroth16Failure {
 
 export const ZkGroth16Failure: c.Codec<ZkGroth16Failure> = c.record<ZkGroth16Failure>({
   error: c.required("error", c.defer(() => cryptoErrors.Groth16Error)),
+});
+
+/**
+ * `zk-groth16-key` (`shared/schemas/zk-vectors.cddl`).
+ *
+ * The key's points in the encodings of zk.md section 1 (64 bytes for alpha and each IC point, 128 for beta, gamma and
+ * delta), or of another width where the row expects a Width refusal: "ic" holds IC_0, then one point per public input.
+ */
+export interface ZkGroth16Key {
+  readonly alpha: Hex;
+  readonly beta: Hex;
+  readonly gamma: Hex;
+  readonly delta: Hex;
+  readonly ic: readonly Hex[];
+}
+
+export const ZkGroth16Key: c.Codec<ZkGroth16Key> = c.record<ZkGroth16Key>({
+  alpha: c.required("alpha", c.defer(() => Hex)),
+  beta: c.required("beta", c.defer(() => Hex)),
+  gamma: c.required("gamma", c.defer(() => Hex)),
+  delta: c.required("delta", c.defer(() => Hex)),
+  ic: c.required("ic", c.vector(c.defer(() => Hex), 0, null)),
 });
 
 /**
@@ -158,20 +204,33 @@ export const ZkSp1Groth16: c.Codec<ZkSp1Groth16> = c.record<ZkSp1Groth16>({
 /** `zk-vectors` (`shared/schemas/zk-vectors.cddl`). */
 export interface ZkVectors {
   readonly spec: "docs/specs/zk.md";
-  readonly version: 2n;
+  readonly version: 3n;
   readonly source: string;
   readonly add: readonly ZkAdd[];
   readonly mul: readonly ZkMul[];
   readonly pairing: readonly ZkPairing[];
   readonly sp1Groth16: readonly ZkSp1Groth16[];
+  readonly groth16: readonly ZkGroth16[];
 }
 
 export const ZkVectors: c.Codec<ZkVectors> = c.record<ZkVectors>({
   spec: c.required("spec", c.literalText("docs/specs/zk.md")),
-  version: c.required("version", c.literalInt(2n)),
+  version: c.required("version", c.literalInt(3n)),
   source: c.required("source", c.text),
   add: c.required("add", c.vector(c.defer(() => ZkAdd), 0, null)),
   mul: c.required("mul", c.vector(c.defer(() => ZkMul), 0, null)),
   pairing: c.required("pairing", c.vector(c.defer(() => ZkPairing), 0, null)),
   sp1Groth16: c.required("sp1Groth16", c.vector(c.defer(() => ZkSp1Groth16), 0, null)),
+  groth16: c.required("groth16", c.vector(c.defer(() => ZkGroth16), 0, null)),
 });
+
+/**
+ * `zk-word` (`shared/schemas/zk-vectors.cddl`).
+ *
+ * A public input as a verifier takes it: a 32-byte big-endian word, its 64 hex digits, whatever its value (one not
+ * below r is refused as InputNotInField if verification reaches the inputs' range, zk.md section 2 step 4). Its width
+ * is the schema's, so a consumer reads each input as a word, never as a number of another width.
+ */
+export type ZkWord = string;
+
+export const ZkWord: c.Codec<ZkWord> = c.sizedMatching("([0-9a-f]{2})*", 64, 64);

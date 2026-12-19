@@ -1,12 +1,12 @@
 /**
- * `shared/vectors/zk_jlvm_v4.json` (docs/specs/zk-jlvm.md), as the reference's `ZkJlvmVectorsSuite` and Rust's
+ * `shared/vectors/zk_jlvm_v5.json` (docs/specs/zk-jlvm.md), as the reference's `ZkJlvmVectorsSuite` and Rust's
  * `zk_jlvm.rs` run it: each call's statement, computed from its texts by this package's `statement`, is the file's, and
  * its public values are that statement's canonical CBOR; `checkStatement` accepts each call's public values and refuses
  * each field changed, naming it, in its order; each real SP1 Groth16 proof the file pins verifies under the guest's key,
  * by the proofs package's verifier and through the JLVM's `groth16_verify`, and claims nothing else (other public
  * values, another key).
  */
-import { cbor, models, Preview, Value } from "@kd5ujc/dilf4s-core";
+import { cbor, json, models, type PathSegment, Preview, Value } from "@kd5ujc/dilf4s-core";
 import { zk } from "@kd5ujc/dilf4s-proofs";
 import { describe, expect, it } from "vitest";
 
@@ -16,7 +16,7 @@ import { bytes, expectOk, hex, loadVectors } from "./vectors.js";
 type Call = models.zkJlvmVectors.ZkJlvmCall;
 type StatementHex = models.zkJlvmVectors.ZkJlvmStatementHex;
 
-const file = loadVectors("zk_jlvm_v4.json", models.zkJlvmVectors.ZkJlvmVectors);
+const file = loadVectors("zk_jlvm_v5.json", models.zkJlvmVectors.ZkJlvmVectors);
 
 /** The file's calls, by name, in its order. */
 const CALLS = [
@@ -27,7 +27,9 @@ const CALLS = [
   "contract vesting: release at 1333",
   "metakit HexOpsSuite: hex_to_int rejects a non-string argument (integer 5)",
   "metakit JsonLogicSpec: division by zero should throw error for integer division",
-  "metakit gas vector 203",
+  "dilf4s sigma_verify: a 64-byte key (metakit's encoding) is InvalidPoint, its proof and message bytes",
+  "dilf4s gas limit: 2^53 is Limit, with no gas used",
+  "dilf4s input charges: a program that does not compile uses its input charges",
 ];
 
 /** The call a row writes, read from its texts. */
@@ -88,7 +90,7 @@ function mismatch(s: Statement, committed: Statement, field: StatementField): Mi
 
 const encoded = (s: Statement): Uint8Array => expectOk(publicValues(s), "the public values");
 
-describe("zk_jlvm_v4.json", { timeout: 120_000 }, () => {
+describe("zk_jlvm_v5.json", { timeout: 120_000 }, () => {
   it("each statement is its call's, and the public values are its canonical CBOR", () => {
     expect(file.calls.map((c) => c.name)).toEqual(CALLS);
     for (const c of file.calls) {
@@ -110,7 +112,7 @@ describe("zk_jlvm_v4.json", { timeout: 120_000 }, () => {
         refused++;
       }
     }
-    expect(refused, "8 calls, each with its 8 fields changed in turn").toBe(64);
+    expect(refused, "10 calls, each with its 8 fields changed in turn").toBe(80);
   });
 
   it("checkStatement refuses the first field in its order that differs", () => {
@@ -227,7 +229,7 @@ describe("zk_jlvm_v4.json", { timeout: 120_000 }, () => {
 
   it("each pinned proof verifies under the guest's key, by the verifier and through groth16_verify, and only for its public values", () => {
     const proved = file.calls.flatMap((c) => (c.proofBytes === undefined ? [] : [[c, c.proofBytes] as const]));
-    expect(proved.length, 'zk_jlvm_v4.json pins no Groth16 proof: prove one on euler (lang/rust/zk/README.md, "On euler")').toBe(1);
+    expect(proved.length, 'zk_jlvm_v5.json pins no Groth16 proof: prove one on euler (lang/rust/zk/README.md, "On euler")').toBe(1);
     for (const [c, proof] of proved) {
       expect(zk.groth16.sp1.verify(bytes(file.programVKey), bytes(c.publicValues), bytes(proof)), `${c.name}: the verifier`).toEqual({ ok: true, value: undefined });
       expect(run(file.programVKey, c.publicValues, proof), `${c.name}: groth16_verify`).toBe(TRUE);
@@ -238,5 +240,25 @@ describe("zk_jlvm_v4.json", { timeout: 120_000 }, () => {
       key[31] = (key[31] ?? 0) ^ 1;
       expect(run(hex(key), c.publicValues, proof), `${c.name}: not under another key`).toBe(FALSE);
     }
+  });
+
+  it("the program key and a proof are SP1's 32 and 356 bytes in the schema: any other width is refused at its path, by its length", () => {
+    const { ZkJlvmVectors } = models.zkJlvmVectors;
+    const text = expectOk(json.renderWithin(expectOk(ZkJlvmVectors.encode(file), "the file"), json.MAX_RENDER_BYTES), "renders");
+    const decoded = (from: string, to: string) => {
+      expect(text).toContain(from);
+      return ZkJlvmVectors.decode(expectOk(json.parse(text.replace(from, to)), "canonical JSON"));
+    };
+    const byLength = (path: readonly PathSegment[], actual: number, width: number) => ({ ok: false, error: { path, reason: { kind: "TextLength", actual, lower: width, upper: width } } });
+    const at = (key: string): PathSegment => ({ kind: "Key", key: Preview.of(key) });
+    for (const digits of [2, 62, 66]) {
+      expect(decoded(`"programVKey":"${file.programVKey}"`, `"programVKey":"${"0".repeat(digits)}"`), `a key of ${String(digits)} hex digits`).toEqual(byLength([at("programVKey")], digits, 64));
+    }
+    const proof = file.calls[0]?.proofBytes;
+    if (proof === undefined) throw new Error("zk_jlvm_v5.json's first call has a proof");
+    for (const changed of [`${proof}00`, proof.slice(0, 710)]) {
+      expect(decoded(`"proofBytes":"${proof}"`, `"proofBytes":"${changed}"`), `a proof of ${String(changed.length)} hex digits`).toEqual(byLength([at("calls"), { kind: "Index", index: 0 }, at("proofBytes")], changed.length, 712));
+    }
+    expect(ZkJlvmVectors.decode(expectOk(json.parse(text), "canonical JSON"))).toEqual({ ok: true, value: file });
   });
 });

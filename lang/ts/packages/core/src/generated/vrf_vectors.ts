@@ -121,7 +121,7 @@ export const VrfSuite: c.Codec<VrfSuite> = c.record<VrfSuite>({
 /** `vrf-vectors` (`shared/schemas/vrf-vectors.cddl`). */
 export interface VrfVectors {
   readonly spec: "docs/specs/vrf.md";
-  readonly version: 2n;
+  readonly version: 3n;
   readonly suites: readonly VrfSuite[];
   readonly rejections: readonly VrfRejection[];
   readonly keyDecoding: readonly VrfKeyCase[];
@@ -129,7 +129,7 @@ export interface VrfVectors {
 
 export const VrfVectors: c.Codec<VrfVectors> = c.record<VrfVectors>({
   spec: c.required("spec", c.literalText("docs/specs/vrf.md")),
-  version: c.required("version", c.literalInt(2n)),
+  version: c.required("version", c.literalInt(3n)),
   suites: c.required("suites", c.vector(c.defer(() => VrfSuite), 0, null)),
   rejections: c.required("rejections", c.vector(c.defer(() => VrfRejection), 0, null)),
   keyDecoding: c.required("keyDecoding", c.vector(c.defer(() => VrfKeyCase), 0, null)),

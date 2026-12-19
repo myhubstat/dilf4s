@@ -10,7 +10,7 @@ import { bigToLE, concat, leToBig } from "../src/internal/bytes.js";
 import { decodeDraft03, isSmallOrder, L, P, Point } from "../src/internal/edwards.js";
 import { expectOk, h, loadVectors, readDoc, readDocBytes, tsv, utf8, hexOf } from "./vectors.js";
 
-const vectors = loadVectors("vrf_v2.json", models.vrfVectors.VrfVectors);
+const vectors = loadVectors("vrf_v3.json", models.vrfVectors.VrfVectors);
 
 /** A decoding's or a hash's point, or `undefined` for none. */
 const some = <T, E>(r: Result<T, E>): T | undefined => (r.ok ? r.value : undefined);
@@ -40,7 +40,7 @@ const affine = (x: bigint, y: bigint): string => {
   return hexOf(b);
 };
 
-describe("vrf_v2.json", { timeout: 60_000 }, () => {
+describe("vrf_v3.json", { timeout: 60_000 }, () => {
   test("covers the three suites", () => {
     expect(vectors.suites.map((s) => s.suite)).toEqual(Object.keys(suites));
   });
@@ -66,7 +66,7 @@ describe("vrf_v2.json", { timeout: 60_000 }, () => {
   }
 
   test("rejections: every verdict and refusal, whole", () => {
-    expect(vectors.rejections.length).toBe(33);
+    expect(vectors.rejections.length).toBe(36);
     for (const r of vectors.rejections) {
       expect(outcome(suite(r.suite).verifyBytes(h(r.verifyingKey), h(r.alpha), h(r.pi)), "valid"), `${r.suite}/${r.name}`).toEqual(r.result);
     }
@@ -92,6 +92,8 @@ describe("vrf_v2.json", { timeout: 60_000 }, () => {
       KeyMismatch: "row",
       // no input is known that reaches it (TAI: all 256 counters fail, probability about 2^-256)
       HashToCurveFailed: "exempt",
+      // a prover's refusal, which no input is known to reach (probability about 2^-252): zero-nonce.test.ts
+      ZeroNonce: "exempt",
     };
     const pinned = new Set([...vectors.rejections.map((r) => refusedKind(r.result)), ...vectors.keyDecoding.map((c) => refusedKind(c.result))]);
     expect(Object.entries(coverage).filter(([k, v]) => (v === "row") !== pinned.has(k))).toEqual([]);

@@ -20,9 +20,9 @@ import scodec.bits.ByteVector
 final case class CryptoSeed(op: Op, args: Vector[Sj], from: String)
 
 /**
- * What the generator draws on: every `jlvm_v4.json` input case (to mutate), split into the light ones and the heavy
+ * What the generator draws on: every `jlvm_v5.json` input case (to mutate), split into the light ones and the heavy
  * ones (built bindings, a raised gas limit, or long text), which are drawn rarely; and the cryptographic arguments of
- * the vector rows (`signing_v3.json`, `sigma_v1.json`, `zk_v2.json`, `vrf_v2.json`, and the JLVM cases' own).
+ * the vector rows (`signing_v3.json`, `sigma_v1.json`, `zk_v3.json`, `vrf_v3.json`, and the JLVM cases' own).
  */
 final case class Corpus(light: Vector[FuzzCase], heavy: Vector[FuzzCase], crypto: Map[Op, Vector[CryptoSeed]]) {
   def all: Vector[FuzzCase] = light ++ heavy
@@ -54,7 +54,7 @@ object Corpus {
     Scheme.values.find(_.wire == wire).getOrElse(unexpected(wire, "a signing scheme of signing_v3.json"))
   }
 
-  /** A VRF suite of `vrf_v2.json`, by its wire name: the JLVM's `ecvrf_verify` is TAI's. */
+  /** A VRF suite of `vrf_v3.json`, by its wire name: the JLVM's `ecvrf_verify` is TAI's. */
   private enum Suite(val wire: String) {
     case Tai extends Suite("ECVRF-EDWARDS25519-SHA512-TAI")
     case Ell2 extends Suite("ECVRF-EDWARDS25519-SHA512-ELL2")
@@ -63,7 +63,7 @@ object Corpus {
 
   private def suite(c: ACursor): Suite = {
     val wire = str(c, "suite")
-    Suite.values.find(_.wire == wire).getOrElse(unexpected(wire, "a VRF suite of vrf_v2.json"))
+    Suite.values.find(_.wire == wire).getOrElse(unexpected(wire, "a VRF suite of vrf_v3.json"))
   }
 
   private def bytes(hex: String): Sj = Sj.Str("0x" + hex.stripPrefix("0x").toLowerCase(java.util.Locale.ROOT))
@@ -212,18 +212,18 @@ object Corpus {
     }
 
   private def zk(j: Json): Vector[CryptoSeed] =
-    rows(j, "add").map(r => CryptoSeed(Op.Bn254Add, Vector(bytes(str(r, "a")), bytes(str(r, "b"))), "zk_v2 add")) ++
-    rows(j, "mul").map(r => CryptoSeed(Op.Bn254Mul, Vector(bytes(str(r, "point")), bytes(str(r, "scalar"))), "zk_v2 mul")) ++
+    rows(j, "add").map(r => CryptoSeed(Op.Bn254Add, Vector(bytes(str(r, "a")), bytes(str(r, "b"))), "zk_v3 add")) ++
+    rows(j, "mul").map(r => CryptoSeed(Op.Bn254Mul, Vector(bytes(str(r, "point")), bytes(str(r, "scalar"))), "zk_v3 mul")) ++
     rows(j, "pairing").map { r =>
       val pairs =
         rows(r.focus.getOrElse(absent("a vector row")), "pairs").map(p => Sj.Arr(Vector(bytes(str(p, "g1")), bytes(str(p, "g2")))))
-      CryptoSeed(Op.Bn254Pairing, pairs, "zk_v2 pairing")
+      CryptoSeed(Op.Bn254Pairing, pairs, "zk_v3 pairing")
     } ++
     rows(j, "sp1Groth16").map(r =>
       CryptoSeed(
         Op.Groth16Verify,
         Vector(bytes(str(r, "programVKey")), bytes(str(r, "publicValues")), bytes(str(r, "proofBytes"))),
-        s"zk_v2 groth16 ${str(r, "name")}"
+        s"zk_v3 groth16 ${str(r, "name")}"
       )
     )
 
@@ -232,13 +232,13 @@ object Corpus {
       rows(s.focus.getOrElse(absent("a vector row")), "keys").flatMap { k =>
         val vk = str(k, "verifyingKey")
         rows(k.focus.getOrElse(absent("a vector row")), "proofs")
-          .map(p => CryptoSeed(Op.EcvrfVerify, Vector(bytes(vk), bytes(str(p, "alpha")), bytes(str(p, "pi"))), "vrf_v2 proof"))
+          .map(p => CryptoSeed(Op.EcvrfVerify, Vector(bytes(vk), bytes(str(p, "alpha")), bytes(str(p, "pi"))), "vrf_v3 proof"))
       }
     } ++ rows(j, "rejections").filter(r => suite(r) == Suite.Tai).map { r =>
       CryptoSeed(
         Op.EcvrfVerify,
         Vector(bytes(str(r, "verifyingKey")), bytes(str(r, "alpha")), bytes(str(r, "pi"))),
-        s"vrf_v2 rejection ${str(r, "name")}"
+        s"vrf_v3 rejection ${str(r, "name")}"
       )
     }
 
@@ -269,8 +269,8 @@ object Corpus {
       JlvmVectors.inputs,
       vector("signing_v3.json"),
       vector("sigma_v1.json"),
-      vector("zk_v2.json"),
-      vector("vrf_v2.json"),
+      vector("zk_v3.json"),
+      vector("vrf_v3.json"),
       vector("poseidon_v1.json")
     ).mapN { (in, sg, sm, z, v, p) =>
       val all = in.cases.toVector.map(fuzzCase)

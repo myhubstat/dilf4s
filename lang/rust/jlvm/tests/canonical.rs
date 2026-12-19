@@ -1,6 +1,6 @@
 //! Reading a program from its canonical form (`from_canonical`, `decode`; jlvm.md section 1, "Reading a canonical
 //! form"): the refusals and their kinds, as the reference's `Parser.fromCanonical` and `Parser.decode` give them, and
-//! programs that read back as themselves. `jlvm_v4.json`'s `decodings` (tests/vectors.rs) pin the order.
+//! programs that read back as themselves. `jlvm_v5.json`'s `decodings` (tests/vectors.rs) pin the order.
 
 #![allow(clippy::panic, clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -117,7 +117,7 @@ fn an_overweight_form_is_refused_from_its_weight_without_being_expanded() {
 
 /// A form no surface text writes is no program: a literal of `0x` text or a non-terminating rational has no rendering,
 /// so reading it is `Malformed`, and no identity names a program that cannot be shown (jlvm.md section 1, "Every
-/// program has a surface form"). The reasons are pinned in `render.rs` and by `jlvm_v4.json`'s `decodings`.
+/// program has a surface form"). The reasons are pinned in `render.rs` and by `jlvm_v5.json`'s `decodings`.
 #[test]
 fn a_form_with_no_surface_form_is_no_program() {
     for v in [text("0xab"), Value::number(&1.into(), &3.into()).unwrap()] {

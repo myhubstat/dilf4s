@@ -1,7 +1,7 @@
 ;# import jlvm-errors as errors
 ;# import jlvm as jlvm
 ;# import codec-errors as codec
-; Schema of shared/vectors/jlvm_v4.json (conformance vectors for docs/specs/jlvm.md, language v1, gas schedule v3).
+; Schema of shared/vectors/jlvm_v5.json (conformance vectors for docs/specs/jlvm.md, language v1, gas schedule v3).
 ; Each case is a program and its input data, each given as JSON surface text, or as canonical CBOR where
 ; "programCbor" or "dataCbor" holds it (its text then informative: the surface the bytes encode, or the value bytes
 ; that do not decode misencode), evaluated with the case's host bindings (none if absent; each value is JSON surface
@@ -13,7 +13,7 @@
 
 jlvm-vectors = {
   "spec": "docs/specs/jlvm.md",
-  "version": 4,
+  "version": 5,
   ; the JLVM language version the cases run under (jlvm.md)
   "language": 1,
   ; the gas schedule version the cases run under (jlvm.md section 7)

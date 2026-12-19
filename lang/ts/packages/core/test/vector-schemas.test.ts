@@ -20,9 +20,9 @@ function roundTrip<T>(codec: Codec<T>): (value: Value) => Result<Value, RoundTri
 /** Every vector file and the generated type of its schema (shared/schemas/<name>-vectors.cddl). */
 const schemas: Readonly<Record<string, (value: Value) => Result<Value, RoundTripError>>> = {
   "bloom_v1.json": roundTrip(models.bloomVectors.BloomVectors),
-  "canonical_encoding_v3.json": roundTrip(models.canonicalVectors.CanonicalVectors),
+  "canonical_encoding_v4.json": roundTrip(models.canonicalVectors.CanonicalVectors),
   "diagnostics_v1.json": roundTrip(models.diagnosticVectors.DiagnosticVectors),
-  "jlvm_v4.json": roundTrip(models.jlvmVectors.JlvmVectors),
+  "jlvm_v5.json": roundTrip(models.jlvmVectors.JlvmVectors),
   "kes_v2.json": roundTrip(models.kesVectors.KesVectors),
   "merkle_v3.json": roundTrip(models.merkleVectors.MerkleVectors),
   "poseidon_v1.json": roundTrip(models.poseidonVectors.PoseidonVectors),
@@ -31,11 +31,11 @@ const schemas: Readonly<Record<string, (value: Value) => Result<Value, RoundTrip
   "sigma_v1.json": roundTrip(models.sigmaVectors.SigmaVectors),
   "signing_v3.json": roundTrip(models.signingVectors.SigningVectors),
   "refusals_v3.json": roundTrip(models.refusalVectors.RefusalVectors),
-  "trie_v3.json": roundTrip(models.trieVectors.TrieVectors),
+  "trie_v4.json": roundTrip(models.trieVectors.TrieVectors),
   "versioned_trie_v3.json": roundTrip(models.versionedTrieVectors.VersionedTrieVectors),
-  "vrf_v2.json": roundTrip(models.vrfVectors.VrfVectors),
-  "zk_jlvm_v4.json": roundTrip(models.zkJlvmVectors.ZkJlvmVectors),
-  "zk_v2.json": roundTrip(models.zkVectors.ZkVectors),
+  "vrf_v3.json": roundTrip(models.vrfVectors.VrfVectors),
+  "zk_jlvm_v5.json": roundTrip(models.zkJlvmVectors.ZkJlvmVectors),
+  "zk_v3.json": roundTrip(models.zkVectors.ZkVectors),
 };
 
 describe("the generated models hold every vector file", { timeout: 60_000 }, () => {

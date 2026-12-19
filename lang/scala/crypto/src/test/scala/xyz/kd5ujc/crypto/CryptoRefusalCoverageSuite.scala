@@ -49,10 +49,10 @@ object CryptoRefusalCoverageSuite extends SimpleIOSuite {
     }
 
   private val signingRows = read("signing_v3.json", signing.SigningVectors.codec)
-  private val vrfRows = read("vrf_v2.json", vv.VrfVectors.codec)
+  private val vrfRows = read("vrf_v3.json", vv.VrfVectors.codec)
   private val kesRows = read("kes_v2.json", kv.KesVectors.codec)
   private val sigmaRows = read("sigma_refusals_v3.json", sv.SigmaRefusalVectors.codec)
-  private val zkRows = read("zk_v2.json", zv.ZkVectors.codec)
+  private val zkRows = read("zk_v3.json", zv.ZkVectors.codec)
 
   def uncovered[K](all: List[K], pinned: Set[K], exempt: Set[K]): List[K] = all.filterNot(k => pinned(k) || exempt(k))
 
@@ -156,7 +156,10 @@ object CryptoRefusalCoverageSuite extends SimpleIOSuite {
       VrfErrorKind.values.toList,
       _.wire,
       kinds[VrfError],
-      Map(VrfErrorKind.HashToCurveFailed -> "no input is known that reaches it"),
+      Map(
+        VrfErrorKind.HashToCurveFailed -> "no input is known that reaches it",
+        VrfErrorKind.ZeroNonce         -> "a prover's refusal, which no input is known to reach"
+      ),
       vrfRows.map { v =>
         (v.rejections.flatMap(_.result match {
           case vv.VrfRefusal(e)   => Some(e.kind)

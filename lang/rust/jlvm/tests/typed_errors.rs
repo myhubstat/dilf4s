@@ -30,7 +30,7 @@ use dilf4s_core::{DecodeFailure, Preview};
 use dilf4s_jlvm::{
     ArgumentCount, ArithmeticReason, Config, Construct, CryptoCause, CryptoReason, DomainReason, Gas, GasLimit,
     GasSchedule, InvalidIndex, Jlvm, JlvmError, JlvmErrorView, LimitReason, MalformedReason, Native, Op, PathRefusal,
-    RemovedOp, Role, Site, TreeHead, TypeReason, Value, ValueKind, from_canonical, parse,
+    RemovedOp, Role, Site, TreeHead, TypeReason, Value, ValueKind, from_canonical, parse, parse_value,
 };
 use syn::visit::{self, Visit};
 use syn::{
@@ -1350,6 +1350,80 @@ fn each_kind_carries_its_typed_reason() {
             .map(drop),
         Err(JlvmError::Malformed(MalformedReason::DuplicateBinding))
     );
+}
+
+/// Cheap checks first (#298): a three-argument `<` or `<=` checks both pairs' kinds and widths, first pair first, before
+/// it compares either; `int_to_bytes` checks the integer's kind and sign, then the width's kind and range, then the fit
+/// from the integer's bit length, before it converts the integer. The order of refusals is the same as before.
+#[test]
+fn ordering_and_int_to_bytes_refuse_in_argument_order_before_their_work() {
+    let lt = Site::JlvmOp(Op::Lt);
+    let le = Site::JlvmOp(Op::Le);
+    let ordering = |op, left, right| JlvmError::Type { op, reason: TypeReason::Ordering(left, right) };
+    let too_wide = |op| JlvmError::Limit(LimitReason::NumberBits { op, max: 4096 });
+    assert_eq!(run(r#"{"<": ["a", 1, {}]}"#), ordering(lt, ValueKind::Text, ValueKind::Int));
+    assert_eq!(run(r#"{"<": [8e9999, 1, "a"]}"#), too_wide(Op::Lt));
+    assert_eq!(run(r#"{"<": [1, 2, "a"]}"#), ordering(lt, ValueKind::Int, ValueKind::Text));
+    assert_eq!(run(r#"{"<=": [1, 2, 8e9999]}"#), too_wide(Op::Le));
+    assert_eq!(run(r#"{"<=": ["b", "a", 1]}"#), ordering(le, ValueKind::Text, ValueKind::Int));
+
+    let to_bytes = Site::JlvmOp(Op::IntToBytes);
+    let domain = |reason| JlvmError::Domain { op: to_bytes, reason };
+    assert_eq!(run(r#"{"int_to_bytes": [-1, "w"]}"#), domain(DomainReason::NegativeInteger));
+    assert_eq!(
+        run(r#"{"int_to_bytes": [256, "w"]}"#),
+        JlvmError::Type {
+            op: to_bytes,
+            reason: TypeReason::Expected { expected: &[ValueKind::Int], actual: ValueKind::Text, role: Role::Argument },
+        }
+    );
+    assert_eq!(run(r#"{"int_to_bytes": [8e9999, 2000]}"#), too_wide(Op::IntToBytes));
+    assert_eq!(run(r#"{"int_to_bytes": [256, 2000]}"#), domain(DomainReason::IntegerWidth(1024)));
+    assert_eq!(run(r#"{"int_to_bytes": [256, 1]}"#), domain(DomainReason::IntegerDoesNotFit(1)));
+    assert_eq!(run(r#"{"int_to_bytes": [65536, 2]}"#), domain(DomainReason::IntegerDoesNotFit(2)));
+    for (source, bytes) in [
+        (r#"{"int_to_bytes": [0, 0]}"#, &[][..]),
+        (r#"{"int_to_bytes": [0, 2]}"#, &[0, 0][..]),
+        (r#"{"int_to_bytes": [255, 1]}"#, &[0xff][..]),
+        (r#"{"int_to_bytes": [65535, 3]}"#, &[0, 0xff, 0xff][..]),
+    ] {
+        assert_eq!(value(source), Value::bytes(bytes.to_vec()), "{source}");
+    }
+}
+
+/// `slice` checks its array's kind, then its indices' kinds, before it copies only the elements it keeps; `missing`
+/// checks every key's kind and shares the keys it returns.
+#[test]
+fn slice_and_missing_check_kinds_before_they_copy() {
+    let slice = Site::JlvmOp(Op::Slice);
+    let expected =
+        |expected, actual, role| JlvmError::Type { op: slice, reason: TypeReason::Expected { expected, actual, role } };
+    assert_eq!(run(r#"{"slice": [1, "a", "b"]}"#), expected(&[ValueKind::Array], ValueKind::Int, Role::Argument));
+    assert_eq!(
+        run(r#"{"slice": [[1, 2, 3], "a", "b"]}"#),
+        expected(&[ValueKind::Int], ValueKind::Text, Role::Argument)
+    );
+    assert_eq!(run(r#"{"slice": [[1, 2, 3], 1, "b"]}"#), expected(&[ValueKind::Int], ValueKind::Text, Role::Argument));
+    let ints = |xs: &[i64]| parse_value(&format!("{xs:?}")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(value(r#"{"slice": [[1, 2, 3], 1]}"#), ints(&[2, 3]));
+    assert_eq!(value(r#"{"slice": [[1, 2, 3], -2, -1]}"#), ints(&[2]));
+    assert_eq!(value(r#"{"slice": [[1, 2, 3], 2, 1]}"#), ints(&[]));
+    assert_eq!(
+        run(r#"{"missing": ["a", 1]}"#),
+        JlvmError::Type {
+            op: Site::JlvmOp(Op::Missing),
+            reason: TypeReason::Expected { expected: &[ValueKind::Text], actual: ValueKind::Int, role: Role::Key },
+        }
+    );
+    assert_eq!(value(r#"{"missing": ["a", "b"]}"#), parse_value(r#"["a", "b"]"#).unwrap_or_else(|e| panic!("{e}")));
+}
+
+fn value(source: &str) -> Value {
+    let program = parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+    let jlvm = Jlvm::new(Native::new().unwrap_or_else(|e| panic!("{e:?}")));
+    jlvm.evaluate(&program, &Value::Null, &BTreeMap::new(), &Config::default())
+        .result
+        .unwrap_or_else(|e| panic!("{source}: refused with {e:?}"))
 }
 
 #[test]

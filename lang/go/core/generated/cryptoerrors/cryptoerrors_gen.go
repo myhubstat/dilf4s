@@ -7762,7 +7762,7 @@ func (c *SigningSchemeCodec) IsNil() bool { return c == nil }
 //
 // A VRF refusal (vrf.md section 3). Malformed is a wrong length (the proof's is checked before the key's); KeyMismatch a
 // draft-03 signing key whose stored public key is not its seed's; HashToCurveFailed is hashing to the curve finding no
-// point (for TAI, probability about 2^-256).
+// point (for TAI, probability about 2^-256); ZeroNonce a prover's nonce of zero (probability about 2^-252).
 type VrfError interface {
 	error
 	// Kind is the error's kind.
@@ -7902,6 +7902,23 @@ func (e VrfErrorHashToCurveFailed) Error() string {
 	return fmt.Sprintf("HashToCurveFailed (reason: %v)", e.Reason)
 }
 
+// A proof whose nonce k reduces to zero mod L (vrf.md): its s would be c times the secret scalar, and c is in the
+// proof, so the prover refuses it before anything is multiplied by k, as the signers refuse theirs
+// (crypto-key-reason's ZeroNonce). No input is known to reach it.
+type VrfErrorZeroNonce struct{}
+
+// Kind is VrfErrorKindZeroNonce.
+func (VrfErrorZeroNonce) Kind() VrfErrorKind {
+	return VrfErrorKindZeroNonce
+}
+
+func (VrfErrorZeroNonce) isVrfError() {}
+
+// Error is the kind and its fields.
+func (VrfErrorZeroNonce) Error() string {
+	return "ZeroNonce"
+}
+
 // EncodeVrfError is the canonical value of x, encoded at at: its "kind" and that kind's fields. A nil x, or one of a
 // type that is not a kind of VrfError held by value, is a TypeMismatch.
 func EncodeVrfError(x VrfError, at core.Encoding) (core.Value, error) {
@@ -7974,13 +7991,19 @@ func EncodeVrfError(x VrfError, at core.Encoding) (core.Value, error) {
 			return core.Value{}, err
 		}
 		return inner.Record(core.Req("kind", f0), core.Req("reason", f1))
+	case VrfErrorZeroNonce:
+		f0, err := core.EncodeLiteralText("ZeroNonce", inner)
+		if err != nil {
+			return core.Value{}, err
+		}
+		return inner.Record(core.Req("kind", f0))
 	}
 	return core.Value{}, core.NoAlternative("VrfError")
 }
 
 // DecodeVrfError is the VrfError that v is, by its "kind" first.
 func DecodeVrfError(v core.Value) (VrfError, error) {
-	i, err := core.KindOf(v, []string{"Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed"})
+	i, err := core.KindOf(v, []string{"Malformed", "InvalidPublicKey", "SmallOrderPublicKey", "InvalidGamma", "NonCanonicalScalar", "ChallengeMismatch", "KeyMismatch", "HashToCurveFailed", "ZeroNonce"})
 	if err != nil {
 		return nil, err
 	}
@@ -8033,7 +8056,7 @@ func DecodeVrfError(v core.Value) (VrfError, error) {
 			return nil, err
 		}
 		return VrfErrorKeyMismatch{}, nil
-	default:
+	case 7:
 		f, err := core.RecordFields(v, "kind", "reason")
 		if err != nil {
 			return nil, err
@@ -8043,6 +8066,11 @@ func DecodeVrfError(v core.Value) (VrfError, error) {
 			return nil, err
 		}
 		return VrfErrorHashToCurveFailed{Reason: f0}, nil
+	default:
+		if _, err := core.RecordFields(v, "kind"); err != nil {
+			return nil, err
+		}
+		return VrfErrorZeroNonce{}, nil
 	}
 }
 
@@ -8089,10 +8117,13 @@ const VrfErrorKindKeyMismatch VrfErrorKind = "KeyMismatch"
 // VrfErrorKindHashToCurveFailed is the text "HashToCurveFailed".
 const VrfErrorKindHashToCurveFailed VrfErrorKind = "HashToCurveFailed"
 
+// VrfErrorKindZeroNonce is the text "ZeroNonce".
+const VrfErrorKindZeroNonce VrfErrorKind = "ZeroNonce"
+
 // Valid reports whether x is a member of VrfErrorKind.
 func (x VrfErrorKind) Valid() bool {
 	switch x {
-	case VrfErrorKindMalformed, VrfErrorKindInvalidPublicKey, VrfErrorKindSmallOrderPublicKey, VrfErrorKindInvalidGamma, VrfErrorKindNonCanonicalScalar, VrfErrorKindChallengeMismatch, VrfErrorKindKeyMismatch, VrfErrorKindHashToCurveFailed:
+	case VrfErrorKindMalformed, VrfErrorKindInvalidPublicKey, VrfErrorKindSmallOrderPublicKey, VrfErrorKindInvalidGamma, VrfErrorKindNonCanonicalScalar, VrfErrorKindChallengeMismatch, VrfErrorKindKeyMismatch, VrfErrorKindHashToCurveFailed, VrfErrorKindZeroNonce:
 		return true
 	}
 	return false
@@ -8100,7 +8131,7 @@ func (x VrfErrorKind) Valid() bool {
 
 // AllVrfErrorKind is every member of VrfErrorKind, in schema order: a fresh slice.
 func AllVrfErrorKind() []VrfErrorKind {
-	return []VrfErrorKind{VrfErrorKindMalformed, VrfErrorKindInvalidPublicKey, VrfErrorKindSmallOrderPublicKey, VrfErrorKindInvalidGamma, VrfErrorKindNonCanonicalScalar, VrfErrorKindChallengeMismatch, VrfErrorKindKeyMismatch, VrfErrorKindHashToCurveFailed}
+	return []VrfErrorKind{VrfErrorKindMalformed, VrfErrorKindInvalidPublicKey, VrfErrorKindSmallOrderPublicKey, VrfErrorKindInvalidGamma, VrfErrorKindNonCanonicalScalar, VrfErrorKindChallengeMismatch, VrfErrorKindKeyMismatch, VrfErrorKindHashToCurveFailed, VrfErrorKindZeroNonce}
 }
 
 // ShowAt writes x into s as fmt formats it, read only as far as the budget holds (core.Show): a caller

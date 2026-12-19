@@ -281,7 +281,7 @@ final class Labels {
     }
   }
 
-  /** A {@code limits} row's encoding in {@code canonical_encoding_v3.json}. */
+  /** A {@code limits} row's encoding in {@code canonical_encoding_v4.json}. */
   enum LimitEncoding implements V.Wire {
     CBOR("cbor"),
     JSON("json"),
@@ -390,7 +390,7 @@ final class Labels {
     }
   }
 
-  /** A trie lookup's text result in {@code trie_v3.json}; a present value is a map instead. */
+  /** A trie lookup's text result in {@code trie_v4.json}; a present value is a map instead. */
   enum LookupText implements V.Wire {
     ABSENT("absent"),
     NOT_COVERED("notCovered");
@@ -407,7 +407,7 @@ final class Labels {
     }
   }
 
-  /** A trie range listing's text result in {@code trie_v3.json}; an answered range is a map instead. */
+  /** A trie range listing's text result in {@code trie_v4.json}; an answered range is a map instead. */
   enum RangeText implements V.Wire {
     NOT_COVERED("notCovered");
 

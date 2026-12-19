@@ -105,7 +105,10 @@ export interface Vrf<S extends VrfSuiteName> {
   readonly proof: (bytes: Uint8Array) => Result<VrfProof<S>, VrfRefusal>;
   /** The verifying key of a signing key; one that is not this suite's `SigningKey` is a `TypeMismatch`. */
   readonly publicKey: (key: SigningKey<S>) => Result<VerifyingKey<S>, TypeMismatch>;
-  /** A key that is not this suite's, or an `alpha` that is not bytes (read once), is a `TypeMismatch`. */
+  /**
+   * A key that is not this suite's, or an `alpha` that is not bytes (read once), is a `TypeMismatch`; a nonce of zero,
+   * whose proof would give the secret scalar away, is `ZeroNonce` (no input is known to reach it).
+   */
   readonly prove: (key: SigningKey<S>, alpha: Uint8Array) => Result<{ readonly proof: VrfProof<S>; readonly output: VrfOutput<S> }, VrfRefusal>;
   /** A key or proof that is not this suite's, or an `alpha` that is not bytes, is a `TypeMismatch`, never an output. */
   readonly verify: (key: VerifyingKey<S>, alpha: Uint8Array, proof: VrfProof<S>) => Result<VrfOutput<S>, VrfRefusal>;
@@ -348,9 +351,11 @@ function vrf<S extends VrfSuiteName>(profile: Profile<S>): Vrf<S> {
       if (!hashed.ok) return err(noPointRefusal(profile.noPoint, hashed.error));
       const h = hashed.value;
       const hb = h.toBytes();
+      // a nonce of zero gives the secret scalar away (s = c x, c in the proof): refused before anything uses it
+      const k = hashToScalar(prefix, hb);
+      if (k === 0n) return err({ kind: "ZeroNonce" });
       const gamma = mulSecret(h, x);
       const gb = gamma.toBytes();
-      const k = hashToScalar(prefix, hb);
       const c = profile.challenge(pk, hb, gb, mulBase(k).toBytes(), mulSecret(h, k).toBytes());
       const s = mod(leToBig(c) * x + k, L);
       return ok({ proof: new VrfProof(INTERNAL, name, concat(gb, c, bigToLE(s, 32))), output: output(gamma) });

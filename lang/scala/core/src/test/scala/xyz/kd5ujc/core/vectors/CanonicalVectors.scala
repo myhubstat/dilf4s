@@ -19,7 +19,7 @@ import scodec.bits.{ByteVector, hex}
 /** The conformance vectors for docs/specs/canonical-encoding.md; every SDK must reproduce them. */
 object CanonicalVectors {
 
-  val path: Path = Paths.get("shared", "vectors", "canonical_encoding_v3.json")
+  val path: Path = Paths.get("shared", "vectors", "canonical_encoding_v4.json")
 
   private val tagName = "dilf4s/vectors/canonical/v1"
   private val tag = DomainTag(tagName).fixture
@@ -572,7 +572,19 @@ object CanonicalVectors {
     hex"815f4100ff",
     hex"a1bfff01",
     // major type 7's additional information 28 is a float or simple head, not a reserved value
-    hex"fc"
+    hex"fc",
+    // a rational part that is not an integer, at the part's offset: a text numerator, a simple value as the denominator,
+    // and a rational as the numerator (a tag other than 2 and 3 is no integer, not an item read in turn)
+    hex"d81e82616101",
+    hex"d81e8201f5",
+    hex"d81e82d81e82010302",
+    // an empty bignum is a leading zero (canonical-encoding.md §2), not a value in range
+    hex"c240",
+    // a negative denominator, a zero numerator (0/2 is not in lowest terms: 0 is the integer 0), and a part whose head
+    // is not in shortest form
+    hex"d81e820120",
+    hex"d81e820002",
+    hex"d81e82180102"
   )
 
   private val tagMessages: List[ByteVector] = List(ByteVector.empty, ByteVector("abc".getBytes(UTF_8)), hex"00ff00ff")
@@ -768,7 +780,7 @@ object CanonicalVectors {
 
   def build: VectorJson = obj(
     "spec"                 -> str("docs/specs/canonical-encoding.md"),
-    "version"              -> num(3),
+    "version"              -> num(4),
     "contentHashTag"       -> str(tagName),
     "contentHashAlgorithm" -> str("SHA-256"),
     "json" -> arr(jsonInputs.map { in =>

@@ -1,9 +1,9 @@
-; Schema of shared/vectors/vrf_v2.json (conformance vectors for docs/specs/vrf.md).
+; Schema of shared/vectors/vrf_v3.json (conformance vectors for docs/specs/vrf.md).
 ;# import crypto-errors as errors
 
 vrf-vectors = {
   "spec": "docs/specs/vrf.md",
-  "version": 2,
+  "version": 3,
   "suites": [* vrf-suite],
   "rejections": [* vrf-rejection],
   "keyDecoding": [* vrf-key-case],

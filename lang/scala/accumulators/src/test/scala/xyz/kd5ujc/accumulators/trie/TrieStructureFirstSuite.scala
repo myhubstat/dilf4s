@@ -25,7 +25,7 @@ import weaver.scalacheck.Checkers
  * Verification checks what the mode decides (trie.md section 4 step 2) over the whole partial trie before it hashes a
  * node, as Rust does. Nothing here measures time: a hashing that counts the leaves and branches it hashes shows that a
  * refused proof hashes none, and the refusals and roots are those of the walk that checked and hashed each node in turn
- * (copied below as the reference), on generated proofs, broken anywhere, and on trie_v3.json. A count is made and read
+ * (copied below as the reference), on generated proofs, broken anywhere, and on trie_v4.json. A count is made and read
  * in `IO`, each hashing counting into its own counter.
  */
 object TrieStructureFirstSuite extends SimpleIOSuite with Checkers {
@@ -236,8 +236,8 @@ object TrieStructureFirstSuite extends SimpleIOSuite with Checkers {
 
   private def wire(e: TrieError): WireTrieError = WireProjection[TrieError, WireTrieError].wire(e)
 
-  test("trie_v3.json: every proof that decodes has the previous walk's root or refusal, and a refused one hashes nothing") {
-    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "trie_v3.json")), UTF_8)).flatMap { text =>
+  test("trie_v4.json: every proof that decodes has the previous walk's root or refusal, and a refused one hashes nothing") {
+    IO.blocking(new String(Files.readAllBytes(Paths.get("shared", "vectors", "trie_v4.json")), UTF_8)).flatMap { text =>
       val file = ProofFixture.get(CanonicalJson.parse(text).flatMap(VectorFile.codec.decoder.decode(_)))
       val fixtures = file.fixtures.toList.map(f => (f.name, keyMode(f.mode), ProofFixture.get(decoded(f.proof.cbor)), f.root))
       val (undecoded, verified) =

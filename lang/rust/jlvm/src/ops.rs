@@ -25,8 +25,8 @@ use crate::error::{
 use crate::op::Op;
 use crate::ratio::Ratio;
 use crate::values::{
-    self, MAX_NUMBER_BITS, MAX_WEIGHT, bit_length, bounded, compare, count_usize, distinct, integer, kind, num,
-    numeric, text, truthy,
+    self, MAX_NUMBER_BITS, MAX_WEIGHT, bit_length, bounded, comparable, compare, count_usize, distinct, integer, kind,
+    num, numeric, text, truthy, within,
 };
 
 type Result<T> = core::result::Result<T, JlvmError>;
@@ -89,7 +89,7 @@ pub(crate) fn apply(op: Op, args: Vec<Value>) -> Result<Value> {
             })
         }),
         Op::Flatten => unary(op, args, |v| arr(op, v).and_then(|vs| values::array(op, spread_all(vs)))),
-        Op::Slice => slice(op, args),
+        Op::Slice => slice(op, &args),
         Op::Count => unary(op, args, |v| arr(op, v).map(|vs| count_usize(vs.len()))),
         Op::Keys | Op::Values | Op::Entries => listing(op, args),
         Op::Get => get(op, &args),
@@ -259,6 +259,9 @@ fn ordering(op: Op, args: &[Value], holds: fn(Ordering) -> bool, between: bool) 
     match args {
         [a, b] => compare(op, a, b).map(|c| Value::Bool(holds(c))),
         [a, b, c] if between => {
+            // cheap checks first: both pairs' kinds and widths before either comparison
+            comparable(op, a, b)?;
+            comparable(op, b, c)?;
             let x = compare(op, a, b)?;
             let y = compare(op, b, c)?;
             Ok(Value::Bool(holds(x) && holds(y)))
@@ -331,8 +334,19 @@ fn power(op: Op, base: &Ratio, exponent: &Ratio) -> Result<Ratio> {
 
 // ---- text
 
+/// A piece's kind and, when it is a number, its bound: checked for every piece of `cat` or `join` before any is rendered
+/// (cheap checks first, conformance.md section 5), so a later piece's kind or size is refused before an earlier number's
+/// decimal is written.
+fn renderable(op: Op, v: &Value) -> Result<()> {
+    match v {
+        Value::Text(_) | Value::Null | Value::Bool(_) => Ok(()),
+        Value::Int(_) | Value::Rational(_) => within(op, v),
+        other => type_error(op, TypeReason::TextRendering(kind_of(other))),
+    }
+}
+
 /// A piece of `cat` or `join`, with its UTF-8 length: a string (shared, not copied), a number (exact decimal, paid for
-/// by the rendering charge) or a boolean; null is empty.
+/// by the rendering charge) or a boolean; null is empty. Every piece is [`renderable`] first.
 fn piece(op: Op, v: Value) -> Result<(Text, u64)> {
     let rendered = |s: String| {
         let n = n_args(s.len());
@@ -417,9 +431,14 @@ fn cat(op: Op, args: Vec<Value>) -> Result<Value> {
         return values::array(op, spread_all(args));
     }
     if !args.is_empty() && args.iter().all(|v| matches!(v, Value::Bytes(_))) {
-        // the size charge paid for every byte, so the concatenation is bounded by gas; its weight is checked once built,
-        // as the reference's bytesValue does
-        let mut out = Vec::new();
+        // the size charge paid for every byte; the result's weight, its length and one, is checked before the copy, as
+        // the text below and the reference's are, so the copy is bounded by the weight limit, not the gas limit
+        let weight = args.iter().fold(1u64, |n, v| match v {
+            Value::Bytes(b) => n.saturating_add(n_args(b.len())),
+            _ => n,
+        });
+        fits(op, weight)?;
+        let mut out = Vec::with_capacity(usize::try_from(weight.saturating_sub(1)).unwrap_or(0));
         for v in &args {
             if let Value::Bytes(b) = v {
                 out.extend_from_slice(b);
@@ -427,6 +446,7 @@ fn cat(op: Op, args: Vec<Value>) -> Result<Value> {
         }
         return bounded(op, Value::bytes(out));
     }
+    args.iter().try_for_each(|v| renderable(op, v))?;
     let pieces = args.into_iter().map(|v| piece(op, v)).collect::<Result<Vec<_>>>()?;
     let weight = projected(&pieces, 0);
     fits(op, weight)?;
@@ -491,12 +511,14 @@ pub(crate) fn joining(args: Vec<Value>) -> Result<Joining> {
     let Ok([a, sep]) = <[Value; 2]>::try_from(args) else {
         return Err(JlvmError::arity(op, ArgumentCount::Exactly(2), n));
     };
-    let vs = arr(op, a)?;
+    // every kind and bound before the pieces are copied out or any is rendered
+    let vs = arr_ref(op, &a)?;
     let separator = match sep {
         Value::Text(s) => s,
         other => return mismatch(op, &[ValueKind::Text], &other),
     };
-    let pieces = vs.into_iter().map(|v| piece(op, v)).collect::<Result<Vec<_>>>()?;
+    vs.iter().try_for_each(|v| renderable(op, v))?;
+    let pieces = vs.iter().map(|v| piece(op, v.clone())).collect::<Result<Vec<_>>>()?;
     let j = Joining { pieces, separator };
     fits(op, projected(&j.pieces, j.separator_bytes()))?;
     Ok(j)
@@ -585,21 +607,19 @@ fn subset(op: Op, sub: &Value, sup: &Value) -> Result<Value> {
 }
 
 /// `[array, start]` or `[array, start, end]`, with JavaScript bounds.
-fn slice(op: Op, args: Vec<Value>) -> Result<Value> {
+fn slice(op: Op, args: &[Value]) -> Result<Value> {
     let n = args.len();
     if !(2..=3).contains(&n) {
         return Err(JlvmError::arity(op, ArgumentCount::Between(2, 3), n));
     }
-    let mut it = args.into_iter();
-    let a = it.next().unwrap_or(Value::Null);
-    let s = it.next().unwrap_or(Value::Null);
-    let e = it.next();
-    let vs = arr(op, a)?;
-    let from = index(op, &s)?;
-    let to = e.as_ref().map(|e| index(op, e)).transpose()?;
+    let (a, s, e) = (args.first().unwrap_or(&Value::Null), args.get(1).unwrap_or(&Value::Null), args.get(2));
+    // cheap checks first: the array's kind and the indices' kinds before any element is copied, and then only the slice
+    let vs = arr_ref(op, a)?;
+    let from = index(op, s)?;
+    let to = e.map(|e| index(op, e)).transpose()?;
     let i = bound(from, vs.len());
     let j = to.map_or(vs.len(), |t| bound(t, vs.len())).max(i);
-    values::array(op, vs.into_iter().skip(i).take(j.saturating_sub(i)).collect())
+    values::array(op, vs.get(i..j).map(<[Value]>::to_vec).unwrap_or_default())
 }
 
 // ---- objects
@@ -690,13 +710,11 @@ fn unsigned_int(op: Op, b: &[u8]) -> Result<Value> {
 
 /// Big-endian and unsigned: minimal (`0` is empty), or left-padded to a fixed width.
 fn int_to_bytes(op: Op, args: &[Value]) -> Result<Value> {
-    let unsigned = |v: &Value| {
+    fn unsigned(op: Op, v: &Value) -> Result<&BigInt> {
         let i = integer(op, v)?;
-        if i.is_negative() {
-            return Err(JlvmError::domain(op, DomainReason::NegativeInteger));
-        }
-        Ok(if i.is_zero() { Vec::new() } else { i.to_bytes_be().1 })
-    };
+        if i.is_negative() { Err(JlvmError::domain(op, DomainReason::NegativeInteger)) } else { Ok(i) }
+    }
+    let magnitude = |i: &BigInt| if i.is_zero() { Vec::new() } else { i.to_bytes_be().1 };
     let width = |v: &Value| {
         let n = integer(op, v)?;
         n.to_u64()
@@ -704,17 +722,19 @@ fn int_to_bytes(op: Op, args: &[Value]) -> Result<Value> {
             .ok_or_else(|| JlvmError::domain(op, DomainReason::IntegerWidth(MAX_INT_BYTES)))
     };
     match args {
-        [i] => unsigned(i).map(Value::bytes),
+        [i] => unsigned(op, i).map(|i| Value::bytes(magnitude(i))),
         [i, n] => {
-            let raw = unsigned(i)?;
+            // cheap checks first: the integer's kind and sign, the width's kind and range, and the fit (from the bit
+            // length) before the integer is converted
+            let i = unsigned(op, i)?;
             let w = width(n)?;
-            let size = n_args(raw.len());
+            let size = i.bits().div_ceil(8);
             if size > w {
                 return Err(JlvmError::domain(op, DomainReason::IntegerDoesNotFit(w)));
             }
             let pad = usize::try_from(w.saturating_sub(size)).unwrap_or(0);
             let mut out = alloc::vec![0u8; pad];
-            out.extend(raw);
+            out.extend(magnitude(i));
             Ok(Value::bytes(out))
         }
         _ => Err(JlvmError::arity(op, ArgumentCount::Between(1, 2), args.len())),

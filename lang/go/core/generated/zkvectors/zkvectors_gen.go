@@ -276,6 +276,103 @@ func (ZkFailureCodec) Decode(v core.Value) (ZkFailure, error) {
 // IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
 func (c *ZkFailureCodec) IsNil() bool { return c == nil }
 
+// ZkGroth16 is `zk-groth16` (shared/schemas/zk-vectors.cddl).
+//
+// Groth16 verification under a key a caller builds from its points (zk.md section 2): the key is built first, then the
+// proof is verified for the inputs, each a 32-byte word (zk-word). A key point is as a caller may give it, of any
+// width: a consumer passes each point's bytes to its key builder unchanged, and a row whose point is of the wrong width
+// expects that point's Width refusal.
+type ZkGroth16 struct {
+	// Name is the `name` entry.
+	Name string
+
+	// Key is the `key` entry.
+	Key ZkGroth16Key
+
+	// Proof is the `proof` entry.
+	Proof Hex
+
+	// Inputs is the `inputs` entry.
+	Inputs []ZkWord
+
+	// Result is the `result` entry.
+	Result ZkGroth16Result
+}
+
+// EncodeZkGroth16 is the canonical value of x, encoded at at.
+func EncodeZkGroth16(x ZkGroth16, at core.Encoding) (core.Value, error) {
+	inner, err := at.Nested()
+	if err != nil {
+		return core.Value{}, err
+	}
+	f0, err := core.EncodeText(x.Name, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f1, err := EncodeZkGroth16Key(x.Key, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f2, err := EncodeHex(x.Proof, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f3, err := core.VecOf[ZkWord]{Lo: 0, Hi: core.None[int](), Elem: ZkWordCodec{}}.Encode(x.Inputs, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f4, err := EncodeZkGroth16Result(x.Result, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	return inner.Record(core.Req("name", f0), core.Req("key", f1), core.Req("proof", f2), core.Req("inputs", f3), core.Req("result", f4))
+}
+
+// DecodeZkGroth16 is the ZkGroth16 of v.
+func DecodeZkGroth16(v core.Value) (ZkGroth16, error) {
+	f, err := core.RecordFields(v, "name", "key", "proof", "inputs", "result")
+	if err != nil {
+		return ZkGroth16{}, err
+	}
+	f0, err := core.Required(f, "name", core.TextCodec{})
+	if err != nil {
+		return ZkGroth16{}, err
+	}
+	f1, err := core.Required(f, "key", ZkGroth16KeyCodec{})
+	if err != nil {
+		return ZkGroth16{}, err
+	}
+	f2, err := core.Required(f, "proof", HexCodec{})
+	if err != nil {
+		return ZkGroth16{}, err
+	}
+	f3, err := core.Required(f, "inputs", core.VecOf[ZkWord]{Lo: 0, Hi: core.None[int](), Elem: ZkWordCodec{}})
+	if err != nil {
+		return ZkGroth16{}, err
+	}
+	f4, err := core.Required(f, "result", ZkGroth16ResultCodec{})
+	if err != nil {
+		return ZkGroth16{}, err
+	}
+	return ZkGroth16{Name: f0, Key: f1, Proof: f2, Inputs: f3, Result: f4}, nil
+}
+
+// ZkGroth16Codec is ZkGroth16's codec (EncodeZkGroth16, DecodeZkGroth16), as composites and entry points take it.
+type ZkGroth16Codec struct{ core.NoMisuse }
+
+// Encode is EncodeZkGroth16.
+func (ZkGroth16Codec) Encode(x ZkGroth16, at core.Encoding) (core.Value, error) {
+	return EncodeZkGroth16(x, at)
+}
+
+// Decode is DecodeZkGroth16.
+func (ZkGroth16Codec) Decode(v core.Value) (ZkGroth16, error) {
+	return DecodeZkGroth16(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkGroth16Codec) IsNil() bool { return c == nil }
+
 // ZkGroth16Failure is `zk-groth16-failure` (shared/schemas/zk-vectors.cddl).
 //
 // A Groth16 refusal, whole.
@@ -325,6 +422,101 @@ func (ZkGroth16FailureCodec) Decode(v core.Value) (ZkGroth16Failure, error) {
 
 // IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
 func (c *ZkGroth16FailureCodec) IsNil() bool { return c == nil }
+
+// ZkGroth16Key is `zk-groth16-key` (shared/schemas/zk-vectors.cddl).
+//
+// The key's points in the encodings of zk.md section 1 (64 bytes for alpha and each IC point, 128 for beta, gamma and
+// delta), or of another width where the row expects a Width refusal: "ic" holds IC_0, then one point per public input.
+type ZkGroth16Key struct {
+	// Alpha is the `alpha` entry.
+	Alpha Hex
+
+	// Beta is the `beta` entry.
+	Beta Hex
+
+	// Gamma is the `gamma` entry.
+	Gamma Hex
+
+	// Delta is the `delta` entry.
+	Delta Hex
+
+	// Ic is the `ic` entry.
+	Ic []Hex
+}
+
+// EncodeZkGroth16Key is the canonical value of x, encoded at at.
+func EncodeZkGroth16Key(x ZkGroth16Key, at core.Encoding) (core.Value, error) {
+	inner, err := at.Nested()
+	if err != nil {
+		return core.Value{}, err
+	}
+	f0, err := EncodeHex(x.Alpha, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f1, err := EncodeHex(x.Beta, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f2, err := EncodeHex(x.Gamma, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f3, err := EncodeHex(x.Delta, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	f4, err := core.VecOf[Hex]{Lo: 0, Hi: core.None[int](), Elem: HexCodec{}}.Encode(x.Ic, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	return inner.Record(core.Req("alpha", f0), core.Req("beta", f1), core.Req("gamma", f2), core.Req("delta", f3), core.Req("ic", f4))
+}
+
+// DecodeZkGroth16Key is the ZkGroth16Key of v.
+func DecodeZkGroth16Key(v core.Value) (ZkGroth16Key, error) {
+	f, err := core.RecordFields(v, "alpha", "beta", "gamma", "delta", "ic")
+	if err != nil {
+		return ZkGroth16Key{}, err
+	}
+	f0, err := core.Required(f, "alpha", HexCodec{})
+	if err != nil {
+		return ZkGroth16Key{}, err
+	}
+	f1, err := core.Required(f, "beta", HexCodec{})
+	if err != nil {
+		return ZkGroth16Key{}, err
+	}
+	f2, err := core.Required(f, "gamma", HexCodec{})
+	if err != nil {
+		return ZkGroth16Key{}, err
+	}
+	f3, err := core.Required(f, "delta", HexCodec{})
+	if err != nil {
+		return ZkGroth16Key{}, err
+	}
+	f4, err := core.Required(f, "ic", core.VecOf[Hex]{Lo: 0, Hi: core.None[int](), Elem: HexCodec{}})
+	if err != nil {
+		return ZkGroth16Key{}, err
+	}
+	return ZkGroth16Key{Alpha: f0, Beta: f1, Gamma: f2, Delta: f3, Ic: f4}, nil
+}
+
+// ZkGroth16KeyCodec is ZkGroth16Key's codec (EncodeZkGroth16Key, DecodeZkGroth16Key), as composites and entry points take it.
+type ZkGroth16KeyCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkGroth16Key.
+func (ZkGroth16KeyCodec) Encode(x ZkGroth16Key, at core.Encoding) (core.Value, error) {
+	return EncodeZkGroth16Key(x, at)
+}
+
+// Decode is DecodeZkGroth16Key.
+func (ZkGroth16KeyCodec) Decode(v core.Value) (ZkGroth16Key, error) {
+	return DecodeZkGroth16Key(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkGroth16KeyCodec) IsNil() bool { return c == nil }
 
 // ZkGroth16Result is `zk-groth16-result` (shared/schemas/zk-vectors.cddl): a choice of ZkGroth16Failure and ZkGroth16ResultVerified, each held by value (a pointer to one is no alternative).
 //
@@ -814,6 +1006,9 @@ type ZkVectors struct {
 
 	// Sp1Groth16 is the `sp1Groth16` entry.
 	Sp1Groth16 []ZkSp1Groth16
+
+	// Groth16 is the `groth16` entry.
+	Groth16 []ZkGroth16
 }
 
 // EncodeZkVectors is the canonical value of x, encoded at at.
@@ -826,7 +1021,7 @@ func EncodeZkVectors(x ZkVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	f1, err := core.EncodeLiteralInt(2, inner)
+	f1, err := core.EncodeLiteralInt(3, inner)
 	if err != nil {
 		return core.Value{}, err
 	}
@@ -850,19 +1045,23 @@ func EncodeZkVectors(x ZkVectors, at core.Encoding) (core.Value, error) {
 	if err != nil {
 		return core.Value{}, err
 	}
-	return inner.Record(core.Req("spec", f0), core.Req("version", f1), core.Req("source", f2), core.Req("add", f3), core.Req("mul", f4), core.Req("pairing", f5), core.Req("sp1Groth16", f6))
+	f7, err := core.VecOf[ZkGroth16]{Lo: 0, Hi: core.None[int](), Elem: ZkGroth16Codec{}}.Encode(x.Groth16, inner)
+	if err != nil {
+		return core.Value{}, err
+	}
+	return inner.Record(core.Req("spec", f0), core.Req("version", f1), core.Req("source", f2), core.Req("add", f3), core.Req("mul", f4), core.Req("pairing", f5), core.Req("sp1Groth16", f6), core.Req("groth16", f7))
 }
 
 // DecodeZkVectors is the ZkVectors of v.
 func DecodeZkVectors(v core.Value) (ZkVectors, error) {
-	f, err := core.RecordFields(v, "spec", "version", "source", "add", "mul", "pairing", "sp1Groth16")
+	f, err := core.RecordFields(v, "spec", "version", "source", "add", "mul", "pairing", "sp1Groth16", "groth16")
 	if err != nil {
 		return ZkVectors{}, err
 	}
 	if _, err := core.Required(f, "spec", core.LiteralText{Lit: "docs/specs/zk.md"}); err != nil {
 		return ZkVectors{}, err
 	}
-	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 2}); err != nil {
+	if _, err := core.Required(f, "version", core.LiteralInt{Lit: 3}); err != nil {
 		return ZkVectors{}, err
 	}
 	f2, err := core.Required(f, "source", core.TextCodec{})
@@ -885,7 +1084,11 @@ func DecodeZkVectors(v core.Value) (ZkVectors, error) {
 	if err != nil {
 		return ZkVectors{}, err
 	}
-	return ZkVectors{Source: f2, Add: f3, Mul: f4, Pairing: f5, Sp1Groth16: f6}, nil
+	f7, err := core.Required(f, "groth16", core.VecOf[ZkGroth16]{Lo: 0, Hi: core.None[int](), Elem: ZkGroth16Codec{}})
+	if err != nil {
+		return ZkVectors{}, err
+	}
+	return ZkVectors{Source: f2, Add: f3, Mul: f4, Pairing: f5, Sp1Groth16: f6, Groth16: f7}, nil
 }
 
 // ZkVectorsCodec is ZkVectors's codec (EncodeZkVectors, DecodeZkVectors), as composites and entry points take it.
@@ -903,3 +1106,36 @@ func (ZkVectorsCodec) Decode(v core.Value) (ZkVectors, error) {
 
 // IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
 func (c *ZkVectorsCodec) IsNil() bool { return c == nil }
+
+// ZkWord is `zk-word` (shared/schemas/zk-vectors.cddl).
+//
+// A public input as a verifier takes it: a 32-byte big-endian word, its 64 hex digits, whatever its value (one not
+// below r is refused as InputNotInField if verification reaches the inputs' range, zk.md section 2 step 4). Its width
+// is the schema's, so a consumer reads each input as a word, never as a number of another width.
+type ZkWord = string
+
+// EncodeZkWord is the canonical value of x, encoded at at.
+func EncodeZkWord(x ZkWord, at core.Encoding) (core.Value, error) {
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 64, Hi: core.Some(64)}.Encode(x, at)
+}
+
+// DecodeZkWord is the ZkWord of v.
+func DecodeZkWord(v core.Value) (ZkWord, error) {
+	return core.SizedMatching{Pattern: core.PatternHex, Lo: 64, Hi: core.Some(64)}.Decode(v)
+}
+
+// ZkWordCodec is ZkWord's codec (EncodeZkWord, DecodeZkWord), as composites and entry points take it.
+type ZkWordCodec struct{ core.NoMisuse }
+
+// Encode is EncodeZkWord.
+func (ZkWordCodec) Encode(x ZkWord, at core.Encoding) (core.Value, error) {
+	return EncodeZkWord(x, at)
+}
+
+// Decode is DecodeZkWord.
+func (ZkWordCodec) Decode(v core.Value) (ZkWord, error) {
+	return DecodeZkWord(v)
+}
+
+// IsNil reports whether c is nil: a nil one is NotACodec (NilCodec).
+func (c *ZkWordCodec) IsNil() bool { return c == nil }

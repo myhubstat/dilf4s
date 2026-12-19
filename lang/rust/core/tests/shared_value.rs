@@ -48,7 +48,7 @@ fn saturated(w: &BigInt) -> u64 {
 const VECTOR_ROOTS: usize = 99;
 /// How many values those roots hold, each part of each counted. Both counts are exact: a vector change that adds or
 /// drops values updates them.
-const VECTOR_VALUES: usize = 88_521;
+const VECTOR_VALUES: usize = 89_414;
 
 /// Every value in the shared vectors: each file as one JSON value, and every accepted canonical case decoded.
 fn vector_values() -> Vec<(String, Value)> {
@@ -61,7 +61,7 @@ fn vector_values() -> Vec<(String, Value)> {
             out.push((name.clone(), json::parse(&read_vectors(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))));
         }
     }
-    let v: CanonicalVectors = load("canonical_encoding_v3.json");
+    let v: CanonicalVectors = load("canonical_encoding_v4.json");
     for case in &v.json {
         if let CanonicalJsonCase::CanonicalJsonAccepted(c) = case {
             out.push((c.json.clone(), cbor::decode(&bytes(&c.cbor)).unwrap()));

@@ -39,8 +39,8 @@ After changing a schema, regenerate them with
 
 Every vector file in `shared/vectors/` must have a schema here. `VectorSchemasSuite` checks this, and checks that each
 file round-trips through its schema without loss. A vector schema's `"version"` literal is its file's version, the
-number in the file's name (`jlvm_v4.json`, `"version": 3`); each file counts its own versions.
-`docs/guides/vectors-v2.md` and `docs/guides/vectors-v3.md` say what versions 2 and 3 change.
+number in the file's name (`jlvm_v5.json`, `"version": 5`); each file counts its own versions.
+`docs/guides/vectors-v2.md`, `-v3.md`, `-v4.md` and `-v5.md` say what versions 2 to 5 change.
 
 ## The profile
 
