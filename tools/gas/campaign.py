@@ -599,12 +599,28 @@ def planned_jobs(campaign):
         return {p['id']: p for p in plan.matrix(json.load(f))}
 
 
-def read_jobs(root, planned):
-    """A run's job directories: the jobs each recorded by one directory, the directories whose record is refused
-    (name, refusal), and the id of each directory recording a job another directory records too (neither read)."""
+def run_entries(root):
+    """A run directory's entries, by name; one that is no readable directory is refused (`UnreadableRun`, its
+    `OSError` the cause)."""
+    try:
+        with os.scandir(root) as entries:
+            return sorted(os.path.join(root, e.name) for e in entries)
+    except OSError as error:
+        raise UnreadableRun(root) from error
+
+
+def planned_measures(planned):
+    """A plan's measuring jobs, typed: (id, shape, backend), in its order."""
+    return [(i, shapes.parse(p['shape']), plan.Backend(p['backend'])) for i, p in planned.items()
+            if plan.Mode(p['mode']) == plan.Mode.MEASURE]
+
+
+def read_jobs(root, planned, entries=None):
+    """A run's job directories (its `entries`, else `run_entries`): the jobs each recorded by one directory, the
+    directories whose record is refused (name, refusal), and the id of each directory recording a job another
+    directory records too (neither read)."""
     jobs, unread = [], []
-    # the directory is a path, not a pattern: `run[2]` reads its own jobs, never `run2`'s
-    for d in sorted(glob.glob(os.path.join(glob.escape(root), '*'))):
+    for d in run_entries(root) if entries is None else entries:
         if os.path.isdir(d):
             try:
                 jobs.append(job(d, planned))
@@ -617,8 +633,7 @@ def read_jobs(root, planned):
 def excluded_rows(jobs, planned):
     """The cases each measured shape and backend never times (`shapes.EXCLUDED`), with why: of the planned jobs, or,
     without a plan, of the jobs read."""
-    keys = {(shapes.parse(p['shape']), plan.Backend(p['backend'])) for p in planned.values()
-            if p['mode'] == plan.Mode.MEASURE.value} if planned is not None else \
+    keys = {(shape, backend) for _, shape, backend in planned_measures(planned)} if planned is not None else \
         {(j.shape, j.backend) for j in jobs if j.mode == plan.Mode.MEASURE}
     return sorted([shape.render(), backend.value, e.case.name, why.value]
                   for shape, backend in keys for e, why in shape.excluded(backend))
@@ -838,19 +853,19 @@ def artifact_job(name, planned):
     return named[0] if named else None
 
 
-def run_decisions(run, root, planned, admitted):
+def run_decisions(run, root, entries, planned, admitted):
     """A run's decision rows, its gaps against its plan and its excluded cases (every planned measuring job's, read or
-    not). A directory whose record is refused is the gap of the planned job its name names, once, with the refusal."""
+    not), from its directory's `entries`. A directory whose record is refused is the gap of the planned job its name
+    names, once, with the refusal."""
     accepted = (ratios.PROTOCOL,) + tuple(admitted)
-    jobs, unread, duplicated = read_jobs(root, planned)
+    jobs, unread, duplicated = read_jobs(root, planned, entries)
     unreadable = [(artifact_job(d, planned) or d, e) for d, e in unread]
     gaps = [Missing(run, i, None, Gap.UNREADABLE_JOB, e) for i, e in unreadable]
     gaps += [Missing(run, i, None, Gap.DUPLICATE_JOB, None) for i in dict.fromkeys(duplicated)]
     seen = {j.id for j in jobs} | set(duplicated) | {i for i, _ in unreadable}
     gaps += [Missing(run, i, None, Gap.MISSING_JOB, None) for i in planned if i not in seen]
-    excluded = [[run, i, p['backend'], e.case.name, why.value] for i, p in planned.items()
-                if p['mode'] == plan.Mode.MEASURE.value
-                for e, why in shapes.parse(p['shape']).excluded(plan.Backend(p['backend']))]
+    excluded = [[run, i, backend.value, e.case.name, why.value] for i, shape, backend in planned_measures(planned)
+                for e, why in shape.excluded(backend)]
     rows = []
     for j in jobs:
         files = [(os.path.basename(p)[:-len('.tsv')], p) for p in process_files(j)]
@@ -891,9 +906,11 @@ def decisions(runs, excuses=(), admitted=()):
     """Every run's decision rows, gaps, excluded cases and identity conflicts (`--decisions`): `runs` are (directory of
     job directories, campaign.json) pairs. 0 when every gap is excused, else 1; an excuse that covers no gap is refused
     before anything is printed."""
-    # each run is a directory once, however it is spelt, before any job is read; a run's name is its directory's
-    seen = {}
+    # each run is a readable directory, and one directory once however it is spelt, before any job is read; its
+    # entries are read once, here, and its name is its directory's
+    seen, listed = {}, []
     for d, _ in runs:
+        listed.append(run_entries(d))
         try:
             st = os.stat(d)
         except OSError as error:
@@ -906,8 +923,8 @@ def decisions(runs, excuses=(), admitted=()):
         if names.count(n) > 1:
             raise DuplicateRun(n)
     rows, gaps, excluded = [], [], []
-    for run, (root, campaign) in zip(names, runs):
-        r, g, e = run_decisions(run, root, planned_jobs(campaign), admitted)
+    for run, (root, campaign), entries in zip(names, runs, listed):
+        r, g, e = run_decisions(run, root, entries, planned_jobs(campaign), admitted)
         rows, gaps, excluded = rows + r, gaps + g, excluded + e
     for excuse in excuses:
         if not any(excuse.covers(g) for g in gaps):
@@ -1378,18 +1395,20 @@ def selftest():
         # one directory given twice, however spelt, is refused before any job is read; so are two runs of one name
         os.symlink(os.path.join(root, 'run-a'), os.path.join(root, 'run-link'))
         os.makedirs(os.path.join(root, 'other', 'run-a'))
-        for second, expected in ((os.path.join(root, 'run-a') + os.sep, None), (os.path.relpath(runs[0][0]), None),
-                                 (os.path.join(root, 'run-link'), None),
-                                 (os.path.join(root, 'other', 'run-a'), DuplicateRun('run-a')),
-                                 (os.path.join(root, 'missing'), UnreadableRun(os.path.join(root, 'missing')))):
+        # a regular file or a missing directory is no run, refused with its cause
+        for second, expected, cause in (
+                (os.path.join(root, 'run-a') + os.sep, None, type(None)), (os.path.relpath(runs[0][0]), None, type(None)),
+                (os.path.join(root, 'run-link'), None, type(None)),
+                (os.path.join(root, 'other', 'run-a'), DuplicateRun('run-a'), type(None)),
+                (os.path.join(root, 'missing'), UnreadableRun(os.path.join(root, 'missing')), FileNotFoundError),
+                (campaign_path, UnreadableRun(campaign_path), NotADirectoryError)):
             expected = expected or AliasedRun(runs[0][0], second)
             with contextlib.redirect_stdout(io.StringIO()) as printed:
                 try:
                     decisions(runs[:1] + [(second, campaign_path)])
                 except CampaignError as error:
                     assert error == expected and printed.getvalue() == '', (error, expected)
-                    assert isinstance(error.__cause__, FileNotFoundError) == isinstance(expected, UnreadableRun), \
-                        repr(error.__cause__)
+                    assert type(error.__cause__) is cause, repr(error.__cause__)
                 else:
                     raise AssertionError(f'{second}: expected {expected!r}')
         os.remove(os.path.join(root, 'run-link'))

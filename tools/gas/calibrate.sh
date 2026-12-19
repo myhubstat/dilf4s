@@ -24,6 +24,7 @@ rusts=${3:-3}
 rounds=${4:-101}
 filter=${5:-}
 cpu=${CPU:-0}
+((jvms > 0 || rusts > 0)) || { echo "calibrate.sh: no process to run on either backend" >&2; exit 2; }
 reference=(-Xms4g -Xmx4g -XX:+UseSerialGC -XX:+AlwaysPreTouch)
 
 # one mkdir claims the directory: of two runs given one path, only the first goes on
@@ -62,13 +63,18 @@ for ((i = 1; i <= (jvms > rusts ? jvms : rusts); i++)); do
     esac
   done
 done
-# every group's table, its backends joined by name (ratios.py --group: a case both time named alike, the cases only one
-# times exactly those the other excludes, each priced at the higher), then the status: a group ratios.py refuses (its
-# reason on stderr) fails the run
+# every group's table, then the status: a group ratios.py refuses (its reason on stderr) fails the run. With both
+# backends timed, the table joins them by name (ratios.py --group: each case timed by both but a backend that excludes
+# it, named alike, priced at the higher); with one, it is that backend's own
 mapfile -t names < <(printf '%s\n' "${groups[@]%/*}" | uniq)
+if ((jvms == 0)); then only=rust; elif ((rusts == 0)); then only=jvm; else only=; fi
 analysed=0
 for n in "${names[@]}"; do
-  python3 tools/gas/ratios.py --group "$out/$n" > "$out/$n/summary.tsv" || analysed=1
+  if [[ -z $only ]]; then
+    python3 tools/gas/ratios.py --group "$out/$n" > "$out/$n/summary.tsv" || analysed=1
+  else
+    python3 tools/gas/ratios.py "$out/$n/$only" > "$out/$n/summary.tsv" || analysed=1
+  fi
 done
 echo "calibration done: $out (${#names[@]} groups)"
 exit "$analysed"

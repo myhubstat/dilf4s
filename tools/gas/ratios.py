@@ -379,6 +379,27 @@ class OneSided(AnalysisError):
 
 
 @dataclass
+class DuplicateName(AnalysisError):
+    """Two cases of one name in one backend's files, which `joined` keys on: the name, the backend and both indices."""
+    name: str
+    backend: shapes.Backend
+    first: int
+    second: int
+
+
+@dataclass
+class EmptyGroup(AnalysisError):
+    """A partition group's directories (`Coverage.DECLARED`) with no backend's process files in any."""
+    directories: tuple
+
+
+class Coverage(enum.Enum):
+    """Which backends must time each case `joined` reads, but those that exclude it."""
+    OBSERVED = 'observed'  # those with files, when more than one has: a job's directory, or both backends' in one
+    DECLARED = 'declared'  # every backend `dirs` names, files or not: a partition group, all of whose backends ran
+
+
+@dataclass
 class UnreadableGroup(AnalysisError):
     """A `--group` directory whose name is no partition group (`shape.py --partition`'s): the name's first 64
     characters (its `shapes.Malformed` is the cause)."""
@@ -979,21 +1000,23 @@ def analyse(d, admitted=()):
 def group_dirs(d):
     """A partition group's directory (`shape.py --partition`, one directory per backend), its backends' directories, and
     the (name, backend) pairs its shape excludes (`shape.EXCLUDED`)."""
-    name = os.path.basename(os.path.normpath(d))
+    base = os.path.abspath(d)
+    name = os.path.basename(base)
     try:
         shape = shapes.group(name)
     except shapes.Malformed as error:
         raise UnreadableGroup(name[:64]) from error
-    return ({b: os.path.join(d, b.value) for b in shapes.Backend},
+    return ({b: os.path.join(base, b.value) for b in shapes.Backend},
             frozenset((e.case.name, b) for b in shapes.Backend for e, _ in shape.excluded(b)))
 
 
-def joined(dirs, admitted=(), excluded=frozenset()):
+def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     """Every case of each backend's files in its directory (`dirs`, by `shapes.Backend`), joined by name, in the order
     the JVM's files and then Rust's declare them; files of an earlier protocol only when `admitted` names it, their cases
-    flagged. A case two backends time must be named alike (its group and charge, else `MixedBackends`); when both have
-    files, each case must be timed by exactly the backends that do not exclude it (`excluded`, (name, backend) pairs,
-    else `OneSided`)."""
+    flagged. A name is one case in a backend (else `DuplicateName`), and a case two backends time must be named alike
+    (its group and charge, else `MixedBackends`). Each case must be timed by exactly the backends `coverage` requires
+    but those that exclude it (`excluded`, (name, backend) pairs, else `OneSided`); a `Coverage.DECLARED` group with no
+    files is refused (`EmptyGroup`)."""
     results = {}
     anchors, configs, protocols = {}, {}, set()
     for b, d in dirs.items():
@@ -1011,19 +1034,31 @@ def joined(dirs, admitted=(), excluded=frozenset()):
             configs[b] = configurations(paths)
         anchors[b], per_case, protocol = backend(paths)
         protocols.add(protocol)
+        indices = {}
         for idx in sorted(per_case, key=int):
             r = per_case[idx]
-            results.setdefault(r['meta']['name'], {})[b] = dict(r, flags=r['flags'] + ([LEGACY[protocol]] if protocol in LEGACY else []))
+            name = r['meta']['name']
+            if name in indices:
+                raise DuplicateName(name, b, indices[name], int(idx))
+            indices[name] = int(idx)
+            results.setdefault(name, {})[b] = dict(r, flags=r['flags'] + ([LEGACY[protocol]] if protocol in LEGACY else []))
     if len(protocols) > 1:
         raise MixedProtocols(frozenset(protocols))
     for name, e in results.items():
         identities = {(r['meta']['name'], r['meta']['group'], r['meta']['charged']) for r in e.values()}
         if len(identities) != 1:
             raise MixedBackends(name, frozenset(identities))
-    if len(anchors) > 1:
+    match coverage:
+        case Coverage.OBSERVED:
+            timing = frozenset(anchors) if len(anchors) > 1 else None
+        case Coverage.DECLARED:
+            if not results:
+                raise EmptyGroup(tuple(dirs.values()))
+            timing = frozenset(dirs)
+    if timing is not None:
         for name, e in results.items():
-            excluding = frozenset(b for b in anchors if (name, b) in excluded)
-            if frozenset(e) != frozenset(anchors) - excluding:
+            excluding = frozenset(b for b in timing if (name, b) in excluded)
+            if frozenset(e) != timing - excluding:
                 raise OneSided(name, frozenset(e), excluding)
     return anchors, configs, results
 
@@ -1463,32 +1498,46 @@ def selftest():
         dirs, excluded = group_dirs(group)
         assert (dirs, excluded) == ({jvm: f'{group}/jvm', rust: f'{group}/rust'}, frozenset({(one_sided, rust)})), \
             (dirs, excluded)
-        anchors, _, results = joined(dirs, (), excluded)
+        anchors, _, results = joined(dirs, (), excluded, Coverage.DECLARED)
         assert list(anchors) == [jvm, rust] and list(results) == ['a', 'b', one_sided], (anchors, list(results))
         assert [set(e) for e in results.values()] == [{jvm, rust}, {jvm, rust}, {jvm}], results
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            main(joined(dirs, (), excluded))
+            main(joined(dirs, (), excluded, Coverage.DECLARED))
         table = [r.split('\t') for r in printed.getvalue().splitlines()[2:]]
         assert table[0][27:29] == ['worst', 'worst/charged'] and [r[0] for r in table[1:]] == ['a', 'b', one_sided]
         assert [(r[3], r[15], r[27]) for r in table[1:]] == [('12000', '12000', '12000')] * 2 + [('12000', '-', '12000')], \
             table
-        assert group_dirs(f'{group}/') == (dirs, excluded)
+        # a group's directory however spelt, from inside it too
+        here = os.getcwd()
+        os.chdir(group)
+        spelt = [group_dirs(x) for x in ('.', os.getcwd(), f'../{os.path.basename(group)}/')]
+        os.chdir(here)
+        assert group_dirs(f'{group}/') == (dirs, excluded) and spelt == [group_dirs(spelt[0][0][jvm] + '/..')] * 3, spelt
         # undeclared: the other backend's files must time the case too
-        try:
-            joined(dirs)
-        except OneSided as error:
-            assert error == OneSided(one_sided, frozenset({jvm}), frozenset()), repr(error)
-        else:
-            raise AssertionError('expected a one-sided case')
+        for coverage in Coverage:
+            try:
+                joined(dirs, coverage=coverage)
+            except OneSided as error:
+                assert error == OneSided(one_sided, frozenset({jvm}), frozenset()), repr(error)
+            else:
+                raise AssertionError(f'{coverage}: expected a one-sided case')
         # declared and timed by both: the exclusion is exact, so an excluded case timed is refused
         timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b', one_sided])
         try:
-            joined(dirs, (), excluded)
+            joined(dirs, (), excluded, Coverage.DECLARED)
         except OneSided as error:
             assert error == OneSided(one_sided, frozenset({jvm, rust}), frozenset({rust})), repr(error)
         else:
             raise AssertionError('expected an excluded case timed')
         assert list(joined(dirs)[2]) == ['a', 'b', one_sided]
+        # one name twice in a backend's files: never one case
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b', 'a'])
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except DuplicateName as error:
+            assert error == DuplicateName('a', rust, 2, 4), repr(error)
+        else:
+            raise AssertionError('expected a duplicate name')
         # named alike but charged differently: never joined
         timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'], charge=6001)
         try:
@@ -1497,9 +1546,26 @@ def selftest():
             assert error == MixedBackends('a', frozenset({('a', 'g', 6000), ('a', 'g', 6001)})), repr(error)
         else:
             raise AssertionError('expected mixed backends')
-        # one backend alone (a filter's): nothing to compare, its cases all priced
+        # one backend's files alone: a group's backends all ran, so its cases are one-sided unless the other excludes them
+        # (a filter that keeps only the case Rust excludes); a directory of one backend's files is read as it is
         os.remove(f'{group}/rust/rust-1.tsv')
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except OneSided as error:
+            assert error == OneSided('a', frozenset({jvm}), frozenset()), repr(error)
+        else:
+            raise AssertionError('expected a missing backend')
         assert list(joined(dirs, (), excluded)[2]) == ['a', 'b', one_sided]
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, [one_sided])
+        assert list(joined(dirs, (), excluded, Coverage.DECLARED)[2]) == [one_sided]
+        os.remove(f'{group}/jvm/jvm-1.tsv')
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except EmptyGroup as error:
+            assert error == EmptyGroup((f'{group}/jvm', f'{group}/rust')), repr(error)
+        else:
+            raise AssertionError('expected an empty group')
+        assert joined(dirs)[2] == {}
         for name in ('nogroup', 'suite:lookups'):
             try:
                 group_dirs(f'{d}/out/{name}')
@@ -1713,7 +1779,7 @@ if __name__ == '__main__':
         try:
             if grouped:
                 dirs, excluded = group_dirs(args[0])
-                analysed = joined(dirs, admitted, excluded)
+                analysed = joined(dirs, admitted, excluded, Coverage.DECLARED)
             else:
                 analysed = analyse(args[0], admitted)
             main(analysed, args[1] if len(args) > 1 else '')
