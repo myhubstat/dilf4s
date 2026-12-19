@@ -131,6 +131,7 @@ CLEAN_BATCHES = 15  # `B` rows per case (GasRatios.CleanBatches, CLEAN_BATCHES i
 # the process's warm-up (GasRatios.WarmUpWindow, WarmUpFloor and WarmUpCap; WARM_UP_* in gas_ratios.rs): its steps are
 # whole windows, a settled one ran at least the floor's and ended by the cap, a capped one ended at or after it
 WARM_UP_WINDOW, WARM_UP_FLOOR, WARM_UP_CAP = 1024, 16, 120 * 10 ** 9
+WARM_UP_WINDOWS, WARM_UP_PERCENT = 4, 1  # each side of the stability test, and how far its levels may move
 CLEAN_QUORUM = CLEAN_BATCHES // 2 + 1  # matched collection-free clean batches a unit needs in a cluster: a majority
 
 
@@ -185,11 +186,11 @@ class Settling(enum.Enum):
 @dataclass(frozen=True)
 class WarmUp:
     """A `W` row (protocol gross 4): how the warm-up before the process's first case ended, its steps (each a probe and
-    an anchor occurrence), its nanoseconds and the median probe of its last window."""
+    an anchor occurrence), its nanoseconds and the median probe of its last windows, in whole nanoseconds."""
     settling: Settling
     steps: int
     nanos: int
-    level: float
+    level: int
 
 
 class CleanReason(enum.Enum):
@@ -577,6 +578,15 @@ class Raw:
 
 
 @dataclass(frozen=True)
+class Declared:
+    """What a raw file declares, without its rounds (`joined` checks every file's before pricing any): its protocol,
+    its anchor's charge and its cases (`Raw.meta`, in the order its `C` rows declare them)."""
+    protocol: Protocol
+    anchor: int
+    meta: dict
+
+
+@dataclass(frozen=True)
 class Clean:
     """A `B` row: the probe before it, each unit's clean baseline batch, and the collections over the whole row."""
     line: int
@@ -681,12 +691,20 @@ def parse_batch(path, line_number, name, columns, invalid):
 W_FIELDS = 5
 
 
-def warm_up_floor_nanos(steps, level):
-    """The least time a warm-up of `steps` whose last windows reached `level` can have taken: its level is the upper
-    median of its last min(4, windows) window levels, so at least that many less half of them, rounded down, are at or
-    above it, and each such window's level is the upper median of its probes, so 512 of them are at or above it too."""
-    last = min(4, steps // WARM_UP_WINDOW)
-    return (last - last // 2) * (WARM_UP_WINDOW // 2) * level
+def warm_up_floor_nanos(settling, steps, level):
+    """The least time a warm-up of `steps` whose last windows reached `level` (whole nanoseconds) can have taken: its
+    level is the upper median of its last min(4, windows) window levels, so at least that many less half of them,
+    rounded down, are at or above it, and each such window's level is the upper median of its probes, so 512 of them
+    are at or above it too. A settled one's 4 windows before those had a level within 1% of it, at least
+    ceil(100 * level / 101), with as many probes at or above that."""
+    last = min(WARM_UP_WINDOWS, steps // WARM_UP_WINDOW)
+    probes = (last - last // 2) * (WARM_UP_WINDOW // 2)
+    match settling:
+        case Settling.SETTLED:
+            before = -(-100 * level // (100 + WARM_UP_PERCENT))
+            return probes * level + (WARM_UP_WINDOWS - WARM_UP_WINDOWS // 2) * (WARM_UP_WINDOW // 2) * before
+        case Settling.CAPPED:
+            return probes * level
 
 
 def parse_warm_up(path, line_number, f):
@@ -696,13 +714,18 @@ def parse_warm_up(path, line_number, f):
         raise MalformedRow(path, line_number, len(f))
     settling = Settling(f[1])
     steps, nanos = integer(path, line_number, len(f), f[2]), integer(path, line_number, len(f), f[3])
-    level = number(path, line_number, 'warm-up.level', f[4])
-    if not math.isfinite(level) or level <= 0:
+    value = number(path, line_number, 'warm-up.level', f[4])
+    if not math.isfinite(value) or value <= 0:
+        raise InvalidTiming(path, line_number, ('warm-up.level',))
+    # a whole-nanosecond median, printed as a decimal: its text, never its float, says whether it is whole
+    decimal = re.fullmatch(r'([0-9]{1,19})(?:\.([0-9]+))?', f[4])
+    if decimal is None:
         raise InvalidTiming(path, line_number, ('warm-up.level',))
     if steps % WARM_UP_WINDOW:
         raise ImpossibleWarmUp(path, line_number, WarmUpFault.PARTIAL_WINDOW)
-    if not level.is_integer():
+    if (decimal.group(2) or '').strip('0'):
         raise ImpossibleWarmUp(path, line_number, WarmUpFault.FRACTIONAL_LEVEL)
+    level = int(decimal.group(1))
     match settling:
         case Settling.SETTLED if steps < WARM_UP_FLOOR * WARM_UP_WINDOW:
             raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_FLOOR)
@@ -710,7 +733,7 @@ def parse_warm_up(path, line_number, f):
             raise ImpossibleWarmUp(path, line_number, WarmUpFault.AFTER_CAP)
         case Settling.CAPPED if nanos < WARM_UP_CAP:
             raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_CAP)
-    if nanos < warm_up_floor_nanos(steps, level):
+    if nanos < warm_up_floor_nanos(settling, steps, level):
         raise ImpossibleWarmUp(path, line_number, WarmUpFault.TOO_FAST)
     return WarmUp(settling, steps, nanos, level)
 
@@ -1216,7 +1239,8 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     exclude it (`excluded`, (name, backend) pairs, else `OneSided`). In a `Coverage.DECLARED` group, each backend with a
     cases file must time exactly its cases (`CaseList`), each process in its order, as its `C` rows declare them
     (`CaseOrder`), and a group with no files is refused (`EmptyGroup`)."""
-    files = {}  # backend -> [(path, Raw)]
+    # each file's declarations alone, never its rounds: every file is read once here and once more when priced
+    files = {}  # backend -> [(path, Declared)]
     for b, d in dirs.items():
         # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
         for p in process_paths(d, b):
@@ -1225,7 +1249,8 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                 raise EngineMismatch(p, raw.engine)
             if raw.protocol != PROTOCOL and raw.protocol not in admitted:
                 raise Unadmitted(p, raw.protocol)
-            files.setdefault(b, []).append((p, raw))
+            files.setdefault(b, []).append((p, Declared(raw.protocol, raw.anchor, raw.meta)))
+            del raw
     protocols = {raw.protocol for fs in files.values() for _, raw in fs}
     if len(protocols) > 1:
         raise MixedProtocols(frozenset(protocols))
@@ -1233,6 +1258,7 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     def identity(m):
         return m['name'], m['group'], m['charged']
     # a backend's processes declare one anchor and the same cases at the same indices (as `backend` holds them)
+    # indices are the files' own keys, compared as written (`2` is not `02`), ordered by their value
     declared = {}  # backend -> {index: (name, group, charged)}, in index order
     for b, fs in files.items():
         if len({raw.anchor for _, raw in fs}) != 1:
@@ -1243,16 +1269,16 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
             identities = {identity(raw.meta[idx]) for _, raw in fs}
             if len(identities) != 1:
                 raise MixedCases(int(idx), frozenset(identities))
-        declared[b] = {int(idx): identity(fs[0][1].meta[idx]) for idx in sorted(fs[0][1].meta, key=int)}
+        declared[b] = {idx: identity(fs[0][1].meta[idx]) for idx in sorted(fs[0][1].meta, key=int)}
     match coverage:
         case Coverage.OBSERVED:
             # one cases file: the backends with files declare the same cases at the same indices
-            if len({frozenset(str(i) for i in cases) for cases in declared.values()}) > 1:
-                raise CaseSets(frozenset(frozenset(str(i) for i in cases) for cases in declared.values()))
-            for idx in sorted({i for cases in declared.values() for i in cases}):
+            if len({frozenset(cases) for cases in declared.values()}) > 1:
+                raise CaseSets(frozenset(frozenset(cases) for cases in declared.values()))
+            for idx in sorted({i for cases in declared.values() for i in cases}, key=int):
                 identities = {cases[idx] for cases in declared.values()}
                 if len(identities) != 1:
-                    raise MixedCases(idx, frozenset(identities))
+                    raise MixedCases(int(idx), frozenset(identities))
         case Coverage.DECLARED:
             pass
     names = {}  # name -> {backend: identity}, the JVM's cases first
@@ -1261,7 +1287,7 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
         indices = {}
         for idx, ident in cases.items():
             if ident[0] in indices:
-                raise DuplicateName(ident[0], b, indices[ident[0]], idx)
+                raise DuplicateName(ident[0], b, int(indices[ident[0]]), int(idx))
             indices[ident[0]] = idx
             names.setdefault(ident[0], {})[b] = ident
         measured[b] = list(indices)
@@ -1291,7 +1317,7 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                 if set(got) != set(wanted) or len(got) != len(wanted):
                     raise CaseList(d, tuple(n for n in wanted if n not in got), tuple(n for n in got if n not in wanted))
                 for p, raw in files.get(b, []):
-                    timed = [m['name'] for m in raw.meta.values()]
+                    timed = [m['name'] for m in raw.meta.values()]  # in the order its `C` rows declare them
                     if timed != list(wanted):
                         at = next(i for i, (x, y) in enumerate(zip(wanted, timed)) if x != y)
                         raise CaseOrder(d, p, at, wanted[at], timed[at])
@@ -1907,6 +1933,21 @@ def selftest():
             assert error == CaseOrder(f'{group}/rust', f'{group}/rust/rust-1.tsv', 0, 'a', 'b'), repr(error)
         else:
             raise AssertionError('expected the listed order')
+        # an index is compared as its file writes it: `02` is no `2`
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a'])
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a'])
+        with open(f'{group}/rust/rust-1.tsv') as f:
+            padded = re.sub(r'^([CBG])\t2\t', r'\1\t02\t', f.read(), flags=re.M)
+        assert padded.count('\t02\t') == 1 + CLEAN_BATCHES + 20, padded
+        with open(f'{group}/rust/rust-1.tsv', 'w') as f:
+            f.write(padded)
+        assert list(load(f'{group}/rust/rust-1.tsv').meta) == ['02']
+        try:
+            joined(dirs)
+        except CaseSets as error:
+            assert error == CaseSets(frozenset({frozenset({'2'}), frozenset({'02'})})), repr(error)
+        else:
+            raise AssertionError('expected an index written otherwise')
         timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
         listing(jvm, ['a', 'b', one_sided])
         timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'], charge=6001)
@@ -2104,8 +2145,10 @@ def selftest():
         for row, expected in ((w_row, WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9, 180000.0)),
                               ('W\tsettled\t16384\t120000000000\t180000.0\n',
                                WarmUp(Settling.SETTLED, 16384, WARM_UP_CAP, 180000.0)),
-                              # the least time its probes at or above its level allow: 2 windows' 512 each
-                              ('W\tsettled\t1048576\t1024\t1.0\n', WarmUp(Settling.SETTLED, 1048576, 1024, 1.0)),
+                              # the least time its probes allow: 2 of its last windows' 512 at or above its level,
+                              # and 2 of the 4 before's at or above theirs, within 1% of it
+                              ('W\tsettled\t16384\t2048\t1.0\n', WarmUp(Settling.SETTLED, 16384, 2048, 1)),
+                              ('W\tsettled\t16384\t411648\t202.0\n', WarmUp(Settling.SETTLED, 16384, 411648, 202)),
                               ('W\tcapped\t122880\t120000000001\t181000.0\n',
                                WarmUp(Settling.CAPPED, 122880, WARM_UP_CAP + 1, 181000.0)),
                               ('W\tcapped\t1024\t120000000000\t181000.0\n',
@@ -2124,12 +2167,21 @@ def selftest():
                            ('W\tsettled\t1048576\t1\t1.5\n', WarmUpFault.FRACTIONAL_LEVEL),
                            ('W\tsettled\t16384\t21000000000\t180000.5\n', WarmUpFault.FRACTIONAL_LEVEL),
                            ('W\tsettled\t1048576\t1023\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t16384\t2047\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t16384\t411647\t202.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t16384\t21000000000\t1.0000000000000001\n', WarmUpFault.FRACTIONAL_LEVEL),
                            # a cap after one window of 120 s probes: half its probes at or above the level
                            ('W\tcapped\t1024\t120000000000\t234375001.0\n', WarmUpFault.TOO_FAST)):
             refused(body, ImpossibleWarmUp(path, 6, fault), head=no_w + row)
         assert [f.value for f in WarmUpFault] == ['partial-window', 'fractional-level', 'before-floor', 'after-cap',
                                                   'before-cap', 'too-fast']
-        assert [warm_up_floor_nanos(w * WARM_UP_WINDOW, 3.0) for w in (1, 2, 3, 4, 16)] == [1536, 1536, 3072, 3072, 3072]
+        assert [warm_up_floor_nanos(Settling.CAPPED, w * WARM_UP_WINDOW, 3) for w in (1, 2, 3, 4, 16)] == \
+            [1536, 1536, 3072, 3072, 3072]
+        # a settled level's windows before: ceil(100 * level / 101), exactly
+        assert [warm_up_floor_nanos(Settling.SETTLED, 16 * WARM_UP_WINDOW, x) for x in (1, 3, 101, 202, 203)] == \
+            [1024 * (1 + 1), 1024 * (3 + 3), 1024 * (101 + 100), 1024 * (202 + 200), 1024 * (203 + 201)]
+        for row in ('W\tsettled\t16384\t21000000000\t1e5\n', 'W\tsettled\t16384\t21000000000\t.5\n'):
+            refused(body, InvalidTiming(path, 6, ('warm-up.level',)), head=no_w + row)
         refused(body, LateWarmUp(path, 6), head=no_w)
         refused(body.replace('\nG\t', '\n' + w_row + 'G\t', 1), LateWarmUp(path, 6), head=no_w)
         refused(body, Duplicate(path, 7, Declaration.WARM_UP), head=header(1) + w_row)

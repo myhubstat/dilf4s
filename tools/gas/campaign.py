@@ -1145,6 +1145,17 @@ def selftest():
         assert refusal(j, os.path.join(j.path, 'jvm-1.tsv')) is None
         rows = measure_rows([j], {}, {os.path.join(j.path, 'jvm-1.tsv'): ratios.PROTOCOL})
         assert [(r[8], r[16], r[20]) for r in rows] == [('12000', 'inf', 0)], rows
+        # read back by its column names, a converged case's cross-check within 5% is the measurement, beside its zero
+        # flag: the decisions table as `--decisions` writes it
+        anchor, measured, protocol = ratios.process(os.path.join(good.path, 'jvm-1.tsv'))
+        assert list(measured) == ['2'] and measured['2']['cross'] == 0.0, measured
+        measured['2'] = dict(measured['2'], cross=0.012)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            table('decisions', DECISIONS, process_rows('run', good, 'jvm-1', (anchor, measured, protocol)))
+        written = printed.getvalue().split('\n', 1)[1]
+        assert [(r['cross'], r['fails cross'], r['half'], r['converged']) for r in csv.DictReader(io.StringIO(written),
+                                                                                              delimiter='\t')] == \
+            [('0.012', '0', '0.0', 'yes')], written
         # a warm-up that reached its cap is flagged, never refused: its process confirms, priced, and each of its cases
         # fails the warm-up condition, so none converges
         capped = good_text.replace(f'W\tsettled\t{ratios.WARM_UP_ROW[ratios.Settling.SETTLED]}\n',
@@ -1431,13 +1442,6 @@ def selftest():
             'fails clean-above', 'fails clean-unverified', 'fails warm-up'], header
         # every column is its own: read by its name, a cross-check reads back as the measurement, never its condition
         assert len(set(DECISIONS)) == len(DECISIONS), DECISIONS
-        # (a converged row's cross-check, nonzero and within 5%, beside its zero flag)
-        assert header[13:15] == ['half', 'cross'] and rows[0][20] == 'yes', (header, rows[0])
-        within = rows[0][:14] + ['0.012'] + rows[0][15:]
-        read_back = next(csv.DictReader(io.StringIO('\t'.join(header) + '\n' + '\t'.join(within) + '\n'),
-                                        delimiter='\t'))
-        assert (read_back['cross'], read_back['fails cross'], read_back['half'], read_back['fails interval']) == \
-            ('0.012', '0', rows[0][13], '0'), read_back
         # each case identified by its line's adjustment, program, baseline, data and work, so the case run-b edited is
         # another case under the same name
         unedited = hashlib.sha256(b'[0,"p","b","null","evaluate"]').hexdigest()
