@@ -393,6 +393,22 @@ class EmptyGroup(AnalysisError):
     directories: tuple
 
 
+@dataclass
+class CaseList(AnalysisError):
+    """A partition group's backend whose process files time other cases than its cases file lists, or in another
+    order: its directory, the listed cases they lack and the cases they time that it does not list, each in order."""
+    directory: str
+    missing: tuple
+    unexpected: tuple
+
+
+@dataclass
+class UnreadableCaseList(AnalysisError):
+    """A partition group's cases file that cannot be read as text (its `OSError` or `UnicodeDecodeError` is the
+    cause)."""
+    path: str
+
+
 class Coverage(enum.Enum):
     """Which backends must time each case `joined` reads, but those that exclude it."""
     OBSERVED = 'observed'  # those with files, when more than one has: a job's directory, or both backends' in one
@@ -1011,6 +1027,18 @@ def process_paths(d, b):
         raise UnreadableDirectory(d) from error
 
 
+def listed_cases(d):
+    """The case names a partition group's backend directory's cases file lists (`shape.py --partition`: the two units,
+    then its cases), or None when it has none."""
+    path = os.path.join(d, 'cases.tsv')
+    try:
+        return [line.split('\t', 1)[0] for line in shapes.read_lines(path)[2:]]
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as error:
+        raise UnreadableCaseList(path) from error
+
+
 def opened(d):
     """The real path of a directory the system opens as `d` (its `..` taken after its links, never lexically), or a
     refusal (`UnreadableDirectory`, its `OSError` the cause)."""
@@ -1046,9 +1074,10 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
     the JVM's files and then Rust's declare them; files of an earlier protocol only when `admitted` names it, their cases
     flagged. A name is one case in a backend (else `DuplicateName`), and a case two backends time must be named alike
     (its group and charge, else `MixedBackends`). Each case must be timed by exactly the backends `coverage` requires
-    but those that exclude it (`excluded`, (name, backend) pairs, else `OneSided`); a `Coverage.DECLARED` group with no
-    files is refused (`EmptyGroup`)."""
-    results = {}
+    but those that exclude it (`excluded`, (name, backend) pairs, else `OneSided`). In a `Coverage.DECLARED` group, each
+    backend with a cases file must time exactly its cases in its order (`CaseList`), and a group with no files is
+    refused (`EmptyGroup`)."""
+    results, measured = {}, {}
     anchors, configs, protocols = {}, {}, set()
     for b, d in dirs.items():
         # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
@@ -1073,6 +1102,7 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
                 raise DuplicateName(name, b, indices[name], int(idx))
             indices[name] = int(idx)
             results.setdefault(name, {})[b] = dict(r, flags=r['flags'] + ([LEGACY[protocol]] if protocol in LEGACY else []))
+        measured[b] = list(indices)
     if len(protocols) > 1:
         raise MixedProtocols(frozenset(protocols))
     for name, e in results.items():
@@ -1091,6 +1121,15 @@ def joined(dirs, admitted=(), excluded=frozenset(), coverage=Coverage.OBSERVED):
             excluding = frozenset(b for b in timing if (name, b) in excluded)
             if frozenset(e) != timing - excluding:
                 raise OneSided(name, frozenset(e), excluding)
+    match coverage:
+        case Coverage.DECLARED:
+            # each backend times its own cases file's cases, all of them, in its order: no case dropped from both
+            for b, d in dirs.items():
+                wanted, got = listed_cases(d), measured.get(b, [])
+                if wanted is not None and got != wanted:
+                    raise CaseList(d, tuple(n for n in wanted if n not in got), tuple(n for n in got if n not in wanted))
+        case Coverage.OBSERVED:
+            pass
     return anchors, configs, results
 
 
@@ -1529,6 +1568,13 @@ def selftest():
         dirs, excluded = group_dirs(group)
         assert (dirs, excluded) == ({jvm: f'{group}/jvm', rust: f'{group}/rust'}, frozenset({(one_sided, rust)})), \
             (dirs, excluded)
+
+        def listing(b, names):
+            with open(f'{group}/{b.value}/cases.tsv', 'w') as f:
+                f.write(''.join(f'{n}\tunit\n' for n in ('anchor', 'reference')) + ''.join(f'{n}\tg\n' for n in names))
+        listing(jvm, ['a', 'b', one_sided])
+        listing(rust, ['a', 'b'])
+        assert [listed_cases(dirs[b]) for b in (jvm, rust)] == [['a', 'b', one_sided], ['a', 'b']]
         anchors, _, results = joined(dirs, (), excluded, Coverage.DECLARED)
         assert list(anchors) == [jvm, rust] and list(results) == ['a', 'b', one_sided], (anchors, list(results))
         assert [set(e) for e in results.values()] == [{jvm, rust}, {jvm, rust}, {jvm}], results
@@ -1578,6 +1624,34 @@ def selftest():
         else:
             raise AssertionError('expected an excluded case timed')
         assert list(joined(dirs)[2]) == ['a', 'b', one_sided]
+        # a case its cases files list dropped from both backends' files: each backend times its file's cases exactly
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', one_sided])
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a'])
+        assert list(joined(dirs, (), excluded)[2]) == ['a', one_sided]
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except CaseList as error:
+            assert error == CaseList(f'{group}/jvm', ('b',), ()), repr(error)
+        else:
+            raise AssertionError('expected a dropped case')
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['b', 'a', one_sided])
+        timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b'])
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except CaseList as error:
+            assert error == CaseList(f'{group}/jvm', (), ()), repr(error)
+        else:
+            raise AssertionError('expected another order')
+        timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, ['a', 'b', one_sided])
+        with open(f'{group}/rust/cases.tsv', 'wb') as f:
+            f.write(b'\xff\n')
+        try:
+            joined(dirs, (), excluded, Coverage.DECLARED)
+        except UnreadableCaseList as error:
+            assert error == UnreadableCaseList(f'{group}/rust/cases.tsv') and isinstance(error.__cause__, UnicodeDecodeError)
+        else:
+            raise AssertionError('expected an unreadable cases file')
+        listing(rust, ['a', 'b'])
         # one name twice in a backend's files: never one case
         timed(f'{group}/rust/rust-1.tsv', Engine.RUST, ['a', 'b', 'a'])
         try:
@@ -1605,6 +1679,8 @@ def selftest():
             raise AssertionError('expected a missing backend')
         assert list(joined(dirs, (), excluded)[2]) == ['a', 'b', one_sided]
         timed(f'{group}/jvm/jvm-1.tsv', Engine.JVM, [one_sided])
+        listing(jvm, [one_sided])
+        os.remove(f'{group}/rust/cases.tsv')
         assert list(joined(dirs, (), excluded, Coverage.DECLARED)[2]) == [one_sided]
         os.remove(f'{group}/jvm/jvm-1.tsv')
         try:

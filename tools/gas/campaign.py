@@ -611,11 +611,14 @@ def planned_jobs(campaign):
 
 
 def run_entries(root):
-    """A run directory's entries, by name; one that is no readable directory is refused (`UnreadableRun`, its
-    `OSError` the cause)."""
+    """A run directory's entries, by name; one that is no directory the system lets this process list and search (so
+    that each entry can be examined, never skipped as unreadable) is refused (`UnreadableRun`, its `OSError` the
+    cause)."""
     try:
         with os.scandir(root) as entries:
-            return sorted(os.path.join(root, e.name) for e in entries)
+            listed = sorted(os.path.join(root, e.name) for e in entries)
+        os.stat(os.path.join(root, os.curdir))
+        return listed
     except OSError as error:
         raise UnreadableRun(root) from error
 
@@ -664,7 +667,8 @@ def main(root, campaign=None, admitted=()):
     planned = planned_jobs(campaign) if campaign else None
     jobs, refused_records, duplicated = read_jobs(root, planned)
     unread = [[d, repr(e)] for d, e in refused_records] + [[i, 'duplicate job'] for i in duplicated]
-    seen = {j.id for j in jobs}
+    # a planned job some directory records, readable or not, is no missing artifact: its refusal is its one row
+    seen = {j.id for j in jobs} | set(duplicated) | {artifact_job(d, planned or {}) or d for d, _ in refused_records}
     missing = [[i, 'no artifact'] for i in (planned or {}) if i not in seen]
     absent = [[j.id, f'no output for {p}'] for j in jobs if j.mode == plan.Mode.MEASURE and
               j.statuses.get(EXACT, (1, 0))[0] == 0 for p in missing_processes(j)]
@@ -1467,6 +1471,27 @@ def selftest():
                 ['run-e', j1['id'], '-', 'unreadable-job', repr(UnreadableListing('renamed')), 'no'],
                 ['run-e', cap['id'], '-', 'missing-job', '-', 'no']], unlisted
             assert [type(e.__cause__) for _, e in e_unread] == [PermissionError, PermissionError], repr(e_unread)
+            # the summary accounts for them alike: each refused once, never also a missing artifact
+            os.chmod(hidden, 0o311)
+            os.chmod(unsearched, 0o611)
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                main(os.path.join(root, 'run-e'), campaign_path)
+            os.chmod(hidden, 0o755)
+            os.chmod(unsearched, 0o755)
+            summary = printed.getvalue().split('## missing jobs\n', 1)[1].split('\n\n', 1)[0].splitlines()
+            j2_dir = f'gas-{j2["id"]}'
+            assert summary == ['job\tmissing', f'{cap["id"]}\tno artifact',
+                               f'{j2_dir}\t{UnreadableRecord(j2_dir, "job.json")!r}',
+                               f'{j1["id"]}\t{UnreadableListing("renamed")!r}'], summary
+            # a run the system lists but will not search is refused, never read as one without jobs
+            os.chmod(os.path.join(root, 'run-e'), 0o611)
+            try:
+                run_entries(os.path.join(root, 'run-e'))
+            except UnreadableRun as error:
+                unsearchable = error
+            os.chmod(os.path.join(root, 'run-e'), 0o755)
+            assert unsearchable == UnreadableRun(os.path.join(root, 'run-e')) and \
+                isinstance(unsearchable.__cause__, PermissionError), repr(unsearchable)
             assert refused_listing == UnreadableListing('renamed') and \
                 isinstance(refused_listing.__cause__, PermissionError), repr(refused_listing)
         # a job two directories record is duplicated even when one of them cannot be listed: neither is read
