@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# One calibration job: one shape (a token, shape.py: a deduplication input or a suite of named cases), one backend, on
-# one machine, from a bundle (bundle.sh). It records the machine (environment.txt, cpu-model, libc), checks the shape's
-# exact outcomes, and then either measures `processes` processes (measure) or stops there (capacity: whether the JVM
-# evaluates the shape in its heap at all). Each command's exit
+# One calibration job: one shape (a token, shape.py: a deduplication input, a suite of named cases, or `rest`, the
+# export's cases no suite names), one backend, on one machine, from a bundle (bundle.sh). A suite's cases file holds
+# its cases but those shape.py's `EXCLUDED` declares unmeasurable, which no job times. It records the machine
+# (environment.txt, cpu-model, libc), checks the shape's exact outcomes, and then either measures `processes` processes
+# (measure) or stops there (capacity: whether the JVM evaluates the shape in its heap at all). Each command's exit
 # status and wall time go to status.tsv, the pinned CPU's /proc/stat line before and after each process to stat.tsv,
 # and the JVM's collections to *.gc. A process that fails or times out keeps its output as *.incomplete: it is evidence,
 # never a timing. A check that exits nonzero or lacks its exact rows (status.tsv `check-exact` 1) measures nothing, and

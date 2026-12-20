@@ -36,7 +36,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     )
 
   test(
-    "the export holds exactly 621 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
+    "the export holds exactly 637 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
     "the 32-segment path walks 31 levels of its data, against 1"
   ) {
     // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads, 1 + 1024
@@ -72,7 +72,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           }
         }
         expect
-          .same(621, cases.size)
+          .same(637, cases.size)
           .and(expect.same(List(Right(List(Right(deep(1)), Right(deep(31))))), path))
           .and(expect.same((257027L, 262144L), (chains.size, tree.size)))
           .and(
@@ -286,6 +286,58 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("0"))), GasRatios.Heap.parse("0")))
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("65"))), GasRatios.Heap.parse("65")))
       .and(expect.same(Left(GasRatios.Error.HeapArgument(Preview.of("12g"))), GasRatios.Heap.parse("12g")))
+  }
+
+  pureTest("the process's warm-up settles after its floor once its last windows' level holds, and is capped otherwise") {
+    import GasRatios.{settling, level, tenths, Settling, WarmedUp}
+    val Cap = GasRatios.WarmUpCap
+    val steady = Vector.fill(12)(100.0)
+    expect
+      .same(
+        (1024, 16, 4, 1, 120_000_000_000L, "gross 4"),
+        (GasRatios.WarmUpWindow, GasRatios.WarmUpFloor, GasRatios.WarmUpWindows, GasRatios.WarmUpPercent, Cap, GasRatios.Protocol)
+      )
+      .and(expect.same(3.0, level(Vector(4.0, 1.0, 3.0, 2.0))))
+      .and(expect.same(2.0, level(Vector(3.0, 1.0, 2.0))))
+      // before the floor: still warming, however steady, until the cap
+      .and(expect.same(None, settling(Vector.fill(15)(100.0), 0L)))
+      .and(expect.same(Some(Settling.Capped), settling(Vector.fill(15)(100.0), Cap)))
+      .and(expect.same(Some(Settling.Settled), settling(Vector.fill(16)(100.0), 0L)))
+      // the last four windows' level within 1% of the four before's, either way, exactly 1% included
+      .and(expect.same(Some(Settling.Settled), settling(steady ++ Vector.fill(4)(101.0), 0L)))
+      .and(expect.same(Some(Settling.Settled), settling(steady ++ Vector.fill(4)(99.0), 0L)))
+      .and(expect.same(Some(Settling.Settled), settling(Vector.fill(12)(200000.0) ++ Vector.fill(4)(202000.0), 0L)))
+      .and(expect.same(None, settling(Vector.fill(12)(200000.0) ++ Vector.fill(4)(202001.0), 0L)))
+      .and(expect.same(None, settling(Vector.fill(12)(200000.0) ++ Vector.fill(4)(197999.0), 0L)))
+      .and(expect.same(None, settling(steady ++ Vector.fill(4)(101.5), 0L)))
+      .and(expect.same(None, settling(steady ++ Vector.fill(4)(98.5), 0L)))
+      // one slow window of the last four does not move their level; two do
+      .and(expect.same(Some(Settling.Settled), settling(steady ++ Vector(100.0, 130.0, 100.0, 100.0), 0L)))
+      .and(expect.same(None, settling(steady ++ Vector(100.0, 130.0, 130.0, 100.0), 0L)))
+      // a level still moving at the cap is capped; one that first holds in a window ending at the cap is settled, and
+      // in one ending after it capped
+      .and(expect.same(None, settling(steady ++ Vector.fill(4)(98.5), Cap - 1)))
+      .and(expect.same(Some(Settling.Capped), settling(steady ++ Vector.fill(4)(98.5), Cap)))
+      .and(expect.same(Some(Settling.Settled), settling(Vector.fill(16)(100.0), Cap)))
+      .and(expect.same(Some(Settling.Capped), settling(Vector.fill(16)(100.0), Cap + 1)))
+      .and(expect.same(List("settled", "capped"), Settling.values.toList.map(_.label)))
+      .and(expect.same("W\tsettled\t16384\t16123456789\t221612.0", WarmedUp(Settling.Settled, 16384, 16123456789L, 221612.0).row))
+      .and(expect.same("W\tcapped\t122880\t120000000001\t229000.0", WarmedUp(Settling.Capped, 122880, 120000000001L, 229000.0).row))
+      // a raw row's numbers in the root locale: a comma-decimal locale would print the level `221612,0`, which
+      // `ratios.py` refuses; the JVM's default locale is global state no test sets, so the formatter's own is pinned
+      .and(expect.same("221612,0", "%.1f".formatLocal(java.util.Locale.GERMANY, 221612.0)))
+      .and(expect.same(List("221612.0", "1234.6", "0.1", "1000000.0"), List(221612.0, 1234.56, 0.05, 1e6).map(tenths)))
+  }
+
+  pureTest("a warm-up's level is printed only when a W row holds it: positive and at most 2^53") {
+    import GasRatios.{printable, Settling, WarmedUp, WarmUpLevelLimit}
+    val most = WarmedUp(Settling.Capped, 1024L, 120000000000L, 9007199254740992.0)
+    expect
+      .same(9007199254740992.0, WarmUpLevelLimit)
+      .and(expect.same(Right(most), printable(most)))
+      .and(expect.same("W\tcapped\t1024\t120000000000\t9007199254740992.0", most.row))
+      .and(expect.same(Left(GasRatios.Error.WarmUpLevel(9007199254740994.0)), printable(most.copy(level = 9007199254740994.0))))
+      .and(expect.same(Left(GasRatios.Error.WarmUpLevel(0.0)), printable(most.copy(level = 0.0))))
   }
 
   pureTest("a warm-up argument is chosen or mixed, refused with its exact text otherwise") {
@@ -535,7 +587,8 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     case GasRatios.Error.Unevaluated(_, _)    => Some(Reason.Unevaluated)
     case GasRatios.Error.Refused(_, _) | GasRatios.Error.FailedBaseline(_, _) | GasRatios.Error.ChargeRange(_) |
         GasRatios.Error.UnexpectedDedup(_, _, _) | GasRatios.Error.HeapArgument(_) | GasRatios.Error.RoundsArgument(_) |
-        GasRatios.Error.WarmUpArgument(_) | GasRatios.Error.MissingUnits(_) | GasRatios.Error.DuplicateNames(_) =>
+        GasRatios.Error.WarmUpArgument(_) | GasRatios.Error.WarmUpLevel(_) | GasRatios.Error.MissingUnits(_) |
+        GasRatios.Error.DuplicateNames(_) =>
       None
   }
 

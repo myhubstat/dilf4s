@@ -2,7 +2,8 @@
 
 `calibrate.sh` measures the standard corpus on Scala and Rust, a group of cases at a time as the hosted campaign does:
 it exports the cases, `shape.py --partition` writes each suite's cases file and one for `rest` (the cases no suite
-names), and every group runs in its own processes from its own file, so a JVM process holds one group's live set (the
+names), each exactly the file a hosted job of that group times (so no case `EXCLUDED` declares unmeasurable is timed),
+and every group runs in its own processes from its own file, so a JVM process holds one group's live set (the
 largest measured was about 1.6 GiB of the 4 GiB heap's 2.67 GiB old generation, `jlvm.md` section 7). Its output
 directory must not exist, and one run claims it, so no other run's files are priced. A filter (`|`-separated
 substrings, as the Rust harness reads them) keeps only the cases whose names contain one, in each group's file, so both
@@ -85,26 +86,43 @@ values read from the data twice: a text and a byte string of 65,535 bytes, one n
 the numbers' arrays also element by element), then `merkle_verify` and `trie_verify` committing that text (192 times).
 `keyed-maps` times the equality and dedup suites' flat maps of 16,384 short keys, then the four operations on maps of
 8192 keys of 1 to 3 characters, each holding `[[1, 1], [1, 1]]` (`==` and `in` 256 times, `unique` and `intersect` 128).
-`paths`, `lookups`, `map-expressions`, `rounding`, `products`, `trim` and `bindings` time `UncountedCases`: shapes
-whose work grows along a dimension their charge does not count (issues #291 to #295), each after the export's rows it
-is charged beside. `paths` reads one static or computed 241-segment path down a chain of 240 nested arrays or one-key
-maps 1024 times (computed by integer indexes, text indexes or text keys), a computed path whose first key is absent
-(241 and 10,000 segments: the conversion alone), 1024 computed paths into 8 or 1024 chains (cold), and static paths
-whose every segment searches a map of 1024 or 16,384 keys. `lookups` makes 65,536 `get`, `has` and computed `var`
-lookups of keys drawn at random from maps of 2^16 and 2^20 keys, and 65,536 `get`s of one key in the larger. `rounding`
-rounds `±n/5^882` for a 4096-bit `n` four ways; `products` multiplies 1024- to 4095-bit Jacobsthal and Fibonacci
+`paths`, `lookups`, `map-expressions`, `rounding`, `products`, `trim` and `bindings` time `UncountedCases`: shapes whose
+work grows along a dimension their charge does not count (issues #291 to #295), each after the export's rows it is
+charged beside. `paths` reads one static or computed 241-segment path down a chain of 240 nested arrays or one-key maps
+1024 times (computed by integer indexes, text indexes or text keys), a computed path whose first key is absent (241 and
+10,000 segments: the conversion alone), 1024 computed paths into 8 or 1024 chains (cold), and static paths whose every
+segment searches a map of 1024 or 16,384 keys. `lookups` makes 65,536 `get`, `has` and computed `var` lookups of keys
+drawn at random from maps of 2^16 and 2^20 keys (and declares 65,536 `get`s of one key in the larger, which no job
+times). `rounding` rounds `±n/5^k` for a 4096-bit `n` four ways, over `5^441`, `5^882` and `5^1763` (1024-, 2048- and
+4094-bit denominators: quotients of about 3072, 2048 and 2 bits against one numerator, so a formula in the quotient's
+width can be told from one in the denominator's); `products` multiplies 1024- to 4095-bit Jacobsthal and Fibonacci
 integers by the reciprocal of the one below (the binary gcd's and Euclid's worst cases), and a 4095-bit integer by
-`1/5^1763`; `trim` removes runs of spaces, tabs, U+00A0 and U+3000; `map-expressions` evaluates map expressions of 2
-to 1024 short keys and of keys sharing a 250- to 131,000-character prefix, written shuffled or reversed and, as
-controls (both backends sort the fields when they parse a program), in order; `bindings` reads `$x0` 16 times against
-once in a `map` body over 1024 elements under one `let` and under 125, the deepest nesting the depth bound admits. The
-`paths` suite's control `node: a 32-segment path, against 2` reads 31 levels down its data's `deep` (before 2026-12-17
-it read a key the data does not hold, so both its reads ended at the first segment).
+`1/5^1763`; `trim` removes runs of spaces, tabs, U+00A0 and U+3000; `map-expressions` evaluates map expressions of 2 to
+1024 short keys and of keys sharing a 250- to 131,000-character prefix, written shuffled or reversed and, as controls
+(both backends sort the fields when they parse a program), in order; `bindings` reads `$x0` 16 times against once in a
+`map` body over 1024 elements under one `let` and under 125, the deepest nesting the depth bound admits. The `paths`
+suite's control `node: a 32-segment path, against 2` reads 31 levels down its data's `deep` (before 2026-12-17 it read a
+key the data does not hold, so both its reads ended at the first segment).
 `shape.py --verify` checks that every suite's names are in an export, each once, that every line after the anchor and
-the reference is a case, and that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
-holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them). Each suite case names the outcome its check must
-print (`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by design, as a needle's against
-its near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
+the reference is a case, that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
+holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them), and that `REST` lists exactly the export's 288
+cases no suite names, each with its group, work and outcome: an export case in neither is refused (`UnlistedCase`), so
+a new export row is placed in a suite or in `REST` before any campaign runs. Each suite or `rest` case names the
+outcome its check must print (`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by
+design, as a needle's against its near-copies; `job.sh` and `campaign.py --confirm` refuse any other.
+
+Some suite cases cannot be priced by the protocol at all, and `shape.py`'s `EXCLUDED` declares each, by suite, with a
+typed reason (`Unmeasurable`). Each is excluded on both backends, so both harnesses time the same cases. They are the
+four `rounding` rows of `a 2000-bit rational` (`dominant-baseline`: the baseline divides the same rational, so its work
+is 8 to 78 times the case's net and no round is accepted), `let: one binding` of `bindings` and, on Rust, the 65,536
+`get`s of one key in 2^20 keys of `lookups` (both `nonpositive-net`: the case costs no more than its baseline, so no
+round is accepted, and a tie would be a nonpositive cost). The JVM can price that `get`, but it answers no question the
+varying keys do not, so it is excluded there too. A job never times an excluded case: its cases file holds the suite's
+other cases, in order, so `ratios.py` never reads one and no round is dropped to price it. `campaign.py --confirm`
+lists each excluded case as excused with its reason, refuses a process file that holds one (`Unconfirmed.CASES`), and
+under `required` still fails on any other case without an accepted round (`indicative` lists it as excused); the
+summary lists them in its `excluded` table and never
+prices one. `calibrate.sh` times the same files.
 
 A case's seventh field names the work it times (`GasCases.Work`): an evaluation (`evaluate`), or a node's work on an
 input or a result: a program's text parsed and compiled (`parse-program`), its canonical form decoded and compiled
@@ -143,13 +161,36 @@ as a capacity limit, never a timing result.
 
 ## Raw rounds
 
-Both harnesses print protocol `gross 3`. After sizing a case, and before its first round, each times 15 clean
+Both harnesses print protocol `gross 4`. Before the first case, after sizing the anchor and the reference, each process
+warms up and records only how (its `W` row: `settled` or `capped`, its steps, its nanoseconds and the median probe its
+last windows reached). Each step is a probe and an anchor occurrence, its program once and its baseline twice, timed as
+a round times them, and the steps are judged in windows of 1024 by their median probe. The warm-up settles after at
+least 16 windows (16,384 probes), once the median of its last 4 windows' levels is within 1% of the median of the 4
+before. The cap is checked as each window ends, from the first: a warm-up that has not settled in a window ending by
+120 s is recorded as `capped`, so it overruns the cap by less than one window (about 1 s). `ratios.py` reads a `W` row
+only as the harnesses print it: counts that are positive decimal integers without a sign or a leading zero, below 2^63
+(the JVM's `Long`), past which the Rust harness refuses to print one (`MalformedRow` otherwise), and a positive level
+with one decimal, at most 2^53 (`InvalidTiming` otherwise, as for a zero level; above 2^53 a binary64 does not hold
+every whole nanosecond, the two formatters print levels differently, and neither harness prints one). It refuses as one
+no harness can print (`ImpossibleWarmUp`) a row whose steps are not whole windows, whose level's decimal is not 0 (no
+whole nanosecond), that settles before the floor or after the cap, that is capped before its time or after a window that
+had already reached it, or that took less time than its probes at or above its level, with the fewest other windows of
+positive level that the stability checks it failed before need (`warm_up_positive`). That time is a lower bound, exact
+over which windows had a positive level but not over the levels themselves, so a row above it can still be one no
+harness prints (one whose positive windows all share a level that would have settled it earlier, say). A capped process
+is flagged, not
+refused: every one of its cases fails the `warm-up` condition, so none converges, but its rounds stay priced and
+readable. On the local JVM rounding run of
+`gross 3`, which had no warm-up, the probe stepped from 258 to 229 and then to 222 µs over the first four cases (about
+5,500 probes, 15-20 s, when HotSpot compiled it at the speed it keeps), so every round of the first three cases was
+rejected by its probe against the process's later speed; the floor runs three times as many probes before the first
+case. After sizing a case, and before its first round, each times 15 clean
 rows: a probe, then a batch of the anchor's, the case's and the reference's baselines, alone and in turn, at each
 unit's baseline batch size, then the JVM's collections over the whole row (Rust 0). Then each occurrence of the anchor, the case and the reference in a round times its program once and then its
 baseline twice, and prints all three gross batches (nanoseconds per evaluation), each with the work deferred past it
-and the JVM's collections inside it, and then the collections over the whole round. Earlier runs printed `gross 2`,
-without the clean batches, or `gross 1`, without the round's count either: `ratios.py` and `campaign.py` read them
-only under `--gross-2` or `--gross-1`, and flag their rows.
+and the JVM's collections inside it, and then the collections over the whole round. Earlier runs printed `gross 3`,
+without the warm-up, `gross 2`, without the clean batches either, or `gross 1`, without the round's count either:
+`ratios.py` and `campaign.py` read them only under `--gross-3`, `--gross-2` or `--gross-1`, and flag their rows.
 
 The system allocator defers work: glibc keeps freed small blocks in fastbins and consolidates them only when a later
 request needs it, so a case that frees millions of small keys left that work to whichever batch next asked for a large
@@ -176,15 +217,22 @@ outside them, and none of its batches counts) is flagged `clean=unverified`, and
 tolerance (clean batches that carried work of their own) `clean=above`; either leaves the case unconverged. A round
 rejected by its probes is judged against the nearest cluster's level, so it cannot join a minority mode with baselines
 that carry work of their own. Both harnesses run 1024 untimed probes before each case's clean rows, so the probe has
-reached the speed it keeps in the rounds (HotSpot compiles it fully after about 300 calls). Longer batches alone do
-not fix deferred work, they only dilute it.
+reached the speed it keeps in the rounds after the case's sizing (HotSpot first compiles it after about 300 calls; the
+process's warm-up covers the later step). Longer batches alone do not fix deferred work, they only dilute it.
 
 ## Analysis
 
 Keep raw TSV rounds, check logs, GC logs and `summary.tsv`. `ratios.py` reports rejected rounds by reason
 (migration, probe, baseline, collection), confidence intervals, process spread, settle share and insufficient process
-counts. It refuses a file whose cases or rounds differ from those its header declares. A
-one-process exploratory result is not a completed calibration. Nonpositive or nonfinite timings, and a nonpositive
+counts. It refuses a file whose cases or rounds differ from those its header declares. A case is converged when no
+process fails a condition of `ratios.py`'s `conditions`: every process has an accepted round, and its interval and
+its cross-check are within ±5%; its baselines disagree in at most 5% of all its rounds, and a collection runs outside
+the case's program batches in at most 5%, each share counted whatever else rejected those rounds; its clean levels are
+verified and above its rounds' level by at most 5% of the unit's cost; and its warm-up settled. Otherwise it is flagged
+`unconverged`, with the flag of each failed condition that has one (`no-accepted`, `baseline`, `collections`, `clean`,
+`warm-up`). An interval or cross-check beyond ±5% has no flag of its own: a row flagged `unconverged` and nothing
+else failed one, and its interval and cross-check columns show which. A one-process exploratory result is not a
+completed calibration. Nonpositive or nonfinite timings, and a nonpositive
 cost in an accepted round, fail analysis explicitly: preserve the failed run and investigate its baseline and
 measurement conditions before collecting a replacement. Do not drop those rounds to produce a price. Compare sorted,
 reversed and permuted inputs, and separately assess duplicate-heavy inputs before setting prices.
@@ -194,7 +242,13 @@ reversed and permuted inputs, and separately assess duplicate-heavy inputs befor
 `.github/workflows/gas-calibration.yml` runs a campaign when a branch named `calibration/<name>` is pushed, and never
 otherwise. `plan.py` expands that branch's `campaign.json` into independent jobs: `measure` groups (backends × kinds ×
 counts × orders × operations, `jobs` runner VMs each, `processes` processes of `rounds` rounds, JVM `heap` GiB),
-`suites` groups (backends × suites, with the same fields) and `capacity` groups (one JVM check per operation and heap).
+`suites` groups (backends × suites, with the same fields), `rest` groups (each backend's job times `REST`, the 288
+export cases no suite names, with the same fields) and `capacity` groups (one JVM check per operation and heap). A
+`rest` process at 201 rounds took about 15 minutes on the JVM and 10 on Rust locally, so 2 processes a job leave each
+well inside its timeout (`(330 - 40) × 60 / processes` seconds). A plan may set `max-parallel`, a positive count of at
+most 256, which the measuring jobs' strategy applies, so a campaign leaves runner slots to other work; without it every
+job may start at once. `plan.py` refuses a field the plan or a group of its kind does not take (`UnknownField`), so a
+misspelt optional field is never read as absent.
 A measuring group's `pricing` is `required` (the default: confirmation needs a price for every case in every planned
 process) or `indicative`, for runs outside the reference configuration such as the JVM's layout cases at 12 GiB: there
 a case with no accepted round in a process is listed in `confirm.tsv` as excused, and the job still confirms; a missing
@@ -202,10 +256,15 @@ or refused process file never is. One job builds the bundle (`bundle.sh`: classp
 commit), so every job times the same binaries; each measuring job runs `job.sh` and uploads its directory (a measuring
 job fails when its check, every process, its analysis or `campaign.py --confirm` fails; a capacity job's failed check
 is its result); the summary job runs `campaign.py` over all of them and the plan, so a job without an artifact is
-listed as missing rather than left out. `campaign.py` prices a process only when its job vouches for it: a planned
+listed as missing rather than left out. Each job's uploaded directory also holds `runner` (its runner's name),
+`run.tsv` (its run's id and attempt and the commit pushed) and `plan.json` (the `campaign.json` it ran under), written
+whether or not `job.sh` succeeded. `campaign.py` prices a process only when its job vouches for it: a planned
 process that exited 0 after an exact check, with the job's backend, rounds, case and checked charges, the full JVM
-configuration for its heap, and protocol `gross 3` (`--gross-2` and `--gross-1` admit files of the earlier
-protocols, flagged).
+configuration for its heap, and protocol `gross 4` (`--gross-3`, `--gross-2` and `--gross-1` admit files of the
+earlier protocols, flagged). A job's cases are always today's plan's for its shape: an earlier run of a shape whose
+cases have changed since (such as `rounding`, `bindings` and `lookups` before their exclusions) is not confirmed
+(`Unconfirmed.CASES`), and is read by the revision that planned it. Every table and line `campaign.py` writes renders each value by its value (an enum's,
+a typed error's fields), with tabs, line breaks and backslashes escaped and a double quote quoted.
 
 Hosted runners are shared virtual machines of varying CPU models, not a quiet machine. Their results hold only as
 ratios to the anchor measured in the same process, interleaved round by round, over many independent jobs.

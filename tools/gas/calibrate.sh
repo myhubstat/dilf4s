@@ -2,8 +2,9 @@
 # The gas calibration as the schedule's prices are derived (docs/specs/jlvm.md section 7): every case of GasCases,
 # timed by both node harnesses in separate processes, one at a time, each pinned to one CPU. As the hosted campaign
 # does (tools/gas/job.sh), a process times one group of cases from its own cases file, so it holds that group's live
-# set alone: each `shape.py` suite, then `rest`, the export's cases no suite names (`shape.py --partition`). A case two
-# suites name is timed with each. Process i of every group runs before process i + 1 of any. The JVM runs in the
+# set alone: each `shape.py` suite, then `rest`, the export's cases no suite names (`shape.py --partition`; an export
+# case neither lists is refused, `UnlistedCase`). A case two suites name is timed with each; a case `EXCLUDED` declares
+# unmeasurable, with none. Process i of every group runs before process i + 1 of any. The JVM runs in the
 # reference configuration (GasRatios.Reference), which GasRatios checks before it measures.
 #
 # usage: tools/gas/calibrate.sh <out dir> [jvm processes (10)] [rust processes (3)] [rounds (101)] [substrings]

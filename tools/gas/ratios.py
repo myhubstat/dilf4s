@@ -4,19 +4,28 @@
 Reads the raw rounds that GasRatios (JVM) and gas_ratios (Rust) print, one file per process, named
 `<backend>-<n>.tsv` (backend `jvm` or `rust`), and prints one row per case.
 
-Raw format (protocol `gross 3`): the header declares the cases and rounds, `U` rows give the anchor's and the
-reference's batch sizes, `C` rows a case's, then `B` rows its clean baselines, and each `G` row one round: its two
-probes, then the occurrences anchor1, anchor2, case1, case2 and reference in that order, then the collections over the
-whole round. An occurrence is three gross batches, its program and then its baseline twice, each as nanoseconds per
+Raw format (protocol `gross 4`): the header declares the cases and rounds, `U` rows give the anchor's and the
+reference's batch sizes, one `W` row the process's warm-up before its first case (how it ended, `settled` or `capped`,
+its steps, its nanoseconds and the median probe of its last windows), `C` rows a case's, then `B` rows its clean
+baselines, and each `G` row one round: its two probes, then the occurrences anchor1, anchor2, case1, case2 and
+reference in that order, then the collections over the whole round. An occurrence is three gross batches, its program and then its baseline twice, each as nanoseconds per
 evaluation, the settle after it (nanoseconds in all: the allocator's deferred work, which the Rust harness forces and
 times after every batch; the JVM has none and prints 0) and the collections that ran inside it (the JVM's; Rust 0).
 A case's `CLEAN_BATCHES` `B` rows follow its sizing and a probe warm-up, and precede its first round: each is a
 probe, then the anchor's, the case's and the reference's baseline timed once, alone, at that unit's baseline batch
 size, as gross batches, then the collections over the whole row (the JVM's, read before its probe and after its last
 batch; Rust 0). Every declared
-case must have exactly its declared rounds and its clean batches, each numbered in order. Protocol `gross 2` has no
-`B` rows, and `gross 1` neither the round's collection count; both are read only when admitted (`--gross-1`,
-`--gross-2`), and their rows are flagged.
+case must have exactly its declared rounds and its clean batches, each numbered in order. Protocol `gross 3` has no
+`W` row, `gross 2` no `B` rows either, and `gross 1` neither the round's collection count; each is read only when
+admitted (`--gross-1`, `--gross-2`, `--gross-3`), and its rows are flagged. A `W` row is refused as one no harness can
+print (`ImpossibleWarmUp`) for steps that are not whole windows, a level that is no whole nanosecond, a settling before
+the floor or after the cap, a cap before its time or after a window that had already reached it, or less time than its
+probes at or above its level took, with the fewest other windows of positive level its failed stability checks need.
+That time is a lower bound, exact over which windows had a positive level but not over the levels themselves, so a row
+above it can still be one no harness prints. A row whose counts or level are not spelt as the harnesses print them,
+whose counts pass a Long (2^63 - 1), or whose level is above 2^53, is refused too (`MalformedRow`, `InvalidTiming`). A process whose
+warm-up was capped (its probe still moving at the cap) has every case fail `Condition.WARM_UP`: flagged `warm-up` and
+unconverged, never refused.
 
 - an occurrence's cost per evaluation is program + settle / n less the mean of its baselines, each + settle / n_base:
   deferred work is charged to the batch that left it, never to the next one;
@@ -61,15 +70,20 @@ case must have exactly its declared rounds and its clean batches, each numbered 
   JVM file must name alike, and which the table names; every file must name the same protocol;
 - the cross-check: median(case/reference) x median(reference/anchor) against median(case/anchor).
 
-A case is converged when its interval half-width is at most 5% (the widest over processes) and the cross-check agrees
-within 5%; processes that disagree by more than 5% are flagged `spread`, and priced from the highest. A case with no
+A case is converged when no process fails a condition of convergence (`conditions`, `Condition`): an accepted round,
+its interval half-width at most 5% (the widest over its clusters) and its cross-check within 5%, baseline
+disagreements and collections outside the case's program batches each in at most 5% of all its rounds (whatever else
+rejected them), clean levels verified and above its rounds' by at most 5% of the unit's cost, and a warm-up that
+settled; a case no process prices is unconverged too. Processes that
+disagree by more than 5% are flagged `spread`, and priced from the highest. A case with no
 accepted round in a process is flagged `no-accepted` there; a case no backend prices is `unpriced`, never compared
 with its charge. Both backends must name each case alike. Gas is ratio x the anchor's own charge; the schedule's
 charge is beside it.
 
-usage: ratios.py [--gross-1] [--gross-2] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
+usage: ratios.py [--gross-1] [--gross-2] [--gross-3] <dir with jvm-*.tsv and rust-*.tsv> [regex] | ratios.py --selftest
 """
 import enum
+import functools
 import glob
 import itertools
 import math
@@ -81,32 +95,49 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 class Protocol(enum.Enum):
-    """The raw format: gross 2 lacks the clean baselines, so a unit's baseline level is learned from the rounds it
-    judges, and gross 1 also lacks the round's own collection count, so collections between batches are unknown."""
+    """The raw format: gross 3 lacks the process's warm-up, so its first cases may be timed while the probe still
+    moves; gross 2 also lacks the clean baselines, so a unit's baseline level is learned from the rounds it judges, and
+    gross 1 also lacks the round's own collection count, so collections between batches are unknown."""
     GROSS_1 = 'gross 1'
     GROSS_2 = 'gross 2'
     GROSS_3 = 'gross 3'
+    GROSS_4 = 'gross 4'
 
     @property
     def counts_rounds(self):
         """Whether a `G` row ends with the collections over its whole round."""
-        return self in (Protocol.GROSS_2, Protocol.GROSS_3)
+        return self in (Protocol.GROSS_2, Protocol.GROSS_3, Protocol.GROSS_4)
 
     @property
     def clean_baselines(self):
         """Whether each case's `B` rows record its units' clean baselines before its first round."""
-        return self == Protocol.GROSS_3
+        return self in (Protocol.GROSS_3, Protocol.GROSS_4)
+
+    @property
+    def warms_up(self):
+        """Whether the process records its warm-up (`W`) before its first case."""
+        return self == Protocol.GROSS_4
 
 
-PROTOCOL = Protocol.GROSS_3
+PROTOCOL = Protocol.GROSS_4
 MIN_ROUNDS = 15
 MIGRATION = 0.10
 BASELINE = 0.05
 SHARE = 0.05
+CONVERGED = 0.05  # the widest interval half-width and cross-check of a converged case
 OCCURRENCES = ('anchor1', 'anchor2', 'case1', 'case2', 'reference')
 BATCHES = ('program', 'baseline1', 'baseline2')
 G_FIELDS = {p: 4 + 2 + len(OCCURRENCES) * len(BATCHES) * 3 + (1 if p.counts_rounds else 0) for p in Protocol}
 CLEAN_BATCHES = 15  # `B` rows per case (GasRatios.CleanBatches, CLEAN_BATCHES in gas_ratios.rs)
+# the process's warm-up (GasRatios.WarmUpWindow, WarmUpFloor and WarmUpCap; WARM_UP_* in gas_ratios.rs): its steps are
+# whole windows, a settled one ran at least the floor's and ended by the cap, a capped one ended at or after it
+WARM_UP_WINDOW, WARM_UP_FLOOR, WARM_UP_CAP = 1024, 16, 120 * 10 ** 9
+# the highest level a W row can hold: a binary64 holds every whole nanosecond up to it and not every one above it, where
+# the harnesses' formatters no longer print a level alike (the JVM's prints the fewest digits that identify it)
+WARM_UP_LEVEL_LIMIT = 2 ** 53
+# the highest count a W row can hold, its steps and its nanoseconds: the JVM's Long, past which the Rust harness refuses
+WARM_UP_COUNT_LIMIT = 2 ** 63 - 1
+WARM_UP_WINDOWS, WARM_UP_PERCENT = 4, 1  # each side of the stability test, and how far its levels may move
 CLEAN_QUORUM = CLEAN_BATCHES // 2 + 1  # matched collection-free clean batches a unit needs in a cluster: a majority
 
 
@@ -142,17 +173,76 @@ class Flag(enum.Enum):
     COLLECTIONS = 'collections'
     NO_ACCEPTED = 'no-accepted'
     CLEAN = 'clean'  # a cluster whose clean baselines are above its rounds' usual ones, or too few to verify it
+    WARM_UP = 'warm-up'  # a process whose warm-up reached its cap before the probe settled (`Settling.CAPPED`)
     GROSS_1 = 'gross-1'  # an earlier protocol, read only when admitted
     GROSS_2 = 'gross-2'
+    GROSS_3 = 'gross-3'
 
 
-LEGACY = {Protocol.GROSS_1: Flag.GROSS_1, Protocol.GROSS_2: Flag.GROSS_2}  # the earlier protocols and their flags
+# the earlier protocols and their flags
+LEGACY = {Protocol.GROSS_1: Flag.GROSS_1, Protocol.GROSS_2: Flag.GROSS_2, Protocol.GROSS_3: Flag.GROSS_3}
+
+
+class Settling(enum.Enum):
+    """How a process's warm-up ended (its `W` row): the probe's level settled after the floor, or the cap came first."""
+    SETTLED = 'settled'
+    CAPPED = 'capped'
+
+
+@dataclass(frozen=True)
+class WarmUp:
+    """A `W` row (protocol gross 4): how the warm-up before the process's first case ended, its steps (each a probe and
+    an anchor occurrence), its nanoseconds and the median probe of its last windows, in whole nanoseconds."""
+    settling: Settling
+    steps: int
+    nanos: int
+    level: int
 
 
 class CleanReason(enum.Enum):
     """Why a case is flagged `clean`."""
     ABOVE = 'above'  # a cluster's clean baseline above the lowest usual lower baseline of the unit's occurrences there
     UNVERIFIED = 'unverified'  # a cluster with rounds but fewer than CLEAN_QUORUM matched collection-free clean batches
+
+
+class Condition(enum.Enum):
+    """A condition of convergence one process's reading of a case fails (`conditions`), in the order it is checked: the
+    spec's interval and cross-check within 5% (`CONVERGED`), and the tool's accepted rounds, baseline and collection
+    shares within 5% (`SHARE`), verified clean levels and a settled warm-up."""
+    NO_ACCEPTED = 'no-accepted'  # no accepted round: no interval or cross-check to judge
+    INTERVAL = 'interval'  # a cluster's interval half-width above CONVERGED, or a cluster too small for one
+    CROSS = 'cross'  # a cluster's cross-check above CONVERGED
+    BASELINE = 'baseline'  # baselines that disagree, or both above the clean level, in more than SHARE of its rounds
+    COLLECTIONS = 'collections'  # a collection outside the case's program batches in more than SHARE of its rounds
+    CLEAN_ABOVE = 'clean-above'  # a clean baseline above its rounds' usual level (`CleanReason.ABOVE`)
+    CLEAN_UNVERIFIED = 'clean-unverified'  # too few clean batches to verify a cluster (`CleanReason.UNVERIFIED`)
+    WARM_UP = 'warm-up'  # the process's warm-up reached its cap before the probe settled (`Settling.CAPPED`)
+
+
+def conditions(result):
+    """The conditions of convergence that one process's result for a case (`process`) fails, in `Condition`'s order:
+    none when that process converged on it. A case converges over processes (`backend`, `Flag.UNCONVERGED`) when no
+    process fails one."""
+    out = []
+    if result['ratio'] is None:
+        out.append(Condition.NO_ACCEPTED)
+    else:
+        if result['half'] > CONVERGED:
+            out.append(Condition.INTERVAL)
+        if result['cross'] > CONVERGED:
+            out.append(Condition.CROSS)
+    if result['baseline_share'] > SHARE:
+        out.append(Condition.BASELINE)
+    if result['collection_share'] > SHARE:
+        out.append(Condition.COLLECTIONS)
+    if CleanReason.ABOVE in result['clean']:
+        out.append(Condition.CLEAN_ABOVE)
+    if CleanReason.UNVERIFIED in result['clean']:
+        out.append(Condition.CLEAN_UNVERIFIED)
+    # a process's own warm-up: an earlier protocol's has none to judge (its files are flagged with their protocol)
+    if result['warm_up'] is not None and result['warm_up'].settling == Settling.CAPPED:
+        out.append(Condition.WARM_UP)
+    return out
 
 
 def flag_label(flag, result):
@@ -182,6 +272,7 @@ class Declaration(enum.Enum):
     PROTOCOL = 'protocol'
     BACKEND = 'backend'
     ANCHOR = 'anchor'
+    WARM_UP = 'warm-up'
 
 
 class AnalysisError(Exception):
@@ -229,6 +320,37 @@ class MissingUnit(AnalysisError):
 
 
 @dataclass
+class MissingWarmUp(AnalysisError):
+    """A gross 4 file without its `W` row."""
+    path: str
+
+
+class WarmUpFault(enum.Enum):
+    """Why a `W` row records a warm-up the harnesses cannot have run, in the order it is checked."""
+    PARTIAL_WINDOW = 'partial-window'  # steps that are not a positive count of whole windows
+    FRACTIONAL_LEVEL = 'fractional-level'  # a level that is no whole nanosecond: a median of whole-nanosecond probes is
+    BEFORE_FLOOR = 'before-floor'  # settled in fewer than WARM_UP_FLOOR windows
+    AFTER_CAP = 'after-cap'  # settled in a window that ended after WARM_UP_CAP
+    BEFORE_CAP = 'before-cap'  # capped before WARM_UP_CAP
+    TOO_FAST = 'too-fast'  # less time than its probes at or above its level and its failed checks took
+    LATE_CAP = 'late-cap'  # capped after a window whose probes alone had reached WARM_UP_CAP, when it would have stopped
+
+
+@dataclass
+class ImpossibleWarmUp(AnalysisError):
+    path: str
+    line: int
+    fault: WarmUpFault
+
+
+@dataclass
+class LateWarmUp(AnalysisError):
+    """A `W` row after a case's row, or before a unit's: the warm-up runs on the sized anchor, before the first case."""
+    path: str
+    line: int
+
+
+@dataclass
 class UnknownCase(AnalysisError):
     path: str
     line: int
@@ -256,7 +378,7 @@ class RoundCoverage(AnalysisError):
 
 @dataclass
 class CleanCoverage(AnalysisError):
-    """A case's `B` rows (protocol gross 3) are not exactly clean batches 0 .. CLEAN_BATCHES - 1 in order, all before its
+    """A case's `B` rows (protocol gross 3 on) are not exactly clean batches 0 .. CLEAN_BATCHES - 1 in order, all before its
     first round: `unexpected` is the first batch id out of place (its first 32 characters), or None when batches are
     missing at the end."""
     path: str
@@ -374,7 +496,8 @@ class Raw:
     sizes: dict  # Unit -> (n, n_base)
     meta: dict = field(default_factory=dict)  # case index -> dict(name, group, charged, n, n_base)
     rounds: dict = field(default_factory=lambda: defaultdict(list))  # case index -> [Round]
-    clean: dict = field(default_factory=lambda: defaultdict(list))  # case index -> [Clean] (gross 3)
+    clean: dict = field(default_factory=lambda: defaultdict(list))  # case index -> [Clean] (gross 3 on)
+    warm_up: object = None  # the process's WarmUp (gross 4), or None for an earlier protocol
 
 
 @dataclass(frozen=True)
@@ -479,6 +602,146 @@ def parse_batch(path, line_number, name, columns, invalid):
     return Batch(per_eval, settle, collections)
 
 
+W_FIELDS = 5
+
+
+# a warm-up's windows as the cover below follows them: the last 8 (a stability check's: the 4 before, then the last
+# 4), each a bit, 1 when its level is positive, the latest lowest
+WARM_UP_BITS = (1 << 2 * WARM_UP_WINDOWS) - 1
+WARM_UP_HALF = (1 << WARM_UP_WINDOWS) - 1
+WARM_UP_HEAVY = WARM_UP_WINDOWS - WARM_UP_WINDOWS // 2  # of four window levels, at or above their upper median
+
+
+def warm_up_next(states, checked):
+    """Each state of a warm-up's last 8 windows after one more window, with the fewest positive windows that reach it,
+    from the states before and their fewest. When `checked`, the stability check at the new window's end failed: two
+    equal levels pass it (both 0 included), so one of its two levels is positive, and with it two of the four window
+    levels that level is the upper median of."""
+    out = {}
+    for state, count in states.items():
+        for last in (0, 1):
+            s = (state << 1 | last) & WARM_UP_BITS
+            if not checked or (s & WARM_UP_HALF).bit_count() >= WARM_UP_HEAVY or \
+                    (s >> WARM_UP_WINDOWS).bit_count() >= WARM_UP_HEAVY:
+                out[s] = min(out.get(s, count + last), count + last)
+    return out
+
+
+@functools.cache
+def warm_up_prefixes():
+    """The states (`warm_up_next`) after each count of windows whose every check from the floor on failed, until they
+    repeat: (the states by count, the count `i` at which they first repeat those `period` windows before, the fewest
+    positive windows a period adds). The states after a window are a function of those before, and every count from
+    the floor on is checked alike, so from `i` on each count's states are those a period before, `step` more each."""
+    states = [{0: 0}]
+    while True:
+        states.append(warm_up_next(states[-1], len(states) >= WARM_UP_FLOOR))
+        i = len(states) - 1
+        low = min(states[i].values())
+        for period in range(1, i - WARM_UP_FLOOR + 1):
+            earlier = states[i - period]
+            base = min(earlier.values())
+            if {k: v - low for k, v in states[i].items()} == {k: v - base for k, v in earlier.items()}:
+                return states, i, period, low - base
+
+
+def warm_up_positive(settling, windows):
+    """The fewest of a warm-up's `windows` windows whose level is positive, by whether its last window's is (1) or not
+    (0): every stability check from the floor on, before its last window, failed (or it would have settled there;
+    `warm_up_next`); a settled one's last 4 windows and the 4 before have a positive level, two of each four; a capped
+    one's last min(4, windows) have its level, half of them rounded up. Exact over which windows are positive, whatever
+    their levels (`warm_up_prefixes`)."""
+    states, i, period, step = warm_up_prefixes()
+    before = windows - 1  # its last window's check ended it: none of the others did
+    repeats = max(0, -(-(before - i) // period))
+    last = min(WARM_UP_WINDOWS, windows)
+
+    def ended(state):
+        match settling:
+            case Settling.SETTLED:
+                return (state & WARM_UP_HALF).bit_count() >= WARM_UP_HEAVY and \
+                    (state >> WARM_UP_WINDOWS).bit_count() >= WARM_UP_HEAVY
+            case Settling.CAPPED:
+                return (state & ((1 << last) - 1)).bit_count() >= last - last // 2
+    fewest = {}
+    for state, count in warm_up_next(states[before - repeats * period], False).items():
+        if ended(state):
+            fewest[state & 1] = min(fewest.get(state & 1, count), count)
+    return {bit: count + repeats * step for bit, count in sorted(fewest.items())}
+
+
+def warm_up_candidates(settling, steps, level):
+    """Lower bounds on the nanoseconds a warm-up of `steps` whose last windows reached `level` took, in all and before
+    its last window, for each of the two ways its last window can be (`warm_up_positive`): [(in all, before its last)].
+    They count only which windows had a positive level, not the levels themselves, so a warm-up may need more. Its
+    level is the upper median of its last min(4, windows) window levels, so at least that many less half of them,
+    rounded down, are at or above it, and each such window's level is the upper median of its probes, so 512 of them
+    are at or above it too. A settled one's 4 windows before those had a level within 1% of it, at least
+    ceil(100 * level / 101), with as many probes at or above that. Every other window of positive level took 512
+    probes of at least 1 ns. A positive last window is one at the level (the fewest nanoseconds before it)."""
+    windows = steps // WARM_UP_WINDOW
+    last = min(WARM_UP_WINDOWS, windows)
+    at = last - last // 2  # of its last windows, at or above its level
+    probes = WARM_UP_WINDOW // 2
+    match settling:
+        case Settling.SETTLED:
+            below = -(-100 * level // (100 + WARM_UP_PERCENT))
+            high = at * probes * level + WARM_UP_HEAVY * probes * below
+            highs = at + WARM_UP_HEAVY
+        case Settling.CAPPED:
+            high, highs = at * probes * level, at
+    return [(high + (count - highs) * probes, high + (count - highs) * probes - bit * probes * level)
+            for bit, count in warm_up_positive(settling, windows).items()]
+
+
+def warm_up_floor_nanos(settling, steps, level):
+    """A lower bound on the time a warm-up of `steps` whose last windows reached `level` (whole nanoseconds) took, by
+    which of its windows had a positive level (`warm_up_candidates`)."""
+    return min(total for total, _ in warm_up_candidates(settling, steps, level))
+
+
+def warm_up_capped_before(steps, level, nanos):
+    """A lower bound on the time a capped warm-up's windows before its last took, over the ways its windows can be
+    whose bound in all is no more than its `nanos` (`warm_up_candidates`); None when none is. The harness checks the
+    cap at each window's end, so a printed row's is below WARM_UP_CAP."""
+    before = [b for total, b in warm_up_candidates(Settling.CAPPED, steps, level) if total <= nanos]
+    return min(before) if before else None
+
+
+def parse_warm_up(path, line_number, f):
+    """A `W` row: how the warm-up ended, its steps, its nanoseconds and the median probe of its last windows; refused
+    when the harnesses cannot have run it (`WarmUpFault`)."""
+    if len(f) != W_FIELDS or f[1] not in {s.value for s in Settling}:
+        raise MalformedRow(path, line_number, len(f))
+    settling = Settling(f[1])
+    # its counts as the harnesses print them: positive, in decimal, without a sign or a leading zero, and a Long's
+    if not all(re.fullmatch(r'[1-9][0-9]{0,18}', x) and int(x) <= WARM_UP_COUNT_LIMIT for x in f[2:4]):
+        raise MalformedRow(path, line_number, len(f))
+    steps, nanos = int(f[2]), int(f[3])
+    # its level as they print it, with one decimal: its text, never its float, says whether it is whole
+    decimal = re.fullmatch(r'(0|[1-9][0-9]{0,18})\.([0-9])', f[4])
+    if decimal is None or int(decimal.group(1)) == int(decimal.group(2)) == 0 or \
+            (int(decimal.group(1)), int(decimal.group(2))) > (WARM_UP_LEVEL_LIMIT, 0):
+        raise InvalidTiming(path, line_number, ('warm-up.level',))
+    if steps % WARM_UP_WINDOW:
+        raise ImpossibleWarmUp(path, line_number, WarmUpFault.PARTIAL_WINDOW)
+    if decimal.group(2) != '0':
+        raise ImpossibleWarmUp(path, line_number, WarmUpFault.FRACTIONAL_LEVEL)
+    level = int(decimal.group(1))
+    match settling:
+        case Settling.SETTLED if steps < WARM_UP_FLOOR * WARM_UP_WINDOW:
+            raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_FLOOR)
+        case Settling.SETTLED if nanos > WARM_UP_CAP:
+            raise ImpossibleWarmUp(path, line_number, WarmUpFault.AFTER_CAP)
+        case Settling.CAPPED if nanos < WARM_UP_CAP:
+            raise ImpossibleWarmUp(path, line_number, WarmUpFault.BEFORE_CAP)
+    if nanos < warm_up_floor_nanos(settling, steps, level):
+        raise ImpossibleWarmUp(path, line_number, WarmUpFault.TOO_FAST)
+    if settling == Settling.CAPPED and warm_up_capped_before(steps, level, nanos) >= WARM_UP_CAP:
+        raise ImpossibleWarmUp(path, line_number, WarmUpFault.LATE_CAP)
+    return WarmUp(settling, steps, nanos, level)
+
+
 def parse_clean(path, line_number, f):
     """A `B` row: its probe and its clean baseline batches, by unit."""
     if len(f) != B_FIELDS:
@@ -525,8 +788,8 @@ def parse_round(path, line_number, f, protocol):
 
 def load(path):
     protocol, anchor, reference, configuration, declared, engine, sizes, meta = None, None, None, None, None, None, {}, {}
-    rounds, clean = defaultdict(list), defaultdict(list)
-    for line_number, line in enumerate(open(path), start=1):
+    rounds, clean, warm_up = defaultdict(list), defaultdict(list), None
+    for line_number, line in enumerate(open(path, encoding='utf-8'), start=1):
         text = line.rstrip('\n')
         f = text.split('\t')
         if text.startswith('# backend '):
@@ -536,10 +799,13 @@ def load(path):
             if declared is not None:
                 raise Duplicate(path, line_number, Declaration.BACKEND)
             engine, declared = Engine(m.group(1)), (int(m.group(2)), int(m.group(3)))
-        elif text.startswith('# configuration '):
+        elif re.match(r'# configuration(\s|$)', text):
             if configuration is not None:
                 raise Duplicate(path, line_number, Declaration.CONFIGURATION)
-            configuration = text[len('# configuration '):].strip()
+            configuration = text[len('# configuration'):].strip()
+            # a configuration line names one: a bare or blank one is malformed, never a configuration of its own
+            if not configuration:
+                raise MalformedHeader(path, line_number)
         elif text.startswith('# protocol '):
             if protocol is not None:
                 raise Duplicate(path, line_number, Declaration.PROTOCOL)
@@ -564,7 +830,16 @@ def load(path):
             if Unit(f[1]) in sizes:
                 raise Duplicate(path, line_number, Declaration.UNIT)
             sizes[Unit(f[1])] = (integer(path, line_number, len(f), f[2]), integer(path, line_number, len(f), f[3]))
+        elif f[0] == 'W' and protocol.warms_up:
+            if warm_up is not None:
+                raise Duplicate(path, line_number, Declaration.WARM_UP)
+            # after both units are sized, before the first case
+            if meta or not {Unit.ANCHOR, Unit.REFERENCE} <= set(sizes):
+                raise LateWarmUp(path, line_number)
+            warm_up = parse_warm_up(path, line_number, f)
         elif f[0] == 'C':
+            if protocol.warms_up and warm_up is None:
+                raise LateWarmUp(path, line_number)
             if len(f) != 7 or not re.fullmatch(r'[0-9]{1,9}', f[1]):
                 raise MalformedRow(path, line_number, len(f))
             if f[1] in meta:
@@ -609,38 +884,38 @@ def load(path):
     for idx in meta:
         if protocol.clean_baselines and len(clean[idx]) != CLEAN_BATCHES:
             raise CleanCoverage(path, idx, len(clean[idx]), None)
-    return Raw(path, engine, protocol, anchor, reference, configuration, declared[1], sizes, meta, rounds, clean)
+    if protocol.warms_up and warm_up is None:
+        raise MissingWarmUp(path)
+    return Raw(path, engine, protocol, anchor, reference, configuration, declared[1], sizes, meta, rounds, clean, warm_up)
 
 
-def configuration(path):
-    """The configuration a JVM process names in its header, or None."""
-    for line in open(path):
-        if line.startswith('# configuration '):
-            return line[len('# configuration '):].strip()
-        if not line.startswith('#'):
-            return None
-    return None
-
-
-def configurations(paths):
-    """The one configuration every JVM file names, refusing mixed or unnamed ones."""
-    configs = {configuration(p) for p in paths}
+def configured(named):
+    """The one configuration every JVM file names, each as `load` read it (`Raw.configuration`), refusing mixed or
+    unnamed ones: no file is read again for it."""
+    configs = frozenset(named)
     if len(configs) != 1 or None in configs:
-        raise MixedConfigurations(frozenset(configs))
+        raise MixedConfigurations(configs)
     return next(iter(configs))
 
 
 def unpriced(raw, idx, rejected, baseline, foreign, clean, flags):
     rs = raw.rounds[idx]
     return dict(meta=raw.meta[idx], rejected=rejected, rounds_total=len(rs), collections=(0, 0, 0), clean=clean,
+                warm_up=raw.warm_up,
                 baseline_share=baseline / len(rs) if rs else 0.0, collection_share=foreign / len(rs) if rs else 0.0,
                 ratio=None, top_half=float('inf'), half=float('inf'), cross=float('inf'), clusters={}, rounds={}, accepted=0,
                 x_ns=float('nan'), a_ns=float('nan'), settle=float('nan'), flags=flags)
 
 
 def process(path):
-    """Per case: its ratio and diagnostics in this process (ratio None when it has no price here)."""
-    raw = load(path)
+    """Per case: its ratio and diagnostics in this process (ratio None when it has no price here; `measured`)."""
+    return measured(load(path))
+
+
+def measured(raw):
+    """Per case: its ratio and diagnostics in the process `raw` loaded (`load`), so a caller that has loaded and checked
+    a file analyses it without reading it again."""
+    path = raw.path
     an, anb = raw.sizes.get(Unit.ANCHOR, (1, 1))
     rn, rnb = raw.sizes.get(Unit.REFERENCE, (1, 1))
 
@@ -831,19 +1106,24 @@ def process(path):
         accepted = [c for k, c in per.items() if k != Cluster.REJECTED]
         # the widest interval and cross-check of any cluster: an undersampled cluster makes the whole case unconverged
         out[idx] = dict(meta=raw.meta[idx], rejected=rejected, rounds_total=len(rs), collections=tuple(collections),
-                        clean=frozenset(reasons),
+                        clean=frozenset(reasons), warm_up=raw.warm_up,
                         baseline_share=baseline_disagreements / len(rs), collection_share=foreign_collections / len(rs),
                         ratio=top['ratio'], top_half=top['half'], half=max(c['half'] for c in per.values()),
                         cross=max(c['cross'] for c in per.values()),
                         clusters={k: v['ratio'] for k, v in per.items()}, rounds={k: v['n'] for k, v in per.items()},
                         accepted=sum(c['n'] for c in accepted), x_ns=top['x_ns'], a_ns=top['a_ns'],
                         settle=max(c['settle'] for c in accepted), flags=[])
-    return raw.anchor, out, raw.protocol
+    return raw.anchor, out, raw.protocol, raw.configuration
 
 
 def backend(paths):
-    """Per case, the processes' results combined: the highest ratio, spread, flags."""
-    runs = [process(p) for p in paths]
+    """Per case, the processes' results combined: the highest ratio, spread, flags (`combined`)."""
+    return combined([process(p) for p in paths])
+
+
+def combined(runs):
+    """Per case, the results of processes (`process`) combined: the highest ratio, spread, flags. It builds its own
+    results and changes none of theirs, so one process's results can be combined in more than one cohort."""
     protocols = {r[2] for r in runs}
     if len(protocols) != 1:
         raise MixedProtocols(frozenset(protocols))
@@ -870,11 +1150,18 @@ def backend(paths):
         clean = frozenset(r for p in per for r in p['clean'])
         if clean:
             flags.append(Flag.CLEAN)
+        if any(Condition.WARM_UP in conditions(p) for p in per):
+            flags.append(Flag.WARM_UP)
         rejected = {reason: sum(p['rejected'][reason] for p in per) for reason in Rejection}
         collections = tuple(sum(p['collections'][k] for p in per) for k in range(3))
         common = dict(meta=per[0]['meta'], procs=len(per), priced=len(priced), rejected=rejected, collections=collections,
                       clean=clean,
                       accepted=sum(p['accepted'] for p in per))
+        # converged only where every process converged (`conditions`): the widest interval and cross-check of the
+        # priced processes, and no process unpriced, nor with shares, clean levels or its warm-up out of bounds; a case
+        # no process prices is unconverged too
+        if any(conditions(p) for p in per):
+            flags.append(Flag.UNCONVERGED)
         if not priced:
             results[idx] = dict(common, ratio=None, flags=flags)
             continue
@@ -884,8 +1171,6 @@ def backend(paths):
         half = max(p['half'] for p in per)
         cross = max(p['cross'] for p in priced)
         spread = (max(ratios) - min(ratios)) / abs(m) if len(ratios) > 1 else None
-        if half > 0.05 or cross > 0.05 or {Flag.BASELINE, Flag.COLLECTIONS, Flag.CLEAN, Flag.NO_ACCEPTED} & set(flags):
-            flags.append(Flag.UNCONVERGED)
         if spread is not None and spread > 0.05:
             flags.append(Flag.SPREAD)
         results[idx] = dict(common, ratio=max(ratios), second=sorted(ratios)[-2] if len(ratios) > 1 else max(ratios),
@@ -896,24 +1181,41 @@ def backend(paths):
     return runs[0][0], results, runs[0][2]
 
 
+# each backend's file and column label (`analyse`, `main`)
+FILE_LABEL = {Engine.JVM: 'jvm', Engine.RUST: 'rust'}
+
+
+def admitted_result(path, engine, admitted, named):
+    """One process file, loaded once: its backend, its protocol and (JVM) the configuration of every file so far,
+    appended to `named`, are checked before its rounds are priced from that reading. Only the priced results outlive the
+    call, so no file's rounds are held while the next one loads."""
+    raw = load(path)
+    if raw.engine != engine:
+        raise EngineMismatch(path, raw.engine)
+    if raw.protocol != PROTOCOL and raw.protocol not in admitted:
+        raise Unadmitted(path, raw.protocol)
+    named.append(raw.configuration)
+    if engine == Engine.JVM:
+        configured(named)
+    return measured(raw)
+
+
 def analyse(d, admitted=()):
     """Every case of both backends; files of an earlier protocol only when `admitted` names it, their cases flagged."""
     results = defaultdict(dict)
     anchors, configs, protocols = {}, {}, set()
-    for be in ('jvm', 'rust'):
+    for engine in Engine:
+        # the label names the backend's files and its columns, never what is done with them
+        be = FILE_LABEL[engine]
         # the directory is a path, not a pattern: `x[2]` reads its own files, never `x2`'s
         paths = sorted(glob.glob(f'{glob.escape(d)}/{be}-*.tsv'))
         if not paths:
             continue
-        for p in paths:
-            raw = load(p)
-            if raw.engine != {'jvm': Engine.JVM, 'rust': Engine.RUST}[be]:
-                raise EngineMismatch(p, raw.engine)
-            if raw.protocol != PROTOCOL and raw.protocol not in admitted:
-                raise Unadmitted(p, raw.protocol)
-        if be == 'jvm':
-            configs[be] = configurations(paths)
-        anchors[be], per_case, protocol = backend(paths)
+        named = []
+        runs = [admitted_result(p, engine, admitted, named) for p in paths]
+        if engine == Engine.JVM:
+            configs[be] = configured(named)
+        anchors[be], per_case, protocol = combined(runs)
         protocols.add(protocol)
         for idx, r in per_case.items():
             results[idx][be] = dict(r, flags=r['flags'] + ([LEGACY[protocol]] if protocol in LEGACY else []))
@@ -931,7 +1233,7 @@ def analyse(d, admitted=()):
 def main(d, filt='', admitted=()):
     anchors, configs, results = analyse(d, admitted)
     cols = ['name', 'group', 'charged']
-    for be in ('jvm', 'rust'):
+    for be in FILE_LABEL.values():
         cols += [f'{be}_gas', f'{be}_ci%', f'{be}_agree%', f'{be}_cross%', f'{be}_clusters', f'{be}_rej/acc', f'{be}_us',
                  f'{be}_2nd', f'{be}_near', f'{be}_rej_m/p/b/c', f'{be}_settle%', f'{be}_gc_a/x/r']
     cols += ['worst', 'worst/charged', 'flags']
@@ -946,7 +1248,7 @@ def main(d, filt='', admitted=()):
             continue
         row = [meta['name'], meta['group'], str(meta['charged'])]
         worst, flags = None, []
-        for be in ('jvm', 'rust'):
+        for be in FILE_LABEL.values():
             x = e.get(be)
             if not x:
                 row += ['-'] * 12
@@ -1006,9 +1308,15 @@ def clean_rows(index, batch=(300.0, 0.0, 0), units=None, probe=180000):
     return ''.join(b_row(index, k, (batch,) * 3 if units is None else units(k), probe) for k in range(CLEAN_BATCHES))
 
 
-def header(rounds, cases=1, protocol=PROTOCOL):
+# a valid `W` row's steps, nanoseconds and level, by its settling
+WARM_UP_ROW = {Settling.SETTLED: '16384\t21000000000\t180000.0', Settling.CAPPED: '122880\t120000000001\t181000.0'}
+
+
+def header(rounds, cases=1, protocol=PROTOCOL, settling=Settling.SETTLED):
+    """A raw file's header and unit rows, then its warm-up's `W` row when the protocol records one."""
     return (f'# backend JVM selftest; {cases} cases; {rounds} rounds; probe 1 steps\n# protocol {protocol.value}; selftest\n'
-            f'# anchor 6000; reference 1000\nU\tanchor\t4\t512\nU\treference\t64\t512\n')
+            f'# anchor 6000; reference 1000\nU\tanchor\t4\t512\nU\treference\t64\t512\n'
+            + (f'W\t{settling.value}\t{WARM_UP_ROW[settling]}\n' if protocol.warms_up else ''))
 
 
 def selftest():
@@ -1026,11 +1334,11 @@ def selftest():
             f.write(header(len(rows), protocol=protocol) + f'C\t2\tcase\tg\t6000\t{sizes[0]}\t{sizes[1]}\n'
                     + ((clean_rows(2) if clean is None else clean) if protocol.clean_baselines else '') + ''.join(rows))
 
-    def shaped(shape, case_settle=0.0, first_baseline=None, anchor_gc=None, base_settle=0.0, between=None):
+    def shaped(shape, case_settle=0.0, first_baseline=None, anchor_gc=None, base_settle=0.0, between=None, jitter=0.01):
         rows = []
         for k, (probe, ratio) in enumerate(shape):
-            p = probe * (1 + rnd.uniform(-0.01, 0.01))
-            a = 30000 * (1 + rnd.uniform(-0.01, 0.01))
+            p = probe * (1 + rnd.uniform(-jitter, jitter))
+            a = 30000 * (1 + rnd.uniform(-jitter, jitter))
             x = a * ratio - case_settle
             first = None if first_baseline is None else first_baseline(k)
             gc = (0, 0, 0) if anchor_gc is None else anchor_gc(k)
@@ -1211,7 +1519,8 @@ def selftest():
         c = process(path)[1]['2']
         assert c['ratio'] is None and c['rejected'] == counts(baseline=20), (c['ratio'], c['rejected'])
         _, per_case, _ = backend([path])
-        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.CLEAN], per_case['2']['flags']
+        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.CLEAN, Flag.UNCONVERGED], \
+            per_case['2']['flags']
         assert per_case['2']['clean'] == {CleanReason.ABOVE}, per_case['2']['clean']
         # the clean baseline cannot itself reject rounds: 4 slow clean batches (the JIT still compiling, an interrupted
         # batch) leave the median of the 11 others, and each clean batch's settle is charged to it over its own
@@ -1351,7 +1660,9 @@ def selftest():
         c = process(path)[1]['2']
         assert c['ratio'] is None and c['rejected'] == counts(baseline=20), f'all rejected: {c}'
         _, per_case, _ = backend([path])
-        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE], per_case['2']['flags']
+        # a case no process prices fails every process's predicate (`conditions`), so it is unconverged as well
+        assert per_case['2']['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.UNCONVERGED], \
+            per_case['2']['flags']
         assert per_case['2']['ratio'] is None, 'no price without an accepted round'
         # rejected rounds cannot move the scale baselines are judged on: 9 migrated rounds with a tenfold case program
         # leave the 4 rounds whose case baselines differ by 4000 ns (over 5% of the kept rounds' 60300) rejected
@@ -1389,39 +1700,42 @@ def selftest():
                 for invalid in ('0', '-1', 'nan', 'inf', '-inf'):
                     occ = [list(map(list, o)) for o in good]
                     occ[i][j][0] = invalid
-                    refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, (f'{occurrence_name}.{batch}',)))
+                    refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, (f'{occurrence_name}.{batch}',)))
                 occ = [list(map(list, o)) for o in good]
                 occ[i][j][1] = '-1'
-                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, (f'{occurrence_name}.{batch}.settle',)))
+                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, (f'{occurrence_name}.{batch}.settle',)))
                 occ[i][j][1] = '0'
                 occ[i][j][2] = 'x'
-                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, (f'{occurrence_name}.{batch}.collections',)))
+                refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, (f'{occurrence_name}.{batch}.collections',)))
         occ = [list(map(list, o)) for o in good]
         occ[2][0][0] = 'x'
-        error = refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, ('case1.program',)))
+        error = refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, ('case1.program',)))
         assert isinstance(error.__cause__, ValueError), f'the conversion is retained: {error.__cause__!r}'
         for invalid in ('0', 'nan'):
             row = g_row(2, 0, 100, good).split('\t')
             row[4] = invalid
-            refused(case + '\t'.join(row), InvalidTiming(path, 7, ('probe1',)))
-        refused(case + g_row(2, 0, 100, good).rstrip('\n') + '\t1\n', MalformedRow(path, 7, G_FIELDS[PROTOCOL] + 1))
-        refused(case + g_row(2, 0, 100, good, protocol=Protocol.GROSS_1), MalformedRow(path, 7, G_FIELDS[Protocol.GROSS_1]))
+            refused(case + '\t'.join(row), InvalidTiming(path, 8, ('probe1',)))
+        refused(case + g_row(2, 0, 100, good).rstrip('\n') + '\t1\n', MalformedRow(path, 8, G_FIELDS[PROTOCOL] + 1))
+        refused(case + g_row(2, 0, 100, good, protocol=Protocol.GROSS_1), MalformedRow(path, 8, G_FIELDS[Protocol.GROSS_1]))
         refused(case + g_row(2, 0, 100, good).rstrip('\n')[:-1] + '\u00b2\n',
-                InvalidTiming(path, 7, ('round.collections',)))
+                InvalidTiming(path, 8, ('round.collections',)))
         occ = [list(map(list, o)) for o in good]
         occ[0][0][2] = 2
-        refused(case + g_row(2, 0, 100, occ, between=-1), InvalidTiming(path, 7, ('round.collections',)))
-        refused(case + case + g_row(2, 0, 100, good), Duplicate(path, 7, Declaration.CASE))
-        refused('C\tfoo\tcase\tg\t6000\t1\t512\n', MalformedRow(path, 6, 7))
-        refused(case + g_row(2, 0, 100, good), Duplicate(path, 6, Declaration.UNIT), head=header(1) + 'U\tanchor\t4\t512\n')
+        refused(case + g_row(2, 0, 100, occ, between=-1), InvalidTiming(path, 8, ('round.collections',)))
+        refused(case + case + g_row(2, 0, 100, good), Duplicate(path, 8, Declaration.CASE))
+        refused('C\tfoo\tcase\tg\t6000\t1\t512\n', MalformedRow(path, 7, 7))
+        refused(case + g_row(2, 0, 100, good), Duplicate(path, 7, Declaration.UNIT), head=header(1) + 'U\tanchor\t4\t512\n')
         refused(case + g_row(2, 0, 100, good), Duplicate(path, 3, Declaration.PROTOCOL),
                 head=header(1).replace('# anchor', f'# protocol {PROTOCOL.value}\n# anchor'))
-        refused(case + g_row(3, 0, 100, good), UnknownCase(path, 7, '3'))
-        refused(case.replace('6000', 'x') + g_row(2, 0, 100, good), MalformedRow(path, 6, 7))
-        refused(case.replace('\t512', '\t0') + g_row(2, 0, 100, good), MalformedRow(path, 6, 7))
+        refused(case + g_row(3, 0, 100, good), UnknownCase(path, 8, '3'))
+        refused(case.replace('6000', 'x') + g_row(2, 0, 100, good), MalformedRow(path, 7, 7))
+        refused(case.replace('\t512', '\t0') + g_row(2, 0, 100, good), MalformedRow(path, 7, 7))
         refused('', UnknownProtocol(path, 'gross 0'), head=header(1).replace(PROTOCOL.value, 'gross 0'))
         refused(case + g_row(2, 0, 100, good), UnknownProtocol(path, None), head=header(1).replace(f'# protocol {PROTOCOL.value}; selftest\n', ''))
-        refused(case + g_row(2, 0, 100, good), MissingUnit(path, Unit.REFERENCE), head=header(1).replace('U\treference\t64\t512\n', ''))
+        # a unit's row missing: in gross 4 the warm-up's row then comes before the units are sized; earlier, the unit
+        refused(case + g_row(2, 0, 100, good), LateWarmUp(path, 5), head=header(1).replace('U\treference\t64\t512\n', ''))
+        refused(case + clean_rows(2) + g_row(2, 0, 100, good), MissingUnit(path, Unit.REFERENCE),
+                head=header(1, protocol=Protocol.GROSS_3).replace('U\treference\t64\t512\n', ''))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 3), head=header(1).replace('# anchor 6000', '# anchor x'))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 3), head=header(1).replace('# anchor 6000', '# anchor 0'))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 1), head=header(1).replace('1 rounds', 'some rounds'))
@@ -1437,7 +1751,7 @@ def selftest():
         refused(case + g_row(2, 0, 100, good), CaseCoverage(path, 2, 1), cases=2)
         # and exactly its clean batches, in order, before its first round (protocol gross 3), each a valid gross batch
         clean = ((300.0, 0.0, 0),) * 3
-        cleaned, first = case + clean_rows(2, probe=100), 7 + CLEAN_BATCHES  # with its clean batches; its first round
+        cleaned, first = case + clean_rows(2, probe=100), 8 + CLEAN_BATCHES  # with its clean batches; its first round
         refused(case + g_row(2, 0, 100, good), CleanCoverage(path, '2', 0, None))
         refused(case + clean_rows(2)[:-len(b_row(2, CLEAN_BATCHES - 1, clean))] + g_row(2, 0, 100, good),
                 CleanCoverage(path, '2', CLEAN_BATCHES - 1, None))
@@ -1446,27 +1760,27 @@ def selftest():
                 CleanCoverage(path, '2', CLEAN_BATCHES, str(CLEAN_BATCHES)))
         refused(case + b_row(2, 1, clean), CleanCoverage(path, '2', 0, '1'))
         refused(case + b_row(2, 0, clean) * 2, CleanCoverage(path, '2', 1, '0'))
-        refused(case + b_row(3, 0, clean), UnknownCase(path, 7, '3'))
-        refused(case + b_row(2, 0, clean).rstrip('\n') + '\t1\n', MalformedRow(path, 7, B_FIELDS + 1))
-        refused(case + 'B\t2\n', MalformedRow(path, 7, 2))
+        refused(case + b_row(3, 0, clean), UnknownCase(path, 8, '3'))
+        refused(case + b_row(2, 0, clean).rstrip('\n') + '\t1\n', MalformedRow(path, 8, B_FIELDS + 1))
+        refused(case + 'B\t2\n', MalformedRow(path, 8, 2))
         refused(case + b_row(2, 0, clean), MalformedRow(path, 7, B_FIELDS), head=header(1, protocol=Protocol.GROSS_2))
         for i, unit in enumerate(Unit):
             for column, invalid, suffix in ((0, '0', ''), (0, 'nan', ''), (1, '-1', '.settle'), (2, 'x', '.collections')):
                 batches = [list(b) for b in clean]
                 batches[i][column] = invalid
-                refused(case + b_row(2, 0, batches), InvalidTiming(path, 7, (f'baseline.{unit.value}{suffix}',)))
+                refused(case + b_row(2, 0, batches), InvalidTiming(path, 8, (f'baseline.{unit.value}{suffix}',)))
         for invalid in ('0', '-1', 'inf'):
-            refused(case + b_row(2, 0, clean, probe=invalid), InvalidTiming(path, 7, ('baseline.probe',)))
+            refused(case + b_row(2, 0, clean, probe=invalid), InvalidTiming(path, 8, ('baseline.probe',)))
         # a row's collections are at least those of its batches
         counted = ((300.0, 0.0, 2), (300.0, 0.0, 0), (300.0, 0.0, 0))
         for total in ('1', 'x', '-1'):
             row = b_row(2, 0, counted).rstrip('\n').split('\t')
             row[-1] = total
-            refused(case + '\t'.join(row) + '\n', InvalidTiming(path, 7, ('row.collections',)))
+            refused(case + '\t'.join(row) + '\n', InvalidTiming(path, 8, ('row.collections',)))
         # finite fields whose clean cost overflows: 1e308 + 1e308 / 1 over the case's one baseline evaluation
         huge_clean = clean_rows(2, units=lambda k: ((300.0, 0.0, 0), (1e308, 1e308, 0) if k == 3 else (300.0, 0.0, 0),
                                                     (300.0, 0.0, 0)), probe=100)
-        refused(case.replace('\t512\n', '\t1\n') + huge_clean + g_row(2, 0, 100, good), NonfiniteCost(path, 10))
+        refused(case.replace('\t512\n', '\t1\n') + huge_clean + g_row(2, 0, 100, good), NonfiniteCost(path, 11))
         # a round's probe time that overflows is refused, never classified, in every protocol
         refused(cleaned + g_row(2, 0, 1e308, good), NonfiniteCost(path, first))
         refused(case + g_row(2, 0, 1e308, good, protocol=Protocol.GROSS_2), NonfiniteCost(path, 7),
@@ -1479,30 +1793,334 @@ def selftest():
                                   for k in range(3)), NonpositiveCost(path, first, ('case1', 'case2')), rounds=3)
         huge = [occurrence(30000.0)] * 2 + [occurrence(1e308, settle=1e308)] * 2 + [occurrence(5000.0)]
         refused(cleaned + g_row(2, 0, 100, huge), NonfiniteCost(path, first))
-        refused(case + g_row(2, 0, 100, good).replace('\tAXA\t', '\tAXB\t'), MalformedRow(path, 7, G_FIELDS[PROTOCOL]))
+        refused(case + g_row(2, 0, 100, good).replace('\tAXA\t', '\tAXB\t'), MalformedRow(path, 8, G_FIELDS[PROTOCOL]))
         occ = [list(map(list, o)) for o in good]
         occ[0][0][0] = '1' * 33
-        refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 7, ('anchor1.program',)))
+        refused(case + g_row(2, 0, 100, occ), InvalidTiming(path, 8, ('anchor1.program',)))
         refused(case + g_row(2, 0, 100, good), MalformedHeader(path, 1), head=header(1).replace('JVM selftest', 'selftest'))
+        # the warm-up's `W` row (gross 4): exactly one, after both units, before the first case; read exactly
+        body = cleaned + g_row(2, 0, 100, good)
+        w_row = 'W\tsettled\t16384\t21000000000\t180000.0\n'
+        assert header(1).endswith('U\treference\t64\t512\n' + w_row)
+        no_w = header(1).replace(w_row, '')
+        # every row the harnesses can print is read exactly: settled after the floor, by the cap; capped at or after it
+        for row, expected in ((w_row, WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9, 180000)),
+                              ('W\tsettled\t16384\t120000000000\t180000.0\n',
+                               WarmUp(Settling.SETTLED, 16384, WARM_UP_CAP, 180000)),
+                              # the least time its probes allow: 2 of its last windows' 512 at or above its level,
+                              # and 2 of the 4 before's at or above theirs, within 1% of it
+                              ('W\tsettled\t16384\t2048\t1.0\n', WarmUp(Settling.SETTLED, 16384, 2048, 1)),
+                              ('W\tsettled\t16384\t411648\t202.0\n', WarmUp(Settling.SETTLED, 16384, 411648, 202)),
+                              # and with the windows its failed checks need: one more after 23, two after 24 (the
+                              # bound's least, by which windows are positive: it does not judge their levels)
+                              ('W\tsettled\t22528\t2048\t1.0\n', WarmUp(Settling.SETTLED, 22528, 2048, 1)),
+                              ('W\tsettled\t23552\t2560\t1.0\n', WarmUp(Settling.SETTLED, 23552, 2560, 1)),
+                              ('W\tsettled\t24576\t3072\t1.0\n', WarmUp(Settling.SETTLED, 24576, 3072, 1)),
+                              # a window short of the cap before its last
+                              ('W\tcapped\t3072\t250000000000\t234374999.0\n',
+                               WarmUp(Settling.CAPPED, 3072, 250000000000, 234374999)),
+                              ('W\tcapped\t122880\t120000000001\t181000.0\n',
+                               WarmUp(Settling.CAPPED, 122880, WARM_UP_CAP + 1, 181000)),
+                              ('W\tcapped\t1024\t120000000000\t181000.0\n',
+                               WarmUp(Settling.CAPPED, 1024, WARM_UP_CAP, 181000)),
+                              # a Long's most nanoseconds
+                              ('W\tcapped\t1024\t9223372036854775807\t1.0\n',
+                               WarmUp(Settling.CAPPED, 1024, 2 ** 63 - 1, 1)),
+                              # 2^53 itself, and 512 probes of it
+                              ('W\tcapped\t1024\t4611686018427387904\t9007199254740992.0\n',
+                               WarmUp(Settling.CAPPED, 1024, 2 ** 62, 2 ** 53)),
+                              # one level below those, and 512 ns more than 1024 times its level
+                              ('W\tcapped\t17408\t250000000000\t234374998.0\n',
+                               WarmUp(Settling.CAPPED, 17408, 250000000000, 234374998)),
+                              ('W\tcapped\t17408\t120000000512\t117187500.0\n',
+                               WarmUp(Settling.CAPPED, 17408, 120000000512, 117187500))):
+            with open(path, 'w') as f:
+                f.write(no_w + row + body)
+            assert load(path).warm_up == expected, (row, load(path).warm_up)
+            assert isinstance(load(path).warm_up.level, int), row
+        # and none they cannot: a partial window, a settling before the floor or after the cap, a cap before its time
+        for row, fault in (('W\tsettled\t16000\t21000000000\t180000.0\n', WarmUpFault.PARTIAL_WINDOW),
+                           ('W\tcapped\t123000\t120000000001\t181000.0\n', WarmUpFault.PARTIAL_WINDOW),
+                           ('W\tsettled\t15360\t21000000000\t180000.0\n', WarmUpFault.BEFORE_FLOOR),
+                           ('W\tsettled\t1024\t21000000000\t180000.0\n', WarmUpFault.BEFORE_FLOOR),
+                           ('W\tsettled\t16384\t120000000001\t180000.0\n', WarmUpFault.AFTER_CAP),
+                           ('W\tcapped\t122880\t119999999999\t181000.0\n', WarmUpFault.BEFORE_CAP),
+                           ('W\tcapped\t1048576\t1\t181000.0\n', WarmUpFault.BEFORE_CAP),
+                           ('W\tsettled\t1048576\t1\t1.5\n', WarmUpFault.FRACTIONAL_LEVEL),
+                           ('W\tsettled\t16384\t21000000000\t180000.5\n', WarmUpFault.FRACTIONAL_LEVEL),
+                           ('W\tsettled\t1048576\t1023\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t16384\t2047\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t16384\t411647\t202.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t16384\t21000000000\t0.5\n', WarmUpFault.FRACTIONAL_LEVEL),
+                           # a settling after 23 windows failed its check after 16, whose 8 windows share one with
+                           # the last 8: one more of them had a positive level, 512 probes of at least 1 ns; after 24,
+                           # two more
+                           ('W\tsettled\t23552\t2048\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t23552\t2559\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t24576\t2048\t1.0\n', WarmUpFault.TOO_FAST),
+                           ('W\tsettled\t24576\t3071\t1.0\n', WarmUpFault.TOO_FAST),
+                           # a cap after one window of 120 s probes: half its probes at or above the level
+                           ('W\tcapped\t1024\t120000000000\t234375001.0\n', WarmUpFault.TOO_FAST),
+                           # 2 of its 3 windows' levels at or above its own: the first of those alone took 120 s
+                           ('W\tcapped\t3072\t250000000000\t234375000.0\n', WarmUpFault.LATE_CAP),
+                           # after 17 windows its check after 16 failed: with its last window at its level, another
+                           # of its last 4 is too, and one more window of a half of that check's is positive
+                           ('W\tcapped\t17408\t250000000000\t234374999.0\n', WarmUpFault.LATE_CAP),
+                           # in only 1024 times its level, its last window is not positive: its two windows at the
+                           # level both precede it, 120 s
+                           ('W\tcapped\t17408\t120000000000\t117187500.0\n', WarmUpFault.LATE_CAP)):
+            refused(body, ImpossibleWarmUp(path, 6, fault), head=no_w + row)
+        assert [f.value for f in WarmUpFault] == ['partial-window', 'fractional-level', 'before-floor', 'after-cap',
+                                                  'before-cap', 'too-fast', 'late-cap']
+        assert [warm_up_capped_before(w * WARM_UP_WINDOW, 3, WARM_UP_CAP) for w in (1, 2, 3, 4, 16)] == \
+            [0, 0, 1536, 1536, 1536]
+        assert [warm_up_floor_nanos(Settling.CAPPED, w * WARM_UP_WINDOW, 3) for w in (1, 2, 3, 4, 16)] == \
+            [1536, 1536, 3072, 3072, 3072]
+        # a settled level's windows before: ceil(100 * level / 101), exactly
+        assert [warm_up_floor_nanos(Settling.SETTLED, 16 * WARM_UP_WINDOW, x) for x in (1, 3, 101, 202, 203)] == \
+            [1024 * (1 + 1), 1024 * (3 + 3), 1024 * (101 + 100), 1024 * (202 + 200), 1024 * (203 + 201)]
+        # its level only as the harnesses print it: a whole number with one decimal, positive, without a leading zero
+        for level in ('1e5', '.5', '180000', '180000.00', '0180000.0', '+180000.0', '-1.0', '0.0', '1.0000000000000001',
+                      '180000.0 ', '１80000.0', 'inf', 'nan', '0', ''):
+            refused(body, InvalidTiming(path, 6, ('warm-up.level',)), head=no_w + f'W\tsettled\t16384\t21000000000\t{level}\n')
+        # and its counts: positive decimal integers without a sign or a leading zero
+        for steps, nanos in (('016384', '21000000000'), ('16384', '021000000000'), ('+16384', '21000000000'),
+                             ('16384', '+21000000000'), ('0', '21000000000'), ('16384', '0'), ('16384', '-1'),
+                             ('16384.0', '21000000000'), ('１6384', '21000000000')):
+            refused(body, MalformedRow(path, 6, 5), head=no_w + f'W\tsettled\t{steps}\t{nanos}\t180000.0\n')
+        # the fewest windows of positive level a warm-up's failed checks and its end need, against a second count of
+        # them, by the windows' positive-or-not alone (their last 8 as a tuple), each count from scratch
+        def fewest(settling, windows):
+            best = {(): 0}
+            for w in range(windows):
+                step = {}
+                for state, count in best.items():
+                    for bit in (0, 1):
+                        tail = (state + (bit,))[-8:]
+                        if w + 1 < windows and w + 1 >= WARM_UP_FLOOR and sum(tail[:4]) < 2 and sum(tail[4:]) < 2:
+                            continue  # the check after window w + 1 passed: it would have settled there
+                        step[tail] = min(step.get(tail, count + bit), count + bit)
+                best = step
+            last = min(4, windows)
+            out = {}
+            for t, c in best.items():
+                if (sum(t[-4:]) >= 2 and sum(t[-8:-4]) >= 2 if settling == Settling.SETTLED
+                        else sum(t[-last:]) >= last - last // 2):
+                    out[t[-1]] = min(out.get(t[-1], c), c)
+            return dict(sorted(out.items()))
+        for settling in Settling:
+            for windows in range(WARM_UP_FLOOR if settling == Settling.SETTLED else 1, 64):
+                assert warm_up_positive(settling, windows) == fewest(settling, windows), (settling, windows)
+        assert warm_up_prefixes()[1:] == (46, 14, 5), warm_up_prefixes()[1:]
+        assert [min(warm_up_positive(Settling.SETTLED, w).values()) - 4 for w in (16, 22, 23, 24, 27, 31, 46, 60, 74)] \
+            == [0, 0, 1, 2, 3, 4, 9, 14, 19]
+        assert [warm_up_positive(Settling.CAPPED, w) for w in (1, 2, 17, 120)] == \
+            [{1: 1}, {0: 1, 1: 1}, {0: 2, 1: 3}, {0: 39, 1: 39}]
+        # past the repeat, 5 more a period, however many windows
+        for settling in Settling:
+            for windows in (46, 59, 60, 10 ** 6, 10 ** 15 + 3):
+                assert warm_up_positive(settling, windows + 14 * 10 ** 9) == \
+                    {k: v + 5 * 10 ** 9 for k, v in warm_up_positive(settling, windows).items()}, (settling, windows)
+        assert warm_up_floor_nanos(Settling.SETTLED, 23 * WARM_UP_WINDOW, 1) == 2560
+        assert warm_up_floor_nanos(Settling.CAPPED, 120 * WARM_UP_WINDOW, 181000) == 2 * 512 * 181000 + 37 * 512
+        assert warm_up_capped_before(120 * WARM_UP_WINDOW, 181000, WARM_UP_CAP) == 512 * 181000 + 37 * 512
+        # each way its last window can be, in all and before it; before, only the ways its nanoseconds allow
+        assert warm_up_candidates(Settling.CAPPED, 17 * WARM_UP_WINDOW, 117187500) == \
+            [(120000000000, 120000000000), (120000000512, 60000000512)]
+        assert [warm_up_capped_before(17 * WARM_UP_WINDOW, 117187500, n) for n in (119999999999, WARM_UP_CAP,
+                                                                                    WARM_UP_CAP + 512)] == \
+            [None, WARM_UP_CAP, 60000000512]
+        # before the first case and after both units, once
+        refused(body, LateWarmUp(path, 6), head=no_w)
+        refused(body.replace('\nG\t', '\n' + w_row + 'G\t', 1), LateWarmUp(path, 6), head=no_w)
+        refused(body, Duplicate(path, 7, Declaration.WARM_UP), head=header(1) + w_row)
+        refused(body, LateWarmUp(path, 5), head=no_w.replace('U\treference\t64\t512\n', w_row + 'U\treference\t64\t512\n'))
+        refused('', MissingWarmUp(path), head=no_w.replace('1 cases', '0 cases'), rounds=1, cases=0)
+        for row, expected in (('W\tsettling\t16384\t21000000000\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t21000000000\n', MalformedRow(path, 6, 4)),
+                              ('W\tsettled\t0\t21000000000\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t0\t180000.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t-1\t180000.0\n', MalformedRow(path, 6, 5)),
+                              # past a Long: its nanoseconds or its steps
+                              ('W\tcapped\t1024\t9223372036854775808\t1.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tcapped\t9223372036854775808\t120000000000\t1.0\n', MalformedRow(path, 6, 5)),
+                              ('W\tsettled\t16384\t21000000000\t0\n', InvalidTiming(path, 6, ('warm-up.level',))),
+                              ('W\tsettled\t16384\t21000000000\tnan\n', InvalidTiming(path, 6, ('warm-up.level',))),
+                              # above 2^53, a level no binary64 holds and one that both harnesses no longer print alike
+                              ('W\tcapped\t1024\t4611686018427388416\t9007199254740993.0\n',
+                               InvalidTiming(path, 6, ('warm-up.level',))),
+                              ('W\tcapped\t1024\t4611686018427388416\t9007199254740992.1\n',
+                               InvalidTiming(path, 6, ('warm-up.level',))),
+                              ('W\tcapped\t1024\t4611686018427389440\t9007199254740994.0\n',
+                               InvalidTiming(path, 6, ('warm-up.level',)))):
+            refused(body, expected, head=no_w + row)
+        # an earlier protocol has no warm-up: a `W` row there is no row of its
+        refused(body, MalformedRow(path, 6, 5), head=header(1, protocol=Protocol.GROSS_3) + w_row)
+        # a capped warm-up leaves the process's prices as they are, and every case unconverged and flagged: the same
+        # rounds, only the `W` row changed; rounds without jitter, so both price it at exactly 2
+        write(path, shaped([(180000, 2)] * 20, jitter=0))
+        settled_c = process(path)[1]['2']
+        assert conditions(settled_c) == [] and backend([path])[1]['2']['flags'] == [Flag.PROCESSES]
+        assert settled_c['ratio'] == 2.0 and backend([path])[1]['2']['ratio'] == 2.0, settled_c['ratio']
+        with open(path) as f:
+            settled_text = f.read()
+        capped_text = settled_text.replace(f'W\tsettled\t{WARM_UP_ROW[Settling.SETTLED]}\n',
+                                           f'W\tcapped\t{WARM_UP_ROW[Settling.CAPPED]}\n')
+        assert capped_text.count(f'W\tcapped\t{WARM_UP_ROW[Settling.CAPPED]}\n') == 1, capped_text
+        assert capped_text.replace('W\tcapped', 'W\tsettled').replace(WARM_UP_ROW[Settling.CAPPED],
+                                                                     WARM_UP_ROW[Settling.SETTLED]) == settled_text
+        with open(path, 'w') as f:
+            f.write(capped_text)
+        c = process(path)[1]['2']
+        assert (c['ratio'], c['accepted'], c['rejected'], c['half'], c['cross']) == \
+            (settled_c['ratio'], settled_c['accepted'], settled_c['rejected'], settled_c['half'], settled_c['cross']), c
+        assert c['accepted'] == 20 and c['ratio'] == 2.0, (c['accepted'], c['ratio'])
+        assert conditions(c) == [Condition.WARM_UP] and c['warm_up'] == WarmUp(Settling.CAPPED, 122880, WARM_UP_CAP + 1,
+                                                                              181000), (conditions(c), c['warm_up'])
+        capped_case = backend([path])[1]['2']
+        assert capped_case['flags'] == [Flag.PROCESSES, Flag.WARM_UP, Flag.UNCONVERGED], capped_case['flags']
+        assert capped_case['ratio'] == 2.0, capped_case['ratio']
+        # one priced process and one no round of which is accepted: priced by the one, unconverged by the other
+        os.makedirs(f'{d}/mixed')
+        with open(f'{d}/mixed/jvm-1.tsv', 'w') as f:
+            f.write(settled_text)
+        write(f'{d}/mixed/jvm-2.tsv', shaped([(180000, 2)] * 20, first_baseline=lambda k: 70000.0))
+        mixed = backend([f'{d}/mixed/jvm-1.tsv', f'{d}/mixed/jvm-2.tsv'])[1]['2']
+        assert conditions(process(f'{d}/mixed/jvm-2.tsv')[1]['2']) == [Condition.NO_ACCEPTED, Condition.BASELINE]
+        assert mixed['flags'] == [Flag.PROCESSES, Flag.NO_ACCEPTED, Flag.BASELINE, Flag.UNCONVERGED], mixed['flags']
+        assert (mixed['ratio'], mixed['procs'], mixed['priced']) == (settled_c['ratio'], 2, 1), mixed
+        # gross 3, the protocol before the warm-up, is read only when admitted, and its cases flagged with it
+        os.makedirs(f'{d}/gross3')
+        write(f'{d}/gross3/jvm-1.tsv', shaped([(180000, 2)] * 20), protocol=Protocol.GROSS_3)
+        with open(f'{d}/gross3/jvm-1.tsv') as f:
+            gross3 = '# configuration selftest\n' + f.read()
+        with open(f'{d}/gross3/jvm-1.tsv', 'w') as f:
+            f.write(gross3)
+        assert load(f'{d}/gross3/jvm-1.tsv').warm_up is None
+        try:
+            analyse(f'{d}/gross3')
+        except Unadmitted as error:
+            assert error == Unadmitted(f'{d}/gross3/jvm-1.tsv', Protocol.GROSS_3), repr(error)
+        else:
+            raise AssertionError('expected gross 3 unadmitted')
+        assert analyse(f'{d}/gross3', (Protocol.GROSS_3,))[2]['2']['jvm']['flags'] == [Flag.PROCESSES, Flag.GROSS_3]
+        assert admissions(['--gross-3', '--gross-1', 'x']) == ((Protocol.GROSS_3, Protocol.GROSS_1), ['x'])
         negative = [occurrence(30000.0)] * 4 + [occurrence(5000.0)]
         rows = ''.join(g_row(2, k, 100, negative) for k in range(5))
         rows += g_row(2, 5, 100, [occurrence(30000.0)] * 4 + [((250.0, 0.0, 0), (300.0, 0.0, 0), (300.0, 0.0, 0))])
         refused(cleaned + rows, NonpositiveCost(path, first + 5, ('reference',)), rounds=6)
-        # JVM files must name one configuration
-        with open(f'{d}/jvm-2.tsv', 'w') as f:
-            f.write('# configuration -Xms12g\n')
+        # JVM files must name one configuration, as each one's load read it
+        for named, expected in ((['-Xms4g', '-Xms12g'], MixedConfigurations(frozenset({'-Xms4g', '-Xms12g'}))),
+                                (['-Xms4g', None], MixedConfigurations(frozenset({'-Xms4g', None})))):
+            try:
+                configured(named)
+            except MixedConfigurations as error:
+                assert error == expected, repr(error)
+            else:
+                raise AssertionError(f'{named}: expected mixed configurations')
+        assert configured(['-Xms4g', '-Xms4g']) == '-Xms4g'
+        # a configuration line wherever load reads it, after the units and the warm-up included, is the file's, and
+        # its results carry it, so nothing reads it again
+        write(path, shaped([(180000, 2)] * 20, jitter=0))
+        with open(path) as f:
+            late = f.read().replace('C\t2\t', '# configuration -Xms4g\nC\t2\t', 1)
+        assert late.index('# configuration') > late.index('\nW\t'), late[:400]
         with open(path, 'w') as f:
-            f.write('# configuration -Xms4g\n')
+            f.write(late)
+        assert load(path).configuration == '-Xms4g' and process(path)[3] == '-Xms4g', process(path)[3]
+        # analyse loads each file once and prices it from that reading: one load, one pricing, no second reading
+        os.mkdir(f'{d}/once')
+        once = f'{d}/once/jvm-1.tsv'
+        with open(once, 'w') as f:
+            f.write(late)
+        calls, real = [], dict(load=load, measured=measured, process=process)
+        here = globals()
+        here.update(load=lambda p: (calls.append(('load', p)), real['load'](p))[1],
+                    measured=lambda raw: (calls.append(('measured', raw.path)), real['measured'](raw))[1],
+                    process=lambda p: (calls.append(('process', p)), real['process'](p))[1])
         try:
-            configurations([path, f'{d}/jvm-2.tsv'])
-        except MixedConfigurations as error:
-            assert error == MixedConfigurations(frozenset({'-Xms4g', '-Xms12g'})), repr(error)
+            anchors, configs, results = analyse(f'{d}/once')
+        finally:
+            here.update(real)
+        assert calls == [('load', once), ('measured', once)], calls
+        assert configs == {'jvm': '-Xms4g'} and results['2']['jvm']['ratio'] is not None, (configs, results)
+        # a bare or blank configuration line is refused where it stands, never read as a configuration named '', nor
+        # passed over as a comment
+        for k, spelling in enumerate(('# configuration ', '# configuration', '# configuration \t ')):
+            os.mkdir(f'{d}/blank{k}')
+            blank_text = late.replace('# configuration -Xms4g\n', spelling + '\n', 1)
+            blank = f'{d}/blank{k}/jvm-1.tsv'
+            with open(blank, 'w') as f:
+                f.write(blank_text)
+            at = blank_text.split('\n').index(spelling) + 1
+            try:
+                analyse(f'{d}/blank{k}')
+            except MalformedHeader as error:
+                assert error == MalformedHeader(blank, at), (spelling, repr(error))
+            else:
+                raise AssertionError(f'{spelling!r}: expected a blank configuration to be refused')
+        # nor is a bare one before a named one read as a comment: the second is a duplicate's place, the first malformed
+        os.mkdir(f'{d}/bare-first')
+        bare_first = f'{d}/bare-first/jvm-1.tsv'
+        with open(bare_first, 'w') as f:
+            f.write('# configuration\n' + late)
+        try:
+            analyse(f'{d}/bare-first')
+        except MalformedHeader as error:
+            assert error == MalformedHeader(bare_first, 1), repr(error)
         else:
-            raise AssertionError('expected mixed configurations')
+            raise AssertionError('expected a bare configuration line to be refused')
+        # no process's rounds are held while the next file loads: two files, the first's Raw gone by the second load
+        import weakref
+        os.mkdir(f'{d}/two')
+        for i in (1, 2):
+            with open(f'{d}/two/jvm-{i}.tsv', 'w') as f:
+                f.write(late)
+        held, alive = [], []
+        def tracked(p):
+            alive.append([r() is not None for r in held])
+            raw = real['load'](p)
+            held.append(weakref.ref(raw))
+            return raw
+        here.update(load=tracked)
+        try:
+            analyse(f'{d}/two')
+        finally:
+            here.update(real)
+        assert alive == [[], [False]], alive
+    # one process's conditions of convergence: each failing one by itself, at its bound and past it, then all at once
+    settled = WarmUp(Settling.SETTLED, 16384, 21 * 10 ** 9, 180000)
+    priced = dict(ratio=2.0, half=CONVERGED, cross=CONVERGED, baseline_share=SHARE, collection_share=SHARE,
+                  clean=frozenset(), warm_up=settled)
+    assert conditions(priced) == []
+    for key, condition in (('half', Condition.INTERVAL), ('cross', Condition.CROSS),
+                           ('baseline_share', Condition.BASELINE), ('collection_share', Condition.COLLECTIONS)):
+        assert conditions(dict(priced, **{key: 0.0500001})) == [condition], key
+    assert conditions(dict(priced, half=float('inf'))) == [Condition.INTERVAL]
+    assert conditions(dict(priced, clean=frozenset({CleanReason.UNVERIFIED}))) == [Condition.CLEAN_UNVERIFIED]
+    assert conditions(dict(priced, clean=frozenset({CleanReason.ABOVE}))) == [Condition.CLEAN_ABOVE]
+    # a capped warm-up fails its process's every case; an earlier protocol's file has no warm-up to judge
+    capped = WarmUp(Settling.CAPPED, 122880, 120 * 10 ** 9, 181000)
+    assert conditions(dict(priced, warm_up=capped)) == [Condition.WARM_UP]
+    assert conditions(dict(priced, warm_up=None)) == []
+    assert conditions(dict(priced, half=1.0, cross=1.0, baseline_share=1.0, collection_share=1.0,
+                           clean=frozenset(CleanReason), warm_up=capped)) == [
+        Condition.INTERVAL, Condition.CROSS, Condition.BASELINE, Condition.COLLECTIONS, Condition.CLEAN_ABOVE,
+        Condition.CLEAN_UNVERIFIED, Condition.WARM_UP]
+    # an unpriced process has no interval or cross-check to judge: its shares and clean levels still count
+    unpriced_ = dict(priced, ratio=None, half=float('inf'), cross=float('inf'))
+    assert conditions(unpriced_) == [Condition.NO_ACCEPTED]
+    assert conditions(dict(unpriced_, baseline_share=0.5, clean=frozenset({CleanReason.UNVERIFIED}))) == [
+        Condition.NO_ACCEPTED, Condition.BASELINE, Condition.CLEAN_UNVERIFIED]
+    assert [c.value for c in Condition] == ['no-accepted', 'interval', 'cross', 'baseline', 'collections', 'clean-above',
+                                            'clean-unverified', 'warm-up']
+    assert [f.value for f in Flag] == ['procs', 'unconverged', 'spread', 'baseline', 'collections', 'no-accepted', 'clean',
+                                       'warm-up', 'gross-1', 'gross-2', 'gross-3']
     print('selftest ok')
 
 
-OPTIONS = {'--gross-1': Protocol.GROSS_1, '--gross-2': Protocol.GROSS_2}  # the earlier protocols, admitted by name
+# the earlier protocols, admitted by name
+OPTIONS = {'--gross-1': Protocol.GROSS_1, '--gross-2': Protocol.GROSS_2, '--gross-3': Protocol.GROSS_3}
 
 
 def admissions(args):
@@ -1517,7 +2135,7 @@ if __name__ == '__main__':
     else:
         admitted, args = admissions(sys.argv[1:])
         if not args:
-            sys.exit('usage: ratios.py [--gross-1] [--gross-2] <dir> [regex] | ratios.py --selftest')
+            sys.exit('usage: ratios.py [--gross-1] [--gross-2] [--gross-3] <dir> [regex] | ratios.py --selftest')
         try:
             main(args[0], args[1] if len(args) > 1 else '', admitted)
         except AnalysisError as error:

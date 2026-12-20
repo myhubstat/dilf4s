@@ -16,21 +16,26 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      max-parallel: ${{ steps.plan.outputs.max-parallel }}
     steps:
       - uses: actions/checkout@v4
       # the measuring jobs pick their runner by its label and pass their counts to job.sh: the plan is refused unless
-      # plan.py printed one line, `matrix=` and an array whose every label is a hosted image allowed here (as measure's
-      # runs-on) and every count an integer. jq writes the output itself, its own rendering of what it checked
+      # plan.py printed two lines, `matrix=` and an array whose every label is a hosted image allowed here (as measure's
+      # runs-on) and every count an integer, then `max-parallel=` and a whole number from 1 to 256 (plan.py's MAX_JOBS:
+      # the plan's own cap, or its job count). jq writes the outputs itself, its own rendering of what it checked
       - id: plan
         env:
           RUNNERS: '["ubuntu-latest", "ubuntu-24.04"]'
         run: |
           python3 tools/gas/plan.py tools/gas/campaign.json > "$RUNNER_TEMP/plan"
           jq -R -s -e -r --argjson runners "$RUNNERS" \
-            'rtrimstr("\n") | split("\n") | select(length == 1) | .[0] | select(startswith("matrix=")) | ltrimstr("matrix=")
-              | fromjson | select(type == "array" and length > 0 and all(.[]; (.runner | IN($runners[]))
-                and ([.rounds, .processes, .heap, .job] | all(type == "number" and . == floor))))
-              | "matrix=" + tojson' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
+            'rtrimstr("\n") | split("\n") | select(length == 2)
+              | (.[0] | select(startswith("matrix=")) | ltrimstr("matrix=") | fromjson
+                | select(type == "array" and length > 0 and all(.[]; (.runner | IN($runners[]))
+                  and ([.rounds, .processes, .heap, .job] | all(type == "number" and . == floor))))) as $matrix
+              | (.[1] | select(test("^max-parallel=[1-9][0-9]{0,2}$")) | ltrimstr("max-parallel=") | tonumber
+                | select(. <= 256)) as $cap
+              | "matrix=" + ($matrix | tojson), "max-parallel=" + ($cap | tojson)' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
 
   # built on the oldest runner image a plan names, so its Rust harness runs against either image's glibc
   bundle:
@@ -66,11 +71,13 @@ jobs:
       - run: tools/gas/bundle.sh "$RUNNER_TEMP/bundle"
       # every suite's cases are in this export, each once: a missing one fails here, not in every measuring job
       - run: python3 tools/gas/shape.py --verify "$RUNNER_TEMP/bundle/all-cases.tsv"
+      # kept 35 days, GitHub's limit on a workflow run (its waiting included), so a measuring job that a plan's
+      # `max-parallel` starts late still finds it
       - uses: actions/upload-artifact@v4
         with:
           name: gas-bundle
           path: ${{ runner.temp }}/bundle
-          retention-days: 3
+          retention-days: 35
 
   measure:
     needs: [plan, bundle]
@@ -80,6 +87,9 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
+      # the plan's cap on its jobs running at once (campaign.json's `max-parallel`), so a campaign can leave runner
+      # slots to other work; without one, its job count, which caps nothing
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max-parallel) }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.id }}
@@ -109,16 +119,35 @@ jobs:
           # what remains of 330 minutes after the check, shared by the processes
           export PROCESS_TIMEOUT=$(( (330 - 40) * 60 / (PROCESSES > 0 ? PROCESSES : 1) ))
           tools/gas/job.sh "$RUNNER_TEMP/bundle" "gas/$JOB_ID" "$MODE" "$BACKEND" "$SHAPE" "$ROUNDS" "$PROCESSES" "$HEAP"
+      # the job's runner, its run (id, attempt and the commit pushed), so two downloads of one run can be told apart,
+      # and the plan it ran under, so a job that uploaded nothing can still be named
       - if: always()
         env:
           DIR: gas/${{ matrix.id }}
-        run: mkdir -p "$DIR" && printf '%s\n' "$RUNNER_NAME" > "$DIR/runner"
+        run: |
+          mkdir -p "$DIR"
+          printf '%s\n' "$RUNNER_NAME" > "$DIR/runner"
+          printf 'run\tattempt\tcommit\n%s\t%s\t%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$DIR/run.tsv"
+          cp tools/gas/campaign.json "$DIR/plan.json"
+      # the cases file uploads with its programs, baselines and data as their SHA-256 (the bundle holds them; the
+      # summary reads each case's name, group, adjustment and work only), so the summary's runner holds no job's texts.
+      # It is digested outside the job's directory and moved back only once digested: a refused one is not uploaded
+      - if: always()
+        env:
+          CASES: gas/${{ matrix.id }}/cases.tsv
+        run: |
+          if [ -e "$CASES" ]; then
+            mv "$CASES" "$RUNNER_TEMP/cases.tsv"
+            python3 tools/gas/shape.py --digest "$RUNNER_TEMP/cases.tsv"
+            mv "$RUNNER_TEMP/cases.tsv" "$CASES"
+          fi
+      # as long as the bundle, so the summary still reads the first job's results after the last job
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gas-${{ matrix.id }}
           path: gas/${{ matrix.id }}
-          retention-days: 14
+          retention-days: 35
 
   summary:
     needs: measure
