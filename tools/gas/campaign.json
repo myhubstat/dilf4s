@@ -1,13 +1,125 @@
 {
-  "measure": [
-    {"backends": ["jvm", "rust"], "kinds": ["short"], "counts": [65536], "orders": ["permuted"], "ops": ["unique"],
-     "jobs": 8, "processes": 3, "rounds": 101, "heap": 4},
-    {"backends": ["jvm", "rust"], "kinds": ["short"], "counts": [1864135], "orders": ["permuted"], "ops": ["unique"],
-     "jobs": 4, "processes": 2, "rounds": 31, "heap": 4},
-    {"backends": ["rust"], "kinds": ["int"], "counts": [4194304], "orders": ["permuted"], "ops": ["intersect"],
-     "jobs": 1, "processes": 1, "rounds": 11, "heap": 4}
-  ],
-  "capacity": [
-    {"kinds": ["int"], "counts": [4194304], "orders": ["permuted"], "ops": ["unique", "intersect"], "heaps": [4, 8, 12]}
+  "suites": [
+    {
+      "backends": [
+        "jvm"
+      ],
+      "suites": [
+        "layout",
+        "walk-order"
+      ],
+      "jobs": 6,
+      "processes": 2,
+      "rounds": 31,
+      "heap": 12,
+      "pricing": "indicative"
+    },
+    {
+      "backends": [
+        "jvm"
+      ],
+      "suites": [
+        "layout-proofs"
+      ],
+      "jobs": 6,
+      "processes": 2,
+      "rounds": 31,
+      "heap": 12,
+      "pricing": "indicative"
+    },
+    {
+      "backends": [
+        "rust"
+      ],
+      "suites": [
+        "lookups"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 201,
+      "heap": 4
+    },
+    {
+      "backends": [
+        "jvm"
+      ],
+      "suites": [
+        "lookups",
+        "paths",
+        "trim",
+        "map-expressions",
+        "products"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 201,
+      "heap": 4
+    },
+    {
+      "backends": [
+        "jvm",
+        "rust"
+      ],
+      "suites": [
+        "rounding",
+        "bindings"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 201,
+      "heap": 4
+    },
+    {
+      "backends": [
+        "rust"
+      ],
+      "suites": [
+        "paths",
+        "map-expressions",
+        "products",
+        "trim"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 201,
+      "heap": 4
+    },
+    {
+      "backends": [
+        "jvm"
+      ],
+      "suites": [
+        "proofs"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 201,
+      "heap": 4
+    },
+    {
+      "backends": [
+        "jvm"
+      ],
+      "suites": [
+        "io-parse",
+        "io-decode"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 61,
+      "heap": 4
+    },
+    {
+      "backends": [
+        "jvm"
+      ],
+      "suites": [
+        "io-exponent"
+      ],
+      "jobs": 8,
+      "processes": 2,
+      "rounds": 201,
+      "heap": 4
+    }
   ]
 }
