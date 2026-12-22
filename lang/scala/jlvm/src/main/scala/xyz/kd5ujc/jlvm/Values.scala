@@ -5,7 +5,7 @@ import cats.syntax.all._
 import scala.annotation.tailrec
 
 import xyz.kd5ujc.core.canonical.CanonicalValue._
-import xyz.kd5ujc.core.canonical.{CanonicalValue, Cbor, CodePointOrder, ValueKind}
+import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, CodePointOrder, ValueKind}
 import xyz.kd5ujc.jlvm.JlvmError._
 import xyz.kd5ujc.numerics.Ratio
 
@@ -89,8 +89,11 @@ object Values {
   def bounded(where: Construct, v: CanonicalValue): Either[JlvmError, CanonicalValue] =
     Either.cond(v.weight <= MaxWeight, v, JlvmError.Limit(LimitReason.ValueWeight(where, MaxWeight)))
 
-  def text(op: Op, s: String): Either[JlvmError, CanonicalValue] =
-    CanonicalValue.text(s).leftMap(e => JlvmError.Type(op, TypeReason.ResultText(e))).flatMap(bounded(op, _))
+  def text(op: Op, s: String): Either[JlvmError, CanonicalValue] = checked(op, CanonicalValue.text(s))
+
+  /** A text result `op` made, refused as [[text]] refuses one (`ResultText`), then bounded. */
+  def checked(op: Op, t: Either[CanonicalError, CText]): Either[JlvmError, CanonicalValue] =
+    t.leftMap(e => JlvmError.Type(op, TypeReason.ResultText(e))).flatMap(bounded(op, _))
 
   def array(op: Op, vs: Vector[CanonicalValue]): Either[JlvmError, CanonicalValue] = array(Construct.Operation(op), vs)
 
@@ -203,24 +206,84 @@ object Values {
   /**
    * The Unicode `White_Space` property (PropList.txt), listed explicitly: Java's `strip` omits no-break spaces, and
    * JavaScript's `trim` adds U+FEFF and omits U+0085, so neither is a portable definition. U+0009–U+000D, U+0020,
-   * U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
+   * U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. All are in the Basic
+   * Multilingual Plane.
    */
-  def isWhiteSpace(c: Int): Boolean =
-    if (c <= 0x20) c == 0x20 || (c >= 0x09 && c <= 0x0d)
-    else if (c < 0x1680) c == 0x85 || c == 0xa0
-    else c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+  private val WhiteSpace: Set[Int] =
+    Set(0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000) ++ (0x2000 to 0x200a)
 
   /**
-   * Trims Unicode `White_Space` from both ends. Every `White_Space` code point is a single UTF-16 unit and no surrogate
-   * is one, so testing units stops where testing code points would.
+   * [[WhiteSpace]] as one bit per UTF-16 unit, 64 to a word: a unit is tested by one load and mask, with neither a
+   * call nor a branch on which white space it is, so the compiled scan is the same whatever white space a text holds
+   * (a branch per range was compiled for the white space seen first, and compiled again as texts of other white space
+   * came).
    */
+  private val WhiteSpaceWords: IArray[Long] = {
+    val words = WhiteSpace.groupMapReduce(_ >>> 6)(c => 1L << c)(_ | _)
+    IArray.tabulate(1 << 10)(words.getOrElse(_, 0L))
+  }
+
+  def isWhiteSpace(c: Int): Boolean = (c >>> 16) == 0 && isWhiteSpaceUnit(c.toChar)
+
+  /** [[isWhiteSpace]] of a UTF-16 unit. */
+  def isWhiteSpaceUnit(c: Char): Boolean = ((WhiteSpaceWords(c >>> 6) >>> c) & 1L) != 0L
+
+  /**
+   * Where `s` is left once Unicode `White_Space` is trimmed from both ends: the first unit kept, and the end of the
+   * last. Every `White_Space` code point is a single UTF-16 unit and no surrogate is one, so testing units stops where
+   * testing code points would.
+   */
+  def trimmedRange(s: String): (Int, Int) = {
+    val from = forward(s, 0)
+    (from, backward(s, s.length, from))
+  }
+
+  /**
+   * How many units one call of a scan tests. A long scan is many short calls, so the JIT compiles the scanning loop
+   * fully after a few texts; as one loop called once a `trim`, it ran in its profiling compilation, entering the full one
+   * only part way through each scan, for as long as `trim` was called too seldom to compile it outright.
+   */
+  private[jlvm] val ScanStride = 256
+
+  /** The first unit from `i` on that is not white space, or the length if none is: a stride at a time. */
+  @tailrec
+  private def forward(s: String, i: Int): Int = {
+    val stop = if (s.length - i > ScanStride) i + ScanStride else s.length
+    val j = spaceAfter(s, i, stop)
+    if (j == stop && stop < s.length) forward(s, stop) else j
+  }
+
+  /** The first unit from `i` until `stop` that is not white space, or `stop`. */
+  @tailrec
+  private def spaceAfter(s: String, i: Int, stop: Int): Int =
+    if (i < stop && isWhiteSpaceUnit(s.charAt(i))) spaceAfter(s, i + 1, stop) else i
+
+  /** The end of the last unit before `j` and after `floor` that is not white space, or `floor`: a stride at a time. */
+  @tailrec
+  private def backward(s: String, j: Int, floor: Int): Int = {
+    val stop = if (j - floor > ScanStride) j - ScanStride else floor
+    val k = spaceBefore(s, j, stop)
+    if (k == stop && stop > floor) backward(s, stop, floor) else k
+  }
+
+  /** The end of the last unit before `j` and after `stop` that is not white space, or `stop`. */
+  @tailrec
+  private def spaceBefore(s: String, j: Int, stop: Int): Int =
+    if (j > stop && isWhiteSpaceUnit(s.charAt(j - 1))) spaceBefore(s, j - 1, stop) else j
+
+  /** Trims Unicode `White_Space` from both ends ([[trimmedRange]]). */
   def trim(s: String): String = {
-    @tailrec def start(i: Int): Int =
-      if (i < s.length && isWhiteSpace(s.charAt(i))) start(i + 1) else i
-    @tailrec def end(j: Int, floor: Int): Int =
-      if (j > floor && isWhiteSpace(s.charAt(j - 1))) end(j - 1, floor) else j
-    val from = start(0)
-    s.substring(from, end(s.length, from))
+    val (from, until) = trimmedRange(s)
+    s.substring(from, until)
+  }
+
+  /**
+   * [[trim]] of text: its weight is measured over what is kept or what is trimmed, whichever is shorter
+   * ([[CanonicalValue.slicedText]]), so neither long padding nor a long text is read again.
+   */
+  def trim(t: CText): Either[CanonicalError, CText] = {
+    val (from, until) = trimmedRange(t.value)
+    CanonicalValue.slicedText(t, from, until)
   }
 
   /**

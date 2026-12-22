@@ -1,10 +1,14 @@
 # Cases both calibration harnesses read alike (GasRatiosReferenceSuite, gas_ratios.rs's tests): each line is an expected
 # outcome, the charge `check` prints (or -), then a cases-file line's seven fields. Outcomes: `ok`; `false`, an
 # evaluation whose value is false (a suite's case may expect it); `error:<kind>`, an evaluation's error kind as check
-# prints it; `refused:canonical:<variant>:<payload>` or `refused:jlvm:<kind>`, work that does not complete, refused
-# under the line's name; `refused:baseline:<kind>` (charge -), an evaluation whose baseline fails with that error kind,
-# refused under the line's name and never charged; `invalid:<reason>`, a line refused before anything runs. Each harness
-# parses them into its own closed types and builds the refusals it names.
+# prints it; `refused:read:<gas used>:<error>`, an input's read (a program's or the data's, as an evaluation reads it)
+# that does not complete, refused under the line's name with its whole error, in its wire form
+# (shared/schemas/jlvm-errors.cddl) as canonical JSON; `refused:baseline:<kind>` (charge -), an evaluation whose
+# baseline fails with that error kind, refused under the line's name and never charged; `invalid:<reason>`, a line
+# refused before anything runs: one refused for a program's error (`program`, `baseline`, `unevaluated`, `reader`) as
+# `invalid:<reason>:<error>`, the whole error in the same wire form, and a held program whose run and its baseline's use
+# different gas as `invalid:unequal-runs:<program gas>:<baseline gas>`. Each harness parses them into its own closed
+# types and builds the refusals it names.
 ok	17	io	programByte	17	[1,2]	1	null	parse-program
 ok	17	io	programByte	17	a26465787072a16361727282a1636c697401a1636c697402646a6c766d01	a26465787072a1636c697401646a6c766d01	null	decode-program
 ok	17	io	dataByte	17	A0	80	null	decode-data
@@ -12,26 +16,40 @@ ok	17	io	dataByte	17	820102	80	null	decode-data
 # J(257)/J(256), consecutive Jacobsthal numbers of 256 and 255 bits: a worst case of the binary gcd, in lowest terms
 ok	17	io	inputRationalLimbs2	17	d81e82c25820aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabc258205555555555555555555555555555555555555555555555555555555555555555	80	null	decode-data
 ok	17	io	dataByte	17	[1]	[]	null	parse-data
+# a program held as a value, in an untaken branch against 1 alike: its evaluation and its baseline's use the same gas
+ok	17	io	programByte	17	{"if":[false,[1,2],1]}	{"if":[false,1,1]}	null	value-program
 ok	17	io	resultByte	17	[{"var":"a0"},{"var":"a0"}]	null	{"a0":3}	encode-result
 error:Arithmetic	354	e	/	0	{"/":[1,0]}	1	null	evaluate
 # equal nested values compared by !=, and a needle against near-copies differing in their last leaf: false
 false	170	n	!=	32	{"!=":[{"var":"a0"},{"var":"a1"}]}	[{"var":"a0"},{"var":"a1"}]	{"a0":[[1],[1]],"a1":[[1],[1]]}	evaluate
 false	308	n	in	32	{"in":[{"var":"a0"},{"var":"a1"}]}	[{"var":"a0"},{"var":"a1"}]	{"a0":[1,[1]],"a1":[[1,[2]],[1,[3]]]}	evaluate
 ok	3759	u	unique	0	{"unique":[{"var":"a0"}]}	{"var":"a0"}	dedup:int:5:ascending	evaluate
-refused:canonical:TrailingBytes:1	17	io	dataByte	17	80	0000	null	decode-data
-refused:jlvm:Malformed	17	io	programByte	17	{	1	null	parse-program
+refused:read:0:{"kind":"Malformed","reason":{"cause":{"kind":"TrailingBytes","offset":1},"kind":"Data"}}	17	io	dataByte	17	80	0000	null	decode-data
+refused:read:0:{"kind":"Malformed","reason":{"cause":{"kind":"JsonSyntax","offset":1,"reason":"expectedMemberName"},"kind":"Canonical"}}	17	io	programByte	17	{	1	null	parse-program
+refused:read:0:{"kind":"Malformed","reason":{"cause":{"kind":"TrailingBytes","offset":1},"kind":"Canonical"}}	17	io	programByte	17	a26465787072a1636c697401646a6c766d01	0000	null	decode-program
+refused:read:0:{"kind":"Malformed","reason":{"cause":{"kind":"JsonSyntax","offset":1,"reason":"expectedMemberName"},"kind":"Data"}}	17	io	dataByte	17	{	[]	null	parse-data
+# parsed, then refused by its compilation: a data path that starts with a name its `let` binds
+refused:read:0:{"kind":"Malformed","reason":{"kind":"BindingShadow","name":{"head":"x","length":1},"path":{"head":"x","length":1}}}	17	io	programByte	17	{"let":[[["x",1]],{"var":"x"}]}	1	null	value-program
+# the program's read refusal first, though its baseline does not complete
+refused:read:0:{"kind":"Malformed","reason":{"kind":"BindingShadow","name":{"head":"x","length":1},"path":{"head":"x","length":1}}}	17	io	programByte	17	{"let":[[["x",1]],{"var":"x"}]}	{"/":[1,0]}	null	value-program
 # a baseline that fails: its gas and time would be a partial evaluation's, whatever its program does
 refused:baseline:Arithmetic	-	b	/	0	1	{"/":[1,0]}	null	evaluate
 invalid:adjust	-	n	g	x	1	1	null	evaluate
 invalid:work	-	n	g	0	1	1	null	encode
 invalid:unused-data	-	io	dataByte	17	[1]	[]	{}	parse-data
 invalid:unused-data	-	io	dataByte	17	8g	80	1	decode-data
+invalid:unused-data	-	io	programByte	17	[1,2]	1	{}	value-program
 invalid:hex	-	io	dataByte	17	8g	80	null	decode-data
 invalid:hex	-	io	dataByte	17	0x80	80	null	decode-data
 invalid:hex	-	io	dataByte	17	801	80	null	decode-data
 invalid:hex	-	io	programByte	17	80	8g	null	decode-program
 invalid:recipe-work	-	io	resultByte	17	{"var"	null	dedup:int:5:ascending	encode-result
-invalid:unevaluated	-	io	resultByte	17	{"/":[1,0]}	null	{}	encode-result
+invalid:unevaluated:{"kind":"Arithmetic","op":"/","reason":{"kind":"DivisionByZero"}}	-	io	resultByte	17	{"/":[1,0]}	null	{}	encode-result
 invalid:dedup-group	-	d	sha256	0	1	1	dedup:int:5:ascending	evaluate
 invalid:data	-	u	unique	0	1	1	dedup:x	evaluate
-invalid:program	-	p	g	0	{	1	null	evaluate
+invalid:program:{"kind":"Malformed","reason":{"cause":{"kind":"JsonSyntax","offset":1,"reason":"expectedMemberName"},"kind":"Canonical"}}	-	p	g	0	{	1	null	evaluate
+invalid:program:{"kind":"Malformed","reason":{"cause":{"kind":"JsonSyntax","offset":1,"reason":"expectedMemberName"},"kind":"Canonical"}}	-	io	programByte	17	{	1	null	value-program
+invalid:baseline:{"kind":"Malformed","reason":{"cause":{"kind":"JsonSyntax","offset":1,"reason":"expectedMemberName"},"kind":"Canonical"}}	-	io	programByte	17	1	{	null	value-program
+# a held program that compiles runs to completion, with its baseline's gas: its case is charged its input alone
+invalid:unevaluated:{"kind":"Arithmetic","op":"/","reason":{"kind":"DivisionByZero"}}	-	io	programByte	17	{"/":[1,0]}	1	null	value-program
+invalid:unequal-runs:52:10	-	io	programByte	17	[1,2]	1	null	value-program

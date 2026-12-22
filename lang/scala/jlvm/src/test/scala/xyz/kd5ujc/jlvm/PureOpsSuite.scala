@@ -216,6 +216,52 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
       .and(expect(isType(run(Op.Cat, a(i(1)), t("x"))), "no mixing arrays and text"))
   }
 
+  pureTest("cat and join check every piece's kind before writing any, then refuse the first piece with no decimal form") {
+    def undecimal(op: Op, negative: Boolean, bits: Int, denominator: Int): Either[JlvmError, CanonicalValue] =
+      Left(JlvmError.Arithmetic(op, ArithmeticReason.NonTerminatingDecimal(negative, bits, denominator)))
+    def unrendered(op: Op, kind: ValueKind): Either[JlvmError, CanonicalValue] = Left(JlvmError.Type(op, TypeReason.TextRendering(kind)))
+    val map = m("k" -> i(1))
+    val bytes = CBytes(hex"01")
+    expect
+      .same(unrendered(Op.Cat, ValueKind.Map), run(Op.Cat, q(1, 3), t("a"), map))
+      .and(expect.same(unrendered(Op.Cat, ValueKind.Bytes), run(Op.Cat, q(1, 3), bytes, map)))
+      .and(expect.same(undecimal(Op.Cat, false, 1, 2), run(Op.Cat, t("a"), q(1, 3), q(-4, 7))))
+      .and(expect.same(undecimal(Op.Cat, true, 3, 3), run(Op.Cat, i(2), q(-4, 7), q(1, 3))))
+      .and(expect.same(unrendered(Op.Join, ValueKind.Map), run(Op.Join, a(q(1, 3), map), t(","))))
+      .and(expect.same(undecimal(Op.Join, true, 3, 3), run(Op.Join, a(t("x"), q(-4, 7), q(1, 3)), t(","))))
+      .and(expect.same(ok(t("1,-2.5,true,,x")), run(Op.Join, a(i(1), q(-5, 2), True, CNull, t("x")), t(","))))
+      .and(expect.same(ok(t("")), run(Op.Join, a(), t(","))))
+      .and(expect.same(ok(t("")), run(Op.Cat, CNull, CNull)))
+  }
+
+  test("cat and join make text that weighs what text measures, from text, numbers, booleans and nulls") {
+    val piece = Gen.oneOf(
+      CanonicalGens.text.map(t),
+      Gen.long.map(i),
+      CanonicalGens.bigInt.map(CanonicalGens.int),
+      Gen.oneOf(True, False, CNull, q(-5, 2))
+    )
+    def rendered(v: CanonicalValue): String = v match {
+      case CText(s) => s
+      case CNull    => ""
+      case CBool(b) => b.toString
+      case CInt(n)  => n.toString
+      case _        => "-2.5"
+    }
+    forall(Gen.zip(Gen.choose(1, 6).flatMap(Gen.listOfN(_, piece)), CanonicalGens.text)) {
+      case (ps, separator) =>
+        val catted = t(ps.map(rendered).mkString)
+        val joined = t(ps.map(rendered).mkString(separator))
+        val cat = run(Op.Cat, ps*)
+        val join = run(Op.Join, a(ps*), t(separator))
+        expect
+          .same(ok(catted), cat)
+          .and(expect.same(Right(catted.weight), cat.map(_.weight)))
+          .and(expect.same(ok(joined), join))
+          .and(expect.same(Right(joined.weight), join.map(_.weight)))
+    }
+  }
+
   test("split and join are inverse for a non-empty separator") {
     forall(Gen.zip(CanonicalGens.text, Gen.oneOf(Gen.oneOf(",", "ab", "😀", "\u0000"), CanonicalGens.text.map(_ + "x")))) {
       case (s, sep) =>
@@ -267,6 +313,15 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
     expect.same(List.empty[Int], mismatches).and(expect.same(25, (0 to Character.MAX_CODE_POINT).count(Values.isWhiteSpace)))
   }
 
+  pureTest("the White_Space unit test agrees with the code-point test on every UTF-16 unit; no negative is white space") {
+    val units = (0 to 0xffff).map(_.toChar)
+    val mismatches = units.filter(c => Values.isWhiteSpaceUnit(c) != whiteSpace(c.toInt)).map(_.toInt).toList
+    expect
+      .same(List.empty[Int], mismatches)
+      .and(expect.same(25, units.count(Values.isWhiteSpaceUnit)))
+      .and(expect.same(List(false, false, false, false), List(-1, Int.MinValue, 0x10000 + 0x20, Int.MaxValue).map(Values.isWhiteSpace)))
+  }
+
   test("trim, scanning from both ends, agrees with dropping White_Space code points") {
     val piece = Gen.oneOf(
       Gen.oneOf(whiteSpace.toList).map(c => new String(Character.toChars(c))),
@@ -295,6 +350,53 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
       .and(expect.same("\ude00", Values.trim("\u00a0\ude00\u0085")))
       .and(expect.same("\ufeff\u180e\u200b", Values.trim(" \ufeff\u180e\u200b ")))
       .and(expect.same("x", Values.trim(" " * 64000 + "x" + "\t" * 64000)))
+  }
+
+  pureTest("trim is exact with padding and text on either side of every scan stride boundary") {
+    val stride = Values.ScanStride
+    val lengths = List(0, 1, stride - 1, stride, stride + 1, 2 * stride - 1, 2 * stride, 2 * stride + 1, 5 * stride)
+    val cases = for {
+      left  <- lengths
+      body  <- List("", "x", "x y", "\ud83d\ude00")
+      right <- lengths
+    } yield (left, body, right)
+    val wrong = cases.filter {
+      case (left, body, right) =>
+        val s = " " * left + body + "\u3000" * right
+        val expected = if (body.isEmpty) (s.length, s.length) else (left, left + body.length)
+        Values.trimmedRange(s) != expected || run(Op.Trim, t(s)) != ok(t(body))
+    }
+    // the lengths are distinct only for a stride of at least 2: each boundary is then on both sides of the padding
+    expect
+      .same(List.empty[(Int, String, Int)], wrong)
+      .and(expect.same(9, lengths.distinct.size))
+      .and(expect.same(256, stride))
+      .and(expect.same(324, cases.size))
+  }
+
+  test("trim's text weighs what text measures, whether it keeps more or less than it drops") {
+    val space = Gen.oneOf(whiteSpace.toList).map(c => new String(Character.toChars(c)))
+    val padded = for {
+      left  <- Gen.choose(0, 6).flatMap(Gen.listOfN(_, space))
+      body  <- CanonicalGens.text
+      right <- Gen.choose(0, 6).flatMap(Gen.listOfN(_, space))
+    } yield left.mkString + body + right.mkString
+    forall(padded) { s =>
+      val expected = t(Values.trim(s))
+      val trimmed = run(Op.Trim, t(s))
+      expect.same(ok(expected), trimmed).and(expect.same(Right(expected.weight), trimmed.map(_.weight)))
+    }
+  }
+
+  pureTest("trim of long padding around a short text, and of a long text in short padding, weighs each exactly") {
+    def sized(r: Either[JlvmError, CanonicalValue]) = r.map(v => (v, v.weight))
+    expect
+      .same(Right((t("é"), 3L)), sized(run(Op.Trim, t(" " * 32000 + "é" + "\u3000" * 100))))
+      .and(expect.same(Right((t("😀" * 1000), 4001L)), sized(run(Op.Trim, t("\t" + "😀" * 1000 + " ")))))
+      .and(expect.same(Right((t("x"), 2L)), sized(run(Op.Trim, t("x")))))
+      .and(expect.same(Right((t(""), 1L)), sized(run(Op.Trim, t(" \u00a0\u2028 ")))))
+      .and(expect.same(Right((t(""), 1L)), sized(run(Op.Trim, t("")))))
+      .and(expect.same(Right((t("a \u3000 b"), 8L)), sized(run(Op.Trim, t("\u0085a \u3000 b\u00a0")))))
   }
 
   test("substring search is linear-time KMP and agrees with String.indexOf") {
@@ -467,6 +569,30 @@ object PureOpsSuite extends SimpleIOSuite with Checkers {
           .and(expect.same(ok(CanonicalGens.int(n)), run(Op.IntToBytes, CanonicalGens.int(n)).flatMap(run(Op.BytesToInt, _))))
           .and(expect.same(ok(CanonicalGens.int(n)), run(Op.IntToBytes, CanonicalGens.int(n), i(40)).flatMap(run(Op.BytesToInt, _))))
     }
+  }
+
+  pureTest("hex is refused for its weight, 3 and 2 a byte: written exactly at the bound, refused one byte past it") {
+    val most = (Values.MaxWeight - 3) / 2
+    val written = run(Op.Hex, CBytes(ByteVector.fill(most)(0xab)))
+    expect
+      .same(Right(Values.MaxWeight - 1), written.map(_.weight))
+      .and(
+        expect.same(
+          Right((2L + 2L * most, "0xabab", "abab")),
+          written.map {
+            case CText(s) => (s.length.toLong, s.take(6), s.takeRight(4))
+            case other    => (0L, other.toString, "")
+          }
+        )
+      )
+      .and(
+        expect.same(
+          Left(JlvmError.Limit(LimitReason.ValueWeight(Construct.Operation(Op.Hex), Values.MaxWeight))),
+          run(Op.Hex, CBytes(ByteVector.fill(most + 1)(0)))
+        )
+      )
+      .and(expect.same(ok(t("0x")), run(Op.Hex, CBytes(ByteVector.empty))))
+      .and(expect.same(ok(t("0x00ff7f80")), run(Op.Hex, CBytes(hex"00ff7f80"))))
   }
 
   pureTest("hex_to_int takes bytes (the 0x surface) or 0x text; int_to_bytes widths") {

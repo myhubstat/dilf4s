@@ -16,7 +16,7 @@ import { CRYPTO } from "./crypto.js";
 import { arity, domain, exactly, expectedKind, KINDS, malformed, type JlvmError } from "./error.js";
 import { amount, base, compared, levels, perUnit, pathText, plus, rendered as renderCharge, sized, sizedWithin, times, type GasSchedule } from "./gas.js";
 import { resultedCharge } from "./io-charges.js";
-import { position, type Bindings as LetBindings, type Iteration, type Logical, type Node } from "./node.js";
+import { ACCUMULATOR, callbackName, CURRENT, INDEX, letNameNumber, type Bindings as LetBindings, type Checked, type Iteration, type Logical, type Names, type Node } from "./node.js";
 import type { CryptoOp, StrictOp, VariadicOp } from "./op.js";
 import * as ops from "./ops.js";
 import { array, ARRAY_LITERAL, arrayAt, at, bad, bool, compareNumbers, count, FALSE, integer, mapAt, MAX_RESULT_WEIGHT, NULL, num, OBJECT_LITERAL, overWeight, pathSegments, segmentCount, smallIntegerText, TRUE, truthy, type Num, type Out } from "./values.js";
@@ -42,16 +42,18 @@ export const MAX_WARNINGS = models.limits.JLVM_MAX_WARNINGS;
 // ------------------------------------------------------------------------------------------------ scope
 
 /**
- * The `$` bindings: the host's, then one level per enclosing `let` and callback (innermost first). A walk is bounded
- * by lexical nesting, not by the number of bindings: a `let` is one level whose names are found by binary search, and
- * its values live in the machine's let stack.
+ * The `$` bindings of `let`s and callbacks in scope, outermost first, as three stacks kept in step: each binding's
+ * value, the number of its name, and the position of the binding of that name it shadows. Beside them, each name's
+ * innermost binding's position, by its number, a name's place made the first time it is bound; and how many bindings
+ * are of names only a `let` binds.
  */
-type Bindings =
-  | { readonly t: "host"; readonly env: HostEnv | undefined }
-  /** The first `count` bindings of a `let`, whose values are `slots[slot]`. */
-  | { readonly t: "let"; readonly parent: Bindings; readonly node: LetBindings; readonly slot: number; readonly count: number }
-  | { readonly t: "element"; readonly parent: Bindings; readonly current: Value; readonly index: Value }
-  | { readonly t: "accumulating"; readonly parent: Bindings; readonly current: Value; readonly index: Value; readonly accumulator: Value };
+class Bound {
+  readonly values: Value[] = [];
+  readonly names: number[] = [];
+  readonly shadowed: (number | undefined)[] = [];
+  readonly innermost: (number | undefined)[] = [];
+  letNames = 0;
+}
 
 /** An enclosing callback's contribution to plain paths (`Machine.scala` `Frame`). */
 type Frame = { readonly t: "element"; readonly value: Value } | { readonly t: "accumulating"; readonly current: Value; readonly accumulator: Value };
@@ -70,9 +72,11 @@ function frameLookup(f: Frame, key: string): Value | undefined {
   return key === "current" ? f.current : key === "accumulator" ? f.accumulator : undefined;
 }
 
-/** What a node sees (`Machine.scala` `Scope`): the bindings and, inside callbacks, the enclosing frames. */
+/**
+ * What a node sees of plain paths (`Machine.scala` `Scope`): inside callbacks, the enclosing frames. Its `$` bindings
+ * are the machine's.
+ */
 interface Scope {
-  readonly bindings: Bindings;
   readonly frames: Frames | undefined;
   readonly frameCount: number;
   /** The levels a plain path's lookup searches across the frames (`Machine.scala` `Scope.levels`). */
@@ -85,8 +89,7 @@ interface Scope {
  */
 const frameLevels = (f: Frame): number => (f.t === "element" && f.value.kind === "map" ? levels(f.value.size) : 0);
 
-const enter = (scope: Scope, bindings: Bindings, frame: Frame): Scope => ({
-  bindings,
+const enter = (scope: Scope, frame: Frame): Scope => ({
   frames: { frame, parent: scope.frames },
   frameCount: scope.frameCount + 1,
   frameLevels: plus(scope.frameLevels, frameLevels(frame)),
@@ -108,34 +111,6 @@ function resolve(data: Value, scope: Scope, path: readonly string[]): readonly [
     return [at(inner, rest), ambiguous];
   }
   return [at(data, path), false];
-}
-
-/** The binding `$name`, innermost first. */
-function binding(slots: readonly (readonly Value[])[], scope: Scope, name: string): Value | undefined {
-  for (let here: Bindings = scope.bindings; ; ) {
-    switch (here.t) {
-      case "host":
-        return here.env?.get(name);
-      case "let": {
-        const p = position(here.node, name);
-        const found = p !== undefined && p < here.count ? slots[here.slot]?.[p] : undefined;
-        if (found !== undefined) return found;
-        here = here.parent;
-        break;
-      }
-      case "element":
-        if (name === "current") return here.current;
-        if (name === "index") return here.index;
-        here = here.parent;
-        break;
-      case "accumulating":
-        if (name === "current") return here.current;
-        if (name === "index") return here.index;
-        if (name === "accumulator") return here.accumulator;
-        here = here.parent;
-        break;
-    }
-  }
 }
 
 // ------------------------------------------------------------------------------------------------ steps
@@ -166,8 +141,10 @@ type Elements = readonly Value[];
 type Then =
   /** `Machine.scala:113` */
   | { readonly t: "done"; readonly value: Value }
-  /** `Machine.scala:256`: reads a path already paid for. */
-  | { readonly t: "lookup"; readonly ref: VarRef; readonly default: Value | undefined; readonly scope: Scope }
+  /** `Machine.scala:256`: reads a path already paid for; a `$name` by its number, if the program binds the name. */
+  | { readonly t: "lookup"; readonly ref: VarRef; readonly name: number | undefined; readonly default: Value | undefined; readonly scope: Scope }
+  /** `Machine.scala:256`: reads a computed path already paid for; its `$name`'s number is found now. */
+  | { readonly t: "lookupComputed"; readonly ref: VarRef; readonly default: Value | undefined; readonly scope: Scope }
   /** `Machine.scala:126`: parses a computed text path, already paid for. */
   | { readonly t: "parsePath"; readonly text: string; readonly default: Value | undefined; readonly scope: Scope }
   /** `Machine.scala:138`: converts a computed array path's segments, already paid for. */
@@ -249,10 +226,10 @@ type Kont =
   | { readonly t: "condTest"; readonly branches: readonly (readonly [Node, Node])[]; readonly j: number; readonly otherwise: Node; readonly scope: Scope }
   /** `Machine.scala:351-358` */
   | { readonly t: "logic"; readonly kind: Logical; readonly args: readonly Node[]; readonly i: number; readonly scope: Scope }
-  /** `Machine.scala:363`: binding `i`'s value. */
-  | { readonly t: "bindValue"; readonly node: LetBindings; readonly body: Node; readonly slot: number; readonly i: number; readonly outer: Scope }
+  /** `Machine.scala:363`: binding `i`'s value, of the name numbered `name`. */
+  | { readonly t: "bindValue"; readonly node: LetBindings; readonly body: Node; readonly name: number; readonly i: number; readonly outer: Scope }
   /** The `let` body's value: its bindings go out of scope. */
-  | { readonly t: "bindDone" }
+  | { readonly t: "bindDone"; readonly node: LetBindings }
   /** `Machine.scala:374-378` */
   | { readonly t: "collection"; readonly op: "map" | "filter" | "all" | "none" | "find" | "count" | "some" | "reduce"; readonly then: CollThen }
   /** `Machine.scala:197-200` */
@@ -299,11 +276,15 @@ export interface Ran {
 }
 
 /**
- * One evaluation's state: the inputs, the meter, and the values of the `let`s being evaluated (a stack: a `let`'s
- * bindings go out of scope when its body returns, and evaluation is depth-first).
+ * One evaluation's state: the inputs, the meter, and the `$` bindings in scope. Those of `let`s and callbacks are a
+ * stack, outermost first: a `let`'s bindings go out of scope when its body returns, a callback's when a run of its body
+ * does, and evaluation is depth-first. Beside it, each name the program binds ({@link Names}) has the position of its
+ * innermost binding, so a read finds it in one step at any depth; a binding going out of scope restores the one it
+ * shadowed.
  */
 class Machine {
-  readonly #slots: Value[][] = [];
+  /** The `$` bindings of `let`s and callbacks, made at the first binding: an evaluation that binds nothing has none. */
+  #bound: Bound | undefined;
   readonly #warnings: Warning[] = [];
   readonly #seen: string[] = [];
   #used: number;
@@ -311,6 +292,8 @@ class Machine {
   constructor(
     private readonly schedule: GasSchedule,
     private readonly data: Value,
+    private readonly env: HostEnv | undefined,
+    private readonly names: Names,
     private readonly limit: number,
     inputs: number,
   ) {
@@ -318,9 +301,9 @@ class Machine {
   }
 
   /** The direct driver (`Machine.direct`): the step, an explicit stack of continuations, and the meter. */
-  run(root: Node, env: HostEnv | undefined): Ran {
+  run(root: Node): Ran {
     const ks: Kont[] = [];
-    let step = this.start(root, { bindings: { t: "host", env }, frames: undefined, frameCount: 0, frameLevels: 0 });
+    let step = this.start(root, { frames: undefined, frameCount: 0, frameLevels: 0 });
     for (let steps = 1; ; steps++) {
       switch (step.t) {
         case "done": {
@@ -393,7 +376,7 @@ class Machine {
       case "const":
         return charge(s.literal, { t: "done", value: node.value });
       case "read":
-        return charge(plus(this.readCost(node.all), this.frameCost(scope, node.first)), { t: "lookup", ref: node.ref, default: node.default, scope });
+        return charge(plus(this.readCost(node.all), this.frameCost(scope, node.first)), { t: "lookup", ref: node.ref, name: node.name, default: node.default, scope });
       case "readAt":
         return evaluate(node.path, scope, { t: "readAt", default: node.default, scope });
       case "arrayOf":
@@ -431,7 +414,9 @@ class Machine {
       case "done":
         return done(then.value);
       case "lookup":
-        return this.lookup(then.ref, then.default, then.scope);
+        return this.lookup(then.ref, then.name, then.default, then.scope);
+      case "lookupComputed":
+        return this.lookup(then.ref, this.number(then.ref), then.default, then.scope);
       case "parsePath": {
         const r = parseVar(then.text);
         return r.ok ? this.read(r.value, then.default, then.scope) : fail(domain("var", { kind: "ComputedPath", refusal: r.error }));
@@ -443,7 +428,7 @@ class Machine {
           if (!seg.ok) return fail(seg.error);
           p.push(seg.value);
         }
-        return this.lookup({ bound: false, path: p }, then.default, then.scope);
+        return this.lookup({ bound: false, path: p }, undefined, then.default, then.scope);
       }
       case "all":
         return this.all(then.args, 0, [], then.scope, then.then);
@@ -459,27 +444,24 @@ class Machine {
       }
       case "logic":
         return this.logic(then.kind, then.args, 0, then.scope);
-      case "bind": {
-        const slot = this.#slots.length;
-        this.#slots.push([]);
-        return this.bind(then.node, then.body, slot, 0, then.scope);
-      }
+      case "bind":
+        return this.bind(then.node, then.body, 0, then.scope);
       case "collection":
         return evaluate(then.over, then.then.scope, { t: "collection", op: then.op, then: then.then });
       case "proceed":
         return this.proceed(then.then, then.vs);
       case "iterRun": {
         const it = then.it;
-        const inner = element(it.kind, it.scope, it.vs, it.i);
+        const inner = this.element(it.kind, it.scope, it.vs, it.i);
         return inner.ok ? evaluate(it.body, inner.value, { t: "iterBody", it }) : fail(inner.error);
       }
       case "quorumRun": {
         const q = then.q;
-        const inner = element("some", q.scope, q.vs, q.i);
+        const inner = this.element("some", q.scope, q.vs, q.i);
         return inner.ok ? evaluate(q.body, inner.value, { t: "quorumBody", q }) : fail(inner.error);
       }
       case "foldRun": {
-        const inner = accumulating(then.scope, then.vs, then.i, then.acc);
+        const inner = this.accumulating(then.scope, then.vs, then.i, then.acc);
         return inner.ok ? evaluate(then.body, inner.value, { t: "foldBody", vs: then.vs, body: then.body, scope: then.scope, i: then.i }) : fail(inner.error);
       }
       case "accumulate":
@@ -548,10 +530,10 @@ class Machine {
         return decisive || (last && k.kind !== "default") ? done(v) : this.logic(k.kind, k.args, k.i + 1, k.scope);
       }
       case "bindValue":
-        this.#slots[k.slot]?.push(v);
-        return this.bind(k.node, k.body, k.slot, k.i + 1, k.outer);
+        this.enterBinding(k.name, v);
+        return this.bind(k.node, k.body, k.i + 1, k.outer);
       case "bindDone":
-        this.#slots.pop();
+        this.leaveBindings(k.node.bindings.length);
         return done(v);
       case "collection":
         if (v.kind === "array") return charge(times(perUnit(this.schedule, k.op), v.length), { t: "proceed", then: k.then, vs: v.items });
@@ -567,12 +549,15 @@ class Machine {
       case "foldInit":
         return this.fold(k.vs, k.body, k.scope, 0, v);
       case "iterBody":
+        this.leaveBindings(ELEMENT_BINDINGS);
         return this.iterated(k.it, v);
       case "quorumBody": {
+        this.leaveBindings(ELEMENT_BINDINGS);
         const q = k.q;
         return this.quorum({ ...q, i: q.i + 1, n: truthy(v) ? q.n + 1 : q.n });
       }
       case "foldBody":
+        this.leaveBindings(ACCUMULATING_BINDINGS);
         return this.fold(k.vs, k.body, k.scope, k.i + 1, v);
     }
   }
@@ -603,18 +588,18 @@ class Machine {
     const g = ref.bound
       ? this.readCost(plus(segmentCount(ref.name), counted(ref.path)))
       : plus(this.readCost(counted(ref.path)), this.frameCost(scope, ref.path[0] === undefined ? 0 : segmentCount(ref.path[0])));
-    return charge(g, { t: "lookup", ref, default: d, scope });
+    return charge(g, { t: "lookupComputed", ref, default: d, scope });
   }
 
-  /** Reads a path already paid for (`Machine.scala:260-272`). */
-  private lookup(ref: VarRef, d: Value | undefined, scope: Scope): Step {
+  /** Reads a path already paid for (`Machine.scala:260-272`): a `$name` by `name`, its number. */
+  private lookup(ref: VarRef, name: number | undefined, d: Value | undefined, scope: Scope): Step {
     const orDefault = (v: Value): Value => (v.kind === "null" ? (d ?? NULL) : v);
     if (!ref.bound) {
       const [v, ambiguous] = resolve(this.data, scope, ref.path);
       const value = orDefault(v);
       return ambiguous ? { t: "note", warning: { kind: "AmbiguousPath", path: Preview.of(ref.path.join(".")) }, value } : done(value);
     }
-    const v = binding(this.#slots, scope, ref.name);
+    const v = this.binding(name, ref.name);
     if (v !== undefined) return done(orDefault(at(v, ref.path)));
     return d !== undefined ? done(d) : fail(malformed({ kind: "UnboundBinding", name: Preview.of(ref.name) }));
   }
@@ -725,10 +710,75 @@ class Machine {
   }
 
   /** Binding `i`, seeing the ones before it; then the body, seeing all (`Machine.scala:361-365`). */
-  private bind(node: LetBindings, body: Node, slot: number, i: number, outer: Scope): Step {
-    const scope: Scope = { bindings: { t: "let", parent: outer.bindings, node, slot, count: i }, frames: outer.frames, frameCount: outer.frameCount, frameLevels: outer.frameLevels };
+  private bind(node: LetBindings, body: Node, i: number, outer: Scope): Step {
     const b = node.bindings[i];
-    return b === undefined ? evaluate(body, scope, { t: "bindDone" }) : evaluate(b[1], scope, { t: "bindValue", node, body, slot, i, outer });
+    return b === undefined ? evaluate(body, outer, { t: "bindDone", node }) : evaluate(b[1], outer, { t: "bindValue", node, body, name: b[0], i, outer });
+  }
+
+  // ---- bindings
+
+  /**
+   * The number of a computed path's `$name`, its read paid for. A callback's name has its own; any other is looked up
+   * only while a `let` binds a name, as otherwise the host's bindings are all there are for it.
+   */
+  private number(ref: VarRef): number | undefined {
+    if (!ref.bound) return undefined;
+    const callback = callbackName(ref.name);
+    if (callback !== undefined) return callback;
+    return (this.#bound?.letNames ?? 0) > 0 ? letNameNumber(this.names, ref.name) : undefined;
+  }
+
+  /** The binding of `$name`, numbered `id` if the program binds it: the innermost of a `let` or a callback, else the host's. */
+  private binding(id: number | undefined, name: string): Value | undefined {
+    const b = this.#bound;
+    const slot = id === undefined || b === undefined ? undefined : b.innermost[id];
+    return slot === undefined ? this.env?.get(name) : b?.values[slot];
+  }
+
+  /** `value` bound to the name numbered `name`, innermost until it goes out of scope. */
+  private enterBinding(name: number, value: Value): void {
+    const b = (this.#bound ??= new Bound());
+    while (b.innermost.length <= name) b.innermost.push(undefined);
+    b.shadowed.push(b.innermost[name]);
+    b.names.push(name);
+    b.values.push(value);
+    b.innermost[name] = b.values.length - 1;
+    if (name > ACCUMULATOR) b.letNames++;
+  }
+
+  /** The `n` innermost bindings out of scope: each name's binding before them is innermost again. */
+  private leaveBindings(n: number): void {
+    const b = this.#bound;
+    if (b === undefined) return;
+    for (let i = 0; i < n; i++) {
+      const name = b.names.pop();
+      const shadows = b.shadowed.pop();
+      b.values.pop();
+      if (name === undefined) return;
+      b.innermost[name] = shadows;
+      if (name > ACCUMULATOR) b.letNames--;
+    }
+  }
+
+  /** The element is bound as `$current` and is the innermost frame for plain paths (`Machine.scala:382-383`). */
+  private element(op: Iteration | "some", scope: Scope, vs: Elements, i: number): Out<Scope> {
+    const current = vs[i] ?? NULL;
+    const index = count(op, i);
+    if (!index.ok) return index;
+    this.enterBinding(CURRENT, current);
+    this.enterBinding(INDEX, index.value);
+    return { ok: true, value: enter(scope, { t: "element", value: current }) };
+  }
+
+  /** `Machine.scala:430-431` */
+  private accumulating(scope: Scope, vs: Elements, i: number, acc: Value): Out<Scope> {
+    const current = vs[i] ?? NULL;
+    const index = count("reduce", i);
+    if (!index.ok) return index;
+    this.enterBinding(CURRENT, current);
+    this.enterBinding(INDEX, index.value);
+    this.enterBinding(ACCUMULATOR, acc);
+    return { ok: true, value: enter(scope, { t: "accumulating", current, accumulator: acc }) };
   }
 
   // ---- callbacks
@@ -805,24 +855,9 @@ class Machine {
   }
 }
 
-/** The element is bound as `$current` and is the innermost frame for plain paths (`Machine.scala:382-383`). */
-function element(op: Iteration | "some", scope: Scope, vs: Elements, i: number): Out<Scope> {
-  const current = vs[i] ?? NULL;
-  const index = count(op, i);
-  if (!index.ok) return index;
-  return { ok: true, value: enter(scope, { t: "element", parent: scope.bindings, current, index: index.value }, { t: "element", value: current }) };
-}
-
-/** `Machine.scala:430-431` */
-function accumulating(scope: Scope, vs: Elements, i: number, acc: Value): Out<Scope> {
-  const current = vs[i] ?? NULL;
-  const index = count("reduce", i);
-  if (!index.ok) return index;
-  return {
-    ok: true,
-    value: enter(scope, { t: "accumulating", parent: scope.bindings, current, index: index.value, accumulator: acc }, { t: "accumulating", current, accumulator: acc }),
-  };
-}
+/** The bindings a run of a callback's body makes, `$current` and `$index`; `reduce`'s, with `$accumulator`. */
+const ELEMENT_BINDINGS = 2;
+const ACCUMULATING_BINDINGS = 3;
 
 /**
  * A segment of a computed data path (`Machine.scala:278-284`): text is an exact key; an integer is an index, or the
@@ -879,6 +914,6 @@ function lookups(op: "missing" | "missing_some", args: Elements, absent: (path: 
 }
 
 /** Evaluates a compiled program (`Machine.run`): the gas used, the value or error, and the warnings. */
-export function run(schedule: GasSchedule, root: Node, data: Value, env: HostEnv | undefined, gasLimit: number, inputs: number): Ran {
-  return new Machine(schedule, data, gasLimit, inputs).run(root, env);
+export function run(schedule: GasSchedule, program: Checked, data: Value, env: HostEnv | undefined, gasLimit: number, inputs: number): Ran {
+  return new Machine(schedule, data, env, program.names, gasLimit, inputs).run(program.root);
 }

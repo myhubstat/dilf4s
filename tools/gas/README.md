@@ -33,7 +33,7 @@ These are deliberately above the default evaluation gas budget: measurement uses
 A calibration job times one shape, written as a token (`shape.py`): `dedup:<kind>:<count>:<order>:<op>` is one such
 input, and `suite:<name>` a fixed list of named cases of the export, timed one after another in each process: the
 shapes behind schedule v2's campaign prices and its input and result rates (docs/specs/jlvm.md §7). `io-decode`, `io-parse`, `io-rational`,
-`io-exponent` and `io-result` time a node's work on an evaluation's inputs and result (`IoCases`); `extrema`, `frames`
+`io-exponent`, `io-value` and `io-result` time a node's work on an evaluation's inputs and result (`IoCases`); `extrema`, `frames`
 and `map-bound` the `min`/`max` accumulator, the frame search of a plain path inside callbacks and `map`'s running
 weight; `ed25519` strict and ZIP-215 verification; `equality`, `membership` and `dedup-nested` `==`/`!=`/`===`, `in`,
 `unique` and `intersect` on nested values (`EqualityCases`: shared DAGs a program builds, unshared values decoded from
@@ -105,7 +105,7 @@ suite's control `node: a 32-segment path, against 2` reads 31 levels down its da
 key the data does not hold, so both its reads ended at the first segment).
 `shape.py --verify` checks that every suite's names are in an export, each once, that every line after the anchor and
 the reference is a case, that `proofs`, `layout-proofs` or `payload` names every case of those operations the export
-holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them), and that `REST` lists exactly the export's 288
+holds (`pmt_verify`, the Poseidon Merkle tree's, is not one of them), and that `REST` lists exactly the export's 290
 cases no suite names, each with its group, work and outcome: an export case in neither is refused (`UnlistedCase`), so
 a new export row is placed in a suite or in `REST` before any campaign runs. Each suite or `rest` case names the
 outcome its check must print (`shape.py --outcomes`): `ok`, or `false` for a comparison whose answer is false by
@@ -125,17 +125,27 @@ summary lists them in its `excluded` table and never
 prices one. `calibrate.sh` times the same files.
 
 A case's seventh field names the work it times (`GasCases.Work`): an evaluation (`evaluate`), or a node's work on an
-input or a result: a program's text parsed and compiled (`parse-program`), its canonical form decoded and compiled
-(`decode-program`), a value's encoding decoded (`decode-data`) or its JSON surface text parsed (`parse-data`), or a
-program's value (evaluated once, before anything is timed) measured as the result charge measures it and encoded
-(`encode-result`). The program and baseline fields hold that input, in hex for an encoding. An evaluation is charged its
-gas; any other work is charged its adjustment, schedule v2's charge for the difference between program and baseline at
+input or a result: a program's text parsed and compiled (`parse-program`) or its canonical form decoded and compiled
+(`decode-program`), each as an evaluation given that input reads it (`Compiled.read`, `Compiled::read`: its length
+measured, then read with its exponents or rationals counted, checked and compiled; at the operation charges alone, so
+nothing is priced, and never building its canonical form), a program held as a value (`value-program`: its JSON
+parsed before anything is timed, then evaluated against `null` as an evaluation given a program as a value is, its
+canonical form built, measured and walked, then compiled; the cases hold it in the branch an `if` does not take,
+against `1` there, and a held program that compiles is run once before anything is timed, as its baseline is: the two
+must complete, with the same gas, since the case is charged its input alone), a value's encoding (`decode-data`) or its JSON surface text (`parse-data`) read as an evaluation
+given it as data reads it (the data of the program `{"var":""}`, at the operation charges alone: its length measured,
+then decoded or parsed, metered, and the one read of the whole data, charged alike to the baseline's), or a program's
+value (evaluated once, before anything is timed) measured as the result charge measures it and encoded
+(`encode-result`). The program and baseline fields hold that input, in hex for an encoding. An evaluation is charged
+its gas; any other work is charged its adjustment, schedule v2's charge for the
+difference between program and baseline at
 the one rate the case's group names, so a case's measured gas over its charge is that rate's multiple. Every case's work
 is run once before anything is timed, and refused with its typed cause if it does not complete. An evaluation whose
 baseline fails is refused too, with the baseline's error, by `check` and before `measure` times anything: its gas and
 time would be a partial evaluation's, netting out less than the program's work. Each run returns a number read from
-what it built (an evaluation's gas plus a digest of its value or its error's kind, a decoded value's
-digest, an encoding's length and last byte, a compiled program's digest), and consumes the artifact whole (the JVM reads
+what it built (an evaluation's gas plus a digest of its value or its error's kind, a held program's or data's
+evaluation's gas plus its value's digest, an encoding's length and last byte, a compiled program's digest), and
+consumes the artifact whole (the JVM reads
 its identity hash, which needs the object itself; Rust passes it through `black_box`). On the JVM a value's or program's
 digest reads one path down it that the run's number chooses in mixed radix (an array's element at the number modulo
 its size, then the quotient's, down to a text's character, a byte or a number's bit), and a process numbers its runs
@@ -242,7 +252,7 @@ reversed and permuted inputs, and separately assess duplicate-heavy inputs befor
 `.github/workflows/gas-calibration.yml` runs a campaign when a branch named `calibration/<name>` is pushed, and never
 otherwise. `plan.py` expands that branch's `campaign.json` into independent jobs: `measure` groups (backends × kinds ×
 counts × orders × operations, `jobs` runner VMs each, `processes` processes of `rounds` rounds, JVM `heap` GiB),
-`suites` groups (backends × suites, with the same fields), `rest` groups (each backend's job times `REST`, the 288
+`suites` groups (backends × suites, with the same fields), `rest` groups (each backend's job times `REST`, the 290
 export cases no suite names, with the same fields) and `capacity` groups (one JVM check per operation and heap). A
 `rest` process at 201 rounds took about 15 minutes on the JVM and 10 on Rust locally, so 2 processes a job leave each
 well inside its timeout (`(330 - 40) × 60 / processes` seconds). A plan may set `max-parallel`, a positive count of at

@@ -22,11 +22,11 @@ use crate::error::{
     ValueKind,
 };
 use crate::gas::{Gas, GasSchedule};
-use crate::node::{self, Iteration, Logical, Node, Segments};
+use crate::node::{self, Checked, Iteration, Logical, NameId, Names, Node, Segments};
 use crate::op::Op;
 use crate::ops::{self, Joining};
 use crate::ratio::Ratio;
-use crate::values::{self, at, path_segments, segment_count, truthy};
+use crate::values::{self, ComputedPath, Probe, Segment, path_segments, segment_count, truthy, walk, written};
 
 /// Lint findings recorded during evaluation, `jlvm-errors.cddl`'s generated `jlvm-warning`. They never change a result
 /// or its gas. A path is the caller's, so it is held as a preview (docs/specs/conformance.md section 8): two long paths
@@ -53,29 +53,12 @@ impl Meter {
 
 // ------------------------------------------------------------------------------------------------ scope
 
-/// The `$` bindings: the host's, then one level per enclosing `let` and callback (innermost first). A walk is bounded
-/// by lexical nesting, not by the number of bindings: a `let` is one level whose names are found by binary search, and
-/// its values live in the machine's let stack.
-enum Bindings<'a> {
-    Host(&'a BTreeMap<String, Value>),
-    /// The first `count` bindings of a `let`, whose values are `slots[slot]`.
-    Let {
-        parent: Rc<Bindings<'a>>,
-        node: &'a node::Bindings,
-        slot: usize,
-        count: usize,
-    },
-    Element {
-        parent: Rc<Bindings<'a>>,
-        current: Value,
-        index: Value,
-    },
-    Accumulating {
-        parent: Rc<Bindings<'a>>,
-        current: Value,
-        index: Value,
-        accumulator: Value,
-    },
+/// A `$` binding of a `let` or a callback in scope: its value, the name it binds, and the binding of that name it
+/// shadows, which is innermost again once it goes out of scope.
+struct Binding {
+    value: Value,
+    name: NameId,
+    shadows: Option<usize>,
 }
 
 /// An enclosing callback's contribution to plain paths (`Machine.scala` `Frame`).
@@ -102,15 +85,12 @@ impl Frame {
     }
 
     /// The value this frame binds to `key`, if it binds it.
-    fn lookup(&self, key: &str) -> Option<&Value> {
+    fn lookup(&self, key: &Probe<'_>) -> Option<&Value> {
         match self {
-            Self::Element(v) => match v {
-                Value::Map(m) => m.get(key),
-                _ => None,
-            },
-            Self::Accumulating(c, _) if key == "current" => Some(c),
-            Self::Accumulating(_, a) if key == "accumulator" => Some(a),
-            Self::Accumulating(_, _) => None,
+            Self::Element(v @ Value::Map(_)) => key.step(v),
+            Self::Accumulating(c, _) if key.segment() == Segment::Text("current") => Some(c),
+            Self::Accumulating(_, a) if key.segment() == Segment::Text("accumulator") => Some(a),
+            Self::Element(_) | Self::Accumulating(_, _) => None,
         }
     }
 }
@@ -120,88 +100,76 @@ struct Frames {
     parent: Option<Rc<Frames>>,
 }
 
-/// What a node sees (`Machine.scala` `Scope`): the bindings and, inside callbacks, the enclosing frames.
+/// What a node sees of plain paths (`Machine.scala` `Scope`): inside callbacks, the enclosing frames. Its `$` bindings
+/// are the machine's ([`Machine::binding`]).
 #[derive(Clone)]
-struct Scope<'a> {
-    bindings: Rc<Bindings<'a>>,
+struct Scope {
     frames: Option<Rc<Frames>>,
     frame_count: u64,
     /// The levels a plain path's lookup searches across the frames (`Machine.scala` `Scope.levels`).
     frame_levels: u64,
 }
 
-impl<'a> Scope<'a> {
+impl Scope {
     fn frames(&self) -> impl Iterator<Item = &Frame> {
         core::iter::successors(self.frames.as_deref(), |f| f.parent.as_deref()).map(|f| &f.frame)
     }
 
-    fn enter(&self, bindings: Bindings<'a>, frame: Frame) -> Self {
+    fn enter(&self, frame: Frame) -> Self {
         Self {
-            bindings: Rc::new(bindings),
             frame_levels: self.frame_levels.saturating_add(frame.levels()),
             frames: Some(Rc::new(Frames { frame, parent: self.frames.clone() })),
             frame_count: self.frame_count.saturating_add(1),
         }
+    }
+
+    /// What the empty path reads: the innermost element, or the data outside callbacks.
+    fn element<'s>(&'s self, data: &'s Value) -> &'s Value {
+        self.frames().next().map_or(data, Frame::element)
+    }
+
+    /// The innermost frame binding a plain path's first key, and whether the path is ambiguous: an outer frame or the
+    /// data also binds that key.
+    fn binding<'s>(&'s self, data: &Value, first: &Probe<'_>) -> Option<(&'s Value, bool)> {
+        let mut bound = self.frames().filter_map(|f| f.lookup(first));
+        let inner = bound.next()?;
+        Some((inner, bound.next().is_some() || first.step(data).is_some_and(|v| *v != Value::Null)))
     }
 }
 
 /// A plain data path (`Scope.resolve`): `""` is the innermost element, or the data outside callbacks. Otherwise the
 /// path is read from the innermost frame binding its first key, else from the data; it is ambiguous when an outer frame
 /// or the data also binds that key.
-fn resolve<'s, S: AsRef<str>>(data: &'s Value, scope: &'s Scope<'_>, path: &[S]) -> (&'s Value, bool) {
-    let Some((key, rest)) = path.split_first() else {
-        return (scope.frames().next().map_or(data, Frame::element), false);
+fn resolve<'s, 'p>(
+    data: &'s Value,
+    scope: &'s Scope,
+    path: impl IntoIterator<Item = Segment<'p>>,
+) -> (&'s Value, bool) {
+    let mut path = path.into_iter();
+    let Some(first) = path.next() else {
+        return (scope.element(data), false);
     };
-    let mut bound = scope.frames().filter_map(|f| f.lookup(key.as_ref()));
-    match bound.next() {
-        Some(inner) => {
-            let ambiguous = bound.next().is_some() || *at(data, core::slice::from_ref(key)) != Value::Null;
-            (at(inner, rest), ambiguous)
-        }
-        None => (at(data, path), false),
-    }
-}
-
-/// The binding `$name`, innermost first.
-fn binding<'s>(slots: &'s [Vec<Value>], scope: &'s Scope<'_>, name: &str) -> Option<&'s Value> {
-    let mut here: &Bindings<'_> = &scope.bindings;
-    loop {
-        match here {
-            Bindings::Host(m) => return m.get(name),
-            Bindings::Let { parent, node, slot, count } => {
-                let found = node.position(name).filter(|p| p < count).and_then(|p| slots.get(*slot)?.get(p));
-                if found.is_some() {
-                    return found;
-                }
-                here = parent;
-            }
-            Bindings::Element { parent, current, index } => match name {
-                "current" => return Some(current),
-                "index" => return Some(index),
-                _ => here = parent,
-            },
-            Bindings::Accumulating { parent, current, index, accumulator } => match name {
-                "current" => return Some(current),
-                "index" => return Some(index),
-                "accumulator" => return Some(accumulator),
-                _ => here = parent,
-            },
-        }
+    let digits = core::cell::OnceCell::new();
+    let first = Probe::new(first, &digits);
+    match scope.binding(data, &first) {
+        Some((inner, ambiguous)) => (walk(Some(inner), path), ambiguous),
+        None => (walk(first.step(data), path), false),
     }
 }
 
 // ------------------------------------------------------------------------------------------------ steps
 
-/// A path being read: the program's own, or one computed at run time.
+/// A path being read: the program's own, with its `$name`'s number if the program binds the name, or one computed at
+/// run time, whose `$name` is looked up once its read is paid for ([`Machine::number`]).
 enum PathRef<'a> {
-    Static(&'a VarRef),
+    Static(&'a VarRef, Option<NameId>),
     Owned(VarRef),
 }
 
 impl PathRef<'_> {
     fn get(&self) -> &VarRef {
         match self {
-            Self::Static(r) => r,
+            Self::Static(r, _) => r,
             Self::Owned(r) => r,
         }
     }
@@ -238,13 +206,13 @@ enum AllThen<'a> {
 
 /// What a callback form does with its evaluated collection (`Machine.scala:186`, `:192`, `:210`).
 enum CollThen<'a> {
-    Each { kind: Iteration, body: &'a Node, scope: Scope<'a> },
-    Quorum { body: &'a Node, min: Option<&'a Node>, scope: Scope<'a> },
-    Fold { body: &'a Node, init: Option<&'a Node>, scope: Scope<'a> },
+    Each { kind: Iteration, body: &'a Node, scope: Scope },
+    Quorum { body: &'a Node, min: Option<&'a Node>, scope: Scope },
+    Fold { body: &'a Node, init: Option<&'a Node>, scope: Scope },
 }
 
-impl<'a> CollThen<'a> {
-    fn scope(&self) -> &Scope<'a> {
+impl CollThen<'_> {
+    fn scope(&self) -> &Scope {
         match self {
             Self::Each { scope, .. } | Self::Quorum { scope, .. } | Self::Fold { scope, .. } => scope,
         }
@@ -259,27 +227,27 @@ enum Then<'a> {
     /// `Machine.scala:113`
     Done(Value),
     /// `Machine.scala:256`: reads a path already paid for.
-    Lookup { path: PathRef<'a>, default: Option<&'a Value>, scope: Scope<'a> },
+    Lookup { path: PathRef<'a>, default: Option<&'a Value>, scope: Scope },
     /// `Machine.scala:126`: parses a computed text path, already paid for.
-    ParsePath { text: Text, default: Option<&'a Value>, scope: Scope<'a> },
+    ParsePath { text: Text, default: Option<&'a Value>, scope: Scope },
     /// `Machine.scala:138`: converts a computed array path's segments, already paid for.
-    SegmentPath { segments: Array, default: Option<&'a Value>, scope: Scope<'a> },
+    SegmentPath { segments: Array, default: Option<&'a Value>, scope: Scope },
     /// `Machine.scala:145`, `:150`, `:156`, `:222`, `:233`: evaluates the arguments.
-    All { args: Args<'a>, scope: Scope<'a>, then: AllThen<'a> },
+    All { args: Args<'a>, scope: Scope, then: AllThen<'a> },
     /// `Machine.scala:156`, `:167`: the operation, after its size charge.
     Operate { op: Op, vs: Vec<Value> },
     /// `Machine.scala:167`: a spread's operation, after its size charge, on its array's elements.
     OperateOn { op: Op, array: Array },
     /// `Machine.scala:163`
-    SpreadArg { op: Op, arg: &'a Node, scope: Scope<'a> },
+    SpreadArg { op: Op, arg: &'a Node, scope: Scope },
     /// `Machine.scala:173`
-    Cond { branches: &'a [(Node, Node)], otherwise: &'a Node, scope: Scope<'a> },
+    Cond { branches: &'a [(Node, Node)], otherwise: &'a Node, scope: Scope },
     /// `Machine.scala:335`: tests condition `j`, after its element charge.
-    CondTest { branches: &'a [(Node, Node)], j: usize, otherwise: &'a Node, scope: Scope<'a> },
+    CondTest { branches: &'a [(Node, Node)], j: usize, otherwise: &'a Node, scope: Scope },
     /// `Machine.scala:175`
-    Logic { kind: Logical, args: &'a [Node], scope: Scope<'a> },
+    Logic { kind: Logical, args: &'a [Node], scope: Scope },
     /// `Machine.scala:182`
-    Bind { node: &'a node::Bindings, body: &'a Node, scope: Scope<'a> },
+    Bind { node: &'a node::Bindings, body: &'a Node, scope: Scope },
     /// `Machine.scala:186`, `:192`, `:210`: evaluates the collection.
     Collection { op: Op, over: &'a Node, then: CollThen<'a> },
     /// `Machine.scala:375`: the collection's elements, after their charge.
@@ -289,16 +257,16 @@ enum Then<'a> {
         kind: Iteration,
         vs: Elements,
         body: &'a Node,
-        scope: Scope<'a>,
+        scope: Scope,
         i: usize,
         acc: Vec<Value>,
         picked: Vec<usize>,
         n: u64,
     },
     /// `Machine.scala:427`
-    QuorumRun { vs: Elements, body: &'a Node, scope: Scope<'a>, min: u64, i: usize, n: u64 },
+    QuorumRun { vs: Elements, body: &'a Node, scope: Scope, min: u64, i: usize, n: u64 },
     /// `Machine.scala:438`
-    FoldRun { vs: Elements, body: &'a Node, scope: Scope<'a>, i: usize, acc: Value },
+    FoldRun { vs: Elements, body: &'a Node, scope: Scope, i: usize, acc: Value },
     /// `Machine.scala:325-326`: one step of `+` or `*`, after its accumulator's charge.
     Accumulate { op: Op, rest: Vec<Ratio>, i: usize, acc: Ratio },
     /// `Machine.scala` `extremum`: one comparison of `min` or `max`, after its accumulator's charge.
@@ -310,7 +278,7 @@ enum Then<'a> {
     /// `Machine.scala:310`
     Cat { vs: Vec<Value> },
     /// `Machine.scala:225`
-    LookupRun { op: Op, vs: Vec<Value>, scope: Scope<'a> },
+    LookupRun { op: Op, vs: Vec<Value>, scope: Scope },
     /// `Machine.scala:234`
     CryptoRun { op: Op, vs: Vec<Value> },
 }
@@ -320,40 +288,40 @@ enum Kont<'a> {
     /// `Eval(n, s, Done(_))`: the value is the result.
     Return,
     /// `Machine.scala:122-141`
-    ReadAt { default: Option<&'a Value>, scope: Scope<'a> },
+    ReadAt { default: Option<&'a Value>, scope: Scope },
     /// `Machine.scala:107`
-    All { args: Args<'a>, i: usize, acc: Vec<Value>, scope: Scope<'a>, then: AllThen<'a> },
+    All { args: Args<'a>, i: usize, acc: Vec<Value>, scope: Scope, then: AllThen<'a> },
     /// `Machine.scala:166-169`
     Spread { op: Op },
     /// `Machine.scala:335`
-    CondTest { branches: &'a [(Node, Node)], j: usize, otherwise: &'a Node, scope: Scope<'a> },
+    CondTest { branches: &'a [(Node, Node)], j: usize, otherwise: &'a Node, scope: Scope },
     /// `Machine.scala:351-358`
-    Logic { kind: Logical, args: &'a [Node], i: usize, scope: Scope<'a> },
-    /// `Machine.scala:363`: binding `i`'s value.
-    BindValue { node: &'a node::Bindings, body: &'a Node, slot: usize, i: usize, outer: Scope<'a> },
+    Logic { kind: Logical, args: &'a [Node], i: usize, scope: Scope },
+    /// `Machine.scala:363`: binding `i`'s value, of the name numbered `name`.
+    BindValue { node: &'a node::Bindings, body: &'a Node, name: NameId, i: usize, outer: Scope },
     /// The `let` body's value: its bindings go out of scope.
-    BindDone,
+    BindDone { node: &'a node::Bindings },
     /// `Machine.scala:374-378`
     Collection { op: Op, then: CollThen<'a> },
     /// `Machine.scala:197-200`
-    QuorumMin { vs: Elements, body: &'a Node, scope: Scope<'a> },
+    QuorumMin { vs: Elements, body: &'a Node, scope: Scope },
     /// `Machine.scala:212`
-    FoldInit { vs: Elements, body: &'a Node, scope: Scope<'a> },
+    FoldInit { vs: Elements, body: &'a Node, scope: Scope },
     /// `Machine.scala:403-414`
     IterBody {
         kind: Iteration,
         vs: Elements,
         body: &'a Node,
-        scope: Scope<'a>,
+        scope: Scope,
         i: usize,
         acc: Vec<Value>,
         picked: Vec<usize>,
         n: u64,
     },
     /// `Machine.scala:427`
-    QuorumBody { vs: Elements, body: &'a Node, scope: Scope<'a>, min: u64, i: usize, n: u64 },
+    QuorumBody { vs: Elements, body: &'a Node, scope: Scope, min: u64, i: usize, n: u64 },
     /// `Machine.scala:438`
-    FoldBody { vs: Elements, body: &'a Node, scope: Scope<'a>, i: usize },
+    FoldBody { vs: Elements, body: &'a Node, scope: Scope, i: usize },
 }
 
 /// One step of evaluation (`Machine.scala` `Step`).
@@ -363,7 +331,7 @@ enum Step<'a> {
     /// Pay, then do the work: nothing is done before it is paid for.
     Charge(Gas, Then<'a>),
     /// Evaluate the node, then continue with its value.
-    Eval(&'a Node, Scope<'a>, Kont<'a>),
+    Eval(&'a Node, Scope, Kont<'a>),
     /// Record a warning (free), then finish with the value.
     Note(Warning, Value),
 }
@@ -378,13 +346,20 @@ fn len_u64(n: usize) -> u64 {
 
 // ------------------------------------------------------------------------------------------------ the machine
 
-/// One evaluation's state: the inputs, the meter, and the values of the `let`s being evaluated (a stack: a `let`'s
-/// bindings go out of scope when its body returns, and evaluation is depth-first).
+/// One evaluation's state: the inputs, the meter, and the `$` bindings in scope. Those of `let`s and callbacks are a
+/// stack, outermost first: a `let`'s bindings go out of scope when its body returns, a callback's when a run of its body
+/// does, and evaluation is depth-first. Beside it, each name the program binds ([`Names`]) has its innermost binding,
+/// so a read finds it in one step at any depth; a binding going out of scope restores the one it shadowed.
 pub(crate) struct Machine<'a> {
     schedule: GasSchedule,
     backend: &'a dyn CryptoBackend,
     data: &'a Value,
-    slots: Vec<Vec<Value>>,
+    env: &'a BTreeMap<String, Value>,
+    names: &'a Names,
+    bound: Vec<Binding>,
+    innermost: Vec<Option<usize>>,
+    /// How many of the bindings in `bound` are of names only a `let` binds ([`NameId::is_callback_name`]).
+    let_names_bound: usize,
     meter: Meter,
 }
 
@@ -399,7 +374,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn run(
         schedule: GasSchedule,
         backend: &'a dyn CryptoBackend,
-        root: &'a Node,
+        program: &'a Checked,
         data: &'a Value,
         env: &'a BTreeMap<String, Value>,
         limit: Gas,
@@ -409,16 +384,20 @@ impl<'a> Machine<'a> {
             schedule,
             backend,
             data,
-            slots: Vec::new(),
+            env,
+            names: &program.names,
+            bound: Vec::new(),
+            innermost: Vec::new(),
+            let_names_bound: 0,
             meter: Meter { used: inputs, limit, warnings: Vec::new() },
         };
-        let scope = Scope { bindings: Rc::new(Bindings::Host(env)), frames: None, frame_count: 0, frame_levels: 0 };
-        let result = m.drive(root, scope);
+        let scope = Scope { frames: None, frame_count: 0, frame_levels: 0 };
+        let result = m.drive(&program.root, scope);
         Ran { used: m.meter.used, result, warnings: m.meter.warnings }
     }
 
     /// The direct driver (`Machine.direct`): the step, an explicit stack of continuations, and the meter.
-    fn drive(&mut self, root: &'a Node, scope: Scope<'a>) -> Result<Value, JlvmError> {
+    fn drive(&mut self, root: &'a Node, scope: Scope) -> Result<Value, JlvmError> {
         let mut ks: Vec<Kont<'a>> = Vec::new();
         let mut step = self.start(root, scope);
         loop {
@@ -469,11 +448,11 @@ impl<'a> Machine<'a> {
     }
 
     /// `Semantics.start` (`Machine.scala:111-237`).
-    fn start(&self, node: &'a Node, scope: Scope<'a>) -> Step<'a> {
+    fn start(&self, node: &'a Node, scope: Scope) -> Step<'a> {
         let s = &self.schedule;
         match node {
             Node::Const(v) => Step::Charge(s.literal, Then::Done(v.clone())),
-            Node::Read(r, d, segments) => self.read_static(r, d.as_ref(), *segments, scope),
+            Node::Read(r, d, segments, name) => self.read_static(r, d.as_deref(), *segments, *name, scope),
             Node::ReadAt(path, d) => Step::Eval(path, scope.clone(), Kont::ReadAt { default: d.as_ref(), scope }),
             Node::ArrayOf(items) => Step::Charge(
                 s.literal.plus(s.element.times(len_u64(items.len()))),
@@ -523,17 +502,18 @@ impl<'a> Machine<'a> {
     fn after(&mut self, then: Then<'a>) -> Step<'a> {
         match then {
             Then::Done(v) => Step::Done(v),
-            Then::Lookup { path, default, scope } => self.lookup(path.get(), default, &scope),
+            Then::Lookup { path, default, scope } => {
+                let id = match &path {
+                    PathRef::Static(_, id) => *id,
+                    PathRef::Owned(r) => self.number(r),
+                };
+                self.lookup(path.get(), id, default, &scope)
+            }
             Then::ParsePath { text, default, scope } => match VarRef::parse(&text) {
                 Ok(r) => self.read(PathRef::Owned(r), default, scope),
                 Err(r) => Step::Fail(JlvmError::domain(Site::Var, DomainReason::ComputedPath(r))),
             },
-            Then::SegmentPath { segments, default, scope } => {
-                match segments.items().iter().map(segment).collect::<Result<Vec<_>, _>>() {
-                    Ok(p) => self.lookup(&VarRef::Data(p), default, &scope),
-                    Err(e) => Step::Fail(e),
-                }
-            }
+            Then::SegmentPath { segments, default, scope } => self.read_segments(&segments, default, &scope),
             Then::All { args, scope, then } => self.all(args, 0, Vec::new(), scope, then),
             Then::Operate { op, vs } => self.operate(op, vs),
             Then::OperateOn { op, array } => self.operate(op, array.into_items()),
@@ -544,26 +524,22 @@ impl<'a> Machine<'a> {
                 None => Step::Eval(otherwise, scope, Kont::Return),
             },
             Then::Logic { kind, args, scope } => Self::logic(kind, args, 0, scope),
-            Then::Bind { node, body, scope } => {
-                let slot = self.slots.len();
-                self.slots.push(Vec::with_capacity(node.bindings.len()));
-                Self::bind(node, body, slot, 0, scope)
-            }
+            Then::Bind { node, body, scope } => Self::bind(node, body, 0, scope),
             Then::Collection { op, over, then } => {
                 let scope = then.scope().clone();
                 Step::Eval(over, scope, Kont::Collection { op, then })
             }
             Then::Proceed { then, vs } => self.proceed(then, vs),
             Then::IterRun { kind, vs, body, scope, i, acc, picked, n } => {
-                let inner = element(&scope, &vs, i);
+                let inner = self.element(&scope, &vs, i);
                 Step::Eval(body, inner, Kont::IterBody { kind, vs, body, scope, i, acc, picked, n })
             }
             Then::QuorumRun { vs, body, scope, min, i, n } => {
-                let inner = element(&scope, &vs, i);
+                let inner = self.element(&scope, &vs, i);
                 Step::Eval(body, inner, Kont::QuorumBody { vs, body, scope, min, i, n })
             }
             Then::FoldRun { vs, body, scope, i, acc } => {
-                let inner = accumulating(&scope, &vs, i, acc);
+                let inner = self.accumulating(&scope, &vs, i, acc);
                 Step::Eval(body, inner, Kont::FoldBody { vs, body, scope, i })
             }
             Then::Accumulate { op, rest, i, acc } => self.combine(op, rest, i, &acc),
@@ -579,7 +555,7 @@ impl<'a> Machine<'a> {
             Then::Cat { vs } => result(ops::apply(Op::Cat, vs)),
             Then::LookupRun { op, vs, scope } => {
                 let data = self.data;
-                result(lookups(op, &vs, |p| *resolve(data, &scope, p).0 == Value::Null))
+                result(lookups(op, &vs, |key| *resolve(data, &scope, key_path(key)).0 == Value::Null))
             }
             Then::CryptoRun { op, vs } => result(crypto::apply(self.backend, op, &vs)),
         }
@@ -660,14 +636,12 @@ impl<'a> Machine<'a> {
                     Self::logic(kind, args, i.saturating_add(1), scope)
                 }
             }
-            Kont::BindValue { node, body, slot, i, outer } => {
-                if let Some(values) = self.slots.get_mut(slot) {
-                    values.push(v);
-                }
-                Self::bind(node, body, slot, i.saturating_add(1), outer)
+            Kont::BindValue { node, body, name, i, outer } => {
+                self.enter_binding(name, v);
+                Self::bind(node, body, i.saturating_add(1), outer)
             }
-            Kont::BindDone => {
-                self.slots.pop();
+            Kont::BindDone { node } => {
+                self.leave_bindings(node.bindings.len());
                 Step::Done(v)
             }
             Kont::Collection { op, then } => match v {
@@ -695,6 +669,7 @@ impl<'a> Machine<'a> {
             },
             Kont::FoldInit { vs, body, scope } => self.fold(vs, body, scope, 0, v),
             Kont::IterBody { kind, vs, body, scope, i, mut acc, mut picked, n } => {
+                self.leave_bindings(ELEMENT_BINDINGS);
                 let t = truthy(&v);
                 let next = i.saturating_add(1);
                 match kind {
@@ -726,10 +701,14 @@ impl<'a> Machine<'a> {
                 }
             }
             Kont::QuorumBody { vs, body, scope, min, i, n } => {
+                self.leave_bindings(ELEMENT_BINDINGS);
                 let n = if truthy(&v) { n.saturating_add(1) } else { n };
                 self.quorum(vs, body, scope, min, i.saturating_add(1), n)
             }
-            Kont::FoldBody { vs, body, scope, i } => self.fold(vs, body, scope, i.saturating_add(1), v),
+            Kont::FoldBody { vs, body, scope, i } => {
+                self.leave_bindings(ACCUMULATING_BINDINGS);
+                self.fold(vs, body, scope, i.saturating_add(1), v)
+            }
         }
     }
 
@@ -745,12 +724,12 @@ impl<'a> Machine<'a> {
     /// frame whose element is a map is searched for that key as `get` searches: `get`'s search rates per level of each
     /// such map, with the first segment's count bounding the key's blocks (`Machine.scala` `frameCost`). A path with no
     /// first key (a binding, or the empty path) searches no frame.
-    fn frame_cost(&self, scope: &Scope<'a>, first_segment: u64) -> Gas {
+    fn frame_cost(&self, scope: &Scope, first_segment: u64) -> Gas {
         self.frame_cost_searching(scope, first_segment, first_segment > 0)
     }
 
     /// [`Machine::frame_cost`], searching the map frames only when `searches`: a `missing` key of `""` is the empty path.
-    fn frame_cost_searching(&self, scope: &Scope<'a>, first_segment: u64, searches: bool) -> Gas {
+    fn frame_cost_searching(&self, scope: &Scope, first_segment: u64, searches: bool) -> Gas {
         let map_search = self.schedule.cost(Op::Get).search.filter(|_| searches).map_or(Gas::ZERO, |s| {
             Gas::new(s.per_level).plus(Gas::new(s.per_block).times(first_segment)).times(scope.frame_levels)
         });
@@ -759,13 +738,20 @@ impl<'a> Machine<'a> {
 
     /// A static read: its segments were counted at compilation, the first one apart for the frames a non-empty plain
     /// path may search (`Machine.scala:249-257`).
-    fn read_static(&self, r: &'a VarRef, default: Option<&'a Value>, segments: Segments, scope: Scope<'a>) -> Step<'a> {
+    fn read_static(
+        &self,
+        r: &'a VarRef,
+        default: Option<&'a Value>,
+        segments: Segments,
+        name: Option<NameId>,
+        scope: Scope,
+    ) -> Step<'a> {
         let g = self.read_cost(segments.all).plus(self.frame_cost(&scope, segments.first));
-        Step::Charge(g, Then::Lookup { path: PathRef::Static(r), default, scope })
+        Step::Charge(g, Then::Lookup { path: PathRef::Static(r, name), default, scope })
     }
 
     /// Charges for the access, each segment and each frame searched, then reads (`Machine.scala:249-257`).
-    fn read(&self, path: PathRef<'a>, default: Option<&'a Value>, scope: Scope<'a>) -> Step<'a> {
+    fn read(&self, path: PathRef<'a>, default: Option<&'a Value>, scope: Scope) -> Step<'a> {
         let count = |p: &[String]| p.iter().fold(0u64, |n, s| n.saturating_add(segment_count(s)));
         let g = match path.get() {
             VarRef::Data(p) => {
@@ -777,23 +763,15 @@ impl<'a> Machine<'a> {
         Step::Charge(g, Then::Lookup { path, default, scope })
     }
 
-    /// Reads a path already paid for (`Machine.scala:260-272`).
-    fn lookup(&self, r: &VarRef, default: Option<&'a Value>, scope: &Scope<'a>) -> Step<'a> {
-        let or_default = |v: &Value| {
-            if *v == Value::Null { default.cloned().unwrap_or(Value::Null) } else { v.clone() }
-        };
+    /// Reads a path already paid for (`Machine.scala:260-272`); a `$name` by its number, if the program binds the name.
+    fn lookup(&self, r: &VarRef, id: Option<NameId>, default: Option<&'a Value>, scope: &Scope) -> Step<'a> {
         match r {
             VarRef::Data(path) => {
-                let (v, ambiguous) = resolve(self.data, scope, path);
-                let value = or_default(v);
-                if ambiguous {
-                    Step::Note(Warning::AmbiguousPath { path: Preview::of(&r.render()) }, value)
-                } else {
-                    Step::Done(value)
-                }
+                let (v, ambiguous) = resolve(self.data, scope, written(path));
+                noted(or_default(v, default), ambiguous.then(|| r.render()))
             }
-            VarRef::Bound(name, path) => match binding(&self.slots, scope, name) {
-                Some(v) => Step::Done(or_default(at(v, path))),
+            VarRef::Bound(name, path) => match self.binding(id, name) {
+                Some(v) => Step::Done(or_default(walk(Some(v), written(path)), default)),
                 None => match default {
                     Some(d) => Step::Done(d.clone()),
                     None => Step::Fail(JlvmError::malformed(MalformedReason::UnboundBinding(Preview::of(name)))),
@@ -802,17 +780,79 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Reads a computed array path already paid for (`Machine.scala` `readData`): every value must be a segment, the
+    /// first that is not refused before anything is looked up.
+    fn read_segments(&self, segments: &Array, default: Option<&'a Value>, scope: &Scope) -> Step<'a> {
+        match ComputedPath::checked(segments.items()) {
+            Ok(path) => match resolve(self.data, scope, path.segments()) {
+                (v, false) => Step::Done(or_default(v, default)),
+                (v, true) => noted(or_default(v, default), Some(path.rendered())),
+            },
+            Err(e) => Step::Fail(e),
+        }
+    }
+
+    /// The number of a computed path's `$name`, its read paid for. A callback's name has its own; any other is looked
+    /// up only while a `let` binds a name, as otherwise the host's bindings are all there are for it.
+    fn number(&self, r: &VarRef) -> Option<NameId> {
+        match r {
+            VarRef::Bound(name, _) => match Names::callback(name) {
+                Some(id) => Some(id),
+                None if self.let_names_bound > 0 => self.names.let_name(name),
+                None => None,
+            },
+            VarRef::Data(_) => None,
+        }
+    }
+
+    /// The value `$name` reads: the innermost binding of a `let` or a callback, else the host's.
+    fn binding(&self, id: Option<NameId>, name: &str) -> Option<&Value> {
+        match id.and_then(|id| self.innermost.get(id.position()).copied().flatten()) {
+            Some(at) => self.bound.get(at).map(|b| &b.value),
+            None => self.env.get(name),
+        }
+    }
+
+    /// Binds the name numbered `name` to `value`, innermost, shadowing its binding until then. A name's place in
+    /// `innermost` is made the first time it is bound, so a `let` that never runs costs nothing.
+    fn enter_binding(&mut self, name: NameId, value: Value) {
+        let at = self.bound.len();
+        let position = name.position();
+        if self.innermost.len() <= position {
+            self.innermost.resize(position.saturating_add(1), None);
+        }
+        let shadows = self.innermost.get_mut(position).and_then(|innermost| innermost.replace(at));
+        if !name.is_callback_name() {
+            self.let_names_bound = self.let_names_bound.saturating_add(1);
+        }
+        self.bound.push(Binding { value, name, shadows });
+    }
+
+    /// Ends the innermost `n` bindings, innermost first: each name's binding is the one they shadowed again.
+    fn leave_bindings(&mut self, n: usize) {
+        for _ in 0..n {
+            if let Some(b) = self.bound.pop() {
+                if !b.name.is_callback_name() {
+                    self.let_names_bound = self.let_names_bound.saturating_sub(1);
+                }
+                if let Some(innermost) = self.innermost.get_mut(b.name.position()) {
+                    *innermost = b.shadows;
+                }
+            }
+        }
+    }
+
     // ---- strict operations
 
     /// `Machine.scala:105-109`: evaluates the arguments from `i` on, then continues with all their values.
-    fn all(&self, args: Args<'a>, i: usize, acc: Vec<Value>, scope: Scope<'a>, then: AllThen<'a>) -> Step<'a> {
+    fn all(&self, args: Args<'a>, i: usize, acc: Vec<Value>, scope: Scope, then: AllThen<'a>) -> Step<'a> {
         match args.get(i) {
             Some(n) => Step::Eval(n, scope.clone(), Kont::All { args, i, acc, scope, then }),
             None => self.all_done(then, acc, scope),
         }
     }
 
-    fn all_done(&self, then: AllThen<'a>, vs: Vec<Value>, scope: Scope<'a>) -> Step<'a> {
+    fn all_done(&self, then: AllThen<'a>, vs: Vec<Value>, scope: Scope) -> Step<'a> {
         match then {
             AllThen::Array => result(values::array(Construct::ArrayLiteral, vs)),
             AllThen::Object(shape) => result(
@@ -934,7 +974,7 @@ impl<'a> Machine<'a> {
     // ---- lazy forms
 
     /// Each condition tested is charged one element (`Machine.scala:332-337`).
-    fn cond(&self, branches: &'a [(Node, Node)], j: usize, otherwise: &'a Node, scope: Scope<'a>) -> Step<'a> {
+    fn cond(&self, branches: &'a [(Node, Node)], j: usize, otherwise: &'a Node, scope: Scope) -> Step<'a> {
         if j < branches.len() {
             Step::Charge(self.schedule.element, Then::CondTest { branches, j, otherwise, scope })
         } else {
@@ -943,7 +983,7 @@ impl<'a> Machine<'a> {
     }
 
     /// `and` stops at the first falsy value, `or` and `default` at the first truthy one (`Machine.scala:340-359`).
-    fn logic(kind: Logical, args: &'a [Node], i: usize, scope: Scope<'a>) -> Step<'a> {
+    fn logic(kind: Logical, args: &'a [Node], i: usize, scope: Scope) -> Step<'a> {
         match args.get(i) {
             None => Step::Done(match kind {
                 Logical::And => Value::Bool(true),
@@ -954,17 +994,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Binding `i`, seeing the ones before it; then the body, seeing all (`Machine.scala:361-365`).
-    fn bind(node: &'a node::Bindings, body: &'a Node, slot: usize, i: usize, outer: Scope<'a>) -> Step<'a> {
-        let scope = Scope {
-            bindings: Rc::new(Bindings::Let { parent: outer.bindings.clone(), node, slot, count: i }),
-            frames: outer.frames.clone(),
-            frame_count: outer.frame_count,
-            frame_levels: outer.frame_levels,
-        };
+    /// Binding `i`, seeing the ones before it; then the body, seeing all (`Machine.scala:361-365`). Each binding is
+    /// bound once its value is ([`Kont::BindValue`]), so the frames are the only scope the node is given.
+    fn bind(node: &'a node::Bindings, body: &'a Node, i: usize, outer: Scope) -> Step<'a> {
         match node.bindings.get(i) {
-            Some((_, x)) => Step::Eval(x, scope, Kont::BindValue { node, body, slot, i, outer }),
-            None => Step::Eval(body, scope, Kont::BindDone),
+            Some((name, x)) => Step::Eval(x, outer.clone(), Kont::BindValue { node, body, name: *name, i, outer }),
+            None => Step::Eval(body, outer, Kont::BindDone { node }),
         }
     }
 
@@ -994,7 +1029,7 @@ impl<'a> Machine<'a> {
         kind: Iteration,
         vs: Elements,
         body: &'a Node,
-        scope: Scope<'a>,
+        scope: Scope,
         i: usize,
         acc: Vec<Value>,
         picked: Vec<usize>,
@@ -1027,7 +1062,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Stops as soon as `min` elements satisfy the body (`Machine.scala:421-428`).
-    fn quorum(&self, vs: Elements, body: &'a Node, scope: Scope<'a>, min: u64, i: usize, n: u64) -> Step<'a> {
+    fn quorum(&self, vs: Elements, body: &'a Node, scope: Scope, min: u64, i: usize, n: u64) -> Step<'a> {
         if n >= min {
             Step::Done(Value::Bool(true))
         } else if i >= vs.len() {
@@ -1038,7 +1073,7 @@ impl<'a> Machine<'a> {
     }
 
     /// `Machine.scala:433-439`
-    fn fold(&self, vs: Elements, body: &'a Node, scope: Scope<'a>, i: usize, acc: Value) -> Step<'a> {
+    fn fold(&self, vs: Elements, body: &'a Node, scope: Scope, i: usize, acc: Value) -> Step<'a> {
         if i < vs.len() {
             Step::Charge(self.schedule.callback_run, Then::FoldRun { vs, body, scope, i, acc })
         } else {
@@ -1047,43 +1082,47 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The element is bound as `$current` and is the innermost frame for plain paths (`Machine.scala:382-383`).
-fn element<'a>(scope: &Scope<'a>, vs: &Elements, i: usize) -> Scope<'a> {
-    let current = vs.items().get(i).cloned().unwrap_or(Value::Null);
-    scope.enter(
-        Bindings::Element {
-            parent: scope.bindings.clone(),
-            current: current.clone(),
-            index: values::count(len_u64(i)),
-        },
-        Frame::Element(current),
-    )
-}
+/// How many bindings a run of a callback body makes: `$current` and `$index`; in `reduce` also `$accumulator`.
+const ELEMENT_BINDINGS: usize = 2;
+const ACCUMULATING_BINDINGS: usize = 3;
 
-/// `Machine.scala:430-431`
-fn accumulating<'a>(scope: &Scope<'a>, vs: &Elements, i: usize, acc: Value) -> Scope<'a> {
-    let current = vs.items().get(i).cloned().unwrap_or(Value::Null);
-    scope.enter(
-        Bindings::Accumulating {
-            parent: scope.bindings.clone(),
-            current: current.clone(),
-            index: values::count(len_u64(i)),
-            accumulator: acc.clone(),
-        },
-        Frame::Accumulating(current, acc),
-    )
-}
-
-/// A segment of a computed data path (`Machine.scala:278-284`): text is an exact key; an integer is an index, or the
-/// key that is its decimal form, bounded to 64 bits before it is rendered.
-fn segment(v: &Value) -> Result<String, JlvmError> {
-    match v {
-        Value::Text(t) => Ok(String::from(t.as_str())),
-        Value::Int(i) => {
-            values::small_integer_text(i).ok_or_else(|| JlvmError::domain(Site::Var, DomainReason::PathSegmentWidth))
-        }
-        other => Err(JlvmError::expected(Site::Var, Role::Segment, &[ValueKind::Text, ValueKind::Int], other)),
+impl Machine<'_> {
+    /// The element is bound as `$current` and is the innermost frame for plain paths (`Machine.scala:382-383`), until
+    /// the run of the body ends ([`ELEMENT_BINDINGS`]).
+    fn element(&mut self, scope: &Scope, vs: &Elements, i: usize) -> Scope {
+        let current = vs.items().get(i).cloned().unwrap_or(Value::Null);
+        self.enter_binding(NameId::CURRENT, current.clone());
+        self.enter_binding(NameId::INDEX, values::count(len_u64(i)));
+        scope.enter(Frame::Element(current))
     }
+
+    /// `Machine.scala:430-431`, until the run of the body ends ([`ACCUMULATING_BINDINGS`]).
+    fn accumulating(&mut self, scope: &Scope, vs: &Elements, i: usize, acc: Value) -> Scope {
+        let current = vs.items().get(i).cloned().unwrap_or(Value::Null);
+        self.enter_binding(NameId::CURRENT, current.clone());
+        self.enter_binding(NameId::INDEX, values::count(len_u64(i)));
+        self.enter_binding(NameId::ACCUMULATOR, acc.clone());
+        scope.enter(Frame::Accumulating(current, acc))
+    }
+}
+
+/// A read's value, or its default when it reads null.
+fn or_default(v: &Value, default: Option<&Value>) -> Value {
+    if *v == Value::Null { default.cloned().unwrap_or(Value::Null) } else { v.clone() }
+}
+
+/// A plain path's value, noting the path (as `var` writes it) when a frame and the data, or two frames, bind its first
+/// key.
+fn noted<'a>(value: Value, ambiguous: Option<String>) -> Step<'a> {
+    match ambiguous {
+        Some(path) => Step::Note(Warning::AmbiguousPath { path: Preview::of(&path) }, value),
+        None => Step::Done(value),
+    }
+}
+
+/// The segments of a lookup's key, a path written as text: `""` is the empty path.
+fn key_path(key: &str) -> impl Iterator<Item = Segment<'_>> {
+    (!key.is_empty()).then(|| key.split('.').map(Segment::Text)).into_iter().flatten()
 }
 
 // ---- lookups (Lookups.scala)
@@ -1097,8 +1136,8 @@ fn lookup_paths(op: Op, args: &[Value]) -> &[Value] {
     }
 }
 
-/// `missing` and `missing_some`: which data paths are absent, as `absent` says.
-fn lookups(op: Op, args: &[Value], absent: impl Fn(&[String]) -> bool) -> Result<Value, JlvmError> {
+/// `missing` and `missing_some`: which data paths are absent, as `absent` says of each key.
+fn lookups(op: Op, args: &[Value], absent: impl Fn(&str) -> bool) -> Result<Value, JlvmError> {
     // every key's kind before any is read, and the keys shared, not copied
     fn keys(op: Op, ks: &[Value]) -> Result<Vec<&Text>, JlvmError> {
         let list = match ks {
@@ -1113,10 +1152,7 @@ fn lookups(op: Op, args: &[Value], absent: impl Fn(&[String]) -> bool) -> Result
             .collect()
     }
     let missing = |ks: Vec<&Text>| -> Vec<Value> {
-        ks.into_iter()
-            .filter(|k| if k.is_empty() { absent(&[]) } else { absent(&VarRef::segments(k)) })
-            .map(|k| Value::Text(k.clone()))
-            .collect()
+        ks.into_iter().filter(|k| absent(k.as_str())).map(|k| Value::Text(k.clone())).collect()
     };
     match op {
         Op::Missing => values::array(op, missing(keys(op, args)?)),

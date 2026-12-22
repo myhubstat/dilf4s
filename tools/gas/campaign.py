@@ -2027,7 +2027,7 @@ def selftest():
         # `rest` is a shape a job records by its token: every case of REST, labelled by name, none excluded
         assert recorded_shape(dict(shape='rest')) == shapes.Remainder()
         assert labelled(shapes.Remainder()) == [(str(i), e.case.name, e.case.name) for i, e in enumerate(shapes.REST, start=2)]
-        assert len(shapes.REST) == 288
+        assert len(shapes.REST) == 290
         # a recorded pricing must be the planned one, and one it names; an earlier job.json without one was held to
         # every price, so it matches a plan of required jobs and no other
         def written(name, spec):

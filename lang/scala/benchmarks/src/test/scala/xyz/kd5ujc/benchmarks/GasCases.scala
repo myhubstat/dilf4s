@@ -38,19 +38,29 @@ object GasCases {
    * evaluation is the JLVM's metered work; the others are a node's work on an evaluation's inputs and result, which
    * schedule v3 charges per byte, per rational and per exponent unit (docs/specs/jlvm.md §7, "Inputs and results"):
    *   - `Evaluate`: the program, evaluated against the data;
-   *   - `ParseProgram`: the program field, a program's JSON text, parsed and compiled;
-   *   - `DecodeProgram`: the program field, a program's canonical form in hex, decoded and compiled;
-   *   - `DecodeData`: the program field, a value's canonical encoding in hex, decoded;
-   *   - `ParseData`: the program field, a value's JSON surface text, parsed;
+   *   - `ParseProgram`: the program field, a program's JSON text, parsed and compiled as an evaluation given that text
+   *     reads it (`Compiled.read`);
+   *   - `DecodeProgram`: the program field, a program's canonical form in hex, decoded and compiled as an evaluation
+   *     given that encoding reads it;
+   *   - `ValueProgram`: the program field, a program's JSON text, parsed before anything is timed and held as a value,
+   *     then evaluated against `null` as an evaluation given a program as a value is (`Jlvm.evaluate(program: Program,
+   *     ...)`): its canonical form built, measured and walked for its rationals, then the program compiled and run;
+   *   - `DecodeData`: the program field, a value's canonical encoding in hex, read as an evaluation given data as that
+   *     encoding reads it: the data of [[GasRatios.DataReader]], evaluated (`Jlvm.evaluate(compiled, data: Input,
+   *     ...)`);
+   *   - `ParseData`: the program field, a value's JSON surface text, read as an evaluation given data as that text reads
+   *     it (its length measured, then read), the data of [[GasRatios.DataReader]];
    *   - `EncodeResult`: the program's value (evaluated once against the data, before anything is timed), its encoded
    *     length measured as the result charge measures it and then encoded.
    * The baseline field is read the same way. Only an evaluation is charged by its gas; every other case is charged its
-   * `adjust` alone.
+   * `adjust` alone, a value program and data too, whose evaluations run alike to their baselines' (an untaken branch,
+   * the reader) at the harness's schedule, which charges no input.
    */
   enum Work(val wire: String) {
     case Evaluate extends Work("evaluate")
     case ParseProgram extends Work("parse-program")
     case DecodeProgram extends Work("decode-program")
+    case ValueProgram extends Work("value-program")
     case DecodeData extends Work("decode-data")
     case ParseData extends Work("parse-data")
     case EncodeResult extends Work("encode-result")
@@ -325,14 +335,21 @@ object GasCases {
       op("bytes, a 32,000-byte needle in 64,000", Op.In, CBytes(ByteVector.fill(32000)(1) :+ 2.toByte), CBytes(ByteVector.fill(64000)(1))),
       op("array membership, 4", Op.In, int(-1), ints(4)),
       op("array membership, 8000", Op.In, int(-1), ints(8000)),
-      op("4 texts", Op.Cat, texts(4)),
-      op("4000 texts", Op.Cat, texts(4000)),
+      // `cat` of one array argument concatenates arrays (every argument is one): it copies the array, element by element
+      op("one array of 4 texts", Op.Cat, texts(4)),
+      op("one array of 4000 texts", Op.Cat, texts(4000)),
       op("2 texts of 32,000", Op.Cat, text(32000), text(32000)),
       op("4 texts", Op.Join, texts(4), t(",")),
       op("8000 texts", Op.Join, texts(8000), t(",")),
-      op("4 64-bit integers", Op.Cat, a(Vector.fill(4)(wint(64, 1)))),
-      op("200 4000-bit integers", Op.Cat, a(Vector.fill(200)(wint(4000, 1))))
-    ) ++ rendering
+      op("one array of 4 64-bit integers", Op.Cat, a(Vector.fill(4)(wint(64, 1)))),
+      op("one array of 200 4000-bit integers", Op.Cat, a(Vector.fill(200)(wint(4000, 1))))
+    ) ++ textCats ++ rendering
+
+  /** `cat` of texts, each an argument: a spread, as [[rendering]]'s, so `cat` concatenates the texts themselves. */
+  private lazy val textCats: List[GasCase] =
+    List(4, 4000).map(n =>
+      pair(s"cat: a spread of $n texts", "cat", """{"cat": {"var": "a0"}}""", """{"var": "a0"}""", m("a0" -> texts(n)))
+    )
 
   /** Numbers `cat` and `join` render as decimal text: a spread, so every element is an argument. */
   private lazy val rendering: List[GasCase] = {

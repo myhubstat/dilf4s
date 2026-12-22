@@ -30,7 +30,7 @@ import type { JlvmError, LimitReason } from "./error.js";
 import { DEFAULT_GAS_LIMIT, LATEST_SCHEDULE, MAX_GAS_LIMIT, SCHEDULE_V3, type GasSchedule } from "./gas.js";
 import { dataCharge, exponentCharge, IO_CHARGES_V3, IO_FREE, programCharge, rationalCharge, rationalUnits, resultCharge } from "./io-charges.js";
 import { run, type Warning } from "./machine.js";
-import { compile as compileNode, type Node } from "./node.js";
+import { compile as compileNode, type Checked } from "./node.js";
 import { checkStatement, decodeStatement, publicValues, statement } from "./proved.js";
 import { data as readData, dataBytes, given, Input, isInput, Meter, program as readProgram, programBytes, rationalUnitsOf, source, type ChargeBasis, type GivenData, type GivenProgram, type Refused } from "./reading.js";
 import { renderProgram } from "./render.js";
@@ -130,8 +130,8 @@ export function decode(bytes: Uint8Array): Result<Program, JlvmError | TypeMisma
 const COMPILED: unique symbol = Symbol("compiled");
 
 // set once, by Compiled's static block
-let makeCompiled!: (p: Program, r: Node, b: ChargeBasis) => Compiled;
-let rootOf!: (c: Compiled) => Node;
+let makeCompiled!: (p: Program, c: Checked, b: ChargeBasis) => Compiled;
+let checkedOf!: (c: Compiled) => Checked;
 let isCompiledOf!: (x: object) => boolean;
 
 /**
@@ -140,21 +140,21 @@ let isCompiledOf!: (x: object) => boolean;
  */
 export class Compiled {
   readonly #program: Program;
-  readonly #root: Node;
+  readonly #checked: Checked;
   readonly #basis: ChargeBasis;
   /** Whether {@link compile} made it, with its key: JavaScript can call a private constructor. */
   readonly #made: boolean;
-  private constructor(key: symbol, program: Program, root: Node, basis: ChargeBasis) {
+  private constructor(key: symbol, program: Program, checked: Checked, basis: ChargeBasis) {
     this.#made = key === COMPILED;
     this.#program = program;
-    this.#root = root;
+    this.#checked = checked;
     this.#basis = basis;
     Object.freeze(this);
   }
 
   static {
-    makeCompiled = (p, r, b) => new Compiled(COMPILED, p, r, b);
-    rootOf = (c) => c.#root;
+    makeCompiled = (p, c, b) => new Compiled(COMPILED, p, c, b);
+    checkedOf = (c) => c.#checked;
     isCompiledOf = (x) => #made in x && x.#made;
   }
 
@@ -227,12 +227,12 @@ export function compile(program: Program): Result<Compiled, JlvmError | TypeMism
 export function compile(program: Input, options?: ReadOptions): Result<Compiled, Refused | TypeMismatch>;
 export function compile(program: Program | Input, options: ReadOptions = {}): Result<Compiled, JlvmError | Refused | TypeMismatch> {
   if (isProgram(program)) {
-    const root = compileNode(program);
-    if (!root.ok) return root;
+    const checked = compileNode(program);
+    if (!checked.ok) return checked;
     const form = program.canonical();
     const bytes = encodedLengthUpTo(form, UNBOUNDED);
     const basis: ChargeBasis = Object.freeze({ bytes: bytes.ok ? bytes.value : bytes.error, rationalUnits: rationalUnitsOf(form), exponentUnits: 0 });
-    return { ok: true, value: makeCompiled(program, root.value, basis) };
+    return { ok: true, value: makeCompiled(program, checked.value, basis) };
   }
   if (!isInput(program)) return notA("programSource", 0);
   const read = chosen(options, 1, false);
@@ -245,8 +245,8 @@ export function compile(program: Program | Input, options: ReadOptions = {}): Re
   if (!bytes.ok) return bytes;
   const p = source(meter, input);
   if (!p.ok) return p;
-  const root = compileNode(p.value);
-  return root.ok ? { ok: true, value: makeCompiled(p.value, root.value, meter.basis(bytes.value)) } : { ok: false, error: meter.refused(root.error) };
+  const checked = compileNode(p.value);
+  return checked.ok ? { ok: true, value: makeCompiled(p.value, checked.value, meter.basis(bytes.value)) } : { ok: false, error: meter.refused(checked.error) };
 }
 
 /** How to evaluate. */
@@ -329,7 +329,7 @@ export function evaluate(program: Program | Compiled | Input, data: Value | Inpu
   const givenProgram: GivenProgram = isInput(program)
     ? { t: "source", given: given(program) }
     : isCompiled(program)
-      ? { t: "ready", basis: program.basis, root: rootOf(program) }
+      ? { t: "ready", basis: program.basis, checked: checkedOf(program) }
       : { t: "value", program };
   const givenData: GivenData = isInput(data) ? { t: "source", given: given(data) } : { t: "value", value: data };
   const programCharged = programBytes(meter, givenProgram);
@@ -340,19 +340,19 @@ export function evaluate(program: Program | Compiled | Input, data: Value | Inpu
   if (!p.ok) return refusedOutcome(p.error);
   const value = readData(meter, givenData);
   if (!value.ok) return refusedOutcome(value.error);
-  let root: Node;
+  let checked: Checked;
   switch (p.value.t) {
     case "ready":
-      root = p.value.root;
+      checked = p.value.checked;
       break;
     case "read": {
       const compiled = compileNode(p.value.program);
       if (!compiled.ok) return refusedOutcome(meter.refused(compiled.error));
-      root = compiled.value;
+      checked = compiled.value;
       break;
     }
   }
-  const ran = run(schedule, root, value.value, bindings, admitted.value, meter.used);
+  const ran = run(schedule, checked, value.value, bindings, admitted.value, meter.used);
   return { ok: true, value: { gasUsed: ran.used, result: ran.result, warnings: ran.warnings } };
 }
 

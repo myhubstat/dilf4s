@@ -2,6 +2,8 @@ package xyz.kd5ujc.core.canonical
 
 import java.nio.charset.StandardCharsets.UTF_8
 
+import scala.collection.immutable.TreeMap
+
 import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.test.fixture
 
@@ -91,6 +93,56 @@ object CanonicalValueSuite extends SimpleIOSuite with Checkers {
         )
       )
       .and(expect.same(Right(Vector.empty), CanonicalValue.mapShape(Vector.empty).map(_.keys)))
+  }
+
+  pureTest("shapedMap counts its values' depths as a map built afresh does: one entry for one depth, each otherwise") {
+    def deep(d: Int) = (1 to d).foldLeft[CanonicalValue](CInt(1))((v, _) => CanonicalValue.array(Vector(v)).fixture)
+    val keys = Vector("d", "c", "b", "a")
+    val shape = CanonicalValue.mapShape(keys.map(t)).fixture
+    def built(vs: Vector[CanonicalValue]) = CanonicalValue.shapedMap(shape, vs).fixture
+    def fresh(vs: Vector[CanonicalValue]) = CanonicalValue.map(keys.zip(vs)).fixture
+    def sizes(m:  CMap) = (m.childDepths, m.depth, m.weight, m.nodes)
+    val fills = Vector(
+      Vector(CInt(1), True, t("x"), CInt(2)),
+      Vector(deep(3), CInt(1), deep(1), deep(1)),
+      Vector(CNull, CInt(1), CNull, True),
+      Vector.fill(4)(CNull),
+      Vector(deep(MaxDepth - 1), CNull, CInt(1), deep(2)),
+      Vector(deep(2), deep(2), CNull, deep(2))
+    )
+    val (flat, mixed, holes, empty, deepest, even) =
+      (built(fills(0)), built(fills(1)), built(fills(2)), built(fills(3)), built(fills(4)), built(fills(5)))
+    fills
+      .map(vs => expect.same(sizes(fresh(vs)), sizes(built(vs))))
+      .reduce(_ and _)
+      .and(expect.same((TreeMap(0 -> 4), 1), (flat.childDepths, flat.depth)))
+      .and(expect.same((TreeMap(0 -> 1, 1 -> 2, 3 -> 1), 4), (mixed.childDepths, mixed.depth)))
+      .and(expect.same((TreeMap(0 -> 2), 1, Vector("a", "c")), (holes.childDepths, holes.depth, holes.entries.keys)))
+      .and(expect.same((TreeMap.empty[Int, Int], 1, EmptyMap), (empty.childDepths, empty.depth, empty)))
+      .and(expect.same((TreeMap(0 -> 1, 2 -> 1, (MaxDepth - 1) -> 1), MaxDepth), (deepest.childDepths, deepest.depth)))
+      .and(expect.same((TreeMap(2 -> 3), 3), (even.childDepths, even.depth)))
+      // later changes read the counts: removing the deepest value leaves the next deepest
+      .and(expect.same(2, CanonicalValue.removed(mixed, t("d")).depth))
+      .and(
+        expect.same(
+          (TreeMap(0 -> 1, 2 -> 1), 3),
+          (CanonicalValue.removed(deepest, t("d")).childDepths, CanonicalValue.removed(deepest, t("d")).depth)
+        )
+      )
+      .and(expect.same(1, CanonicalValue.removed(CanonicalValue.removed(even, t("d")), t("c")).childDepths(2)))
+  }
+
+  pureTest("shapedMap saturates its weight and keeps its node count exact, as a map built afresh does") {
+    val two = BigInt(2)
+    // 2^61 - 1 nodes and weight 2^62 - 1: two of them saturate the map's weight, not its 2^62 + 1 nodes
+    val big = (1 to 60).foldLeft[CanonicalValue](t("ab"))((v, _) => CanonicalValue.array(Vector(v, v)).fixture)
+    val shape = CanonicalValue.mapShape(Vector(t("b"), t("a"))).fixture
+    val both = CanonicalValue.shapedMap(shape, Vector(big, big)).fixture
+    val fresh = CanonicalValue.map(List("a" -> big, "b" -> big)).fixture
+    expect
+      .same((two.pow(62) + 1, BigInt(Long.MaxValue)), (BigInt(both.nodes), BigInt(both.weight)))
+      .and(expect.same((fresh.nodes, fresh.weight, fresh.childDepths), (both.nodes, both.weight, both.childDepths)))
+      .and(expect.same(TreeMap(60 -> 2), both.childDepths))
   }
 
   pureTest("weight counts shared sub-values every time and saturates instead of overflowing") {

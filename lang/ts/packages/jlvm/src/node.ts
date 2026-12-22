@@ -2,15 +2,16 @@
  * The checked form of a program (`Node.scala`). Every special form's shape (`if`, `let`, the callbacks) is validated
  * once, by {@link compile}, so evaluation never meets a malformed form; what remains are value errors. Compilation
  * walks the program bottom up with an explicit stack, carrying the `let` names in scope as a persistent sorted set,
- * so it never recurses and never hashes a name the program chose.
+ * so it never recurses and never hashes a name the program chose. It numbers each name the program binds
+ * ({@link Names}), so evaluation finds a binding by its number.
  */
 import { BoolValue, MapValue, NullValue, Preview, type Value } from "@kd5ujc/dilf4s-core";
 import { compareCodePoints, MapShape } from "@kd5ujc/dilf4s-core/internal";
 
 import { parseVar, programExpr, sortedFields, view, type Expr, type Program, type VarRef } from "./ast.js";
-import { atLeast, between, exactly, malformed, type MalformedReason, type ValueKind } from "./error.js";
+import { atLeast, between, canonicalLimit, exactly, malformed, type MalformedReason, type ValueKind } from "./error.js";
 import { isCrypto, isStrict, isVariadic, type CryptoOp, type JlvmOp, type StrictOp, type VariadicOp } from "./op.js";
-import { bad, good, segmentCount, type Out } from "./values.js";
+import { bad, count, good, segmentCount, type Out } from "./values.js";
 
 /** `and`, `or`, `default`. */
 export type Logical = "and" | "or" | "default";
@@ -18,34 +19,95 @@ export type Logical = "and" | "or" | "default";
 /** `map`, `filter`, `all`, `none`, `find`, and `count` with a callback. */
 export type Iteration = "map" | "filter" | "all" | "none" | "find" | "count";
 
-/** A `let`'s bindings, in evaluation order, with their positions sorted by name: names are found by binary search, never hashed. */
+/** A `let`'s bindings, in evaluation order, each with the number of its name ({@link Names}). */
 export interface Bindings {
-  readonly bindings: readonly (readonly [string, Node])[];
+  readonly bindings: readonly (readonly [number, Node])[];
   /** The names' segment counts, summed once: what each evaluation charges per insertion. */
   readonly nameSegments: number;
-  /** Positions into `bindings`, sorted by name. */
-  readonly sorted: readonly number[];
 }
 
-/** The position of the binding named `name`, if this `let` binds it. */
-export function position(b: Bindings, name: string): number | undefined {
-  let [lo, hi] = [0, b.sorted.length];
-  for (; lo < hi; ) {
-    const mid = (lo + hi) >>> 1;
-    const p = b.sorted[mid] ?? 0;
-    const c = compareCodePoints(b.bindings[p]?.[0] ?? "", name);
-    if (c === 0) return p;
-    if (c < 0) lo = mid + 1;
-    else hi = mid;
+/** The numbers of the callbacks' names, which every program can bind: `current` and `index`, and `reduce`'s `accumulator`. */
+export const CURRENT = 0;
+export const INDEX = 1;
+export const ACCUMULATOR = 2;
+
+/**
+ * The names a program binds, the callbacks' and every `let`'s, each numbered once: a `$name` and each binding of that
+ * name meet at one number, so evaluation finds a name's innermost binding in one step whatever the nesting, as the
+ * reference reads its one map of bindings (`Machine.scala` `Scope`). The `let` names are kept in core's map, each
+ * bound to its number: compared, never hashed.
+ */
+export interface Names {
+  /** The numbers of names only a `let` binds, after {@link ACCUMULATOR}. */
+  readonly lets: MapValue;
+  /** How many names there are: every number is below it. */
+  readonly count: number;
+}
+
+/** The number of `name`, if the program binds it. */
+export function nameNumber(names: Names, name: string): number | undefined {
+  return callbackName(name) ?? letNameNumber(names, name);
+}
+
+/** The number of a callback's name, the same in every program. */
+export function callbackName(name: string): number | undefined {
+  switch (name) {
+    case "current":
+      return CURRENT;
+    case "index":
+      return INDEX;
+    case "accumulator":
+      return ACCUMULATOR;
+    default:
+      return undefined;
   }
-  return undefined;
+}
+
+/** The number of a name only a `let` binds, if a `let` of the program binds it. */
+export function letNameNumber(names: Names, name: string): number | undefined {
+  const n = names.lets.get(name);
+  return n?.kind === "int" ? Number(n.value) : undefined;
+}
+
+/** A program checked for evaluation: its tree, and the names it binds. */
+export interface Checked {
+  readonly root: Node;
+  readonly names: Names;
+}
+
+/** The names numbered as a program compiles: the callbacks' at first. */
+class Numbering {
+  #names: Names = { lets: MapValue.empty, count: ACCUMULATOR + 1 };
+
+  get names(): Names {
+    return this.#names;
+  }
+
+  /**
+   * The number of `name`, numbering it if it has none. A name is program text, so well-formed, and a number is far
+   * narrower than an integer can be, so neither is ever refused; each would be the canonical `Limit` of `let`.
+   */
+  number(name: string): Out<number> {
+    const found = nameNumber(this.#names, name);
+    if (found !== undefined) return good(found);
+    const n = this.#names.count;
+    const id = count("let", n);
+    if (!id.ok) return id;
+    const lets = this.#names.lets.set(name, id.value);
+    if (!lets.ok) return bad(canonicalLimit("let", lets.error));
+    this.#names = { lets: lets.value, count: n + 1 };
+    return good(n);
+  }
 }
 
 /** A node of the checked program. */
 export type Node =
   | { readonly t: "const"; readonly value: Value }
-  /** A static path, with its segment counts (a `$name` counts as a segment), computed once. */
-  | { readonly t: "read"; readonly ref: VarRef; readonly text: string; readonly default: Value | undefined; readonly all: number; readonly first: number }
+  /**
+   * A static path, with its segment counts (a `$name` counts as a segment), computed once. A `$name` has its number
+   * if the program binds the name: a name with none only the host can bind.
+   */
+  | { readonly t: "read"; readonly ref: VarRef; readonly text: string; readonly default: Value | undefined; readonly all: number; readonly first: number; readonly name: number | undefined }
   /** `var` with a computed path. */
   | { readonly t: "readAt"; readonly path: Node; readonly default: Value | undefined }
   | { readonly t: "arrayOf"; readonly items: readonly Node[] }
@@ -86,8 +148,14 @@ const adding = (lets: Lets, name: string): Lets => {
 };
 
 /** A node's sub-expressions, each compiled in its scope, and how their nodes make the node's. */
+/**
+ * A subexpression to compile, in the scope it sees, and for a `let`'s, the name of the binding before it, numbered once
+ * that binding's expression has compiled and before anything in its scope does.
+ */
+type Kid = readonly [Expr, Lets] | readonly [Expr, Lets, string];
+
 interface Plan {
-  readonly kids: readonly (readonly [Expr, Lets])[];
+  readonly kids: readonly Kid[];
   readonly combine: (ns: readonly Node[]) => Out<Node>;
 }
 
@@ -97,15 +165,29 @@ const isPlan = (p: Planned): p is Plan => "kids" in p;
 
 const all = (es: readonly Expr[], lets: Lets): readonly (readonly [Expr, Lets])[] => es.map((e) => [e, lets] as const);
 
-/** Compiles a program: bottom up, with an explicit stack. The work is linear in the program's size, times the log of its scope. */
-export function compile(program: Program): Out<Node> {
-  const first = plan(programExpr(program), MapValue.empty);
+/**
+ * Compiles a program: bottom up, with an explicit stack. The work is linear in the program's size, times the log of its
+ * scope and of the names it binds.
+ */
+export function compile(program: Program): Out<Checked> {
+  const numbering = new Numbering();
+  const root = compiled(program, numbering);
+  return root.ok ? good({ root: root.value, names: numbering.names }) : root;
+}
+
+function compiled(program: Program, numbering: Numbering): Out<Node> {
+  const first = plan(programExpr(program), MapValue.empty, numbering);
   if (!isPlan(first)) return first;
   const stack: { readonly plan: Plan; readonly out: Node[] }[] = [{ plan: first, out: [] }];
   for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
     const next = top.plan.kids[top.out.length];
     if (next !== undefined) {
-      const p = plan(next[0], next[1]);
+      const bound = next[2];
+      if (bound !== undefined) {
+        const id = numbering.number(bound);
+        if (!id.ok) return id;
+      }
+      const p = plan(next[0], next[1], numbering);
       if (!isPlan(p)) {
         if (!p.ok) return p;
         top.out.push(p.value);
@@ -125,7 +207,7 @@ export function compile(program: Program): Out<Node> {
 
 const failed = (reason: MalformedReason): Out<Node> => bad(malformed(reason));
 
-function plan(e: Expr, lets: Lets): Planned {
+function plan(e: Expr, lets: Lets, numbering: Numbering): Planned {
   const v = view(e);
   switch (v.t) {
     case "lit":
@@ -139,8 +221,10 @@ function plan(e: Expr, lets: Lets): Planned {
         return failed({ kind: "BindingShadow", path: Preview.of(v.path), name: Preview.of(head) });
       }
       const counted = (p: readonly string[]): number => p.reduce((n, s) => n + segmentCount(s), 0);
-      const [count, first] = ref.bound ? [segmentCount(ref.name) + counted(ref.path), 0] : [counted(ref.path), head === undefined ? 0 : segmentCount(head)];
-      return good({ t: "read", ref, text: v.path, default: v.default, all: count, first });
+      const [all, first] = ref.bound ? [segmentCount(ref.name) + counted(ref.path), 0] : [counted(ref.path), head === undefined ? 0 : segmentCount(head)];
+      // a `let` around this read has numbered its names already: a name not numbered yet is no binding here
+      const name = ref.bound ? nameNumber(numbering.names, ref.name) : undefined;
+      return good({ t: "read", ref, text: v.path, default: v.default, all, first, name });
     }
     case "varAt": {
       const d = v.default;
@@ -171,11 +255,11 @@ function plan(e: Expr, lets: Lets): Planned {
       return { kids: all(fields.map(([, x]) => x), lets), combine: (ns) => good({ t: "objectOf", shape: s, fields: ns }) };
     }
     case "apply":
-      return apply(v.op, v.args, lets);
+      return apply(v.op, v.args, lets, numbering);
   }
 }
 
-function apply(op: JlvmOp, args: readonly Expr[], lets: Lets): Planned {
+function apply(op: JlvmOp, args: readonly Expr[], lets: Lets, numbering: Numbering): Planned {
   const each = (kind: Iteration): Planned =>
     args.length === 2 ? { kids: all(args, lets), combine: ([over = NULL, body = NULL]) => good({ t: "each", kind, over, body }) } : failed({ kind: "FormArguments", op, expected: exactly(2), actual: args.length });
   if (isCrypto(op)) return { kids: all(args, lets), combine: (ns) => good({ t: "crypto", op, args: ns }) };
@@ -201,7 +285,7 @@ function apply(op: JlvmOp, args: readonly Expr[], lets: Lets): Planned {
       return { kids: all(args, lets), combine: (ns) => good({ t: "logic", kind, args: ns }) };
     }
     case "let":
-      return letForm(args, lets);
+      return letForm(args, lets, numbering);
     case "map":
     case "filter":
     case "all":
@@ -256,7 +340,7 @@ function named(bindings: readonly (readonly [string, Expr])[]): Out<readonly (re
  * `[[[name, expr], ...], body]`, or `[{name: expr, ...}, body]` with the bindings in code-point order of the names. The
  * arguments' shape is checked first, then each binding in order, its shape and then its name (jlvm.md section 4.2).
  */
-function letForm(args: readonly Expr[], lets: Lets): Planned {
+function letForm(args: readonly Expr[], lets: Lets, numbering: Numbering): Planned {
   const [first, body] = args;
   if (args.length !== 2 || body === undefined) return failed({ kind: "BindingsShape" });
   const pairs = bindingPairs(first);
@@ -267,14 +351,24 @@ function letForm(args: readonly Expr[], lets: Lets): Planned {
   // each binding sees the ones before it, and the body sees all of them
   const scopes: Lets[] = [lets];
   for (const [n] of bs) scopes.push(adding(scopes.at(-1) ?? lets, n));
-  const kids: (readonly [Expr, Lets])[] = bs.map(([, x], i) => [x, scopes[i] ?? lets] as const);
-  kids.push([body, scopes.at(-1) ?? lets]);
-  const nameSegments = bs.reduce((n, [name]) => n + segmentCount(name), 0);
+  // each name is numbered once its expression compiles, before the next binding's or the body
+  const kid = (x: Expr, i: number): Kid => {
+    const before = bs[i - 1]?.[0];
+    return before === undefined ? [x, scopes[i] ?? lets] : [x, scopes[i] ?? lets, before];
+  };
+  const kids: Kid[] = bs.map(([, x], i) => kid(x, i));
+  kids.push(kid(body, bs.length));
   return {
     kids,
     combine: (ns) => {
-      const bindings = bs.map(([n], i) => [n, ns[i] ?? NULL] as const);
-      return good({ t: "bind", bindings: { bindings, nameSegments, sorted }, body: ns[bs.length] ?? NULL });
+      const bindings: (readonly [number, Node])[] = [];
+      for (const [i, [n]] of bs.entries()) {
+        const id = numbering.number(n);
+        if (!id.ok) return id;
+        bindings.push([id.value, ns[i] ?? NULL]);
+      }
+      const nameSegments = bs.reduce((n, [name]) => n + segmentCount(name), 0);
+      return good({ t: "bind", bindings: { bindings, nameSegments }, body: ns[bs.length] ?? NULL });
     },
   };
 }

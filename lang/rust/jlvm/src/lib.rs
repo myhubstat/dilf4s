@@ -109,7 +109,7 @@ pub struct Outcome {
 #[derive(Debug)]
 pub struct Compiled {
     program: Program,
-    root: node::Node,
+    checked: node::Checked,
     basis: ChargeBasis,
 }
 
@@ -118,11 +118,11 @@ impl Compiled {
     /// canonical form's: that encoding's length, and its non-integer rationals' units, as a read of the encoding would
     /// charge them (jlvm.md section 7).
     pub fn new(program: Program) -> Result<Self, JlvmError> {
-        let root = node::compile(&program)?;
+        let checked = node::compile(&program)?;
         let form = program.canonical()?;
         let bytes = dilf4s_core::metering::encoded_len_within(&form, u64::MAX).unwrap_or_else(|over| over);
         let basis = ChargeBasis { bytes, rational_units: reading::rational_units(&form), exponent_units: 0 };
-        Ok(Self { program, root, basis })
+        Ok(Self { program, checked, basis })
     }
 
     /// Reads and checks a program as given, metered as an evaluation's read of it is (jlvm.md section 7): a limit over
@@ -141,7 +141,7 @@ impl Compiled {
         let bytes = reading::source_bytes(&mut meter, program)?;
         let program = reading::source(&mut meter, program)?;
         match node::compile(&program) {
-            Ok(root) => Ok(Self { program, root, basis: meter.basis(bytes) }),
+            Ok(checked) => Ok(Self { program, checked, basis: meter.basis(bytes) }),
             Err(e) => Err(meter.refused(e)),
         }
     }
@@ -250,7 +250,7 @@ impl<B: CryptoBackend> Jlvm<B> {
         });
         match read {
             Err(r) => refused(r),
-            Ok((reading::ProgramRead::Ready(c), value)) => self.run(&c.root, &value, env, config, meter.used()),
+            Ok((reading::ProgramRead::Ready(c), value)) => self.run(&c.checked, &value, env, config, meter.used()),
             Ok((reading::ProgramRead::Read(p), value)) => self.compile_and_run(&p, &value, env, config, &meter),
             Ok((reading::ProgramRead::Value(p), value)) => self.compile_and_run(p, &value, env, config, &meter),
         }
@@ -266,20 +266,20 @@ impl<B: CryptoBackend> Jlvm<B> {
         meter: &reading::Meter,
     ) -> Outcome {
         match node::compile(program) {
-            Ok(root) => self.run(&root, data, env, config, meter.used()),
+            Ok(checked) => self.run(&checked, data, env, config, meter.used()),
             Err(e) => refused(meter.refused(e)),
         }
     }
 
     fn run(
         &self,
-        root: &node::Node,
+        program: &node::Checked,
         data: &Value,
         env: &BTreeMap<String, Value>,
         config: &Config,
         inputs: Gas,
     ) -> Outcome {
-        let ran = machine::Machine::run(config.schedule, &self.backend, root, data, env, config.limit.0, inputs);
+        let ran = machine::Machine::run(config.schedule, &self.backend, program, data, env, config.limit.0, inputs);
         let (gas_used, result) = io_charges::charged(config.schedule.io, config.limit.0, ran.used, ran.result);
         Outcome { gas_used, result, warnings: ran.warnings }
     }

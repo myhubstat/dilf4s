@@ -59,6 +59,7 @@ class Suite(enum.Enum):
     IO_PARSE = 'io-parse'
     IO_RATIONAL = 'io-rational'
     IO_EXPONENT = 'io-exponent'
+    IO_VALUE = 'io-value'
     IO_RESULT = 'io-result'
     EXTREMA = 'extrema'
     FRAMES = 'frames'
@@ -100,6 +101,7 @@ class Work(enum.Enum):
     EVALUATE = 'evaluate'
     PARSE_PROGRAM = 'parse-program'
     DECODE_PROGRAM = 'decode-program'
+    VALUE_PROGRAM = 'value-program'
     DECODE_DATA = 'decode-data'
     PARSE_DATA = 'parse-data'
     ENCODE_RESULT = 'encode-result'
@@ -303,6 +305,11 @@ SUITES = {
     Suite.IO_EXPONENT: named('literalExponent', Work.PARSE_PROGRAM, (f'parse program: 64 literals {x}' for x in (
         '7e-9999', '7e-999', '7e-99', '7e-9', '8e9999')))
     + named('literalExponent', Work.PARSE_DATA, ('parse data: 64 literals 7e-9999',)),
+    # programs held as values, each evaluated as a node evaluates a program it is given as a value (its canonical form
+    # built, measured and walked, then compiled), in the branch an `if` does not take; last, literals 0.5 against
+    # integers of encodings as long, charged their rationals alone
+    Suite.IO_VALUE: named('programByte', Work.VALUE_PROGRAM, (f'value program: {p}' for p in PROGRAMS))
+    + named('inputRationalLimbs2', Work.VALUE_PROGRAM, ('value program: 32,768 literals 0.5',)),
     Suite.IO_RESULT: named('resultByte', Work.ENCODE_RESULT, tuple(f'encode result: 60 rationals doubled {d} times' for d in (10, 15, 17))
                            + ('encode result: an integer doubled 18 times',) + tuple(f'encode result: {v}' for v in ORDINARY)
                            + ('encode result: 1024 chains of 250 nested arrays, built a level at a time',)),
@@ -597,8 +604,9 @@ REST = (Expected(Case('node: map over 1000 elements, against 10', 'callbackRun',
     *((o, f'size {n}') for o in ('substr', 'startsWith', 'endsWith', 'split') for n in (16, 64000)),
     ('in', 'substring, size 16', FALSE), ('in', "substring, a ^32000 b in a^64000 (KMP's worst)", FALSE),
     ('in', 'bytes, a 32,000-byte needle in 64,000', FALSE), ('in', 'array membership, 4', FALSE),
-    ('cat', '4 texts'), ('cat', '4000 texts'), ('cat', '2 texts of 32,000'), ('join', '4 texts'), ('join', '8000 texts'),
-    ('cat', '4 64-bit integers'), ('cat', '200 4000-bit integers'),
+    ('cat', 'one array of 4 texts'), ('cat', 'one array of 4000 texts'), ('cat', '2 texts of 32,000'), ('join', '4 texts'),
+    ('join', '8000 texts'), ('cat', 'one array of 4 64-bit integers'), ('cat', 'one array of 200 4000-bit integers'),
+    ('cat', 'a spread of 4 texts'), ('cat', 'a spread of 4000 texts'),
     *((o, f'20 {w}') for w in ('64-bit integers', '4000-bit integers', '× 1/2^4000', '× 1/5^1700') for o in ('cat', 'join')),
     ('unique', 'size 4'), *((o, f'size {n}') for o in ('reverse', 'count', 'keys', 'values', 'entries') for n in (4, 8000)),
     ('merge', 'size 4, twice'), ('merge', 'size 4000, twice'), ('intersect', 'size 4, twice'),
@@ -1040,8 +1048,8 @@ def selftest():
     # rest: every case of REST, in its order, each with its outcome
     assert lines(export, Remainder()) == export[:2] + unnamed
     assert outcomes(Remainder()) == [Outcome.OK] * 2 + [e.outcome for e in REST]
-    # REST: exactly 288 cases, each once and none a suite's (so none excluded), all evaluations, these 25 printing false
-    assert len(REST) == 288 and len({e.case.name for e in REST}) == 288, len(REST)
+    # REST: exactly 290 cases, each once and none a suite's (so none excluded), all evaluations, these 25 printing false
+    assert len(REST) == 290 and len({e.case.name for e in REST}) == 290, len(REST)
     assert not {e.case.name for e in REST} & {e.case.name for s in Suite for e in SUITES[s]}
     assert all(e.case.work == Work.EVALUATE for e in REST)
     assert [e.case.name for e in REST if e.outcome == Outcome.FALSE] == [
@@ -1342,7 +1350,7 @@ def selftest():
         assert error == MismatchedCase(named), repr(error)
     else:
         raise AssertionError('expected MismatchedCase')
-    assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27, 30, 24,
+    assert [len(SUITES[s]) for s in Suite] == [17, 17, 24, 6, 6, 17, 8, 8, 3, 6, 21, 16, 18, 5, 4, 18, 6, 10, 27, 30, 24,
                                                8, 14, 7, 12, 28, 9, 6, 4], [
         len(SUITES[s]) for s in Suite]
     assert all(len({e.case.name for e in SUITES[s]}) == len(SUITES[s]) for s in Suite)
@@ -1368,6 +1376,8 @@ def selftest():
     assert identity(line(last)) == last and identity(line(last).rsplit('\t', 1)[0]) is None
     assert identity(line(last).rsplit('\t', 1)[0] + '\tencode') is None
     assert [e.case.work for e in SUITES[Suite.IO_EXPONENT]] == [Work.PARSE_PROGRAM] * 5 + [Work.PARSE_DATA]
+    assert [(e.case.group, e.case.work) for e in SUITES[Suite.IO_VALUE]] == (
+        [('programByte', Work.VALUE_PROGRAM)] * 5 + [('inputRationalLimbs2', Work.VALUE_PROGRAM)])
     assert Dedup(Kind.INT, 5, Order.PERMUTED, Operation.INTERSECT).expected() == [
         Expected(Case('dedup/int-5-permuted-intersect', 'intersect', Work.EVALUATE), Outcome.OK)]
     # a hosted job's uploaded cases file: its texts as their SHA-256, every other field as it was

@@ -4,6 +4,7 @@ import cats.Monad
 import cats.mtl.{Raise, Stateful}
 import cats.syntax.all._
 
+import scala.annotation.tailrec
 import scala.collection.immutable.SortedMap
 
 import xyz.kd5ujc.core.canonical.CanonicalValue._
@@ -69,19 +70,63 @@ final case class Scope private (
    */
   def resolve[S](path: Vector[S])(using segment: PathSegment[S]): Resolved =
     path.headOption match {
-      case scala.Some(first) if frames.nonEmpty =>
-        val key = segment.key(first)
-        frames.flatMap(_.lookup(key).toList) match {
-          case inner :: outer => Resolved(Values.at(inner, path, 1), outer.nonEmpty || Values.step(data, first) != CNull)
-          case Nil            => Resolved(Values.at(data, path), ambiguous = false)
+      case scala.Some(first) =>
+        origin(first) match {
+          case Origin.InFrame(inner, ambiguous) => Resolved(Values.at(inner, path, 1), ambiguous)
+          case Origin.InData                    => Resolved(Values.at(data, path), ambiguous = false)
         }
-      case scala.Some(_) => Resolved(Values.at(data, path), ambiguous = false)
-      case scala.None    => Resolved(frames.headOption.fold(data)(_.element), ambiguous = false)
+      case scala.None => Resolved(frames.headOption.fold(data)(_.element), ambiguous = false)
     }
+
+  /** Where a plain path whose first segment is `first` starts ([[resolve]]): its innermost frame binding the key, else the data. */
+  def origin[S](first: S)(using segment: PathSegment[S]): Origin =
+    if (frames.isEmpty) Origin.InData
+    else {
+      val key = segment.key(first)
+      Scope.innermost(frames, key) match {
+        case scala.Some((inner, outer)) =>
+          Origin.InFrame(inner, outer.exists(_.lookup(key).isDefined) || Scope.present(Values.step(data, first)))
+        case scala.None => Origin.InData
+      }
+    }
+}
+
+/** Where a plain data path starts ([[Scope.origin]]). */
+enum Origin {
+
+  /**
+   * The innermost frame binding the path's first key: the walk goes on from its second segment. `ambiguous` when an
+   * outer frame or the data also holds the key.
+   */
+  case InFrame(value: CanonicalValue, ambiguous: Boolean)
+
+  /** The data: the walk starts at the first segment. */
+  case InData
 }
 
 object Scope {
   def apply(data: CanonicalValue, bindings: SortedMap[String, CanonicalValue]): Scope = new Scope(data, bindings, Nil, 0L, 0L)
+
+  /**
+   * What the innermost of `frames` binding `key` binds it to, and the frames outside that one; none if no frame binds
+   * it. Frames are searched only until one binds the key, so a read builds no list of every frame's binding.
+   */
+  @tailrec
+  def innermost(frames: List[Frame], key: String): Option[(CanonicalValue, List[Frame])] =
+    frames match {
+      case frame :: outer =>
+        frame.lookup(key) match {
+          case scala.Some(v) => Option((v, outer))
+          case scala.None    => innermost(outer, key)
+        }
+      case Nil => scala.None
+    }
+
+  /** Whether a read found anything: every value but null. */
+  def present(v: CanonicalValue): Boolean = v match {
+    case CNull => false
+    case _     => true
+  }
 
   /** A sum of non-negative counts, saturating instead of wrapping. */
   def add(a: Long, b: Long): Long = if (a > Long.MaxValue - b) Long.MaxValue else a + b
@@ -163,11 +208,11 @@ final class Semantics private[jlvm] (schedule: GasSchedule, crypto: CryptoOps, k
               ChargeWithin(
                 left =>
                   GasSchedule
-                    .within(readCost(0L) + frameCost(scope, ss.headOption.fold(0L)(segments)), ss.size, left)((g, i) =>
+                    .within(readCost(0L) + frameCost(scope, if (ss.isEmpty) 0L else segments(ss(0))), ss.size, left)((g, i) =>
                       g + schedule.perPathSegment * segments(ss(i))
                     )
                     .merge,
-                () => pathOf(ss).fold(Fail(_), readData(_, default, scope))
+                () => readComputed(ss, default, scope)
               )
             case other =>
               Fail(JlvmError.Type(Site.Var, TypeReason.Expected(Vector(ValueKind.Text, ValueKind.Array), ValueKind.of(other), Role.Path)))
@@ -312,24 +357,29 @@ final class Semantics private[jlvm] (schedule: GasSchedule, crypto: CryptoOps, k
 
   /** [[frameCost]], searching the map frames only when `searches`: a `missing` key of `""` is the empty path. */
   private def frameCost(scope: Scope, firstSegment: Long, searches: Boolean): Gas =
-    schedule.perPathSegment * scope.frameCount * firstSegment +
-    schedule
-      .cost(Op.Get)
-      .search
-      .filter(_ => searches)
-      .fold(Gas.Zero)(s => (s.perLevel + s.perBlock * firstSegment) * scope.frameLevels)
+    schedule.perPathSegment * scope.frameCount * firstSegment + (schedule.frameSearch match {
+      case scala.Some(s) if searches => (s.perLevel + s.perBlock * firstSegment) * scope.frameLevels
+      case _                         => Gas.Zero
+    })
 
   /**
    * Charges for the access and each segment (a binding name counts as one, and each counts once more per
    * [[Values.KeyBlock]] of its length), and for each frame a plain path may search ([[frameCost]]), then reads.
    */
   private def read(ref: VarRef, default: Option[CanonicalValue], scope: Scope): Step = {
-    def count(p: Vector[String]): Long = p.foldLeft(0L)(_ + Values.segmentCount(_))
     val cost = ref match {
-      case VarRef.Data(p)     => p.headOption.fold(readCost(0L))(first => readCost(count(p)) + frameCost(scope, Values.segmentCount(first)))
-      case VarRef.Bound(n, p) => readCost(Values.segmentCount(n) + count(p))
+      case VarRef.Data(p) if p.isEmpty => readCost(0L)
+      case VarRef.Data(p)              => readCost(count(p)) + frameCost(scope, Values.segmentCount(p(0)))
+      case VarRef.Bound(n, p)          => readCost(Values.segmentCount(n) + count(p))
     }
     Charge(cost, () => lookup(ref, default, scope))
+  }
+
+  /** A written path's segments, each counted as [[Values.segmentCount]]: summed by position, boxing nothing. */
+  private def count(p: Vector[String]): Long = {
+    @tailrec
+    def go(i: Int, n: Long): Long = if (i >= p.length) n else go(i + 1, n + Values.segmentCount(p(i)))
+    go(0, 0L)
   }
 
   /** Reads a path already paid for. */
@@ -344,14 +394,20 @@ final class Semantics private[jlvm] (schedule: GasSchedule, crypto: CryptoOps, k
     }
 
   /** Reads a data path already paid for, written or computed; a read the data and a frame both answer is noted. */
-  private def readData[S: PathSegment](path: Vector[S], default: Option[CanonicalValue], scope: Scope): Step = {
-    val r = scope.resolve(path)
+  private def readData[S: PathSegment](path: Vector[S], default: Option[CanonicalValue], scope: Scope): Step =
+    resolved(scope.resolve(path), path, default)
+
+  /** What `path` resolved to ([[Scope.resolve]]), or `default` for null, noting first an ambiguous read. */
+  private def resolved[S: PathSegment](r: Resolved, path: Vector[S], default: Option[CanonicalValue]): Step = {
     val v = orDefault(r.value, default)
     if (r.ambiguous) Note(Warning.AmbiguousPath(Preview.of(PathSegment.render(path))), () => Done(v)) else Done(v)
   }
 
   private def orDefault(v: CanonicalValue, default: Option[CanonicalValue]): CanonicalValue =
-    if (v == CNull) default.getOrElse(CNull) else v
+    v match {
+      case CNull => default.getOrElse(CNull)
+      case _     => v
+    }
 
   /**
    * A segment of a computed data path: text is an exact key (it may contain `.`); an integer is an index, or the key
@@ -361,15 +417,72 @@ final class Semantics private[jlvm] (schedule: GasSchedule, crypto: CryptoOps, k
     v match {
       case t: CText                     => t.asRight
       case i @ CInt(n) if n.isValidLong => i.asRight
-      case CInt(_)                      => JlvmError.Domain(Site.Var, DomainReason.PathSegmentWidth).asLeft
-      case other =>
-        JlvmError.Type(Site.Var, TypeReason.Expected(Vector(ValueKind.Text, ValueKind.Int), ValueKind.of(other), Role.Segment)).asLeft
+      case other                        => refusal(other).asLeft
+    }
+
+  /** Why `v`, a value that is not a segment ([[segment]]), is refused: an integer past 64 bits, or another kind. */
+  private def refusal(v: CanonicalValue): JlvmError =
+    v match {
+      case CInt(_) => JlvmError.Domain(Site.Var, DomainReason.PathSegmentWidth)
+      case other => JlvmError.Type(Site.Var, TypeReason.Expected(Vector(ValueKind.Text, ValueKind.Int), ValueKind.of(other), Role.Segment))
     }
 
   /**
-   * A computed data path, read as its own segments ([[PathSegment]]): the first value that is not a segment is the
-   * refusal. Every segment is paid for already, so the pass does not stop at a refusal.
+   * Reads a computed data path already paid for, as a written path reads ([[readData]]). A pass checks its values first,
+   * building nothing, before any frame is searched: the first value that is not a segment is the refusal, whether or
+   * not the walk would reach it. A read that is not ambiguous then walks the path's own values where they lie, so no
+   * copy of it is built; an ambiguous one is read as its segments ([[pathOf]]), which its warning renders.
    */
+  private def readComputed(ss: Vector[CanonicalValue], default: Option[CanonicalValue], scope: Scope): Step =
+    checked(ss, 0) match {
+      case scala.Some(refusal) => Fail(refusal)
+      case scala.None =>
+        ss.headOption match {
+          case scala.None => readData(Vector.empty[CText | CInt], default, scope)
+          case scala.Some(head) =>
+            segment(head).fold(
+              Fail(_),
+              first =>
+                scope.origin(first) match {
+                  case Origin.InFrame(inner, true) =>
+                    pathOf(ss).fold(Fail(_), path => resolved(Resolved(Values.at(inner, path, 1), ambiguous = true), path, default))
+                  case Origin.InFrame(inner, false) => walkedFrom(inner, ss, 1, default)
+                  case Origin.InData                => walkedFrom(scope.data, ss, 0, default)
+                }
+            )
+        }
+    }
+
+  /** The value at the checked computed path `ss` from `v`, from its segment `from` on ([[walked]]), or `default` for null. */
+  private def walkedFrom(v: CanonicalValue, ss: Vector[CanonicalValue], from: Int, default: Option[CanonicalValue]): Step =
+    walked(v, ss, from).fold(Fail(_), w => Done(orDefault(w, default)))
+
+  /** The value at the computed path `ss` from `v`, from its segment `from` on, as [[Values.at]] walks. */
+  @tailrec
+  private def walked(v: CanonicalValue, ss: Vector[CanonicalValue], from: Int): Either[JlvmError, CanonicalValue] =
+    if (from >= ss.length) Right(v)
+    else
+      segment(ss(from)) match {
+        case Left(e) => Left(e)
+        case Right(s) =>
+          Values.step(v, s) match {
+            case CNull => Right(CNull)
+            case next  => walked(next, ss, from + 1)
+          }
+      }
+
+  /** The first value of `ss` from `from` on that is not a segment ([[segment]]), refused; building nothing for the others. */
+  @tailrec
+  private def checked(ss: Vector[CanonicalValue], from: Int): Option[JlvmError] =
+    if (from >= ss.length) scala.None
+    else
+      ss(from) match {
+        case _: CText                 => checked(ss, from + 1)
+        case CInt(n) if n.isValidLong => checked(ss, from + 1)
+        case other                    => Option(refusal(other))
+      }
+
+  /** A computed data path as its own segments ([[PathSegment]]), or the first value that is not a segment. */
   private def pathOf(ss: Vector[CanonicalValue]): Either[JlvmError, Vector[CText | CInt]] = {
     val (refusals, path) = ss.partitionMap(segment)
     refusals.headOption.toLeft(path)

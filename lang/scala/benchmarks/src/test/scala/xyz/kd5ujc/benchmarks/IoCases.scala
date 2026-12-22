@@ -63,7 +63,7 @@ object IoCases {
     "1 MiB of bytes"                                     -> CBytes(ByteVector.fill(1L << 20)(0x5a))
   )
 
-  /** `decode data`: a value's canonical encoding decoded, against the empty array's. */
+  /** `decode data`: a value's canonical encoding read as an evaluation reads its data, against the empty array's. */
   private def decodings: List[GasCase] = {
     val base = encoded(EmptyArray)
     ordinary.map {
@@ -81,7 +81,7 @@ object IoCases {
     }
   }
 
-  /** `parse data`: a value's JSON surface text parsed, against `[]`. */
+  /** `parse data`: a value's JSON surface text read as an evaluation reads its data, against `[]`. */
   private def parsings: List[GasCase] =
     ordinary.map {
       case (name, v) =>
@@ -126,6 +126,36 @@ object IoCases {
           Work.DecodeProgram
         )
     }
+  }
+
+  /**
+   * A program held as a value, as the program field of a `value program` case: `program` in the branch an `if` does not
+   * take, so an evaluation builds, measures and walks its canonical form and compiles it, and then runs no more of it
+   * than its baseline's run does of `1`.
+   */
+  private[benchmarks] def held(program: String): String = s"""{"if":[false,$program,1]}"""
+
+  /**
+   * `value program`: a program held as a value ([[held]]), evaluated as a node evaluates a program it is given as a
+   * value, against `1` held alike, charged its canonical form's bytes past its baseline's, and its rationals' units
+   * (jlvm.md §7, "Inputs and results"). Last, 32,768 literals 0.5 against as many integers whose encoding is as long
+   * (65536, a 4-byte head argument; 1/2, a tag and two head-held parts): only the rationals' charge is left.
+   */
+  private def programValues: List[GasCase] = {
+    def form(text: String): ByteVector = get(Parser.parse(text).flatMap(Parser.encode))
+    def value(name: String, group: String, program: String, baseline: String, rationals: Gas) =
+      GasCase(
+        s"value program: $name",
+        group,
+        held(program),
+        held(baseline),
+        "null",
+        (io.program(form(held(program)).size - form(held(baseline)).size) + rationals).value,
+        Work.ValueProgram
+      )
+    def literals(x: String) = List.fill(1 << 15)(x).mkString("[", ",", "]")
+    programs.map { case (name, text) => value(name, "programByte", text, "1", Gas.Zero) } :+
+    value("32,768 literals 0.5", "inputRationalLimbs2", literals("0.5"), literals("65536"), io.rational(0L, 0L) * (1L << 15))
   }
 
   /** A rational part's encoded width in bytes, as the rational charge reads it: a head argument's, or a bignum's. */
@@ -311,5 +341,5 @@ object IoCases {
   }
 
   def all(jlvm: Jlvm): List[GasCase] =
-    decodings ++ parsings ++ programTexts ++ programForms ++ rationalCases ++ exponentCases ++ results(jlvm)
+    decodings ++ parsings ++ programTexts ++ programForms ++ programValues ++ rationalCases ++ exponentCases ++ results(jlvm)
 }

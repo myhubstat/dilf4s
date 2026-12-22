@@ -4,9 +4,13 @@ import cats.syntax.all._
 
 import xyz.kd5ujc.test.fixture
 
+import org.scalacheck.Gen
 import weaver.SimpleIOSuite
+import weaver.scalacheck.{CheckConfig, Checkers}
 
-object GasSuite extends SimpleIOSuite {
+object GasSuite extends SimpleIOSuite with Checkers {
+
+  override def checkConfig: CheckConfig = CheckConfig.default.withMinimumSuccessful(2000)
 
   pureTest("gas arithmetic saturates instead of overflowing, and never goes negative") {
     expect
@@ -15,6 +19,45 @@ object GasSuite extends SimpleIOSuite {
       .and(expect.same(0L, Gas(-5).value))
       .and(expect.same(0L, (Gas(3) - Gas(10)).value))
       .and(expect.same(12L, (Gas(4) * 3).value))
+  }
+
+  /** Multiplication as first defined: saturating where `Long.MaxValue / n` says the product would overflow. */
+  private def dividing(g: Long, n: Long): Long = if (n <= 0 || g == 0) 0L else if (g > Long.MaxValue / n) Long.MaxValue else g * n
+
+  /** Amounts at the edges of every overflow: small, at 2^31 and 2^32, around the square root of `Long.MaxValue`, near it. */
+  private val edges: List[Long] =
+    List(0L, 1L, 2L, 3L, 4L, 7L, 70L, Int.MaxValue.toLong, 1L << 31, 1L << 32, 3037000499L, 3037000500L) ++
+    List(Long.MaxValue / 3, Long.MaxValue / 3 + 1, Long.MaxValue / 2, Long.MaxValue / 2 + 1, Long.MaxValue - 1, Long.MaxValue)
+
+  pureTest("gas multiplication is the dividing definition at every edge, with 0 for a factor of 0 or below") {
+    val factors = edges ++ List(-1L, -3037000500L, Long.MinValue)
+    // beside the edges, each factor's own boundary: the largest amount it does not overflow, and the next
+    val pairs = (for { g <- edges; n <- factors } yield (g, n)) ++
+      factors.filter(_ > 0).flatMap(n => List((Long.MaxValue / n, n), (Long.MaxValue / n + 1, n)).filter(_._1 >= 0))
+    expect
+      .same(pairs.map { case (g, n) => (g, n, dividing(g, n)) }, pairs.map { case (g, n) => (g, n, (Gas(g) * n).value) })
+      .and(expect.same(9223372030926249001L, (Gas(3037000499L) * 3037000499L).value))
+      .and(expect.same(Long.MaxValue, (Gas(3037000500L) * 3037000500L).value))
+      .and(expect.same(0L, (Gas(5) * -1L).value))
+      .and(expect.same(0L, (Gas.Zero * Long.MaxValue).value))
+  }
+
+  test("gas multiplication is the dividing definition for any amount and factor") {
+    val amounts = Gen.oneOf(Gen.oneOf(edges), Gen.choose(0L, Long.MaxValue), Gen.choose(0L, 1L << 34))
+    val factors = Gen.oneOf(Gen.oneOf(edges), Gen.choose(Long.MinValue, Long.MaxValue), Gen.choose(-4L, 1L << 34))
+    forall(Gen.zip(amounts, factors)) {
+      case (g, n) => expect.same((g, n, dividing(g, n)), (g, n, (Gas(g) * n).value))
+    }
+  }
+
+  pureTest("a schedule's frame search is get's search, read again by every copy") {
+    val S = GasSchedule.V3
+    val get = S.cost(Op.Get)
+    val doubled = get.copy(search = get.search.map(s => Search(s.perLevel * 2, s.perBlock * 2)))
+    expect(S.frameSearch.isDefined, "v3's get searches")
+      .and(expect.same(get.search, S.frameSearch))
+      .and(expect.same(doubled.search, S.copy(ops = S.ops.updated(Op.Get, doubled)).frameSearch))
+      .and(expect.same(None, S.copy(ops = S.ops - Op.Get).frameSearch))
   }
 
   pureTest("schedule v3 prices every operation of language version 1") {

@@ -4,6 +4,7 @@ import cats.Show
 import cats.effect.{IO, Resource}
 
 import scala.annotation.tailrec
+import scala.collection.immutable.SortedMap
 
 import xyz.kd5ujc.core.canonical.CanonicalValue._
 import xyz.kd5ujc.core.canonical.{CanonicalGens, CanonicalValue, Preview, ValueKind}
@@ -214,6 +215,231 @@ object PathWalkSuite extends IOSuite with Checkers {
         .and(expect.same(Left(segmentWidth), result(s"""{"var": [["a", $wide, true]]}""", data)))
         .and(expect.same(Left(segmentKind), result(s"""{"var": [["missing", 0, true]]}""", data)))
         .and(expect.same(Left(segmentWidth), result(s"""{"var": [["missing", $wide]]}""", data)))
+    )
+  }
+
+  // ---- resolution and the computed read, against their first definitions
+
+  /** [[Scope.resolve]] as first written: every frame's binding listed, then the innermost one read. */
+  private def resolvedBefore[S](data: CanonicalValue, frames: List[Frame], path: Vector[S])(using segment: PathSegment[S]): Resolved =
+    path.headOption match {
+      case Some(first) if frames.nonEmpty =>
+        val key = segment.key(first)
+        frames.flatMap(_.lookup(key).toList) match {
+          case inner :: outer => Resolved(Values.at(inner, path, 1), outer.nonEmpty || Values.step(data, first) != CNull)
+          case Nil            => Resolved(Values.at(data, path), ambiguous = false)
+        }
+      case Some(_) => Resolved(Values.at(data, path), ambiguous = false)
+      case None    => Resolved(frames.headOption.fold(data)(_.element), ambiguous = false)
+    }
+
+  private given Show[Frame] = Show.fromToString
+
+  private def keysOf(v: CanonicalValue): List[String] = v match {
+    case CMap(m) => m.keys.toList
+    case _       => Nil
+  }
+
+  private val frame: Gen[Frame] =
+    Gen.frequency(3 -> data(2).map(Frame.Element(_)), 1 -> Gen.zip(data(2), data(2)).map { case (c, a) => Frame.Accumulating(c, a) })
+
+  /** A scope over `data` inside `frames`, innermost first. */
+  private def scoped(data: CanonicalValue, frames: List[Frame]): Scope =
+    frames.reverse.foldLeft(Scope(data, SortedMap.empty[String, CanonicalValue]))(_.enter(_))
+
+  /**
+   * Data, frames (none to three, innermost first) and a path whose first key a frame or the data usually binds, going
+   * on into what it binds: so reads resolve in an inner frame, an outer one, the data, more than one of them, or none.
+   */
+  private val resolutions: Gen[(CanonicalValue, List[Frame], List[String])] =
+    for {
+      d      <- data(3)
+      frames <- Gen.choose(0, 3).flatMap(Gen.listOfN(_, frame))
+      names = ("current" :: "accumulator" :: keysOf(d) ++ frames.flatMap(f => keysOf(f.element))).distinct
+      first <- Gen.frequency(4 -> Gen.oneOf(names), 1 -> key)
+      start = frames.flatMap(_.lookup(first).toList).headOption.getOrElse(Values.step(d, first))
+      rest  <- Gen.choose(0, 4).flatMap(pathInto(start, _))
+      empty <- Gen.frequency(1 -> true, 9 -> false)
+    } yield (d, frames, if (empty) Nil else first :: rest)
+
+  test("a written or computed path resolves in the frames and the data as the first definition resolved it") {
+    val gen = for {
+      (d, frames, path) <- resolutions
+      segments          <- Gen.sequence[List[CText | CInt], CText | CInt](path.map(computed))
+    } yield (d, frames, path.toVector, segments.toVector)
+    forall(gen) {
+      case (d, frames, path, segments) =>
+        expect
+          .same(resolvedBefore(d, frames, path), scoped(d, frames).resolve(path))
+          .and(expect.same(resolvedBefore(d, frames, segments), scoped(d, frames).resolve(segments)))
+    }
+  }
+
+  /** A computed path's segments as first converted: every value read, then the first that is not a segment refused. */
+  private def convertedBefore(ss: Vector[CanonicalValue]): Either[JlvmError, Vector[CText | CInt]] = {
+    val (refusals, path) = ss.partitionMap[JlvmError, CText | CInt] {
+      case t: CText                     => Right(t)
+      case i @ CInt(n) if n.isValidLong => Right(i)
+      case CInt(_)                      => Left(segmentWidth)
+      case other =>
+        Left(
+          JlvmError.Type(
+            Site.Var,
+            JlvmError.TypeReason.Expected(Vector(ValueKind.Text, ValueKind.Int), ValueKind.of(other), JlvmError.Role.Segment)
+          )
+        )
+    }
+    refusals.headOption.toLeft(path)
+  }
+
+  /** Values that are not segments, of every other kind and of integers past 64 bits, at both ends. */
+  private val notSegments: List[CanonicalValue] = List(
+    True,
+    CNull,
+    CanonicalGens.int(BigInt(Long.MaxValue) + 1),
+    CanonicalGens.int(BigInt(Long.MinValue) - 1),
+    CanonicalValue.number(xyz.kd5ujc.numerics.Ratio.of(BigInt(1), BigInt(2)).fixture).fixture,
+    CanonicalValue.text("0x01").flatMap(t => CanonicalValue.array(Vector(t))).fixture,
+    CanonicalValue.map(Map("a" -> True)).fixture,
+    CBytes(scodec.bits.ByteVector(1, 2))
+  )
+
+  /** A computed path: segments into `v` (text or integer), with now and then a value that is not one, anywhere. */
+  private def computedInto(v: CanonicalValue): Gen[Vector[CanonicalValue]] =
+    for {
+      n        <- Gen.choose(0, 5)
+      path     <- pathInto(v, n)
+      segments <- Gen.sequence[List[CText | CInt], CText | CInt](path.map(computed))
+      spoiled  <- Gen.frequency(3 -> Gen.const(None), 1 -> Gen.zip(Gen.choose(0, n), Gen.oneOf(notSegments)).map(Some(_)))
+    } yield {
+      val values = segments.toVector.map(s => s: CanonicalValue)
+      spoiled.fold(values) { case (at, bad) => values.patch(at, Vector(bad), if (at < n) 1 else 0) }
+    }
+
+  private def config = Config(schedule = GasSchedule.V3.copy(io = None))
+
+  private def array(vs: Vector[CanonicalValue]): CanonicalValue = CanonicalValue.array(vs).fixture
+
+  /** `v`'s entries without the keys `names`, as a map: an empty one if `v` is no map. */
+  private def without(v: CanonicalValue, names: Set[String]): CanonicalValue =
+    CanonicalValue
+      .map(v match {
+        case CMap(m) => m.toVector.filterNot { case (k, _) => names(k) }
+        case _       => Vector.empty
+      })
+      .fixture
+
+  /** An element binding no `ys`. */
+  private val element: Gen[CanonicalValue] = data(2).map {
+    case x @ CMap(_) => without(x, Set("ys"))
+    case x           => x
+  }
+
+  test("a computed path's read inside no, one or two callbacks is its first definition's: value, refusal and warning") { jlvm =>
+    val gen = for {
+      d <- data(3).map(without(_, Set("xs", "ys")))
+      // the elements bind no `ys`, so the inner callback's collection is always the data's
+      xs     <- Gen.choose(0, 3).flatMap(Gen.listOfN(_, element)).map(_.toVector)
+      ys     <- Gen.choose(0, 2).flatMap(Gen.listOfN(_, data(2))).map(_.toVector)
+      target <- Gen.oneOf(Vector(d) ++ xs ++ ys)
+      path   <- computedInto(target)
+      dflt   <- Gen.option(Gen.const[CanonicalValue](CanonicalGens.int(7)))
+    } yield (d, xs, ys, path, dflt)
+    forall(gen) {
+      case (d, xs, ys, ss, dflt) =>
+        val body = dflt.fold("""{"var": {"var": "$path"}}""")(_ => """{"var": [{"var": "$path"}, 7]}""")
+        val whole = CanonicalValue.map(keysOf(d).map(k => k -> Values.step(d, k)) ++ List("xs" -> array(xs), "ys" -> array(ys))).fixture
+        def run(program: String) = jlvm.evaluate(Parser.parse(program).fixture, whole, Map("path" -> array(ss)), config)
+        def value(frames: List[Frame], p: Vector[CText | CInt]): CanonicalValue =
+          resolvedBefore(whole, frames, p).value match {
+            case CNull => dflt.getOrElse(CNull)
+            case v     => v
+          }
+        // one distinct warning at most: every read is of the same path
+        def warned(scopes: List[List[Frame]], p: Vector[CText | CInt]): Vector[Warning] =
+          Vector(Warning.AmbiguousPath(Preview.of(PathSegment.render(p)))).filter(_ => scopes.exists(resolvedBefore(whole, _, p).ambiguous))
+        val converted = convertedBefore(ss)
+        val (top, inMap, inMaps) =
+          (run(body), run(s"""{"map": [{"var": "xs"}, $body]}"""), run(s"""{"map": [{"var": "xs"}, {"map": [{"var": "ys"}, $body]}]}"""))
+        val pairs = for {
+          x <- xs.toList
+          y <- ys.toList
+        } yield List(Frame.Element(y), Frame.Element(x))
+        // a refusal is met only where a body runs
+        val (mapResult, mapWarnings) = converted.fold(
+          e => (if (xs.isEmpty) Right(array(Vector.empty)) else Left(e), Vector.empty[Warning]),
+          p => (Right(array(xs.map(x => value(List(Frame.Element(x)), p)))), warned(xs.toList.map(x => List(Frame.Element(x))), p))
+        )
+        val (mapsResult, mapsWarnings) = converted.fold(
+          e => (if (pairs.isEmpty) Right(array(xs.map(_ => array(Vector.empty)))) else Left(e), Vector.empty[Warning]),
+          p => (Right(array(xs.map(x => array(ys.map(y => value(List(Frame.Element(y), Frame.Element(x)), p)))))), warned(pairs, p))
+        )
+        expect
+          .same(converted.map(value(Nil, _)), top.result)
+          .and(expect.same(Vector.empty[Warning], top.warnings))
+          .and(expect.same(mapResult, inMap.result))
+          .and(expect.same(mapWarnings, inMap.warnings))
+          .and(expect.same(mapsResult, inMaps.result))
+          .and(expect.same(mapsWarnings, inMaps.warnings))
+    }
+  }
+
+  private def text(s: String): CanonicalValue = CanonicalValue.text(s).fixture
+
+  test("a computed path walks a chain as deep as data holds, to its end, or is refused after the walk ends") { jlvm =>
+    val depth = 240
+    val arrays = (1 to depth).foldLeft[CanonicalValue](CInt(1))((x, _) => array(Vector(x)))
+    val maps = (1 to depth).foldLeft[CanonicalValue](CInt(1))((x, _) => CanonicalValue.map(Vector("k" -> x)).fixture)
+    val d = CanonicalValue.map(Vector("a" -> arrays, "m" -> maps)).fixture
+    def path(first: String, rest: Vector[CanonicalValue]): CanonicalValue = array(text(first) +: rest)
+    def read(p: CanonicalValue, body: String = """{"var": {"var": "$path"}}""", over: CanonicalValue = d) =
+      jlvm.evaluate(Parser.parse(body).fixture, over, Map("path" -> p), config)
+    val zeros = Vector.fill[CanonicalValue](depth)(CInt(0))
+    val ks = Vector.fill(depth)(text("k"))
+    val wide = CanonicalGens.int(BigInt(Long.MaxValue) + 1)
+    // inside a callback whose element holds `a` too, a chain ending in 2: the walk starts in the frame, at the second
+    // segment, and reads the frame's chain, not the data's
+    val inFrame = """{"map": [{"var": "xs"}, {"var": {"var": "$path"}}]}"""
+    val twos = (1 to depth).foldLeft[CanonicalValue](CInt(2))((x, _) => array(Vector(x)))
+    val framed = CanonicalValue.map(Vector("a" -> arrays, "xs" -> array(Vector(CanonicalValue.map(Vector("a" -> twos)).fixture)))).fixture
+    val framedRead = read(path("a", zeros), inFrame, framed)
+    IO(
+      expect
+        .same(Right(CInt(1)), read(path("a", zeros)).result)
+        .and(expect.same(Right(CInt(1)), read(path("a", Vector.fill(depth)(text("0")))).result))
+        .and(expect.same(Right(CInt(1)), read(path("m", ks)).result))
+        // a step past the end reads null, which a default stands in for
+        .and(expect.same(Right(CNull), read(path("m", ks :+ text("k"))).result))
+        .and(expect.same(Right(CanonicalGens.int(7)), read(path("a", zeros :+ CInt(0)), """{"var": [{"var": "$path"}, 7]}""").result))
+        // refused at the last segment, after a walk to it, or after a miss at the first step
+        .and(expect.same(Left(segmentKind), read(path("a", zeros.init :+ True)).result))
+        .and(expect.same(Left(segmentWidth), read(path("m", ks.init :+ wide)).result))
+        .and(expect.same(Left(segmentKind), read(path("a", CInt(5) +: zeros.tail.init :+ True)).result))
+        .and(expect.same(Right(CNull), read(path("a", CInt(5) +: zeros.tail)).result))
+        .and(expect.same(Right(array(Vector(CInt(2)))), framedRead.result))
+        .and(expect.same(Vector(Warning.AmbiguousPath(Preview.of(("a" +: Vector.fill(depth)("0")).mkString(".")))), framedRead.warnings))
+        .and(expect.same(Left(segmentKind), read(path("a", zeros.init :+ True), inFrame, framed).result))
+        .and(expect.same(Vector.empty[Warning], read(path("a", zeros.init :+ True), inFrame, framed).warnings))
+    )
+  }
+
+  test("an empty computed path reads the data outside callbacks and the element inside one, null being the default") { jlvm =>
+    val d = CanonicalValue.map(Vector("xs" -> array(Vector(CInt(1), CNull, text("x"))))).fixture
+    def read(body: String) = jlvm.evaluate(Parser.parse(body).fixture, d, Map("path" -> array(Vector.empty)), config)
+    IO(
+      expect
+        .same(Right(d), read("""{"var": {"var": "$path"}}""").result)
+        .and(
+          expect
+            .same(Right(array(Vector(CInt(1), CNull, text("x")))), read("""{"map": [{"var": "xs"}, {"var": {"var": "$path"}}]}""").result)
+        )
+        .and(
+          expect.same(
+            Right(array(Vector(CInt(1), CanonicalGens.int(7), text("x")))),
+            read("""{"map": [{"var": "xs"}, {"var": [{"var": "$path"}, 7]}]}""").result
+          )
+        )
+        .and(expect.same(Vector.empty[Warning], read("""{"map": [{"var": "xs"}, {"var": {"var": "$path"}}]}""").warnings))
     )
   }
 }

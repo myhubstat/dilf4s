@@ -7,10 +7,20 @@ import cats.effect.{IO, Ref}
 import cats.syntax.all._
 
 import xyz.kd5ujc.core.canonical.CanonicalValue.CInt
-import xyz.kd5ujc.core.canonical.{CanonicalError, CanonicalValue, Cbor, JsonSyntaxReason, Preview}
+import xyz.kd5ujc.core.canonical.{
+  CanonicalError,
+  CanonicalJson,
+  CanonicalValue,
+  Cbor,
+  DecodeFailure,
+  JsonSyntaxReason,
+  Preview,
+  WireProjection
+}
 import xyz.kd5ujc.jlvm.JlvmError.{ArithmeticReason, LimitReason, MalformedReason}
-import xyz.kd5ujc.jlvm.{IoCharges, Jlvm, JlvmError, JsonSurface, Op, Parser, Program}
+import xyz.kd5ujc.jlvm._
 import xyz.kd5ujc.models.jlvm_errors.JlvmErrorKind
+import xyz.kd5ujc.models.{jlvm_errors => views}
 import xyz.kd5ujc.numerics.Ratio
 
 import scodec.bits.ByteVector
@@ -36,7 +46,7 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     )
 
   test(
-    "the export holds exactly 637 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
+    "the export holds exactly 645 cases, both nested results are 1024 chains of 250 arrays, both trees [tree(17)], " +
     "the 32-segment path walks 31 levels of its data, against 1"
   ) {
     // 1024 chains in an array (a 3-byte head), each 250 one-element arrays around a zero: 251 one-byte heads, 1 + 1024
@@ -71,8 +81,71 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
             (c.adjust, c.work, encoding)
           }
         }
+        // every input read is timed as an evaluation that uses the gas its baseline's does, so it is charged its
+        // adjustment alone: an `if` (20), its `false` and `1` (10 each) and its untaken branch (11), or the reader's one read (70)
+        val reads = cases.filter(c => Set(Work.ValueProgram, Work.DecodeData, Work.ParseData)(c.work))
+        def gasUsed(t: Task): Option[Long] =
+          Option(t).collect {
+            case Task.ProgramValue(p)        => jlvm.evaluate(p, CanonicalValue.CNull, Map.empty, GasRatios.unlimited)
+            case Task.DataEncoding(bytes, r) => jlvm.evaluate(r, Input.Cbor(bytes), Map.empty, GasRatios.unlimited)
+            case Task.DataText(text, r)      => jlvm.evaluate(r, Input.Text(text), Map.empty, GasRatios.unlimited)
+          }
+            .map(_.gasUsed.value)
+        val runs = reads.map(c => c.name -> GasRatios.prepare(jlvm)(c).map(p => (gasUsed(p.program), gasUsed(p.baseline))))
+        val charges = reads.map(c => c.name -> GasRatios.prepare(jlvm)(c).flatMap(_.charged(jlvm)))
+        def run(c:       GasCase) = if (c.work == Work.ValueProgram) Some(51L) else Some(70L)
+        def adjust(name: String) = cases.find(_.name == name).map(c => (c.group, c.work, c.adjust))
+        // what an exported case's program evaluates to
+        def evaluated(name: String) =
+          cases.find(_.name == name).map { c =>
+            GasRatios
+              .prepare(jlvm)(c)
+              .map(p =>
+                Option(p.program).collect { case Task.Evaluation(e, data) => jlvm.evaluate(e, data, Map.empty, GasRatios.unlimited).result }
+              )
+          }
+        def json(text: String) = Some(Right(Some(JsonSurface.parse(text))))
+        def labels(n:  Int) = (0 until n).map(i => s"t$i")
+        val shapes = List(
+          "100,000 integer literals",
+          "40,000 var reads",
+          "20,000 additions",
+          "a map expression of 32,768 3-character keys",
+          "2000 chains of 100 negations"
+        )
         expect
-          .same(637, cases.size)
+          .same(645, cases.size)
+          .and(
+            expect.same(
+              (6, 36, 13),
+              (reads.count(_.work == Work.ValueProgram), reads.count(_.work == Work.DecodeData), reads.count(_.work == Work.ParseData))
+            )
+          )
+          .and(expect.same(reads.map(c => c.name -> (run(c), run(c)).asRight[GasRatios.Error]), runs))
+          .and(expect.same(reads.map(c => c.name -> c.adjust.asRight[GasRatios.Error]), charges))
+          // held in an untaken branch, a program's form is charged past `1`'s as its decoding is
+          .and(
+            expect.same(
+              shapes.map(n => adjust(s"decode program: $n").map { case (g, _, a) => (g, Work.ValueProgram, a) }),
+              shapes.map(n => adjust(s"value program: $n"))
+            )
+          )
+          // 32,768 rationals 1/2, each (8 + 0 + 0)^2 units at 5, against integers whose forms are as long
+          .and(
+            expect.same(
+              Some(("inputRationalLimbs2", Work.ValueProgram, 5L * 64L * 32768L)),
+              adjust("value program: 32,768 literals 0.5")
+            )
+          )
+          // `cat` of a spread concatenates its texts; of one array argument, it copies the array
+          .and(
+            expect.same(
+              List(4, 4000).flatMap(n =>
+                List(json(labels(n).mkString("\"", "", "\"")), json(labels(n).map(l => s"\"$l\"").mkString("[", ",", "]")))
+              ),
+              List(4, 4000).flatMap(n => List(evaluated(s"cat: a spread of $n texts"), evaluated(s"cat: one array of $n texts")))
+            )
+          )
           .and(expect.same(List(Right(List(Right(deep(1)), Right(deep(31))))), path))
           .and(expect.same((257027L, 262144L), (chains.size, tree.size)))
           .and(
@@ -371,10 +444,10 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
   /** The rate an input or result case's group names, by its work (IoCases' groups); an evaluation is charged its gas. */
   private def rate(work: Work): String =
     work match {
-      case Work.ParseProgram | Work.DecodeProgram => "programByte"
-      case Work.DecodeData | Work.ParseData       => "dataByte"
-      case Work.EncodeResult                      => "resultByte"
-      case Work.Evaluate                          => "gas"
+      case Work.ParseProgram | Work.DecodeProgram | Work.ValueProgram => "programByte"
+      case Work.DecodeData | Work.ParseData                           => "dataByte"
+      case Work.EncodeResult                                          => "resultByte"
+      case Work.Evaluate                                              => "gas"
     }
 
   test("a deduplication recipe takes its exact expectation from its operation, and refuses any other group") {
@@ -397,19 +470,41 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     val one = Parser.parse("1").flatMap(Parser.encode).toOption.get
     def io(work: Work, program: String, baseline: String, data: String = "null") =
       GasCase("io", rate(work), program, baseline, data, 17L, work)
+    val reader = FixtureFailure.get(Parser.parse(GasRatios.DataReader))
+    val syntax = JlvmError.Malformed(MalformedReason.Canonical(CanonicalError.JsonSyntax(1L, JsonSyntaxReason.ExpectedMemberName)))
+    val (pair, unit) = (FixtureFailure.get(Parser.parse(IoCases.held("[1,2]"))), FixtureFailure.get(Parser.parse(IoCases.held("1"))))
+    val division = JlvmError.Arithmetic(Op.Div, ArithmeticReason.DivisionByZero)
     Jlvm.load[IO].map { jlvm =>
       val prepare = GasRatios.prepare(jlvm)
       def tasks(c: GasCase) = prepare(c).map(p => (p.program, p.baseline))
+      // a data task's input, and the program its reader compiled from: `{"var":""}`, the whole data
+      def data(t: Task): Option[(Either[String, ByteVector], Program)] =
+        t match {
+          case Task.DataText(text, r)      => Some((Left(text), r.program))
+          case Task.DataEncoding(bytes, r) => Some((Right(bytes), r.program))
+          case _                           => None
+        }
+      def inputs(c: GasCase) = tasks(c).map { case (p, b) => (data(p), data(b)) }
       expect
         .same(Right((Task.ProgramText("[1,2]"), Task.ProgramText("1"))), tasks(io(Work.ParseProgram, "[1,2]", "1")))
         .and(expect.same(Right((Task.ProgramForm(form), Task.ProgramForm(one))), tasks(io(Work.DecodeProgram, form.toHex, one.toHex))))
         .and(
           expect.same(
-            Right((Task.DataEncoding(ByteVector(0x80)), Task.DataEncoding(ByteVector(0x01)))),
-            tasks(io(Work.DecodeData, "80", "01"))
+            Right((Task.ProgramValue(pair), Task.ProgramValue(unit))),
+            tasks(io(Work.ValueProgram, IoCases.held("[1,2]"), IoCases.held("1")))
           )
         )
-        .and(expect.same(Right((Task.DataText("[1]"), Task.DataText("[]"))), tasks(io(Work.ParseData, "[1]", "[]"))))
+        // a held program that compiles runs once here, as its baseline does: both complete, with the same gas
+        .and(expect.same(Left(GasRatios.Error.UnequalRuns("io", 52L, 10L)), tasks(io(Work.ValueProgram, "[1,2]", "1"))))
+        .and(expect.same(Left(GasRatios.Error.Unevaluated("io", division)), tasks(io(Work.ValueProgram, "{\"/\":[1,0]}", "1"))))
+        .and(expect.same(Left(GasRatios.Error.Unevaluated("io", division)), tasks(io(Work.ValueProgram, "1", "{\"/\":[1,0]}"))))
+        .and(
+          expect.same(
+            Right((Some((Right(ByteVector(0x80)), reader)), Some((Right(ByteVector(0x01)), reader)))),
+            inputs(io(Work.DecodeData, "80", "01"))
+          )
+        )
+        .and(expect.same(Right((Some((Left("[1]"), reader)), Some((Left("[]"), reader)))), inputs(io(Work.ParseData, "[1]", "[]"))))
         .and(
           expect.same(
             Right((Task.Result(CanonicalValue.array(Vector(CInt(3), CInt(3))).toOption.get), Task.Result(CanonicalValue.CNull))),
@@ -417,10 +512,18 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           )
         )
         .and(expect.same(Right(Right(17L)), prepare(io(Work.DecodeData, "80", "01")).map(_.charged(jlvm))))
+        .and(expect.same(Right(Right(17L)), prepare(io(Work.ParseData, "[1,2,3]", "[]")).map(_.charged(jlvm))))
         .and(expect.same(Right(Right(17L)), prepare(io(Work.EncodeResult, "[1]", "null", "{}")).map(_.charged(jlvm))))
         .and(
           expect.same(
-            Right(Right((3L * 31L + 17L + 2L + 0L) * 31L + 5L + 3L)),
+            Right(Right(17L)),
+            prepare(io(Work.ValueProgram, IoCases.held("[1,2]"), IoCases.held("1"))).map(_.charged(jlvm))
+          )
+        )
+        // the reader's one read of the whole data, then the value's digest
+        .and(
+          expect.same(
+            Right(Right(70L + (3L * 31L + 17L + 2L + 0L) * 31L + 5L + 3L)),
             prepare(io(Work.DecodeData, "820102", "80")).map(p => GasRatios.once(jlvm, p.program, 0).map(_._2))
           )
         )
@@ -436,6 +539,15 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           expect.same(Left(GasRatios.Error.UnusedData("io", Work.DecodeData, Preview.of("1"))), tasks(io(Work.DecodeData, "8g", "80", "1")))
         )
         .and(expect.same(Left(GasRatios.Error.Hex("io", Preview.of("zz"))), tasks(io(Work.DecodeProgram, one.toHex, "zz"))))
+        // a value program's data first, then its program's text, then its baseline's
+        .and(
+          expect.same(
+            Left(GasRatios.Error.UnusedData("io", Work.ValueProgram, Preview.of("{}"))),
+            tasks(io(Work.ValueProgram, "{", "1", "{}"))
+          )
+        )
+        .and(expect.same(Left(GasRatios.Error.Program("io", syntax)), tasks(io(Work.ValueProgram, "{", "{"))))
+        .and(expect.same(Left(GasRatios.Error.Baseline("io", syntax)), tasks(io(Work.ValueProgram, "1", "{"))))
         // a recipe is refused from its prefix, before either program is read
         .and(
           expect.same(
@@ -451,8 +563,10 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
         )
         // hex is an even number of ASCII hex digits, nothing else
         .and(
-          expect
-            .same(Right((Task.DataEncoding(ByteVector(0xab)), Task.DataEncoding(ByteVector(0x80)))), tasks(io(Work.DecodeData, "AB", "80")))
+          expect.same(
+            Right((Some((Right(ByteVector(0xab)), reader)), Some((Right(ByteVector(0x80)), reader)))),
+            inputs(io(Work.DecodeData, "AB", "80"))
+          )
         )
         .and(expect.same(Left(GasRatios.Error.Hex("io", Preview.of("0x80"))), tasks(io(Work.DecodeData, "0x80", "80"))))
         .and(expect.same(Left(GasRatios.Error.Hex("io", Preview.of("80 "))), tasks(io(Work.DecodeData, "80 ", "80"))))
@@ -460,17 +574,169 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
         // work that does not complete is refused with its exact typed cause, by the preflight `measure` and `check` run
         .and(
           expect.same(
-            Right(Left(GasRatios.Error.Refused("io", CanonicalError.TrailingBytes(1L)))),
+            Right(
+              Left(
+                GasRatios.Error
+                  .Refused("io", Refused(JlvmError.Malformed(MalformedReason.Data(CanonicalError.TrailingBytes(1L))), Gas.Zero))
+              )
+            ),
             prepare(io(Work.DecodeData, "80", "0000")).map(GasRatios.preflight(jlvm, _))
           )
         )
         .and(
           expect.same(
-            Right(Left(GasRatios.Error.Refused("io", JlvmError.Limit(LimitReason.ProgramSize(Program.MaxSize))))),
+            Right(Left(GasRatios.Error.Refused("io", Refused(JlvmError.Limit(LimitReason.ProgramSize(Program.MaxSize)), Gas.Zero)))),
             prepare(io(Work.ParseProgram, List.fill(200000)("1").mkString("[", ",", "]"), "1")).map(GasRatios.preflight(jlvm, _))
           )
         )
         .and(expect.same(Right(Right(())), prepare(io(Work.DecodeData, "820102", "80")).map(GasRatios.preflight(jlvm, _))))
+    }
+  }
+
+  test("a program case reads, checks and compiles its program as an evaluation given its text or encoding does") {
+    def io(work: Work, program: String, baseline: String) = GasCase("io", "programByte", program, baseline, "null", 17L, work)
+    val text = "{\"literal\":[7e-9,1]}"
+    val parsed = Parser.parse(text)
+    def form(program: String) = FixtureFailure.get(Parser.parse(program).flatMap(Parser.encode))
+    val (half, one) = (form("[0.5,1]"), form("1"))
+    def basis(c:        Either[Refused, Compiled]) = c.map(_.basis)
+    def unpriced(input: Input) = GasRatios.read(input, GasRatios.unlimited)
+    // V3's input charges at a limit of 1000, which pays for 4 bytes at 208: a run that reads more is refused at its
+    // bytes' charge, the whole limit used; a text is measured only to its fifth byte (jlvm.md §7: `required` is
+    // informative), an encoding's length is known
+    val priced = Config(limit = GasLimit(Gas(1000L)), schedule = GasSchedule.V3)
+    def outOfGas(bytes: Long): Either[GasRatios.Refusal, Long] = Left(Refused(JlvmError.OutOfGas(bytes * 208L, 1000L), Gas(1000L)))
+    Jlvm.load[IO].flatMap { jlvm =>
+      val prepare = GasRatios.prepare(jlvm)
+      // what run 0 built, and the number read from it
+      def once(c: GasCase): Either[GasRatios.Error, (AnyRef, Long)] =
+        prepare(c).flatMap(p => GasRatios.once(jlvm, p.program, 0).leftMap(GasRatios.Error.Refused(c.name, _)))
+      def read(input: Input): Either[GasRatios.Error, (AnyRef, Long)] =
+        unpriced(input).bimap(GasRatios.Error.Refused("io", _), c => (c, GasRatios.program(c, 0)))
+      // run 0 of a case's program and baseline at `priced`: only a task that reads at the run's limit and schedule is refused
+      def pricedRuns(c: GasCase) =
+        prepare(c).map(p => (GasRatios.once(jlvm, p.program, 0, priced).map(_._2), GasRatios.once(jlvm, p.baseline, 0, priced).map(_._2)))
+      def checked(c: GasCase) = prepare(c).leftMap(GasRatios.Failure(_)).liftTo[IO].flatMap(GasRatios.checked(jlvm, _)).attempt
+      val syntax = CanonicalError.JsonSyntax(1L, JsonSyntaxReason.ExpectedMemberName)
+      (
+        checked(io(Work.DecodeProgram, one.toHex, "0000")),
+        checked(GasCase("io", "dataByte", "{", "[]", "null", 17L, Work.ParseData))
+      ).mapN { (encoding, data) =>
+        expect
+          .same(parsed, unpriced(Input.Text(text)).bimap(_.error, _.program))
+          // text: its bytes as given and its exponents' units, never its canonical form's length or rationals' units
+          .and(expect.same(Right(ChargeBasis(20L, 0L, 9L)), basis(unpriced(Input.Text(text)))))
+          // (a program held as a value is charged its canonical form's: 7/10^9's parts are 0 and 4 bytes wide, 64 units)
+          .and(expect.same(64L, IoCharges.rationalUnits(0L, 4L)))
+          .and(
+            expect.same(
+              parsed.flatMap(Parser.encode).map(f => ChargeBasis(f.size, 64L, 0L)),
+              parsed.flatMap(Compiled(_)).map(_.basis)
+            )
+          )
+          // an encoding: its bytes as given and its non-integer rationals' units, (GcdLimbs + 0 + 0)^2 for 1/2
+          .and(expect.same(64L, IoCharges.rationalUnits(0L, 0L)))
+          .and(expect.same(Right(ChargeBasis(half.size, 64L, 0L)), basis(unpriced(Input.Cbor(half)))))
+          // at a priced limit each run is refused by its read, at its bytes' charge; `1`'s one byte of text fits, its
+          // 18-byte form does not
+          .and(expect.same(Gas(208L), IoCharges.V3.programByte))
+          .and(expect.same(Right((outOfGas(5L), Right(29L * 31L + 5L + 3L))), pricedRuns(io(Work.ParseProgram, text, "1"))))
+          .and(
+            expect.same(
+              Right((outOfGas(half.size), outOfGas(18L))),
+              pricedRuns(io(Work.DecodeProgram, half.toHex, one.toHex))
+            )
+          )
+          // each task's run keeps the read's compiled program whole, and reads its digest
+          .and(expect.same(read(Input.Text(text)), once(io(Work.ParseProgram, text, "1"))))
+          .and(expect.same(read(Input.Cbor(half)), once(io(Work.DecodeProgram, half.toHex, one.toHex))))
+          .and(
+            expect.same(
+              List(Right(29L * 31L + 3L), Right(29L * 31L + 2L), Right(((47L + 2L + 0L) * 31L + 29L) * 31L + 5L + 3L)),
+              List("true", "false", "[1,2]").map(t => once(io(Work.ParseProgram, t, "1")).map(_._2))
+            )
+          )
+          .and(
+            expect.same(
+              List(Right(29L * 31L + 3L), Right(29L * 31L + 2L), Right(((47L + 2L + 0L) * 31L + 29L) * 31L + 5L + 3L)),
+              List("true", "false", "[1,2]").map(t => once(io(Work.DecodeProgram, form(t).toHex, one.toHex)).map(_._2))
+            )
+          )
+          // an input's read is refused whole, with no gas at the harness's schedule: a program's form, data's text
+          .and(
+            expect.same(
+              Left(
+                GasRatios.Failure(
+                  GasRatios.Error
+                    .Refused("io", Refused(JlvmError.Malformed(MalformedReason.Canonical(CanonicalError.TrailingBytes(1L))), Gas.Zero))
+                )
+              ),
+              encoding
+            )
+          )
+          .and(
+            expect.same(
+              Left(
+                GasRatios.Failure(GasRatios.Error.Refused("io", Refused(JlvmError.Malformed(MalformedReason.Data(syntax)), Gas.Zero)))
+              ),
+              data
+            )
+          )
+      }
+    }
+  }
+
+  test("a value program is evaluated as an evaluation given a program as a value is, and data read as an evaluation reads it") {
+    val pair = FixtureFailure.get(Parser.parse("[1,2]"))
+    val reader = FixtureFailure.get(Parser.parse(GasRatios.DataReader).flatMap(Compiled(_)))
+    // the reader's charge before the data's: its canonical form's bytes at schedule v3's 208
+    val readerBytes = reader.basis.bytes * 208L
+    // a limit that pays for the reader and 300 more, 6 bytes of data at 49; and one below `[1,2]`'s canonical form, 30
+    // bytes at 208 (its text, 5 bytes, would fit)
+    val priced = Config(limit = GasLimit(Gas(readerBytes + 300L)), schedule = GasSchedule.V3)
+    val held = Config(limit = GasLimit(Gas(5000L)), schedule = GasSchedule.V3)
+    def refused(required: Long, limit: Long): Either[GasRatios.Refusal, Long] =
+      Left(Refused(JlvmError.OutOfGas(required, limit), Gas(limit)))
+    def digest(json: String) = FixtureFailure.get(JsonSurface.parse(json).map(GasRatios.digest(_, 0)))
+    def hex(text: String) =
+      FixtureFailure.get(ByteVector.fromHex(text).toRight(FixtureInvariant.MalformedVector(Preview.of(text))))
+    Jlvm.load[IO].map { jlvm =>
+      def once(t: Task, config: Config) = GasRatios.once(jlvm, t, 0, config).map(_._2)
+      expect
+        .same(30L, FixtureFailure.get(Parser.encode(pair)).size)
+        .and(expect.same(18L, reader.basis.bytes))
+        // held: `[1,2]`'s array, its two elements and its literals, then its value's digest; at a limit below its form's
+        // charge, refused at that charge, the whole limit used
+        .and(expect.same(Right(10L + 11L * 2L + 10L * 2L + digest("[1,2]")), once(Task.ProgramValue(pair), GasRatios.unlimited)))
+        .and(expect.same(refused(30L * 208L, 5000L), once(Task.ProgramValue(pair), held)))
+        // a held program that does not compile is refused by its evaluation, whole (the fixture's `value-program`
+        // refusal): a data path that starts with a name its `let` binds
+        .and(
+          expect.same(
+            Left(Refused(JlvmError.Malformed(MalformedReason.BindingShadow(Preview.of("x"), Preview.of("x"))), Gas.Zero)),
+            once(Task.ProgramValue(FixtureFailure.get(Parser.parse("""{"let":[[["x",1]],{"var":"x"}]}"""))), GasRatios.unlimited)
+          )
+        )
+        // data: the reader's one read, then the value's digest; priced, its bytes past the 300 left are refused, as an
+        // evaluation measures a text (to its seventh byte) or knows an encoding's length (8 bytes)
+        .and(expect.same(Right(70L + digest("[1,2,3]")), once(Task.DataText("[1,2,3]", reader), GasRatios.unlimited)))
+        .and(expect.same(refused(readerBytes + 7L * 49L, readerBytes + 300L), once(Task.DataText("[1,2,3]", reader), priced)))
+        // within the limit: the reader's bytes, the data's, the read, and the result's one node and byte
+        .and(
+          expect.same(
+            Right(readerBytes + 2L * 49L + 70L + IoCharges.V3.result(1L, 1L).value + digest("[]")),
+            once(Task.DataText("[]", reader), priced)
+          )
+        )
+        .and(
+          expect.same(refused(readerBytes + 8L * 49L, readerBytes + 300L), once(Task.DataEncoding(hex("8801020304050607"), reader), priced))
+        )
+        .and(
+          expect.same(
+            Right(readerBytes + 49L + 70L + IoCharges.V3.result(1L, 1L).value + digest("[]")),
+            once(Task.DataEncoding(hex("80"), reader), priced)
+          )
+        )
     }
   }
 
@@ -497,17 +763,30 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
         val division = GasRatios.Error.FailedBaseline("b", JlvmError.Arithmetic(Op.Div, ArithmeticReason.DivisionByZero))
         expect
           .same(GasRatios.Shown.Ok, ok)
-          .and(expect.same(Left(GasRatios.Failure(GasRatios.Error.Refused("io", CanonicalError.TrailingBytes(1L)))), refused))
+          .and(
+            expect.same(
+              Left(
+                GasRatios.Failure(
+                  GasRatios.Error
+                    .Refused("io", Refused(JlvmError.Malformed(MalformedReason.Data(CanonicalError.TrailingBytes(1L))), Gas.Zero))
+                )
+              ),
+              refused
+            )
+          )
           .and(expect.same(GasRatios.Shown.Failed(JlvmErrorKind.Arithmetic), failed))
           .and(expect.same("error Arithmetic", failed.render))
-          // the shared fixture's `refused:jlvm:Malformed` line, with its whole payload, which Scala's errors carry
+          // the shared fixture's first `refused:read` line, with its whole payload, which Scala's errors carry
           .and(
             expect.same(
               Left(
                 GasRatios.Failure(
                   GasRatios.Error.Refused(
                     "io",
-                    JlvmError.Malformed(MalformedReason.Canonical(CanonicalError.JsonSyntax(1L, JsonSyntaxReason.ExpectedMemberName)))
+                    Refused(
+                      JlvmError.Malformed(MalformedReason.Canonical(CanonicalError.JsonSyntax(1L, JsonSyntaxReason.ExpectedMemberName))),
+                      Gas.Zero
+                    )
                   )
                 )
               ),
@@ -526,51 +805,115 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
    * [[Expected]], against this harness's typed outcome, classified exhaustively.
    */
   enum Reason {
-    case Adjust, Work, FieldCount, Program, Baseline, Data, DedupGroup, Hex, UnusedData, RecipeWork, Unevaluated
+    case Adjust, Work, FieldCount, Program, Baseline, Data, DedupGroup, Hex, UnusedData, RecipeWork, Unevaluated, Reader,
+      UnequalRuns
+  }
+
+  /** What an `invalid` line states beside its reason. */
+  enum Detail {
+    case Named
+
+    /** A program's error, whole, in its wire form. */
+    case Error(error: views.JlvmError)
+
+    /** A held program's run and its baseline's, each one's gas. */
+    case Runs(program: Long, baseline: Long)
   }
 
   enum Expected {
     case Checked(shown: GasRatios.Shown, charge: Long)
-    case RefusedCanonical(name: String, cause: CanonicalError, charge: Long)
-    case RefusedJlvm(name: String, kind: JlvmErrorKind, charge: Long)
+    case RefusedRead(name: String, error: views.JlvmError, gasUsed: Long, charge: Long)
     case RefusedBaseline(name: String, kind: JlvmErrorKind)
-    case Invalid(reason: Reason)
+    case Invalid(reason: Reason, detail: Detail)
   }
 
-  /**
-   * A decoding refusal the fixture names, as `<variant>:<payload>`, built as this harness's typed value: the variants
-   * the fixture uses (`gas_ratios.rs`'s tests build the same).
-   */
-  private def canonical(text: String): Option[CanonicalError] =
-    text.split(":", -1).toList match {
-      case List("TrailingBytes", offset) => offset.toLongOption.map(CanonicalError.TrailingBytes(_))
-      case _                             => None
-    }
+  /** Why a fixture line's outcome does not read: its text, and the typed cause where a decoder gives one. */
+  enum Unreadable {
+    case Outcome(outcome: String, charge: String)
+
+    /** A charge column that is neither `-` nor an optional `-` and ASCII digits, or past a Long. */
+    case Charge(text: String)
+
+    /** A gas count that is not ASCII digits alone (no sign), or past a Long. */
+    case Count(text: String)
+    case ErrorJson(text: String, cause: CanonicalError)
+    case ErrorSchema(text: String, cause: DecodeFailure)
+  }
 
   private val reasons: Map[String, Reason] = Map(
-    "adjust"      -> Reason.Adjust,
-    "work"        -> Reason.Work,
-    "program"     -> Reason.Program,
-    "baseline"    -> Reason.Baseline,
-    "data"        -> Reason.Data,
-    "dedup-group" -> Reason.DedupGroup,
-    "hex"         -> Reason.Hex,
-    "unused-data" -> Reason.UnusedData,
-    "recipe-work" -> Reason.RecipeWork,
-    "unevaluated" -> Reason.Unevaluated
+    "adjust"       -> Reason.Adjust,
+    "work"         -> Reason.Work,
+    "program"      -> Reason.Program,
+    "baseline"     -> Reason.Baseline,
+    "data"         -> Reason.Data,
+    "dedup-group"  -> Reason.DedupGroup,
+    "hex"          -> Reason.Hex,
+    "unused-data"  -> Reason.UnusedData,
+    "recipe-work"  -> Reason.RecipeWork,
+    "unevaluated"  -> Reason.Unevaluated,
+    "reader"       -> Reason.Reader,
+    "unequal-runs" -> Reason.UnequalRuns
   )
 
-  private def expected(outcome: String, charge: String, name: String): Option[Expected] =
-    (outcome.split(":", 3).toList, charge.toLongOption) match {
-      case (List("ok"), Some(c))          => Some(Expected.Checked(GasRatios.Shown.Ok, c))
-      case (List("false"), Some(c))       => Some(Expected.Checked(GasRatios.Shown.False, c))
-      case (List("error", kind), Some(c)) => JlvmErrorKind.fromWire(kind).map(k => Expected.Checked(GasRatios.Shown.Failed(k), c))
-      case (List("refused", "canonical", cause), Some(c)) => canonical(cause).map(Expected.RefusedCanonical(name, _, c))
-      case (List("refused", "jlvm", kind), Some(c))       => JlvmErrorKind.fromWire(kind).map(Expected.RefusedJlvm(name, _, c))
-      case (List("refused", "baseline", kind), None)      => JlvmErrorKind.fromWire(kind).map(Expected.RefusedBaseline(name, _))
-      case (List("invalid", reason), None)                => reasons.get(reason).map(Expected.Invalid(_))
-      case _                                              => None
+  private def expected(outcome: String, charge: String, name: String): Either[Unreadable, Expected] = {
+    val unreadable = Unreadable.Outcome(outcome, charge)
+    def kind(text:  String) = JlvmErrorKind.fromWire(text).toRight(unreadable)
+    def named(text: String) = reasons.get(text).toRight(unreadable)
+    // a gas count: digits alone, as gas_ratios.rs reads it, then a Long
+    def count(text: String) =
+      Option.when(text.nonEmpty && text.forall(ch => ch >= '0' && ch <= '9'))(text).flatMap(_.toLongOption).toRight(Unreadable.Count(text))
+    // an `invalid` line's detail: two runs' gas for unequal runs, else a program's whole error
+    def detail(r: Reason, text: String): Either[Unreadable, Detail] = r match {
+      case Reason.UnequalRuns =>
+        text.split(":", -1).toList match {
+          case List(p, b) => (count(p), count(b)).mapN(Detail.Runs(_, _))
+          case _          => Left(unreadable)
+        }
+      case _ => view(text).map(Detail.Error(_))
     }
+    // the charge column: `-` for none, else the charge, an optional `-` and ASCII digits alone, as gas_ratios.rs reads it
+    val charged =
+      if (charge == "-") Right(None)
+      else Option.when(charge.matches("-?[0-9]+"))(charge).flatMap(_.toLongOption).map(Some(_)).toRight(Unreadable.Charge(charge))
+    charged.flatMap(c =>
+      (outcome.split(":", 3).toList, c) match {
+        case (List("ok"), Some(c))       => Right(Expected.Checked(GasRatios.Shown.Ok, c))
+        case (List("false"), Some(c))    => Right(Expected.Checked(GasRatios.Shown.False, c))
+        case (List("error", k), Some(c)) => kind(k).map(k => Expected.Checked(GasRatios.Shown.Failed(k), c))
+        case (List("refused", "read", cause), Some(c)) =>
+          cause.split(":", 2).toList match {
+            case List(gas, error) => count(gas).flatMap(g => view(error).map(Expected.RefusedRead(name, _, g, c)))
+            case _                => Left(unreadable)
+          }
+        case (List("refused", "baseline", k), None) => kind(k).map(Expected.RefusedBaseline(name, _))
+        case (List("invalid", r), None)             => named(r).map(Expected.Invalid(_, Detail.Named))
+        case (List("invalid", r, text), None)       => named(r).flatMap(r => detail(r, text).map(Expected.Invalid(r, _)))
+        case _                                      => Left(unreadable)
+      }
+    )
+  }
+
+  /** An error's whole wire form (shared/schemas/jlvm-errors.cddl), as the fixture writes it: canonical JSON. */
+  private def view(text: String): Either[Unreadable, views.JlvmError] =
+    CanonicalJson
+      .parse(text)
+      .leftMap(Unreadable.ErrorJson(text, _))
+      .flatMap(views.JlvmError.codec.decoder.decode(_).leftMap(Unreadable.ErrorSchema(text, _)))
+
+  private def wire(e: JlvmError): views.JlvmError = WireProjection[JlvmError, views.JlvmError].wire(e)
+
+  /**
+   * A refused line as the fixture states it: a program's error whole, a held program's unequal runs by their gas, any
+   * other refusal by its reason.
+   */
+  private def invalid(e: GasRatios.Error): Option[Expected] = e match {
+    case GasRatios.Error.Program(_, cause)      => Some(Expected.Invalid(Reason.Program, Detail.Error(wire(cause))))
+    case GasRatios.Error.Baseline(_, cause)     => Some(Expected.Invalid(Reason.Baseline, Detail.Error(wire(cause))))
+    case GasRatios.Error.Unevaluated(_, cause)  => Some(Expected.Invalid(Reason.Unevaluated, Detail.Error(wire(cause))))
+    case GasRatios.Error.Reader(_, cause)       => Some(Expected.Invalid(Reason.Reader, Detail.Error(wire(cause))))
+    case GasRatios.Error.UnequalRuns(_, pg, bg) => Some(Expected.Invalid(Reason.UnequalRuns, Detail.Runs(pg, bg)))
+    case other                                  => reason(other).map(Expected.Invalid(_, Detail.Named))
+  }
 
   /** A case refusal's reason; every other error is not a case's, and has none. */
   private def reason(e: GasRatios.Error): Option[Reason] = e match {
@@ -585,6 +928,8 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     case GasRatios.Error.UnusedData(_, _, _)  => Some(Reason.UnusedData)
     case GasRatios.Error.RecipeWork(_, _)     => Some(Reason.RecipeWork)
     case GasRatios.Error.Unevaluated(_, _)    => Some(Reason.Unevaluated)
+    case GasRatios.Error.Reader(_, _)         => Some(Reason.Reader)
+    case GasRatios.Error.UnequalRuns(_, _, _) => Some(Reason.UnequalRuns)
     case GasRatios.Error.Refused(_, _) | GasRatios.Error.FailedBaseline(_, _) | GasRatios.Error.ChargeRange(_) |
         GasRatios.Error.UnexpectedDedup(_, _, _) | GasRatios.Error.HeapArgument(_) | GasRatios.Error.RoundsArgument(_) |
         GasRatios.Error.WarmUpArgument(_) | GasRatios.Error.WarmUpLevel(_) | GasRatios.Error.MissingUnits(_) |
@@ -595,16 +940,14 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
   /** What this harness does with one fixture line, typed as the fixture states it. */
   private def outcome(jlvm: Jlvm, line: String): IO[Option[Expected]] =
     GasRatios.parseCase(line).flatMap(GasRatios.prepare(jlvm)) match {
-      case Left(e) => IO.pure(reason(e).map(Expected.Invalid(_)))
+      case Left(e) => IO.pure(invalid(e))
       // as `check` takes them: the outcome, then the charge
       case Right(p) =>
         GasRatios.checked(jlvm, p).attempt.map { shown =>
           (shown, p.charged(jlvm)) match {
             case (Right(shown), Right(charge)) => Some(Expected.Checked(shown, charge))
-            case (Left(GasRatios.Failure(GasRatios.Error.Refused(name, e: JlvmError))), Right(charge)) =>
-              Some(Expected.RefusedJlvm(name, e.kind, charge))
-            case (Left(GasRatios.Failure(GasRatios.Error.Refused(name, e: CanonicalError))), Right(charge)) =>
-              Some(Expected.RefusedCanonical(name, e, charge))
+            case (Left(GasRatios.Failure(GasRatios.Error.Refused(name, r: Refused))), Right(charge)) =>
+              Some(Expected.RefusedRead(name, wire(r.error), r.gasUsed.value, charge))
             case (Right(_), Left(GasRatios.Error.FailedBaseline(name, e))) => Some(Expected.RefusedBaseline(name, e.kind))
             case _                                                         => None
           }
@@ -616,12 +959,17 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
     val rows = lines.filterNot(l => l.startsWith("#") || l.isEmpty).map(_.split("\t", -1).toList)
     Jlvm.load[IO].flatMap { jlvm =>
       rows.traverse {
+        // the line's expectation read first, so a line that does not read is never run
         case out :: charge :: fields =>
-          outcome(jlvm, fields.mkString("\t")).map(got => (fields.headOption, expected(out, charge, fields.headOption.getOrElse("")), got))
-        case other => IO.pure((other.headOption, None, None))
+          val name = fields.headOption
+          expected(out, charge, name.getOrElse("")).fold(
+            e => IO.pure((name, e.asLeft[Expected], Option.empty[Expected])),
+            want => outcome(jlvm, fields.mkString("\t")).map(got => (name, want.asRight[Unreadable], got))
+          )
+        case other => IO.pure((other.headOption, Unreadable.Outcome(other.mkString("\t"), "").asLeft[Expected], Option.empty[Expected]))
       }.map { results =>
-        results.foldLeft(expect.same(27, results.size)) {
-          case (acc, (name, want, got)) => acc.and(expect(want.isDefined, s"$name: unreadable outcome")).and(expect.same(want, got))
+        results.foldLeft(expect.same(37, results.size)) {
+          case (acc, (name, want, got)) => acc.and(expect.same((name, want.map(Option(_))), (name, Right(got))))
         }
       }
     }
@@ -670,6 +1018,8 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
         }
       val truths: List[Either[GasRatios.Error, (AnyRef, Long)]] =
         List(Right((CanonicalValue.True, 31L + 3L)), Right((CanonicalValue.False, 31L + 2L)))
+      // read as an evaluation reads data, by the reader's one read of the whole data (`varAccess`, 70)
+      val readTruths = truths.map(_.map { case (v, d) => (v, 70L + d) })
       val decodedTruths = List("f5", "f4").map(h => once(io(Work.DecodeData, h, "80")))
       val parsedTruths = List("true", "false").map(t => once(io(Work.ParseData, t, "[]")))
       val encodings: List[Either[GasRatios.Error, (AnyRef, Long)]] =
@@ -748,8 +1098,8 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           .and(expect.same(Some(from(29)), generated("dedup:short:4:permuted").flatMap(batches)))
           .and(expect.same(Some(from(4125)), generated("dedup:prefix:4:permuted").flatMap(batches)))
           // a decoded, a parsed and an encoded value, and a compiled program, each kept whole and read from its content
-          .and(expect.same(truths, decodedTruths))
-          .and(expect.same(truths, parsedTruths))
+          .and(expect.same(readTruths, decodedTruths))
+          .and(expect.same(readTruths, parsedTruths))
           .and(
             expect.same(
               List(Right(29L * 31L + 3L), Right(29L * 31L + 2L), Right(((47L + 2L + 0L) * 31L + 29L) * 31L + 5L + 3L)),
@@ -761,8 +1111,8 @@ object GasRatiosReferenceSuite extends SimpleIOSuite {
           .and(expect.same(Right(((1L * 31L + 2L) * 31L + 3L) * 31L + 4L), GasRatios.loop(4)(i => Right(i + 1L))))
           .and(
             expect.same(
-              Left(CanonicalError.TrailingBytes(1L)),
-              GasRatios.loop(4)(i => if (i < 2) Right(1L) else Left(CanonicalError.TrailingBytes(i.toLong - 1L)))
+              Left(Refused(JlvmError.OutOfGas(1L, 0L), Gas.Zero)),
+              GasRatios.loop(4)(i => if (i < 2) Right(1L) else Left(Refused(JlvmError.OutOfGas(i.toLong - 1L, 0L), Gas.Zero)))
             )
           )
           // the second batch's runs are numbers 3 and 4, after the first's three: the process does not restart them

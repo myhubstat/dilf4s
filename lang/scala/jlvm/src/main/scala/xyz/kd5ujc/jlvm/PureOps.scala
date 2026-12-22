@@ -76,7 +76,7 @@ object PureOps {
       case Substr                => Option(substr(op, args))
       case Lower                 => Option(unary(op, args)(v => str(op, v).flatMap(s => text(op, lower(s)))))
       case Upper                 => Option(unary(op, args)(v => str(op, v).flatMap(s => text(op, upper(s)))))
-      case Trim                  => Option(unary(op, args)(v => str(op, v).flatMap(s => text(op, trim(s)))))
+      case Trim                  => Option(unary(op, args)(v => key(op, v).flatMap(t => checked(op, trim(t)))))
       case StartsWith | EndsWith => Option(affix(op, args))
       case Join                  => Option(join(args))
       case Split                 => Option(split(op, args))
@@ -101,7 +101,7 @@ object PureOps {
       case Exists => Option(bool(!args.contains(CNull)).asRight)
       case TypeOf => Option(unary(op, args)(v => text(op, kind(v))))
 
-      case Hex        => Option(unary(op, args)(v => rawBytes(op, v).flatMap(b => text(op, "0x" + b.toHex))))
+      case Hex        => Option(unary(op, args)(v => rawBytes(op, v).flatMap(hex(op, _))))
       case Unhex      => Option(unary(op, args)(v => hexBytes(op, v).flatMap(bytesValue(op, _))))
       case HexToInt   => Option(unary(op, args)(v => hexBytes(op, v).flatMap(unsignedInt(op))))
       case BytesToInt => Option(unary(op, args)(v => rawBytes(op, v).flatMap(unsignedInt(op))))
@@ -283,28 +283,74 @@ object PureOps {
    */
   private def renderable(op: Op, v: CanonicalValue): Either[JlvmError, Unit] =
     v match {
-      case CText(_) | CNull | CBool(_) => ().asRight
+      case CText(_) | CNull | CBool(_) => Renderable
       case CInt(_)                     => integer(op, v).void
       case other =>
         number(other).fold(tpe[Unit](op, TypeReason.TextRendering(ValueKind.of(other))))(_ => numeric(op, other).void)
     }
 
   /**
-   * A piece of `cat` or `join`, with its UTF-8 length: a string, a number (exact decimal) or a boolean; null (absent) is
-   * empty. Every piece is [[renderable]] first.
+   * A piece of `cat` or `join`, as text: a string is its own piece, a number its exact decimal and a boolean its name;
+   * null (absent) is empty. Every piece is [[renderable]] first.
    */
-  private def piece(op: Op, v: CanonicalValue): Either[JlvmError, (String, Long)] =
+  private def piece(op: Op, v: CanonicalValue): Either[JlvmError, CText] =
     v match {
-      case t @ CText(s) => (s, t.weight - 1).asRight
-      case CNull        => ("", 0L).asRight
-      case CBool(b)     => (b.toString, b.toString.length.toLong).asRight
-      case CInt(_) =>
-        integer(op, v).map(i => if (i.isValidLong) i.toLong.toString else i.toString).map(s => (s, s.length.toLong))
+      case t: CText => t.asRight
+      case CNull    => CanonicalValue.EmptyText.asRight
+      case CBool(b) => writtenText(op, b.toString)
+      case CInt(_)  => integer(op, v).flatMap(i => writtenText(op, if (i.isValidLong) i.toLong.toString else i.toString))
       case other =>
-        number(other).fold(tpe[(String, Long)](op, TypeReason.TextRendering(ValueKind.of(other))))(_ =>
-          numeric(op, other).flatMap(render(op, _)).map(s => (s, s.length.toLong))
+        number(other).fold(tpe[CText](op, TypeReason.TextRendering(ValueKind.of(other))))(_ =>
+          numeric(op, other).flatMap(render(op, _)).flatMap(writtenText(op, _))
         )
     }
+
+  /** Text `cat` or `join` writes itself (a decimal, `true`, `false`): checked as every text result is. */
+  private def writtenText(op: Op, s: String): Either[JlvmError, CText] =
+    CanonicalValue.text(s).leftMap(e => JlvmError.Type(op, TypeReason.ResultText(e)))
+
+  /**
+   * Every piece of `cat` or `join`, in order: each argument [[renderable]] first, so a later piece's kind or size is
+   * refused before an earlier number's decimal is written, then each written as its [[piece]], up to the first refusal.
+   * Read in passes over the arguments, not traversed through a monad: a text is its own piece, and costs a few steps.
+   */
+  private def pieces(op: Op, vs: Vector[CanonicalValue]): Either[JlvmError, Vector[CText]] =
+    refusal(vs.iterator.map(renderable(op, _))).toLeft(()).flatMap(_ => written(op, vs))
+
+  /** [[pieces]] once every argument is [[renderable]]: each written in order, up to the first refusal. */
+  private def written(op: Op, vs: Vector[CanonicalValue]): Either[JlvmError, Vector[CText]] = {
+    // the pieces so far, local to this call until the result is made from them
+    val out = new Array[CText](vs.size)
+    @tailrec
+    def write(rest: Iterator[CanonicalValue], i: Int): Option[JlvmError] =
+      if (!rest.hasNext) scala.None
+      else
+        rest.next() match {
+          case t: CText =>
+            out(i) = t
+            write(rest, i + 1)
+          case v =>
+            piece(op, v) match {
+              case Left(e) => Option(e)
+              case Right(t) =>
+                out(i) = t
+                write(rest, i + 1)
+            }
+        }
+    write(vs.iterator, 0).toLeft(out.toVector)
+  }
+
+  /** The first refusal of `results`, read in order and no further. */
+  @tailrec
+  private def refusal[A](results: Iterator[Either[JlvmError, A]]): Option[JlvmError] =
+    if (!results.hasNext) scala.None
+    else
+      results.next() match {
+        case Left(e)  => Option(e)
+        case Right(_) => refusal(results)
+      }
+
+  private val Renderable: Either[JlvmError, Unit] = ().asRight
 
   /** Saturating, so a projected size can only exceed the bound, never wrap around below it. */
   private def plus(a: Long, b: Long): Long = if (a > Long.MaxValue - b) Long.MaxValue else a + b
@@ -312,8 +358,8 @@ object PureOps {
   private def times(a: Long, n: Long): Long = if (n <= 0 || a == 0) 0L else if (a > Long.MaxValue / n) Long.MaxValue else a * n
 
   /** The weight of the text `pieces` make with `separators` more bytes, saturating. */
-  private def projected(pieces: Vector[(String, Long)], separators: Long): Long =
-    plus(pieces.foldLeft(1L)((n, p) => plus(n, p._2)), separators)
+  private def projected(pieces: Vector[CText], separators: Long): Long =
+    plus(pieces.foldLeft(1L)((n, p) => plus(n, p.weight - 1)), separators)
 
   /** A text result's weight, checked **before** the text is built. */
   private def fits(op: Op, weight: Long): Either[JlvmError, Unit] =
@@ -344,10 +390,9 @@ object PureOps {
     else if (args.nonEmpty && bytes.size == args.size)
       fits(op, bytes.foldLeft(1L)((n, b) => plus(n, b.size))).flatMap(_ => Values.bytesValue(op, FlatBytes.concat(bytes)))
     else
-      args
-        .traverse_(renderable(op, _))
-        .flatMap(_ => args.traverse(piece(op, _)))
-        .flatMap(ps => fits(op, projected(ps, 0L)).flatMap(_ => text(op, ps.map(_._1).mkString)))
+      pieces(op, args).flatMap(ps =>
+        fits(op, projected(ps, 0L)).flatMap(_ => bounded(op, CanonicalValue.joinedText(ps, CanonicalValue.EmptyText)))
+      )
   }
 
   /** `[text, start]` or `[text, start, length]`, counted in code points; a negative length drops from the end. */
@@ -377,7 +422,7 @@ object PureOps {
     }
 
   /** A `join` whose pieces are rendered and whose result fits: what remains is to pay for the separators and build it. */
-  final case class Joining(pieces: Vector[(String, Long)], separator: CText) {
+  final case class Joining(pieces: Vector[CText], separator: CText) {
 
     /** The separator bytes the result will copy. */
     def separatorBytes: Long = times(separator.weight - 1, pieces.size.toLong - 1)
@@ -393,16 +438,13 @@ object PureOps {
         }
         (arr(Op.Join, a), separator).tupled.flatMap {
           case (vs, s) =>
-            vs.traverse_(renderable(Op.Join, _))
-              .flatMap(_ => vs.traverse(piece(Op.Join, _)))
-              .map(Joining(_, s))
-              .flatMap(j => fits(Op.Join, projected(j.pieces, j.separatorBytes)).as(j))
+            pieces(Op.Join, vs).map(Joining(_, s)).flatMap(j => fits(Op.Join, projected(j.pieces, j.separatorBytes)).as(j))
         }
       case _ => arity(Op.Join, ArgumentCount.Exactly(2), args.size)
     }
 
-  /** Builds a checked `join`. */
-  def joined(j: Joining): Result = text(Op.Join, j.pieces.map(_._1).mkString(j.separator.value))
+  /** Builds a checked `join`: its pieces and separators, each copied once, and their weights summed. */
+  def joined(j: Joining): Result = bounded(Op.Join, CanonicalValue.joinedText(j.pieces, j.separator))
 
   private def join(args: Vector[CanonicalValue]): Result = joining(args).flatMap(joined)
 
@@ -552,6 +594,10 @@ object PureOps {
           .toRight(JlvmError.Domain(op, DomainReason.InvalidHex))
       case other => tpe(op, TypeReason.Expected(Vector(ValueKind.Bytes, ValueKind.Text), ValueKind.of(other)))
     }
+
+  /** `0x` and the lowercase hex of `b`: its weight, 3 and 2 a byte, is checked before it is written. */
+  private def hex(op: Op, b: FlatBytes): Result =
+    fits(op, plus(3L, times(b.size, 2L))).map(_ => CanonicalValue.hexText(b))
 
   /** Hashes bytes, or the UTF-8 encoding of a string. */
   private def digest[H: Hasher](op: Op)(v: CanonicalValue): Result =
