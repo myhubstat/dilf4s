@@ -9,7 +9,7 @@ zero nonce) and #300 (work done before a refusal) change no row. The previous ve
 at 7a39a29a (#316).
 
 Status: complete. The six changed files carry their new names and content, and the guest was proved again for
-`zk_jlvm_v5.json` (program key `0x001792a0…594b`, from the second proof below).
+`zk_jlvm_v5.json` (program key `0x0016619f…8f7a`, from the third proof below).
 
 This note says what changes from the previous version, file by file. The repository has no changelog, so this note is
 the record. `vectors-v4.md` records version 4.
@@ -181,3 +181,8 @@ The Rust path walk and scope stack that followed (computed paths walked over typ
 by number) move the ELF and key again, and change no row. The same call was proved again (6,491,886 cycles), under:
 - `programVKey` `0x001792a09e1572a4c5aec4e0d8c89c5e61464cedbbc94f7919643d0e7918594b`;
 - `elfSha256` `3b9c0ae40d9b7a1a6b224cb135a5bb535c298191908abd30c505362c41031c0a`.
+
+The guest's serde 1.0.230 (`lang/rust/Cargo.lock`; 1.0.229 is yanked) moves the ELF and key again, and changes no row.
+The same call was proved again (6,491,886 cycles), under:
+- `programVKey` `0x0016619fa806fddb5c230a6aece965d89b998ee8e5bc39548c658ffe06d18f7a`;
+- `elfSha256` `3b045c40dfd88ef14480c0444531ef713b97570f8f29545eab22f52733959711`.
